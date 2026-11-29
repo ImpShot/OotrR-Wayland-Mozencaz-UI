@@ -206,6 +206,8 @@ class TrackerPageQt(QWidget):
         self._hud: Any = None
         self._dungeon_hud: Any = None
         self._stats_hud: Any = None
+        self._area_hud: Any = None
+        self._sticky_hud: Any = None
         self._last_hud_sig: Any = None
 
         lay = QVBoxLayout(self)
@@ -947,15 +949,21 @@ class TrackerPageQt(QWidget):
         keys = tracker.keys()
         dungeons = tracker.dungeon_items() if hasattr(tracker, "dungeon_items") else None
         live_ok = bool(getattr(tracker, "live_connected", False))
-        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), live_ok)
+        cur_area = tracker.current_area()[0] if hasattr(tracker, "current_area") else ""
+        avail_cnt = sum(1 for v in states.values() if not v.get("completed") and v.get("access") in ("available", "partial"))
+        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), avail_cnt, cur_area, live_ok)
         if hud_sig != self._last_hud_sig:
             self._last_hud_sig = hud_sig
-            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons)
+            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons, current_area=cur_area)
             self._hud.update_model(model, live_active=live_ok)
             if self._dungeon_hud is not None:
                 self._dungeon_hud.update_model(model, live_active=live_ok)
             if self._stats_hud is not None:
                 self._stats_hud.update_model(model, live_active=live_ok)
+            if self._area_hud is not None:
+                self._area_hud.update_model(model, live_active=live_ok)
+            if self._sticky_hud is not None:
+                self._sticky_hud.update_model(model, live_active=live_ok)
         extra = []
         if self._hud.icons and getattr(self._hud.icons, "status", ""):
             extra.append(self._hud.icons.status)
@@ -1023,12 +1031,70 @@ class TrackerPageQt(QWidget):
             self._stats_hud._ensure_within_screen_bounds()
         elif self._stats_hud is not None and self._stats_hud.enabled:
             self._stats_hud.toggle()
+        want_area = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and bool(getattr(self.state, "hud_show_area_checks", False))
+        )
+        if want_area:
+            if self._area_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtAreaChecksHud
+                self._area_hud = QtAreaChecksHud(self.state, self.fonts)
+                self._area_hud.closed_hud.connect(lambda: self.state.set_hud_show_area_checks(False))
+            if self._hud is not None:
+                self._area_hud.auto_follow_game = self._hud.auto_follow_game
+                self._area_hud._sync_mode_btn()
+                self._area_hud._load_multimon_state()
+                if not getattr(self._area_hud, "_preferred_screen_name", None):
+                    main_scr = getattr(self._hud, "_bound_screen", None) or getattr(self._hud, "_preferred_screen_name", None)
+                    if isinstance(main_scr, str):
+                        self._area_hud._preferred_screen_name = main_scr
+                    elif main_scr is not None:
+                        self._area_hud._preferred_screen_name = main_scr.name()
+                        self._area_hud._bound_screen = main_scr
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._area_hud.enabled:
+                self._area_hud.toggle()
+            self._area_hud._ensure_within_screen_bounds()
+        elif self._area_hud is not None and self._area_hud.enabled:
+            self._area_hud.toggle()
+        want_sticky = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and bool(getattr(self.state, "hud_show_sticky_notes", False))
+        )
+        if want_sticky:
+            if self._sticky_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtStickyNotesHud
+                self._sticky_hud = QtStickyNotesHud(self.state, self.fonts)
+                self._sticky_hud.closed_hud.connect(lambda: self.state.set_hud_show_sticky_notes(False))
+            if self._hud is not None:
+                self._sticky_hud.auto_follow_game = self._hud.auto_follow_game
+                self._sticky_hud._sync_mode_btn()
+                self._sticky_hud._load_multimon_state()
+                if not getattr(self._sticky_hud, "_preferred_screen_name", None):
+                    main_scr = getattr(self._hud, "_bound_screen", None) or getattr(self._hud, "_preferred_screen_name", None)
+                    if isinstance(main_scr, str):
+                        self._sticky_hud._preferred_screen_name = main_scr
+                    elif main_scr is not None:
+                        self._sticky_hud._preferred_screen_name = main_scr.name()
+                        self._sticky_hud._bound_screen = main_scr
+            self._sticky_hud.sync_save_context()
+            if not self._sticky_hud.enabled:
+                self._sticky_hud.toggle()
+            self._sticky_hud._ensure_within_screen_bounds()
+        elif self._sticky_hud is not None and self._sticky_hud.enabled:
+            self._sticky_hud.flush_note()
+            self._sticky_hud.toggle()
 
     def _on_hud_closed(self) -> None:
         if self._dungeon_hud is not None and self._dungeon_hud.enabled:
             self._dungeon_hud.toggle()
         if self._stats_hud is not None and self._stats_hud.enabled:
             self._stats_hud.toggle()
+        if self._area_hud is not None and self._area_hud.enabled:
+            self._area_hud.toggle()
         self.hud_btn.setText("In-game overlay")
         self._poll_timer.setInterval(2000)
         self.hud_status_lbl.setText("Overlay hidden")
@@ -1046,6 +1112,15 @@ class TrackerPageQt(QWidget):
             if self._stats_hud.enabled:
                 self._stats_hud.toggle()
             self._stats_hud.close()
+        if self._area_hud is not None:
+            if self._area_hud.enabled:
+                self._area_hud.toggle()
+            self._area_hud.close()
+        if self._sticky_hud is not None:
+            self._sticky_hud.flush_note()
+            if self._sticky_hud.enabled:
+                self._sticky_hud.toggle()
+            self._sticky_hud.close()
         if self._popout is not None:
             self._popout.close()
 

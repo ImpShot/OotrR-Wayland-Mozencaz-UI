@@ -117,6 +117,10 @@ class QtAppState(QObject):
         self.hud_sync_opacity: bool = self.app_state.get("hud_sync_opacity", True) is not False
         self.hud_dungeon_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_dungeon_bg_opacity", self.hud_bg_opacity) or 0)))
         self.hud_stats_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_stats_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_area_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_area_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_show_area_checks: bool = bool(self.app_state.get("hud_show_area_checks", False))
+        self.hud_sticky_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_sticky_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_show_sticky_notes: bool = bool(self.app_state.get("hud_show_sticky_notes", False))
         _sp = str(self.app_state.get("hud_stats_placement", "embedded") or "embedded")
         self.hud_stats_placement: str = _sp if _sp in ("embedded", "separate") else "embedded"
         _so = str(self.app_state.get("hud_stats_orientation", "vertical") or "vertical")
@@ -327,7 +331,7 @@ class QtAppState(QObject):
         self.write_app_state(**{attr: val})
         self.hud_sections_changed.emit()
 
-    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None, dungeon_placement: Optional[str] = None, auto_launch_with_longshot: Optional[bool] = None, dungeon_orientation: Optional[str] = None, stats_placement: Optional[str] = None, sync_opacity: Optional[bool] = None, dungeon_bg_opacity: Optional[int] = None, stats_bg_opacity: Optional[int] = None, stats_orientation: Optional[str] = None, health_style: Optional[str] = None) -> None:
+    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None, dungeon_placement: Optional[str] = None, auto_launch_with_longshot: Optional[bool] = None, dungeon_orientation: Optional[str] = None, stats_placement: Optional[str] = None, sync_opacity: Optional[bool] = None, dungeon_bg_opacity: Optional[int] = None, stats_bg_opacity: Optional[int] = None, stats_orientation: Optional[str] = None, health_style: Optional[str] = None, show_area_checks: Optional[bool] = None, area_bg_opacity: Optional[int] = None, show_sticky_notes: Optional[bool] = None, sticky_bg_opacity: Optional[int] = None) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
             if k in sections:
@@ -376,6 +380,26 @@ class QtAppState(QObject):
             if sop != self.hud_stats_bg_opacity:
                 self.hud_stats_bg_opacity = sop
                 updates["hud_stats_bg_opacity"] = sop
+        if show_area_checks is not None:
+            sac = bool(show_area_checks)
+            if sac != self.hud_show_area_checks:
+                self.hud_show_area_checks = sac
+                updates["hud_show_area_checks"] = sac
+        if area_bg_opacity is not None:
+            aop = max(0, min(90, int(area_bg_opacity)))
+            if aop != self.hud_area_bg_opacity:
+                self.hud_area_bg_opacity = aop
+                updates["hud_area_bg_opacity"] = aop
+        if show_sticky_notes is not None:
+            ssn = bool(show_sticky_notes)
+            if ssn != self.hud_show_sticky_notes:
+                self.hud_show_sticky_notes = ssn
+                updates["hud_show_sticky_notes"] = ssn
+        if sticky_bg_opacity is not None:
+            stop = max(0, min(90, int(sticky_bg_opacity)))
+            if stop != self.hud_sticky_bg_opacity:
+                self.hud_sticky_bg_opacity = stop
+                updates["hud_sticky_bg_opacity"] = stop
         if updates:
             self.write_app_state(**updates)
             self.hud_sections_changed.emit()
@@ -424,6 +448,10 @@ class QtAppState(QObject):
             return max(0, min(90, int(self.hud_dungeon_bg_opacity)))
         if window_key == "stats":
             return max(0, min(90, int(self.hud_stats_bg_opacity)))
+        if window_key == "area":
+            return max(0, min(90, int(self.hud_area_bg_opacity)))
+        if window_key == "sticky":
+            return max(0, min(90, int(self.hud_sticky_bg_opacity)))
         return max(0, min(90, int(self.hud_bg_opacity)))
 
     def set_hud_sync_opacity(self, synced: bool) -> None:
@@ -437,6 +465,10 @@ class QtAppState(QObject):
             self.hud_stats_bg_opacity = self.hud_bg_opacity
             updates["hud_dungeon_bg_opacity"] = self.hud_bg_opacity
             updates["hud_stats_bg_opacity"] = self.hud_bg_opacity
+            self.hud_area_bg_opacity = self.hud_bg_opacity
+            updates["hud_area_bg_opacity"] = self.hud_bg_opacity
+            self.hud_sticky_bg_opacity = self.hud_bg_opacity
+            updates["hud_sticky_bg_opacity"] = self.hud_bg_opacity
         self.write_app_state(**updates)
         self.hud_sections_changed.emit()
 
@@ -480,6 +512,96 @@ class QtAppState(QObject):
             self.hud_stats_bg_opacity = val
             self.write_app_state(hud_stats_bg_opacity=val)
             self.hud_sections_changed.emit()
+        elif window_key == "area":
+            if val == self.hud_area_bg_opacity:
+                return
+            self.hud_area_bg_opacity = val
+            self.write_app_state(hud_area_bg_opacity=val)
+            self.hud_sections_changed.emit()
+        elif window_key == "sticky":
+            if val == self.hud_sticky_bg_opacity:
+                return
+            self.hud_sticky_bg_opacity = val
+            self.write_app_state(hud_sticky_bg_opacity=val)
+            self.hud_sections_changed.emit()
+
+    def set_hud_show_area_checks(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_show_area_checks:
+            return
+        self.hud_show_area_checks = val
+        self.write_app_state(hud_show_area_checks=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_show_sticky_notes(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_show_sticky_notes:
+            return
+        self.hud_show_sticky_notes = val
+        self.write_app_state(hud_show_sticky_notes=val)
+        self.hud_sections_changed.emit()
+
+    def sticky_notes_file(self) -> Path:
+        return state_dir() / "sticky_notes.json"
+
+    def sticky_note_context(self) -> tuple[str, str]:
+        if isinstance(self.party_context, dict):
+            pid = str(self.party_context.get("id") or "").strip()
+            pname = str(self.party_context.get("name") or "").strip()
+            psaves = str(self.party_context.get("saves") or "").strip()
+            if pid:
+                return (f"party:{pid}", pname or pid)
+            if psaves:
+                return (f"party_saves:{psaves}", pname or Path(psaves).name)
+        sp = str(self.save_path or "").strip()
+        if sp:
+            try:
+                p = Path(sp)
+                lbl = p.parent.name if p.name.lower() == "progress.sav" else p.stem
+                return (f"save:{p}", lbl or p.name)
+            except Exception:
+                return (f"save:{sp}", sp)
+        sn = str(self.seed_name or "").strip()
+        if sn:
+            return (f"seed:{sn}", sn)
+        return ("default", "Default")
+
+    def load_sticky_note(self, note_key: Optional[str] = None) -> str:
+        key = str(note_key or self.sticky_note_context()[0])
+        path = self.sticky_notes_file()
+        if not path.is_file():
+            return ""
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            notes = raw.get("notes") if isinstance(raw, dict) else None
+            entry = notes.get(key) if isinstance(notes, dict) else None
+            if isinstance(entry, dict):
+                return str(entry.get("text") or "")
+            if isinstance(entry, str):
+                return entry
+        except Exception:
+            pass
+        return ""
+
+    def save_sticky_note(self, text: str, note_key: Optional[str] = None, label: Optional[str] = None) -> None:
+        ctx_key, ctx_lbl = self.sticky_note_context()
+        key = str(note_key or ctx_key)
+        lbl = str(label if label is not None else ctx_lbl)
+        path = self.sticky_notes_file()
+        data: Dict[str, Any] = {"notes": {}}
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("notes"), dict):
+                    data = raw
+            except Exception:
+                pass
+        data.setdefault("notes", {})[key] = {"text": str(text or ""), "label": lbl}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
 
     def set_hud_bg_opacity(self, pct: int) -> None:
         val = max(0, min(90, int(pct)))
@@ -494,6 +616,12 @@ class QtAppState(QObject):
             if val != self.hud_stats_bg_opacity:
                 self.hud_stats_bg_opacity = val
                 updates["hud_stats_bg_opacity"] = val
+            if val != self.hud_area_bg_opacity:
+                self.hud_area_bg_opacity = val
+                updates["hud_area_bg_opacity"] = val
+            if val != self.hud_sticky_bg_opacity:
+                self.hud_sticky_bg_opacity = val
+                updates["hud_sticky_bg_opacity"] = val
         if not updates:
             return
         self.write_app_state(**updates)

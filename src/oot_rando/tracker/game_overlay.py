@@ -606,7 +606,27 @@ if __name__ == '__main__':
     tk.Label(app, textvariable=tk.StringVar(value='Overlay demo: close this window to quit.')).pack(padx=20, pady=20)
     app.mainloop()
 
-def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None):
+def _is_overlay_llr_check(chk) -> bool:
+    reg = str(chk.get("region") or "").strip().casefold()
+    if reg == "lon lon ranch":
+        return True
+    if reg != "hyrule field":
+        return False
+    name = str(chk.get("name") or "").strip().casefold()
+    cid = str(chk.get("id") or "").strip().casefold()
+    return name.startswith(("llr ", "lon lon ")) or "lonlon" in cid
+
+
+def _check_matches_overlay_area(chk, low_area: str) -> bool:
+    if low_area == "lon lon ranch":
+        return _is_overlay_llr_check(chk)
+    reg = str(chk.get("region") or "").strip().casefold()
+    if low_area == "hyrule field":
+        return reg == "hyrule field" and not _is_overlay_llr_check(chk)
+    return reg == low_area
+
+
+def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
         norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
@@ -644,6 +664,26 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
         model["max_magic"] = max_mp
         model["magic_level"] = magic_lvl
         model["double_defense"] = bool((counts or {}).get("Double Defense", 0))
+        area_name = str(current_area or "").strip()
+        a_avail, a_done, a_total = 0, 0, 0
+        if area_name and checks:
+            low_area = area_name.casefold()
+            for chk in checks:
+                if not _check_matches_overlay_area(chk, low_area):
+                    continue
+                a_total += 1
+                st = (states or {}).get(chk.get("id")) or {}
+                if st.get("completed"):
+                    a_done += 1
+                elif st.get("access") in ("available", "partial"):
+                    a_avail += 1
+        model["area_checks"] = {
+            "area": area_name,
+            "available": a_avail,
+            "remaining": max(0, a_total - a_done),
+            "done": a_done,
+            "total": a_total,
+        }
         bottle_icons = set(ICONS.get("Bottle", ("Item_Bottle",))) if "ICONS" in globals() else {"Item_Bottle"}
         for val in model.values():
             if not isinstance(val, list):

@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from oot_rando.gui.party_save_card import _icon_search_dirs
 from oot_rando.gui_qt.state import QtAppState
@@ -135,7 +135,7 @@ class _LayerShellBridge:
         return None
 
     @classmethod
-    def configure(cls, widget: QWidget, left: int = 16, top: int = 16, target_screen=None) -> Optional[int]:
+    def configure(cls, widget: QWidget, left: int = 16, top: int = 16, target_screen=None, keyboard_interactivity: int = 0) -> Optional[int]:
         lib = cls._load()
         if lib is None:
             return None
@@ -170,12 +170,23 @@ class _LayerShellBridge:
             lib._ZN12LayerShellQt6Window8setLayerENS0_5LayerE(lw_vp, 3)
             lib._ZN12LayerShellQt6Window10setAnchorsE6QFlagsINS0_6AnchorEE(lw_vp, 5)
             lib._ZN12LayerShellQt6Window16setExclusiveZoneEi(lw_vp, -1)
-            lib._ZN12LayerShellQt6Window24setKeyboardInteractivityENS0_21KeyboardInteractivityE(lw_vp, 0)
+            lib._ZN12LayerShellQt6Window24setKeyboardInteractivityENS0_21KeyboardInteractivityE(lw_vp, int(keyboard_interactivity))
             m = cls._QMargins(max(0, int(left)), max(0, int(top)), 0, 0)
             lib._ZN12LayerShellQt6Window10setMarginsERK8QMargins(lw_vp, ctypes.byref(m))
             return int(lw)
         except Exception:
             return None
+
+    @classmethod
+    def set_keyboard_interactivity(cls, lw_ptr: Optional[int], mode: int) -> None:
+        if not lw_ptr or cls._lib is None:
+            return
+        try:
+            cls._lib._ZN12LayerShellQt6Window24setKeyboardInteractivityENS0_21KeyboardInteractivityE(
+                ctypes.c_void_p(lw_ptr), int(mode)
+            )
+        except Exception:
+            pass
 
     @classmethod
     def set_margins(cls, lw_ptr: Optional[int], left: int, top: int) -> None:
@@ -2078,7 +2089,7 @@ class QtGameHud(QWidget):
                 sx, sy = self._pos_from_norm(dn[0], dn[1], target_scr, pad=16)
             self._saved_pos = (sx, sy)
             if self._is_wayland():
-                self._layer_win = _LayerShellBridge.configure(self, sx, sy, target_screen=target_scr)
+                self._layer_win = _LayerShellBridge.configure(self, sx, sy, target_screen=target_scr, keyboard_interactivity=int(getattr(self, "_layer_keyboard_mode", 0)))
                 self._ls_applied_pos = (sx, sy)
                 self._ls_pending_pos = (sx, sy)
             else:
@@ -2538,6 +2549,433 @@ class QtStatsHud(QtGameHud):
         hs = str(getattr(self.state, "hud_health_style", "hearts") or "hearts") if self.state is not None else "hearts"
         if hasattr(self.canvas, "set_health_style"):
             self.canvas.set_health_style(hs)
+        if self.state is not None and hasattr(self.state, "hud_scale"):
+            st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
+            if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:
+                self.scale_factor = st_sc
+                self.canvas.set_data(self.canvas.model, self.scale_factor, self.canvas.search_dirs)
+        self.adjustSize()
+        if self.isVisible():
+            self._ensure_within_screen_bounds()
+
+    def _load_multimon_state(self) -> None:
+        if getattr(self, "_mm_state_loaded", False):
+            return
+        self._mm_state_loaded = True
+        self._preferred_screen_name = None
+        self._norm_pos = None
+        self._bound_screen = None
+        if self.position_file.is_file():
+            try:
+                raw = json.loads(self.position_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    sn = raw.get("screen_name")
+                    if isinstance(sn, str) and sn.strip():
+                        self._preferred_screen_name = sn.strip()
+                    rx, ry = raw.get("rx"), raw.get("ry")
+                    if isinstance(rx, (int, float)) and isinstance(ry, (int, float)):
+                        self._norm_pos = (max(0.0, min(1.0, float(rx))), max(0.0, min(1.0, float(ry))))
+            except Exception:
+                pass
+
+    def _save_multimon_state(self) -> None:
+        self._save_prefs()
+        try:
+            data = json.loads(self.position_file.read_text(encoding="utf-8")) if self.position_file.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            if getattr(self, "_preferred_screen_name", None):
+                data["screen_name"] = self._preferred_screen_name
+            if getattr(self, "_norm_pos", None) is not None:
+                data["rx"] = round(float(self._norm_pos[0]), 4)
+                data["ry"] = round(float(self._norm_pos[1]), 4)
+            self.position_file.parent.mkdir(parents=True, exist_ok=True)
+            self.position_file.write_text(json.dumps(data), encoding="utf-8")
+        except Exception:
+            pass
+
+
+class _AreaChecksCanvas(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.model: Dict[str, Any] = game_overlay.overlay_model({}, set(), set(), [], {})
+        self.scale_factor: float = 1.0
+        self.search_dirs: List[Path] = []
+        self.bg_opacity: int = 0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._recompute_size()
+
+    def set_data(self, model: Dict[str, Any], scale: float, search_dirs: List[Path]) -> None:
+        self.model = model
+        self.scale_factor = scale
+        self.search_dirs = search_dirs
+        self._recompute_size()
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if val != self.bg_opacity:
+            self.bg_opacity = val
+            self.update()
+
+    def _recompute_size(self) -> None:
+        s = self.scale_factor
+        pad = max(5, int(round(6 * s)))
+        hdr = max(16, int(round(18 * s)))
+        line = max(14, int(round(16 * s)))
+        w = max(168, int(round(192 * s)))
+        h = 2 * pad + hdr + 2 * line + max(3, int(round(4 * s)))
+        self.setFixedSize(w, h)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.bg_opacity > 0:
+            bg_alpha = int(round(self.bg_opacity * 2.55))
+            bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
+            rad = max(4.0, 7.0 * self.scale_factor)
+            p.setBrush(QColor(12, 22, 18, bg_alpha))
+            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
+        s = self.scale_factor
+        pad = max(5, int(round(6 * s)))
+        hdr = max(16, int(round(18 * s)))
+        line = max(14, int(round(16 * s)))
+        avail_w = self.width() - 2 * pad
+        text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+        shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+        accent_c = QColor(getattr(game_overlay, "ACCENT", "#a2e2b8"))
+        gold_c = QColor("#f2d06b")
+        missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+        hdr_font = QFont()
+        hdr_font.setPointSizeF(max(7.6, 9.2 * s))
+        hdr_font.setBold(True)
+        row_font = QFont()
+        row_font.setPointSizeF(max(7.2, 8.6 * s))
+        row_font.setBold(True)
+        ac = self.model.get("area_checks") or {}
+        area_name = str(ac.get("area") or "").strip()
+        a_avail = int(ac.get("available") or 0)
+        a_rem = int(ac.get("remaining") or 0)
+        a_done = int(ac.get("done") or 0)
+        a_total = int(ac.get("total") or 0)
+        y = pad
+        title = area_name if area_name else "Waiting for area..."
+        _HudCanvas._draw_outlined_text(p, QRectF(pad, y, avail_w, hdr), title, gold_c if area_name else missing_c, shadow_c, hdr_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        y += hdr
+        p.save()
+        p.setPen(QPen(QColor(217, 177, 59, 95), 1.0))
+        p.drawLine(QPointF(pad, y + 1.0), QPointF(self.width() - pad, y + 1.0))
+        p.restore()
+        y += max(3, int(round(4 * s)))
+        avail_str = f"{a_avail}/{a_rem}" if area_name else "—"
+        total_str = f"{a_done}/{a_total}" if area_name else "—"
+        r1 = QRectF(pad, y, avail_w, line)
+        _HudCanvas._draw_outlined_text(p, r1, "Available", text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        _HudCanvas._draw_outlined_text(p, r1, avail_str, accent_c if a_avail > 0 else missing_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        y += line
+        r2 = QRectF(pad, y, avail_w, line)
+        _HudCanvas._draw_outlined_text(p, r2, "Total", text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        _HudCanvas._draw_outlined_text(p, r2, total_str, gold_c if (a_total > 0 and a_done >= a_total) else text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        p.end()
+
+
+class QtAreaChecksHud(QtGameHud):
+    # Compact repositionable overlay window showing Available & Total checks for the current area.
+
+    def __init__(self, state: QtAppState, fonts: FontsQt, position_file: Optional[Path] = None) -> None:
+        pos_f = Path(position_file) if position_file else (state_dir() / "area_overlay_position.json")
+        super().__init__(state, fonts, position_file=pos_f)
+        self.setWindowTitle("OoT Randomizer Current Area Checks HUD")
+        self._opacity_key: str = "area"
+        self._default_norm_pos: Tuple[float, float] = (0.5, 0.04)
+        self.panel.layout().removeWidget(self.canvas)
+        self.canvas.deleteLater()
+        self.canvas = _AreaChecksCanvas(self.panel)
+        self.panel.layout().addWidget(self.canvas)
+        self.opts_btn.setText("Hide")
+        self.opts_btn.setToolTip("Hide the Current Area Checks window")
+        self.opts_btn.clicked.disconnect()
+        self.opts_btn.clicked.connect(self._hide_area_window)
+        self._sync_sections_from_state()
+        self._set_controls_hovered(False)
+
+    def _hide_area_window(self) -> None:
+        if self.state is not None and hasattr(self.state, "set_hud_show_area_checks"):
+            self.state.set_hud_show_area_checks(False)
+
+    def _sync_sections_from_state(self) -> None:
+        bg_op = self.state.effective_hud_opacity("area") if (self.state is not None and hasattr(self.state, "effective_hud_opacity")) else (max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0)
+        self.opacity_slider.blockSignals(True)
+        self.opacity_slider.setValue(bg_op)
+        self.opacity_slider.blockSignals(False)
+        self.canvas.set_bg_opacity(bg_op)
+        if self.state is not None and hasattr(self.state, "hud_scale"):
+            st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
+            if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:
+                self.scale_factor = st_sc
+                self.canvas.set_data(self.canvas.model, self.scale_factor, self.canvas.search_dirs)
+        self.adjustSize()
+        if self.isVisible():
+            self._ensure_within_screen_bounds()
+
+    def _load_multimon_state(self) -> None:
+        if getattr(self, "_mm_state_loaded", False):
+            return
+        self._mm_state_loaded = True
+        self._preferred_screen_name = None
+        self._norm_pos = None
+        self._bound_screen = None
+        if self.position_file.is_file():
+            try:
+                raw = json.loads(self.position_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    sn = raw.get("screen_name")
+                    if isinstance(sn, str) and sn.strip():
+                        self._preferred_screen_name = sn.strip()
+                    rx, ry = raw.get("rx"), raw.get("ry")
+                    if isinstance(rx, (int, float)) and isinstance(ry, (int, float)):
+                        self._norm_pos = (max(0.0, min(1.0, float(rx))), max(0.0, min(1.0, float(ry))))
+            except Exception:
+                pass
+
+    def _save_multimon_state(self) -> None:
+        self._save_prefs()
+        try:
+            data = json.loads(self.position_file.read_text(encoding="utf-8")) if self.position_file.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            if getattr(self, "_preferred_screen_name", None):
+                data["screen_name"] = self._preferred_screen_name
+            if getattr(self, "_norm_pos", None) is not None:
+                data["rx"] = round(float(self._norm_pos[0]), 4)
+                data["ry"] = round(float(self._norm_pos[1]), 4)
+            self.position_file.parent.mkdir(parents=True, exist_ok=True)
+            self.position_file.write_text(json.dumps(data), encoding="utf-8")
+        except Exception:
+            pass
+class _StickyNotesCard(QFrame):
+    note_changed = Signal()
+    focus_lost = Signal()
+    lock_toggled = Signal(bool)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("StickyNotesCard")
+        self.model: Dict[str, Any] = {}
+        self.scale_factor: float = 1.0
+        self.search_dirs: List[Path] = []
+        self.bg_opacity: int = 0
+        self._locked: bool = False
+        self._focused: bool = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 8)
+        lay.setSpacing(4)
+
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(6)
+        self.title_lbl = QLabel("Sticky Notes", self)
+        self.title_lbl.setStyleSheet("color: #e6c253; font-weight: 700; font-size: 8.5pt;")
+        top.addWidget(self.title_lbl, 1)
+
+        self.lock_btn = QPushButton("Lock", self)
+        self.lock_btn.setCheckable(True)
+        self.lock_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lock_btn.setToolTip("Lock notes (read-only and ignore keyboard focus while playing)")
+        self.lock_btn.toggled.connect(self._on_lock_toggled)
+        top.addWidget(self.lock_btn)
+        lay.addLayout(top)
+
+        self.editor = QPlainTextEdit(self)
+        self.editor.setPlaceholderText("Notes for this save (hints, routing, shop prices)...")
+        self.editor.setFrameShape(QFrame.Shape.NoFrame)
+        self.editor.setTabChangesFocus(False)
+        self.editor.textChanged.connect(self.note_changed.emit)
+        self.editor.installEventFilter(self)
+        lay.addWidget(self.editor, 1)
+
+        self._apply_visual_style()
+        self._apply_scale()
+
+    def eventFilter(self, obj, event) -> bool:
+        from PySide6.QtCore import QEvent
+        if obj is self.editor:
+            if event.type() == QEvent.Type.FocusIn:
+                self._focused = True
+                self._apply_visual_style()
+            elif event.type() == QEvent.Type.FocusOut:
+                self._focused = False
+                self._apply_visual_style()
+                self.focus_lost.emit()
+        return super().eventFilter(obj, event)
+
+    def _on_lock_toggled(self, checked: bool) -> None:
+        self._locked = bool(checked)
+        self.lock_btn.setText("Locked" if self._locked else "Lock")
+        self.editor.setReadOnly(self._locked)
+        self.editor.setFocusPolicy(
+            Qt.FocusPolicy.NoFocus if self._locked else Qt.FocusPolicy.StrongFocus
+        )
+        if self._locked:
+            self.editor.clearFocus()
+            self._focused = False
+        self._apply_visual_style()
+        self.lock_toggled.emit(self._locked)
+
+    def set_note_label(self, label: str) -> None:
+        clean = str(label or "").strip()
+        self.title_lbl.setText(f"Notes · {clean}" if clean else "Sticky Notes")
+
+    def set_text(self, text: str) -> None:
+        self.editor.blockSignals(True)
+        self.editor.setPlainText(str(text or ""))
+        self.editor.blockSignals(False)
+
+    def text(self) -> str:
+        return self.editor.toPlainText()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if val != self.bg_opacity:
+            self.bg_opacity = val
+            self._apply_visual_style()
+
+    def set_data(self, model: Dict[str, Any], scale: float, search_dirs: List[Path]) -> None:
+        self.model = model
+        self.search_dirs = search_dirs
+        sc = max(0.75, min(1.6, float(scale or 1.0)))
+        if abs(sc - self.scale_factor) >= 0.001:
+            self.scale_factor = sc
+            self._apply_scale()
+
+    def _apply_scale(self) -> None:
+        sc = self.scale_factor
+        w = max(200, int(round(265 * sc)))
+        h = max(120, int(round(165 * sc)))
+        self.setFixedSize(w, h)
+        pt = max(8, int(round(9.5 * sc)))
+        f = self.editor.font()
+        f.setPointSize(pt)
+        self.editor.setFont(f)
+
+    def _apply_visual_style(self) -> None:
+        if self.bg_opacity > 0:
+            bg_alpha = int(round(self.bg_opacity * 2.55))
+            bd_alpha = min(160, int(round(self.bg_opacity * 1.8)))
+        elif self._focused:
+            bg_alpha = 155
+            bd_alpha = 135
+        else:
+            bg_alpha = 0
+            bd_alpha = 65
+        bd_color = f"rgba(217, 177, 59, {bd_alpha})" if not self._locked else f"rgba(162, 226, 184, {bd_alpha})"
+        self.setStyleSheet(
+            f"QFrame#StickyNotesCard {{ background-color: rgba(14, 28, 22, {bg_alpha}); "
+            f"border: 1px solid {bd_color}; border-radius: 8px; }}"
+            "QPlainTextEdit { background: transparent; color: #f4eedc; border: none; selection-background-color: rgba(217, 177, 59, 120); }"
+        )
+
+
+class QtStickyNotesHud(QtGameHud):
+    # Repositionable per-save sticky notes overlay window with Wayland on-demand keyboard focus.
+
+    def __init__(self, state: QtAppState, fonts: FontsQt, position_file: Optional[Path] = None) -> None:
+        pos_f = Path(position_file) if position_file else (state_dir() / "sticky_notes_position.json")
+        self._layer_keyboard_mode: int = 2  # KeyboardInteractivityOnDemand when unlocked
+        super().__init__(state, fonts, position_file=pos_f)
+        self.setWindowTitle("OoT Randomizer Sticky Notes HUD")
+        self._opacity_key: str = "sticky"
+        self._default_norm_pos: Tuple[float, float] = (0.04, 0.72)
+        self._active_note_key: str = ""
+        self._active_note_label: str = ""
+        self._dirty: bool = False
+
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(350)
+        self._save_timer.timeout.connect(self.flush_note)
+
+        self.panel.layout().removeWidget(self.canvas)
+        self.canvas.deleteLater()
+        self.canvas = _StickyNotesCard(self.panel)
+        self.canvas.note_changed.connect(self._on_note_changed)
+        self.canvas.focus_lost.connect(self.flush_note)
+        self.canvas.lock_toggled.connect(self._on_lock_toggled)
+        self.panel.layout().addWidget(self.canvas)
+
+        self.opts_btn.setText("Hide")
+        self.opts_btn.setToolTip("Hide the Sticky Notes window")
+        self.opts_btn.clicked.disconnect()
+        self.opts_btn.clicked.connect(self._hide_sticky_window)
+
+        self.sync_save_context()
+        self._sync_sections_from_state()
+        self._set_controls_hovered(False)
+
+    def _hide_sticky_window(self) -> None:
+        self.flush_note()
+        if self.state is not None and hasattr(self.state, "set_hud_show_sticky_notes"):
+            self.state.set_hud_show_sticky_notes(False)
+
+    def _on_note_changed(self) -> None:
+        self._dirty = True
+        self._save_timer.start()
+
+    def _on_lock_toggled(self, locked: bool) -> None:
+        self._layer_keyboard_mode = 0 if locked else 2
+        if self._layer_win:
+            _LayerShellBridge.set_keyboard_interactivity(self._layer_win, self._layer_keyboard_mode)
+
+    def flush_note(self) -> None:
+        if self._save_timer.isActive():
+            self._save_timer.stop()
+        if not self._dirty or self.state is None or not hasattr(self.state, "save_sticky_note"):
+            return
+        key = self._active_note_key or self.state.sticky_note_context()[0]
+        lbl = self._active_note_label or self.state.sticky_note_context()[1]
+        self.state.save_sticky_note(self.canvas.text(), note_key=key, label=lbl)
+        self._dirty = False
+
+    def sync_save_context(self) -> None:
+        if self.state is None or not hasattr(self.state, "sticky_note_context"):
+            return
+        new_key, new_lbl = self.state.sticky_note_context()
+        if new_key != self._active_note_key:
+            if self._active_note_key and self._dirty:
+                self.flush_note()
+            self._active_note_key = new_key
+            self._active_note_label = new_lbl
+            self.canvas.set_note_label(new_lbl)
+            self.canvas.set_text(self.state.load_sticky_note(new_key))
+            self._dirty = False
+        elif new_lbl != self._active_note_label:
+            self._active_note_label = new_lbl
+            self.canvas.set_note_label(new_lbl)
+
+    def update_model(self, model: Dict[str, Any], live_active: bool = False) -> None:
+        self.sync_save_context()
+        super().update_model(model, live_active=live_active)
+
+    def hideEvent(self, event) -> None:
+        self.flush_note()
+        super().hideEvent(event)
+
+    def closeEvent(self, event) -> None:
+        self.flush_note()
+        super().closeEvent(event)
+
+    def _sync_sections_from_state(self) -> None:
+        bg_op = (
+            self.state.effective_hud_opacity("sticky")
+            if (self.state is not None and hasattr(self.state, "effective_hud_opacity"))
+            else (max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0)
+        )
+        self.opacity_slider.blockSignals(True)
+        self.opacity_slider.setValue(bg_op)
+        self.opacity_slider.blockSignals(False)
+        self.canvas.set_bg_opacity(bg_op)
         if self.state is not None and hasattr(self.state, "hud_scale"):
             st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
             if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:

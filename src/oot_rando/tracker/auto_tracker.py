@@ -83,6 +83,101 @@ POUCH_BOTTLE_INT_HASHES = (
 MAX_LIFE_INT_HASH = 0xFBE01DA1      # PlayerStatus.MaxLife (quarter-hearts; 12 = 3 hearts)
 CURRENT_LIFE_INT_HASH = 0x31AB5580  # PlayerStatus.Life (current quarter-hearts)
 CURRENT_MP_INT_HASH = 0x76B18200    # PlayerStatus.MP (0..48 single, 0..96 double)
+CURRENT_BANC_STR_HASH = 0x1D6189DA  # Sequence_CurrentBanc (active scene/area string)
+CURRENT_BGM_STR_HASH = 0xCAD3FFE5   # Active area BGM (distinguishes seamless sub-areas like Lon Lon Ranch)
+
+
+def banc_to_region(banc_name: str) -> str:
+    """Map a Sequence_CurrentBanc value (e.g. HyruleField_Child) to a tracker ZONE_LABELS region."""
+    raw = str(banc_name or "").strip()
+    if not raw:
+        return ""
+    from oot_rando.game.tracking_metadata import ZONE_LABELS
+    # Normalize path-like bancs (e.g. KakarikoVillage/KakarikoVillage_Child)
+    parts = [p for p in raw.replace(chr(92), "/").split("/") if p]
+    cands = [parts[0], parts[-1]] if len(parts) > 1 else [raw]
+    for cand in cands:
+        base = cand.split("_", 1)[0]
+        if base in ZONE_LABELS:
+            return ZONE_LABELS[base]
+    low = raw.lower()
+    # Longest prefix/substring match against ZONE_LABELS keys
+    for k in sorted(ZONE_LABELS.keys(), key=len, reverse=True):
+        if k != "Other" and k.lower() in low:
+            return ZONE_LABELS[k]
+    # Fallback aliases for interior / boss / sub-stage banc names
+    aliases = (
+        ("dekutree", "InsideTheDekuTree"),
+        ("dodongo", "DodongoCavern"),
+        ("jabujabu", "InsideJabuJabuBelly"),
+        ("jabu", "InsideJabuJabuBelly"),
+        ("foresttemple", "ForestTemple"),
+        ("firetemple", "FireTemple"),
+        ("watertemple", "WaterTemple"),
+        ("shadowtemple", "ShadowTemple"),
+        ("spirittemple", "SpiritTemple"),
+        ("bottomofthewell", "BottomOfTheWell"),
+        ("well", "BottomOfTheWell"),
+        ("icecavern", "IceCavern"),
+        ("gerudotraining", "GerudoTrainingGround"),
+        ("insideganon", "InsideGanonCastle"),
+        ("ganonstower", "InsideGanonCastle"),
+        ("ganontower", "InsideGanonCastle"),
+        ("ganoncastle", "GanonCastle"),
+        ("hyrulecastle", "HyruleCastle"),
+        ("hyrulefield", "HyruleField"),
+        ("kokiri", "KokiriForest"),
+        ("linkshouse", "KokiriForest"),
+        ("lostwood", "LostWood"),
+        ("sacredforest", "SacredForestMeadow"),
+        ("templeoftime", "TempleOfTime"),
+        ("market", "Market"),
+        ("kakariko", "KakarikoVillage"),
+        ("windmill", "KakarikoVillage"),
+        ("graveyard", "Graveyard"),
+        ("dampe", "Graveyard"),
+        ("deathmountaincrater", "DeathMountainCrater"),
+        ("deathmountaintrail", "DeathMountainTrail"),
+        ("goron", "GoronCity"),
+        ("zorariver", "ZoraRiver"),
+        ("zoradomain", "ZoraDomain"),
+        ("zorafountain", "ZoraFountain"),
+        ("lakehylia", "LakeHylia"),
+        ("fishingpond", "LakeHylia"),
+        ("lonlon", "LonLonRanch"),
+        ("gerudovalley", "GerudoValley"),
+        ("gerudofortress", "GerudoFortress"),
+        ("wasteland", "HountedWasteland"),
+        ("colossus", "DesertColossus"),
+        ("dreamworld", "DreamWorld"),
+    )
+    for token, zkey in aliases:
+        if token in low and zkey in ZONE_LABELS:
+            return ZONE_LABELS[zkey]
+    return raw.split("_", 1)[0]
+
+
+def resolve_current_area(strings_map, prev_area: str = "") -> tuple[str, str]:
+    """Return (area_label, raw_banc) from a snapshot strings dict, handling seamless sub-areas."""
+    if not isinstance(strings_map, dict):
+        return ("", "")
+    raw_banc = str(strings_map.get(CURRENT_BANC_STR_HASH) or "").strip()
+    if not raw_banc:
+        return ("", "")
+    area_label = banc_to_region(raw_banc)
+    if area_label == "Hyrule Field":
+        from oot_rando.game.tracking_metadata import ZONE_LABELS
+        llr_label = ZONE_LABELS.get("LonLonRanch", "Lon Lon Ranch")
+        bgm = str(strings_map.get(CURRENT_BGM_STR_HASH) or "").strip().lower()
+        if "lonlon" in bgm:
+            area_label = llr_label
+        elif (
+            str(prev_area or "").strip() == llr_label
+            and not any(tok in bgm for tok in ("hyrule", "field", "night", "battle", "enemy", "boss"))
+        ):
+            # Stay on Lon Lon Ranch inside LLR grottos/interiors that keep HyruleField banc
+            area_label = llr_label
+    return (area_label, raw_banc)
 HEART_PIECE_INT_HASH = 0x51EC97B3   # PouchData.Obj_Heart_Piece (0..3)
 GOLD_TOKEN_INT_HASH = 0x04735978    # PouchData.Item_Token_Gold
 ITEM_ALIASES = {
@@ -755,6 +850,8 @@ class TrackerSession:
             self.metadata = json.loads((self.directory / 'tracking.json').read_text(encoding='utf-8'))
             self.metadata['_known64'] = set(self.metadata.get('known_bool64', []))
         self._lock = threading.RLock()
+        self._current_banc = ""
+        self._current_area = ""
         self._automatic, self._access = set(), {}
         self._soul_reasons = {}
         self._inventory = (Counter(), set())
@@ -851,6 +948,10 @@ class TrackerSession:
         from oot_rando.patching.key_adapter import dungeon_items
         return dungeon_items((self.metadata or {}).get('keys'), snapshot, options=self._dungeon_options(), observed_checks=observed_checks)
 
+    def current_area(self):
+        """Return (area_label, raw_banc) for the player's current area, or ('', '')."""
+        with self._lock:
+            return (getattr(self, '_current_area', ''), getattr(self, '_current_banc', ''))
     def dungeon_items(self):
         with self._lock:
             return [dict(row) for row in self._dungeon_items]
@@ -943,9 +1044,9 @@ class TrackerSession:
                 result[gid] = 'unknown'
             elif location in available:
                 result[gid] = 'available'
-            elif row.get('logic') == 'area':
-                # An area-wide source is proven only when its whole area is. When
-                # part of the area is reachable now, the source may be: "partial".
+            elif row.get('logic') in ('area', 'group'):
+                # An area-wide or grouped source is proven only when its whole set is.
+                # When part of the set is reachable now, the source may be: "partial".
                 if self._partly_reachable(logic, state, location):
                     result[gid] = 'partial'
                 elif not self._partly_reachable(logic, best, location):
@@ -1054,7 +1155,7 @@ class TrackerSession:
             "bool64_complete": self.live_bool64,
             "int": dict(live.get("int") or {}),
             "enum": dict(live.get("enum") or {}),
-            "strings": {},
+            "strings": dict(live.get("strings") or {}),
             "sha256": live["sha256"],
             "mtime_ns": int(time.time() * 1e9),
         }
@@ -1183,6 +1284,12 @@ class TrackerSession:
                 tracked_items=self.tracked_items(),
             )
             inventory = (inv_counts, inv_known)
+            with self._lock:
+                prev_area = getattr(self, "_current_area", "")
+            area_label, raw_banc = resolve_current_area(snapshot.get('strings') or {}, prev_area=prev_area)
+            with self._lock:
+                self._current_banc = raw_banc
+                self._current_area = area_label
             from oot_rando.patching.key_adapter import dungeon_keys
             keys = dungeon_keys(self.metadata.get('keys'), snapshot)
             obs_for_dungeons = Counter()
@@ -1244,6 +1351,8 @@ class TrackerSession:
         if isinstance(live.get('enum'), dict):
             snapshot['enum'] = {**(snapshot.get('enum') or {}), **live['enum']}
         self.live_connected = True
+        if live.get('strings'):
+            snapshot.setdefault('strings', {}).update(live['strings'])
         return live['sha256']
 
     def _failure(self, message, reset=False):

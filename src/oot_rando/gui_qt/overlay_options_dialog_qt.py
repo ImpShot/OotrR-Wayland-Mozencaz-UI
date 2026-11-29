@@ -75,6 +75,10 @@ class OverlayOptionsDialog(QDialog):
         self._initial_sync_opacity: bool = bool(getattr(self.state, "hud_sync_opacity", True))
         self._initial_dungeon_opacity: int = int(getattr(self.state, "hud_dungeon_bg_opacity", self._initial_opacity) or 0)
         self._initial_stats_opacity: int = int(getattr(self.state, "hud_stats_bg_opacity", self._initial_opacity) or 0)
+        self._initial_area_opacity: int = int(getattr(self.state, "hud_area_bg_opacity", self._initial_opacity) or 0)
+        self._initial_show_area_checks: bool = bool(getattr(self.state, "hud_show_area_checks", False))
+        self._initial_sticky_opacity: int = int(getattr(self.state, "hud_sticky_bg_opacity", self._initial_opacity) or 0)
+        self._initial_show_sticky_notes: bool = bool(getattr(self.state, "hud_show_sticky_notes", False))
         self._controls: Dict[str, Tuple[QCheckBox, QWidget, str]] = {}
         self._section_headers: List[QLabel] = []
 
@@ -246,6 +250,32 @@ class OverlayOptionsDialog(QDialog):
         self.stats_opacity_val_lbl.setFixedWidth(36)
         s_op_row.addWidget(self.stats_opacity_val_lbl)
         io_lay.addLayout(s_op_row)
+        a_op_row = QHBoxLayout()
+        a_op_row.addWidget(QLabel("Current area checks window opacity", self._indiv_opacity_cell))
+        self.area_opacity_slider = QSlider(Qt.Orientation.Horizontal, self._indiv_opacity_cell)
+        self.area_opacity_slider.setRange(0, 90)
+        self.area_opacity_slider.setSingleStep(5)
+        self.area_opacity_slider.setValue(self._initial_area_opacity)
+        self.area_opacity_slider.valueChanged.connect(self._on_area_opacity_changed)
+        a_op_row.addWidget(self.area_opacity_slider, 1)
+        self.area_opacity_val_lbl = QLabel(f"{self._initial_area_opacity}%", self._indiv_opacity_cell)
+        self.area_opacity_val_lbl.setObjectName("SmallLabel")
+        self.area_opacity_val_lbl.setFixedWidth(36)
+        a_op_row.addWidget(self.area_opacity_val_lbl)
+        io_lay.addLayout(a_op_row)
+        st_op_row = QHBoxLayout()
+        st_op_row.addWidget(QLabel("Sticky notes window opacity", self._indiv_opacity_cell))
+        self.sticky_opacity_slider = QSlider(Qt.Orientation.Horizontal, self._indiv_opacity_cell)
+        self.sticky_opacity_slider.setRange(0, 90)
+        self.sticky_opacity_slider.setSingleStep(5)
+        self.sticky_opacity_slider.setValue(self._initial_sticky_opacity)
+        self.sticky_opacity_slider.valueChanged.connect(self._on_sticky_opacity_changed)
+        st_op_row.addWidget(self.sticky_opacity_slider, 1)
+        self.sticky_opacity_val_lbl = QLabel(f"{self._initial_sticky_opacity}%", self._indiv_opacity_cell)
+        self.sticky_opacity_val_lbl.setObjectName("SmallLabel")
+        self.sticky_opacity_val_lbl.setFixedWidth(36)
+        st_op_row.addWidget(self.sticky_opacity_val_lbl)
+        io_lay.addLayout(st_op_row)
         self._indiv_opacity_cell.setVisible(not self._initial_sync_opacity)
         grid.addWidget(self._indiv_opacity_cell, row_i, 0, 1, 2)
         row_i += 1
@@ -325,6 +355,30 @@ class OverlayOptionsDialog(QDialog):
         self.health_style_combo.currentIndexChanged.connect(self._on_health_style_changed)
         hs_lay.addWidget(self.health_style_combo, 1)
         grid.addWidget(self._health_style_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._area_checks_cell = QWidget(page)
+        ac_lay = QHBoxLayout(self._area_checks_cell)
+        ac_lay.setContentsMargins(2, 4, 2, 4)
+        self.area_checks_cb = QCheckBox("Show Current Area Checks window (Available & Total)", self._area_checks_cell)
+        self.area_checks_cb.setChecked(self._initial_show_area_checks)
+        self.area_checks_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.area_checks_cb.setToolTip("Show a compact separate overlay window displaying available and total checks for the area you are currently in")
+        self.area_checks_cb.toggled.connect(self._on_area_checks_toggled)
+        ac_lay.addWidget(self.area_checks_cb, 1)
+        grid.addWidget(self._area_checks_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._sticky_notes_cell = QWidget(page)
+        sn_lay = QHBoxLayout(self._sticky_notes_cell)
+        sn_lay.setContentsMargins(2, 4, 2, 4)
+        self.sticky_notes_cb = QCheckBox("Show Sticky Notes window (per-save notes)", self._sticky_notes_cell)
+        self.sticky_notes_cb.setChecked(self._initial_show_sticky_notes)
+        self.sticky_notes_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sticky_notes_cb.setToolTip("Show a repositionable overlay notepad saved separately for each playthrough/save")
+        self.sticky_notes_cb.toggled.connect(self._on_sticky_notes_toggled)
+        sn_lay.addWidget(self.sticky_notes_cb, 1)
+        grid.addWidget(self._sticky_notes_cell, row_i, 0, 1, 2)
         row_i += 1
 
         self._auto_launch_cell = QWidget(page)
@@ -417,6 +471,27 @@ class OverlayOptionsDialog(QDialog):
         if hasattr(self.state, "set_hud_window_opacity"):
             self.state.set_hud_window_opacity("dungeon", val)
 
+    def _on_area_checks_toggled(self, checked: bool) -> None:
+        if hasattr(self.state, "set_hud_show_area_checks"):
+            self.state.set_hud_show_area_checks(checked)
+        self._update_summary()
+
+    def _on_area_opacity_changed(self, value: int) -> None:
+        val = max(0, min(90, int(value)))
+        self.area_opacity_val_lbl.setText(f"{val}%")
+        if hasattr(self.state, "set_hud_window_opacity"):
+            self.state.set_hud_window_opacity("area", val)
+
+    def _on_sticky_notes_toggled(self, checked: bool) -> None:
+        if hasattr(self.state, "set_hud_show_sticky_notes"):
+            self.state.set_hud_show_sticky_notes(checked)
+        self._update_summary()
+
+    def _on_sticky_opacity_changed(self, value: int) -> None:
+        val = max(0, min(90, int(value)))
+        self.sticky_opacity_val_lbl.setText(f"{val}%")
+        if hasattr(self.state, "set_hud_window_opacity"):
+            self.state.set_hud_window_opacity("sticky", val)
     def _on_stats_opacity_changed(self, value: int) -> None:
         val = max(0, min(90, int(value)))
         self.stats_opacity_val_lbl.setText(f"{val}%")
@@ -486,6 +561,22 @@ class OverlayOptionsDialog(QDialog):
         self.stats_opacity_slider.setValue(sop)
         self.stats_opacity_slider.blockSignals(False)
         self.stats_opacity_val_lbl.setText(f"{sop}%")
+        aop = max(0, min(90, int(getattr(self.state, "hud_area_bg_opacity", op) or 0)))
+        self.area_opacity_slider.blockSignals(True)
+        self.area_opacity_slider.setValue(aop)
+        self.area_opacity_slider.blockSignals(False)
+        self.area_opacity_val_lbl.setText(f"{aop}%")
+        self.area_checks_cb.blockSignals(True)
+        self.area_checks_cb.setChecked(bool(getattr(self.state, "hud_show_area_checks", False)))
+        self.area_checks_cb.blockSignals(False)
+        stop = max(0, min(90, int(getattr(self.state, "hud_sticky_bg_opacity", op) or 0)))
+        self.sticky_opacity_slider.blockSignals(True)
+        self.sticky_opacity_slider.setValue(stop)
+        self.sticky_opacity_slider.blockSignals(False)
+        self.sticky_opacity_val_lbl.setText(f"{stop}%")
+        self.sticky_notes_cb.blockSignals(True)
+        self.sticky_notes_cb.setChecked(bool(getattr(self.state, "hud_show_sticky_notes", False)))
+        self.sticky_notes_cb.blockSignals(False)
         self._update_summary()
 
     def _apply_filter(self, text: str) -> None:
@@ -501,6 +592,8 @@ class OverlayOptionsDialog(QDialog):
         self._stats_place_cell.setVisible(not q or "health" in q or "magic" in q or "counter" in q or "vital" in q or "separate" in q or "window" in q)
         self._stats_orient_cell.setVisible(not q or "health" in q or "vital" in q or "horizontal" in q or "vertical" in q or "layout" in q)
         self._health_style_cell.setVisible(not q or "health" in q or "heart" in q or "bar" in q or "style" in q)
+        self._area_checks_cell.setVisible(not q or "area" in q or "check" in q or "zone" in q or "window" in q)
+        self._sticky_notes_cell.setVisible(not q or "sticky" in q or "note" in q or "save" in q or "window" in q)
         self._sync_opacity_cell.setVisible(not q or "opacity" in q or "sync" in q)
         self._indiv_opacity_cell.setVisible((not self.sync_opacity_cb.isChecked()) and (not q or "opacity" in q))
 
@@ -518,5 +611,5 @@ class OverlayOptionsDialog(QDialog):
             )
 
     def reject(self) -> None:
-        self.state.set_hud_sections_bulk(self._initial_sections, bg_opacity=self._initial_opacity, dungeon_placement=self._initial_dungeon_placement, auto_launch_with_longshot=self._initial_auto_launch, dungeon_orientation=self._initial_dungeon_orientation, stats_placement=self._initial_stats_placement, sync_opacity=self._initial_sync_opacity, dungeon_bg_opacity=self._initial_dungeon_opacity, stats_bg_opacity=self._initial_stats_opacity, stats_orientation=self._initial_stats_orientation, health_style=self._initial_health_style)
+        self.state.set_hud_sections_bulk(self._initial_sections, bg_opacity=self._initial_opacity, dungeon_placement=self._initial_dungeon_placement, auto_launch_with_longshot=self._initial_auto_launch, dungeon_orientation=self._initial_dungeon_orientation, stats_placement=self._initial_stats_placement, sync_opacity=self._initial_sync_opacity, dungeon_bg_opacity=self._initial_dungeon_opacity, stats_bg_opacity=self._initial_stats_opacity, stats_orientation=self._initial_stats_orientation, health_style=self._initial_health_style, show_area_checks=self._initial_show_area_checks, area_bg_opacity=self._initial_area_opacity, show_sticky_notes=self._initial_show_sticky_notes, sticky_bg_opacity=self._initial_sticky_opacity)
         super().reject()
