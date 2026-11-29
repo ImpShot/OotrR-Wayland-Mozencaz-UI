@@ -297,7 +297,23 @@ def _build_grid_and_badges(counts, known, tracked):
     return items_grid, stones, medallions, songs_top, songs_warp, songs_extra
 
 
-def _empty_summary(total, tracked):
+def _compute_dungeon_items(metadata, manifest, snapshot):
+    from oot_rando.patching.key_adapter import dungeon_items
+    opts = dict((manifest or {}).get("options") or {})
+    logic_cfg = (metadata or {}).get("logic") or {}
+    for k, v in (logic_cfg.get("settings") or {}).items():
+        opts.setdefault(k, v)
+    obs = Counter()
+    if isinstance(snapshot, dict) and isinstance(metadata, dict):
+        from oot_rando.tracker.auto_tracker import TrackerSession
+        for row in (metadata.get("checks") or {}).values():
+            ref = row.get("collection") if isinstance(row, dict) else None
+            if ref and row.get("item") and TrackerSession._collected(ref, snapshot, metadata) is True:
+                obs[row["item"]] += 1
+    return dungeon_items((metadata or {}).get("keys"), snapshot, options=opts, observed_checks=obs)
+
+
+def _empty_summary(total, tracked, dungeon_items=None):
     items_grid, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(Counter(), set(), tracked)
     bottles = [
         {"slot": f"B{i + 1}", "owned": False, "icon": game_overlay.icon_name("Bottle", 1)}
@@ -318,6 +334,7 @@ def _empty_summary(total, tracked):
         "songs_top": songs_top,
         "songs_warp": songs_warp,
         "songs_extra": songs_extra,
+        "dungeon_items": [dict(r) for r in (dungeon_items or ())],
     }
 
 def clear_save_summary_cache():
@@ -350,7 +367,7 @@ def summarize_party_save(seed_dir, saves_dir):
 
     sav, stat_pair, preloaded_snap = _select_party_save(saves_dir, seed_marker=seed_marker)
     if sav is None or stat_pair is None:
-        return _empty_summary(total, tracked)
+        return _empty_summary(total, tracked, dungeon_items=_compute_dungeon_items(metadata, manifest, None))
 
     mt_ns, sz = stat_pair
     try:
@@ -382,6 +399,7 @@ def summarize_party_save(seed_dir, saves_dir):
         manifest,
         tracked_items=tracked,
     )
+    dungeons = _compute_dungeon_items(metadata, manifest, snapshot)
     result = build_party_summary_from_counts(
         counts,
         known,
@@ -393,6 +411,7 @@ def summarize_party_save(seed_dir, saves_dir):
         started=True,
         base_save_mtime_ns=mt_ns,
         live_active=False,
+        dungeon_items=dungeons,
     )
     if len(_SAVE_SUMMARY_CACHE) > 64:
         _SAVE_SUMMARY_CACHE.clear()
@@ -415,6 +434,7 @@ def build_party_summary_from_counts(
     started: bool = True,
     base_save_mtime_ns: int = 0,
     live_active: bool = False,
+    dungeon_items=None,
 ) -> dict:
     norm_counts = Counter(counts or {})
     echo_gem_lvl = max(int(norm_counts.get("Echo Gem", 0)), int(norm_counts.get("Stone of Agony", 0)))
@@ -482,6 +502,7 @@ def build_party_summary_from_counts(
         "songs_top": songs_top,
         "songs_warp": songs_warp,
         "songs_extra": songs_extra,
+        "dungeon_items": [dict(r) for r in (dungeon_items or ())],
     }
 
 
@@ -531,16 +552,22 @@ def load_party_card_snapshot(tracker_dir: Path, seed_id: str = ""):
 
 
 def reconcile_party_card_summary(disk_summary, snap_summary):
+    def _backfill_dungeons(chosen, fallback):
+        if isinstance(chosen, dict) and isinstance(fallback, dict) and not chosen.get("dungeon_items") and fallback.get("dungeon_items"):
+            out = dict(chosen)
+            out["dungeon_items"] = list(fallback["dungeon_items"])
+            return out
+        return chosen
     if not isinstance(snap_summary, dict) or not snap_summary.get("started"):
         return disk_summary
     if not isinstance(disk_summary, dict) or not disk_summary.get("started"):
-        return dict(snap_summary)
+        return _backfill_dungeons(dict(snap_summary), disk_summary)
     disk_mt = int(disk_summary.get("saved_mtime_ns") or 0)
     snap_base_mt = int(snap_summary.get("base_save_mtime_ns") or 0)
     if disk_mt > 0 and snap_base_mt > 0 and disk_mt > snap_base_mt:
         return disk_summary
     if disk_mt == snap_base_mt:
-        return dict(snap_summary)
+        return _backfill_dungeons(dict(snap_summary), disk_summary)
     return disk_summary
 
 

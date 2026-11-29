@@ -1185,6 +1185,7 @@ class TrackerSession:
             slot_name = getattr(self, "_last_slot_name", "Live") or "Live"
             mtime_ns = int(getattr(self, "_last_mtime_ns", 0) or 0)
             observed = bool(self._observed)
+            dungeons = [dict(row) for row in self._dungeon_items]
         manual_extra = {gid for gid in (self._manual_checked_ids() - auto_done) if gid in ((self.metadata or {}).get("checks") or {})}
         total = len((self.metadata or {}).get("checks") or {})
         return build_party_summary_from_counts(
@@ -1198,6 +1199,7 @@ class TrackerSession:
             started=observed,
             base_save_mtime_ns=mtime_ns,
             live_active=bool(getattr(self, "live_connected", False)),
+            dungeon_items=dungeons,
         )
 
     def refresh(self):

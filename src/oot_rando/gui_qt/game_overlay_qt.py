@@ -2976,6 +2976,17 @@ class QtStickyNotesHud(QtGameHud):
         self.opacity_slider.setValue(bg_op)
         self.opacity_slider.blockSignals(False)
         self.canvas.set_bg_opacity(bg_op)
+        if (
+            not getattr(self, "_dirty", False)
+            and self.state is not None
+            and hasattr(self.state, "load_sticky_note")
+            and getattr(self, "_active_note_key", "")
+            and hasattr(self.canvas, "text")
+            and hasattr(self.canvas, "set_text")
+        ):
+            disk_txt = self.state.load_sticky_note(self._active_note_key)
+            if disk_txt != self.canvas.text():
+                self.canvas.set_text(disk_txt)
         if self.state is not None and hasattr(self.state, "hud_scale"):
             st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
             if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:
