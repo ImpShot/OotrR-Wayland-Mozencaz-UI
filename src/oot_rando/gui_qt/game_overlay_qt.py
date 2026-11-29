@@ -292,6 +292,512 @@ def _apply_kwin_keep_above(window_title: str, offset_x: int = 16, offset_y: int 
                 pass
 
 
+def _dungeon_rows_from_model(model: Dict[str, Any]) -> List[Dict[str, Any]]:
+    dungeons = model.get("dungeons")
+    if isinstance(dungeons, list) and dungeons:
+        return dungeons
+    keys = model.get("keys") or []
+    return [
+        {
+            "dungeon": k.get("dungeon", ""),
+            "abbr": k.get("abbr", ""),
+            "small": k.get("small"),
+            "small_complete": (k.get("small") is None) or (k["small"][0] >= k["small"][1]),
+            "keyring_enabled": False,
+            "keyring_collected": False,
+            "boss": k.get("boss"),
+            "map": None,
+            "compass": None,
+            "complete": bool(k.get("complete")),
+        }
+        for k in keys
+    ]
+
+
+def _hud_base_width(scale: float) -> int:
+    cell = max(16, int(round(26 * scale)))
+    gap = max(2, int(round(2 * scale)))
+    pad = max(2, int(round(3 * scale)))
+    return max(160, 2 * pad + 9 * cell + 8 * gap)
+
+
+def _dungeon_is_keyless(entry: Dict[str, Any]) -> bool:
+    return entry.get("small") is None and entry.get("boss") is None
+
+
+def _dungeon_is_compact_embedded(entry: Dict[str, Any]) -> bool:
+    # Keyless dungeons, Well (no BK), and GTG (no M/C/BK) fit cleanly on one compact line.
+    has_s = entry.get("small") is not None
+    has_b = entry.get("boss") is not None
+    has_mc = entry.get("map") is not None or entry.get("compass") is not None
+    return not (has_s and has_b and has_mc)
+
+
+def _dungeon_era_groups(dungeons: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]]]]:
+    child = []
+    adult = []
+    for d in dungeons:
+        era = str(d.get("era") or "").lower()
+        if not era:
+            era = "child" if str(d.get("abbr") or "") in ("DT", "DC", "JB", "BW") else "adult"
+        (child if era == "child" else adult).append(d)
+    out = []
+    if child:
+        out.append(("CHILD", child))
+    if adult:
+        out.append(("ADULT", adult))
+    return out
+
+
+def _dungeon_sections(dungeons: List[Dict[str, Any]]) -> List[Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]]]]:
+    sections = []
+    for title, group in _dungeon_era_groups(dungeons):
+        keyless = [d for d in group if _dungeon_is_keyless(d)]
+        keyed = [d for d in group if not _dungeon_is_keyless(d)]
+        sections.append((title, keyless, keyed))
+    return sections
+
+
+def _embedded_pairs(group: List[Dict[str, Any]]) -> List[Tuple[List[Dict[str, Any]], bool]]:
+    # Pair items into balanced 2-item rows with full temples first and compact/keyless items together.
+    full = [d for d in group if not _dungeon_is_compact_embedded(d)]
+    compact = [d for d in group if _dungeon_is_compact_embedded(d)]
+    ordered = full + compact
+    rows = []
+    for idx in range(0, len(ordered), 2):
+        pair = ordered[idx:idx + 2]
+        is_compact_row = all(_dungeon_is_compact_embedded(item) for item in pair)
+        rows.append((pair, is_compact_row))
+    return rows
+
+
+def _dungeon_grid_layout(dungeons: Any, avail_w: int, scale: float) -> Tuple[int, int, int, int, int]:
+    if isinstance(dungeons, int):
+        if dungeons <= 0:
+            return (0, 0, 0, 0, 0)
+        gap = max(2, int(round(3 * scale)))
+        rows = (dungeons + 1) // 2
+        tile_w = max(84, int((avail_w - gap) // 2))
+        tile_h = max(32, int(round(36 * scale)))
+        return (2, rows, tile_w, tile_h, rows * tile_h + max(0, rows - 1) * gap)
+    if not dungeons:
+        return (0, 0, 0, 0, 0)
+    groups = _dungeon_era_groups(dungeons)
+    show_hdr = len(groups) > 1
+    hdr_h = max(11, int(round(12 * scale))) if show_hdr else 0
+    gap = max(2, int(round(3 * scale)))
+    sec_gap = max(4, int(round(5 * scale)))
+    compact_h = max(19, int(round(21 * scale)))
+    full_h = max(32, int(round(36 * scale)))
+    total_h = 0
+    for g_idx, (_title, group) in enumerate(groups):
+        if g_idx > 0:
+            total_h += sec_gap
+        if show_hdr:
+            total_h += hdr_h + gap
+        pairs = _embedded_pairs(group)
+        for r_idx, (_pair, is_compact) in enumerate(pairs):
+            if r_idx > 0:
+                total_h += gap
+            total_h += compact_h if is_compact else full_h
+    tile_w = max(84, int((avail_w - gap) // 2))
+    return (2, len(groups), tile_w, full_h, total_h)
+
+
+def _dungeon_vertical_size(dungeons: List[Dict[str, Any]], scale: float) -> Tuple[int, int]:
+    pad = max(3, int(round(4 * scale)))
+    w = max(154, int(round(162 * scale)))
+    if not dungeons:
+        return (w, max(36, 2 * pad + 24))
+    groups = _dungeon_era_groups(dungeons)
+    show_hdr = len(groups) > 1
+    hdr_h = max(12, int(round(14 * scale))) if show_hdr else 0
+    row_h = max(18, int(round(20 * scale)))
+    row_gap = max(1, int(round(2 * scale)))
+    sec_gap = max(5, int(round(6 * scale)))
+    h = 2 * pad
+    for g_idx, (_title, group) in enumerate(groups):
+        if g_idx > 0:
+            h += sec_gap
+        if show_hdr:
+            h += hdr_h + row_gap
+        h += len(group) * row_h + max(0, len(group) - 1) * row_gap
+    return (w, max(36, h))
+
+
+def _dungeon_horizontal_tile_w(entry: Dict[str, Any], scale: float) -> int:
+    if _dungeon_is_keyless(entry):
+        return max(44, int(round(48 * scale)))
+    if entry.get("boss") is not None:
+        return max(60, int(round(66 * scale)))
+    return max(52, int(round(56 * scale)))
+
+
+def _dungeon_horizontal_size(dungeons: List[Dict[str, Any]], scale: float) -> Tuple[int, int]:
+    pad = max(3, int(round(4 * scale)))
+    tile_h = max(34, int(round(38 * scale)))
+    hdr_h = max(11, int(round(12 * scale)))
+    gap = max(2, int(round(3 * scale)))
+    sep_w = max(8, int(round(10 * scale)))
+    if not dungeons:
+        return (max(220, int(round(240 * scale))), 2 * pad + hdr_h + gap + tile_h)
+    groups = _dungeon_era_groups(dungeons)
+    total_w = 2 * pad
+    for g_idx, (_title, group) in enumerate(groups):
+        if g_idx > 0:
+            total_w += sep_w
+        gw = sum(_dungeon_horizontal_tile_w(d, scale) for d in group) + max(0, len(group) - 1) * gap
+        total_w += gw
+    total_h = 2 * pad + (hdr_h + gap if len(groups) > 1 else 0) + tile_h
+    return (max(180, total_w), max(40, total_h))
+
+
+def _draw_mc_icons(p: QPainter, entry: Dict[str, Any], rx_start: float, row_y: float, row_h: float, scale: float, search_dirs: List[Path], draw_text_fn, val_font: QFont) -> float:
+    mc_sz = max(11, int(round(13 * scale)))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+    map_icon = getattr(game_overlay, "MAP_ICON", "Item_Dungeon_Map")
+    cmp_icon = getattr(game_overlay, "COMPASS_ICON", "Item_Dungeon_Compass")
+    rx = rx_start
+    for flag_val, icon_tok, fallback_lbl, on_col in (
+        (entry.get("compass"), cmp_icon, "C", QColor("#e07b5c")),
+        (entry.get("map"), map_icon, "M", QColor("#68b5e8")),
+    ):
+        if flag_val is None:
+            continue
+        owned_f = bool(flag_val)
+        pm = _resolve_hud_icon(icon_tok, search_dirs, mc_sz, owned_f)
+        if not pm.isNull():
+            rx -= pm.width()
+            p.drawPixmap(int(round(rx)), int(round(row_y + (row_h - pm.height()) / 2.0)), pm)
+            rx -= max(1.5, 2.0 * scale)
+        else:
+            bw = max(9.0, 10.5 * scale)
+            rx -= bw
+            draw_text_fn(p, QRectF(rx, row_y, bw, row_h), fallback_lbl, on_col if owned_f else missing_c, shadow_c, val_font, Qt.AlignmentFlag.AlignCenter)
+            rx -= 1.5
+    return rx
+
+
+def _paint_dungeon_groups(
+    p: QPainter,
+    dungeons: List[Dict[str, Any]],
+    x0: int,
+    y0: int,
+    avail_w: int,
+    scale: float,
+    search_dirs: List[Path],
+    draw_text_fn,
+) -> int:
+    # Balanced 2-column embedded layout (zero orphan boxes).
+    if not dungeons:
+        return 0
+    groups = _dungeon_era_groups(dungeons)
+    show_hdr = len(groups) > 1
+    hdr_h = max(11, int(round(12 * scale))) if show_hdr else 0
+    gap = max(2, int(round(3 * scale)))
+    sec_gap = max(4, int(round(5 * scale)))
+    compact_h = max(19, int(round(21 * scale)))
+    full_h = max(32, int(round(36 * scale)))
+    tile_w = max(84, int((avail_w - gap) // 2))
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    accent_c = QColor(getattr(game_overlay, "ACCENT", "#a2e2b8"))
+    gold_c = QColor("#f0c850")
+    child_c = QColor("#8ee0a8")
+    adult_c = QColor("#e8c36b")
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+    sk_icon = getattr(game_overlay, "SMALL_KEY_ICON", "Item_Dungeon_SmallKey")
+    bk_icon = getattr(game_overlay, "BOSS_KEY_ICON", "Item_Dungeon_BossKey")
+    sec_font = QFont()
+    sec_font.setPointSizeF(max(5.8, 6.5 * scale))
+    sec_font.setBold(True)
+    hdr_font = QFont()
+    hdr_font.setPointSizeF(max(6.4, 7.3 * scale))
+    hdr_font.setBold(True)
+    val_font = QFont()
+    val_font.setPointSizeF(max(6.2, 7.1 * scale))
+    val_font.setBold(True)
+    key_sz = max(12, int(round(14 * scale)))
+    rad = max(3.0, 4.0 * scale)
+    pad_x = max(4, int(round(5 * scale)))
+    cur_y = y0
+    for g_idx, (title, group) in enumerate(groups):
+        if g_idx > 0:
+            cur_y += sec_gap
+        if show_hdr:
+            hdr_col = child_c if title == "CHILD" else adult_c
+            draw_text_fn(p, QRectF(x0 + 2, cur_y, 50 * scale, hdr_h), title, hdr_col, shadow_c, sec_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            p.save()
+            p.setPen(QPen(QColor(hdr_col.red(), hdr_col.green(), hdr_col.blue(), 110), 1.0))
+            lx1 = x0 + max(34.0, 38.0 * scale)
+            ly = cur_y + hdr_h * 0.52
+            p.drawLine(QPointF(lx1, ly), QPointF(x0 + avail_w - 2, ly))
+            p.restore()
+            cur_y += hdr_h + gap
+        pairs = _embedded_pairs(group)
+        for r_idx, (pair, is_compact) in enumerate(pairs):
+            if r_idx > 0:
+                cur_y += gap
+            rh = compact_h if is_compact else full_h
+            for c_idx, entry in enumerate(pair):
+                w_here = avail_w if len(pair) == 1 else tile_w
+                tx = x0 + c_idx * (tile_w + gap)
+                ty = cur_y
+                complete = bool(entry.get("complete"))
+                ring_got = bool(entry.get("keyring_collected"))
+                p.save()
+                p.setBrush(QColor(16, 28, 23, 142))
+                bd = QColor(162, 226, 184, 175) if complete else (QColor(240, 200, 80, 175) if ring_got else QColor(217, 177, 59, 85))
+                p.setPen(QPen(bd, 1.0))
+                p.drawRoundedRect(QRectF(tx + 0.5, ty + 0.5, w_here - 1.0, rh - 1.0), rad, rad)
+                p.restore()
+                name_txt = str(entry.get("label") or entry.get("abbr") or entry.get("dungeon") or "")
+                if is_compact:
+                    draw_text_fn(p, QRectF(tx + pad_x, ty, w_here * 0.48, rh), name_txt, accent_c if complete else text_c, shadow_c, hdr_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                    rx = _draw_mc_icons(p, entry, float(tx + w_here - pad_x), float(ty), float(rh), scale, search_dirs, draw_text_fn, val_font)
+                    boss_val = entry.get("boss")
+                    if boss_val is not None:
+                        b_owned = bool(boss_val)
+                        b_pm = _resolve_hud_icon(bk_icon, search_dirs, key_sz, b_owned)
+                        if not b_pm.isNull():
+                            rx -= b_pm.width()
+                            p.drawPixmap(int(round(rx)), int(round(ty + (rh - b_pm.height()) / 2.0)), b_pm)
+                            rx -= 2.0
+                        else:
+                            bw = max(13.0, 15.0 * scale)
+                            rx -= bw
+                            draw_text_fn(p, QRectF(rx, ty, bw, rh), "BK", gold_c if b_owned else missing_c, shadow_c, val_font, Qt.AlignmentFlag.AlignCenter)
+                            rx -= 2.0
+                    small = entry.get("small")
+                    if small is not None:
+                        fk, tk = int(small[0]), int(small[1])
+                        k_owned = fk > 0
+                        k_col = gold_c if ring_got else (accent_c if fk >= tk else (text_c if k_owned else missing_c))
+                        k_txt = f"{fk}/{tk}" + ("★" if ring_got else "")
+                        k_pm = _resolve_hud_icon(sk_icon, search_dirs, key_sz, k_owned)
+                        kw = max(24.0, 26.0 * scale)
+                        rx -= kw
+                        draw_text_fn(p, QRectF(rx, ty, kw, rh), k_txt, k_col, shadow_c, val_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                        if not k_pm.isNull():
+                            rx -= k_pm.width() + 1.0
+                            p.drawPixmap(int(round(rx)), int(round(ty + (rh - k_pm.height()) / 2.0)), k_pm)
+                else:
+                    top_h = rh * 0.48
+                    p.save()
+                    p.setPen(QPen(QColor(255, 255, 255, 22), 1.0))
+                    p.drawLine(QPointF(tx + pad_x, ty + top_h), QPointF(tx + w_here - pad_x, ty + top_h))
+                    p.restore()
+                    draw_text_fn(p, QRectF(tx + pad_x, ty, w_here - 2 * pad_x, top_h), name_txt, accent_c if complete else text_c, shadow_c, hdr_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                    _draw_mc_icons(p, entry, float(tx + w_here - pad_x), float(ty), float(top_h), scale, search_dirs, draw_text_fn, val_font)
+                    by = ty + top_h + 0.5
+                    bh = rh - top_h - 1.0
+                    cx = float(tx + pad_x)
+                    small = entry.get("small")
+                    if small is not None:
+                        fk, tk = int(small[0]), int(small[1])
+                        k_owned = fk > 0
+                        k_pm = _resolve_hud_icon(sk_icon, search_dirs, key_sz, k_owned)
+                        if not k_pm.isNull():
+                            p.drawPixmap(int(round(cx)), int(round(by + (bh - k_pm.height()) / 2.0)), k_pm)
+                            cx += k_pm.width() + max(2.0, 2.5 * scale)
+                        k_col = gold_c if ring_got else (accent_c if fk >= tk else (text_c if k_owned else missing_c))
+                        k_txt = f"{fk}/{tk}" + ("★" if ring_got else "")
+                        draw_text_fn(p, QRectF(cx, by, w_here * 0.60, bh), k_txt, k_col, shadow_c, val_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                    boss_val = entry.get("boss")
+                    if boss_val is not None:
+                        b_owned = bool(boss_val)
+                        b_pm = _resolve_hud_icon(bk_icon, search_dirs, key_sz, b_owned)
+                        rx_bot = float(tx + w_here - pad_x)
+                        if not b_pm.isNull():
+                            rx_bot -= b_pm.width()
+                            p.drawPixmap(int(round(rx_bot)), int(round(by + (bh - b_pm.height()) / 2.0)), b_pm)
+                        else:
+                            bw = max(13.0, 15.0 * scale)
+                            rx_bot -= bw
+                            draw_text_fn(p, QRectF(rx_bot, by, bw, bh), "BK", gold_c if b_owned else missing_c, shadow_c, val_font, Qt.AlignmentFlag.AlignCenter)
+            cur_y += rh
+    return cur_y - y0
+
+
+def _paint_dungeons_vertical(p: QPainter, dungeons: List[Dict[str, Any]], w: int, scale: float, search_dirs: List[Path], draw_text_fn) -> None:
+    if not dungeons:
+        return
+    pad = max(3, int(round(4 * scale)))
+    groups = _dungeon_era_groups(dungeons)
+    show_hdr = len(groups) > 1
+    hdr_h = max(12, int(round(14 * scale))) if show_hdr else 0
+    row_h = max(18, int(round(20 * scale)))
+    row_gap = max(1, int(round(2 * scale)))
+    sec_gap = max(5, int(round(6 * scale)))
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    accent_c = QColor(getattr(game_overlay, "ACCENT", "#a2e2b8"))
+    gold_c = QColor("#f0c850")
+    child_c = QColor("#8ee0a8")
+    adult_c = QColor("#e8c36b")
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+    sk_icon = getattr(game_overlay, "SMALL_KEY_ICON", "Item_Dungeon_SmallKey")
+    bk_icon = getattr(game_overlay, "BOSS_KEY_ICON", "Item_Dungeon_BossKey")
+    sec_font = QFont()
+    sec_font.setPointSizeF(max(5.8, 6.6 * scale))
+    sec_font.setBold(True)
+    name_font = QFont()
+    name_font.setPointSizeF(max(6.6, 7.6 * scale))
+    name_font.setBold(True)
+    val_font = QFont()
+    val_font.setPointSizeF(max(6.4, 7.3 * scale))
+    val_font.setBold(True)
+    ico_sz = max(11, int(round(13 * scale)))
+    mc_sz = max(11, int(round(13 * scale)))
+    mc_gap = max(2.0, 2.5 * scale)
+    rad = max(3.0, 3.5 * scale)
+    avail_w = w - 2 * pad
+    col_mc_r = float(w - pad - 4)
+    mc_block_w = 2.0 * mc_sz + mc_gap
+    col_bk_x = col_mc_r - mc_block_w - max(4.0, 4.5 * scale) - ico_sz
+    sk_block_w = ico_sz + 2.0 + max(22.0, 24.0 * scale)
+    col_sk_x = col_bk_x - max(3.0, 4.0 * scale) - sk_block_w
+    cur_y = pad
+    for g_idx, (title, group) in enumerate(groups):
+        if g_idx > 0:
+            cur_y += sec_gap
+        if show_hdr:
+            hdr_col = child_c if title == "CHILD" else adult_c
+            draw_text_fn(p, QRectF(pad + 2, cur_y, 54 * scale, hdr_h), title, hdr_col, shadow_c, sec_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            p.save()
+            p.setPen(QPen(QColor(hdr_col.red(), hdr_col.green(), hdr_col.blue(), 115), 1.0))
+            p.drawLine(QPointF(pad + max(36.0, 40.0 * scale), cur_y + hdr_h * 0.52), QPointF(w - pad - 2, cur_y + hdr_h * 0.52))
+            p.restore()
+            cur_y += hdr_h + row_gap
+        for r_idx, entry in enumerate(group):
+            ty = cur_y + r_idx * (row_h + row_gap)
+            complete = bool(entry.get("complete"))
+            ring_got = bool(entry.get("keyring_collected"))
+            p.save()
+            p.setBrush(QColor(18, 30, 25, 130 if r_idx % 2 == 0 else 95))
+            bd = QColor(162, 226, 184, 150) if complete else (QColor(240, 200, 80, 150) if ring_got else QColor(255, 255, 255, 24))
+            p.setPen(QPen(bd, 0.9))
+            p.drawRoundedRect(QRectF(pad + 0.5, ty + 0.5, avail_w - 1.0, row_h - 1.0), rad, rad)
+            p.restore()
+            name_txt = str(entry.get("label") or entry.get("abbr") or entry.get("dungeon") or "")
+            draw_text_fn(p, QRectF(pad + 4, ty, max(44.0, col_sk_x - pad - 6), row_h), name_txt, accent_c if complete else text_c, shadow_c, name_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            small = entry.get("small")
+            if small is not None:
+                fk, tk = int(small[0]), int(small[1])
+                k_owned = fk > 0
+                k_pm = _resolve_hud_icon(sk_icon, search_dirs, ico_sz, k_owned)
+                sx = col_sk_x
+                if not k_pm.isNull():
+                    p.drawPixmap(int(round(sx)), int(round(ty + (row_h - k_pm.height()) / 2.0)), k_pm)
+                    sx += k_pm.width() + 2.0
+                k_col = gold_c if ring_got else (accent_c if fk >= tk else (text_c if k_owned else missing_c))
+                k_txt = f"{fk}/{tk}" + ("★" if ring_got else "")
+                draw_text_fn(p, QRectF(sx, ty, max(22.0, 26.0 * scale), row_h), k_txt, k_col, shadow_c, val_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            boss_val = entry.get("boss")
+            if boss_val is not None:
+                b_owned = bool(boss_val)
+                b_pm = _resolve_hud_icon(bk_icon, search_dirs, ico_sz, b_owned)
+                if not b_pm.isNull():
+                    p.drawPixmap(int(round(col_bk_x)), int(round(ty + (row_h - b_pm.height()) / 2.0)), b_pm)
+                else:
+                    draw_text_fn(p, QRectF(col_bk_x, ty, 16.0 * scale, row_h), "BK", gold_c if b_owned else missing_c, shadow_c, val_font, Qt.AlignmentFlag.AlignCenter)
+            _draw_mc_icons(p, entry, col_mc_r, float(ty), float(row_h), scale, search_dirs, draw_text_fn, val_font)
+        cur_y += len(group) * row_h + max(0, len(group) - 1) * row_gap
+
+
+def _paint_dungeons_horizontal(p: QPainter, dungeons: List[Dict[str, Any]], scale: float, search_dirs: List[Path], draw_text_fn) -> None:
+    if not dungeons:
+        return
+    pad = max(3, int(round(4 * scale)))
+    tile_h = max(34, int(round(38 * scale)))
+    hdr_h = max(11, int(round(12 * scale)))
+    gap = max(2, int(round(3 * scale)))
+    sep_w = max(8, int(round(10 * scale)))
+    groups = _dungeon_era_groups(dungeons)
+    show_hdr = len(groups) > 1
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    accent_c = QColor(getattr(game_overlay, "ACCENT", "#a2e2b8"))
+    gold_c = QColor("#f0c850")
+    child_c = QColor("#8ee0a8")
+    adult_c = QColor("#e8c36b")
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+    sk_icon = getattr(game_overlay, "SMALL_KEY_ICON", "Item_Dungeon_SmallKey")
+    bk_icon = getattr(game_overlay, "BOSS_KEY_ICON", "Item_Dungeon_BossKey")
+    sec_font = QFont()
+    sec_font.setPointSizeF(max(5.6, 6.4 * scale))
+    sec_font.setBold(True)
+    hdr_font = QFont()
+    hdr_font.setPointSizeF(max(6.2, 7.0 * scale))
+    hdr_font.setBold(True)
+    val_font = QFont()
+    val_font.setPointSizeF(max(6.0, 6.8 * scale))
+    val_font.setBold(True)
+    key_sz = max(11, int(round(13 * scale)))
+    rad = max(3.0, 4.0 * scale)
+    cur_x = pad
+    tile_y = pad + (hdr_h + gap if show_hdr else 0)
+    for g_idx, (title, group) in enumerate(groups):
+        if g_idx > 0:
+            p.save()
+            p.setPen(QPen(QColor(217, 177, 59, 115), 1.0))
+            sx_line = cur_x + sep_w * 0.5
+            p.drawLine(QPointF(sx_line, pad + 2), QPointF(sx_line, tile_y + tile_h - 2))
+            p.restore()
+            cur_x += sep_w
+        gw = sum(_dungeon_horizontal_tile_w(d, scale) for d in group) + max(0, len(group) - 1) * gap
+        if show_hdr:
+            hdr_col = child_c if title == "CHILD" else adult_c
+            draw_text_fn(p, QRectF(cur_x + 2, pad, gw - 4, hdr_h), title, hdr_col, shadow_c, sec_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        tx = cur_x
+        for entry in group:
+            tw = _dungeon_horizontal_tile_w(entry, scale)
+            complete = bool(entry.get("complete"))
+            ring_got = bool(entry.get("keyring_collected"))
+            p.save()
+            p.setBrush(QColor(16, 28, 23, 145))
+            bd = QColor(162, 226, 184, 175) if complete else (QColor(240, 200, 80, 175) if ring_got else QColor(217, 177, 59, 85))
+            p.setPen(QPen(bd, 1.0))
+            p.drawRoundedRect(QRectF(tx + 0.5, tile_y + 0.5, tw - 1.0, tile_h - 1.0), rad, rad)
+            p.restore()
+            top_h = tile_h * 0.46
+            by = tile_y + top_h
+            bh = tile_h - top_h - 1.0
+            name_txt = str(entry.get("label") or entry.get("abbr") or entry.get("dungeon") or "")
+            if _dungeon_is_keyless(entry):
+                draw_text_fn(p, QRectF(tx + 2, tile_y + 1, tw - 4, top_h), name_txt, accent_c if complete else text_c, shadow_c, hdr_font, Qt.AlignmentFlag.AlignCenter)
+                _draw_mc_icons(p, entry, float(tx + tw - max(6.0, (tw - 28.0 * scale) * 0.5)), float(by), float(bh), scale, search_dirs, draw_text_fn, val_font)
+            else:
+                draw_text_fn(p, QRectF(tx + 3, tile_y + 1, tw - 6, top_h), name_txt, accent_c if complete else text_c, shadow_c, hdr_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                _draw_mc_icons(p, entry, float(tx + tw - 3), float(tile_y + 1), float(top_h), scale, search_dirs, draw_text_fn, val_font)
+                cx = float(tx + 3)
+                small = entry.get("small")
+                if small is not None:
+                    fk, tk = int(small[0]), int(small[1])
+                    k_owned = fk > 0
+                    k_pm = _resolve_hud_icon(sk_icon, search_dirs, key_sz, k_owned)
+                    if not k_pm.isNull():
+                        p.drawPixmap(int(round(cx)), int(round(by + (bh - k_pm.height()) / 2.0)), k_pm)
+                        cx += k_pm.width() + 1.5
+                    k_col = gold_c if ring_got else (accent_c if fk >= tk else (text_c if k_owned else missing_c))
+                    k_txt = f"{fk}/{tk}" + ("★" if ring_got else "")
+                    draw_text_fn(p, QRectF(cx, by, tw * 0.62, bh), k_txt, k_col, shadow_c, val_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                boss_val = entry.get("boss")
+                if boss_val is not None:
+                    b_owned = bool(boss_val)
+                    b_pm = _resolve_hud_icon(bk_icon, search_dirs, key_sz, b_owned)
+                    rx_b = float(tx + tw - 3)
+                    if not b_pm.isNull():
+                        rx_b -= b_pm.width()
+                        p.drawPixmap(int(round(rx_b)), int(round(by + (bh - b_pm.height()) / 2.0)), b_pm)
+                    else:
+                        bw = max(12.0, 14.0 * scale)
+                        rx_b -= bw
+                        draw_text_fn(p, QRectF(rx_b, by, bw, bh), "BK", gold_c if b_owned else missing_c, shadow_c, val_font, Qt.AlignmentFlag.AlignCenter)
+            tx += tw + gap
+        cur_x += gw
+
 class _HudCanvas(QWidget):
     """Mozencaz v0.8.5 borderless HUD renderer with outlined text and floating icons."""
 
@@ -312,6 +818,7 @@ class _HudCanvas(QWidget):
             "checks": True,
         }
         self.bg_opacity: int = 0
+        self.dungeon_placement: str = "embedded"
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._recompute_size()
 
@@ -362,6 +869,16 @@ class _HudCanvas(QWidget):
             self.bg_opacity = val
             self.update()
 
+    def set_dungeon_placement(self, mode: str) -> None:
+        val = mode if mode in ("embedded", "separate") else "embedded"
+        if val != self.dungeon_placement:
+            self.dungeon_placement = val
+            self._recompute_size()
+            self.update()
+
+    def _show_embedded_dungeons(self) -> bool:
+        return bool(self.sections.get("keys", True)) and self.dungeon_placement == "embedded"
+
     def _metrics(self) -> Tuple[int, int, int, int]:
         s = self.scale_factor
         cell = max(16, int(round(26 * s)))
@@ -375,8 +892,8 @@ class _HudCanvas(QWidget):
         s = self.scale_factor
         cells = self._visible_cells()
         songs = (self.model.get("songs") or []) if self.sections.get("songs", True) else []
-        keys = (self.model.get("keys") or []) if self.sections.get("keys", True) else []
-        cols = max([len(row) for row in cells] + [len(keys)] + [9])
+        dungeons = _dungeon_rows_from_model(self.model) if self._show_embedded_dungeons() else []
+        cols = max([len(row) for row in cells] + [9])
         w = 2 * pad + cols * cell + max(0, cols - 1) * gap
         rows = len(cells)
         h = 2 * pad + rows * (cell + gap)
@@ -389,8 +906,9 @@ class _HudCanvas(QWidget):
             total_gaps = max(0, n_songs - 1) * sgap + (ggap - sgap if len(songs) > 1 else 0)
             scell = max(14, int((avail_w - total_gaps) // n_songs))
             h += scell + gap + max(2, int(round(2 * s)))
-        if keys:
-            h += cell + gap
+        if dungeons:
+            _dc, _dr, _dw, _dh, d_total_h = _dungeon_grid_layout(dungeons, w - 2 * pad, s)
+            h += d_total_h + gap + max(2, int(round(2 * s)))
         text_lines = (
             int(self._has_counter_row())
             + int(bool(self.model.get("souls")) and bool(self.sections.get("souls", True)))
@@ -435,7 +953,6 @@ class _HudCanvas(QWidget):
         accent_c = QColor(getattr(game_overlay, "ACCENT", "#f0c850"))
         missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
         unknown_c = QColor(getattr(game_overlay, "UNKNOWN_FG", "#6e7780"))
-        boss_icon_name = getattr(game_overlay, "BOSS_KEY_ICON", "Item_Dungeon_BossKey")
 
         cell, gap, pad, line = self._metrics()
         s = self.scale_factor
@@ -557,43 +1074,11 @@ class _HudCanvas(QWidget):
                 sx += scell + sgap
             y += scell + gap
 
-        # Dungeon keys row: abbr top-left, boss key icon top-right, small key count bottom-center
-        keys = (self.model.get("keys") or []) if self.show_keys else []
-        if keys:
-            x = pad
-            bk_sz = max(10, int(round(13 * s)))
-            for entry in keys:
-                small = entry.get("small")
-                boss = entry.get("boss")
-                if boss is not None:
-                    mark = _resolve_hud_icon(boss_icon_name, self.search_dirs, bk_sz, bool(boss))
-                    if not mark.isNull():
-                        p.drawPixmap(
-                            int(round(x + cell - mark.width())),
-                            int(round(y)),
-                            mark,
-                        )
-                    else:
-                        d = max(5.0, 7.0 * s)
-                        p.setPen(QPen(QColor("#d9b13b") if boss else missing_c, 1.2))
-                        p.setBrush(QColor("#d9b13b") if boss else Qt.BrushStyle.NoBrush)
-                        p.drawEllipse(QRectF(x + cell - d - 1, y + 1, d, d))
-                abbr_r = QRectF(x + 1, y, cell, cell * 0.55)
-                self._draw_outlined_text(
-                    p, abbr_r, str(entry.get("abbr") or ""),
-                    text_c if entry.get("complete") else missing_c,
-                    shadow_c, small_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
-                )
-                if small:
-                    fill = accent_c if small[0] >= small[1] else (text_c if small[0] else missing_c)
-                    cnt_r = QRectF(x, y, cell, cell)
-                    self._draw_outlined_text(
-                        p, cnt_r, f"{small[0]}/{small[1]}", fill, shadow_c, level_font,
-                        Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
-                    )
-                x += cell + gap
-            y += cell + gap
-
+        # Grouped dungeon items (small keys, keyring badge, boss key, map, compass)
+        dungeons = _dungeon_rows_from_model(self.model) if self._show_embedded_dungeons() else []
+        if dungeons:
+            y += max(2, int(round(2 * s)))
+            y += _paint_dungeon_groups(p, dungeons, pad, y, w - 2 * pad, s, self.search_dirs, self._draw_outlined_text) + gap
         y += max(3, int(round(4 * s)))
 
         def _draw_count(name: str, done_v: int, total_v: int) -> None:
@@ -1050,17 +1535,28 @@ class QtGameHud(QWidget):
         self.opacity_slider.blockSignals(False)
         self.canvas.set_sections(sec_map)
         self.canvas.set_bg_opacity(bg_op)
+        dp = str(getattr(self.state, "hud_dungeon_placement", "embedded") or "embedded") if self.state is not None else "embedded"
+        self.canvas.set_dungeon_placement(dp)
+        if self.state is not None and hasattr(self.state, "hud_scale"):
+            st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
+            if abs(st_sc - self.scale_factor) >= 0.001:
+                self.scale_factor = st_sc
+                self.canvas.set_data(self.canvas.model, self.scale_factor, self.canvas.search_dirs)
         self.adjustSize()
 
     def _sync_mode_btn(self) -> None:
         self.mode_btn.setText("Auto" if self.auto_follow_game else "Pin")
 
     def _step_scale(self, delta: float) -> None:
-        self.scale_factor = max(0.75, min(1.6, round(self.scale_factor + delta, 2)))
+        new_scale = max(0.75, min(1.6, round(self.scale_factor + delta, 2)))
+        self.scale_factor = new_scale
         self._save_prefs()
+        if self.state is not None and hasattr(self.state, "set_hud_scale"):
+            self.state.set_hud_scale(new_scale)
         dirs = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
         self.canvas.set_data(self.canvas.model, self.scale_factor, dirs)
         self.adjustSize()
+        self._ensure_within_screen_bounds()
 
     def _close_clicked(self) -> None:
         if self.enabled:
@@ -1117,18 +1613,45 @@ class QtGameHud(QWidget):
             pass
 
     def _screen_metrics(self, scr) -> Tuple[int, int, int, int]:
+        # Always bound against the native resolution of the active monitor (not the game window).
         if scr is not None:
-            geo = scr.availableGeometry()
+            geo = scr.geometry()
             if geo.width() <= 0 or geo.height() <= 0:
-                geo = scr.geometry()
+                geo = scr.availableGeometry()
             if geo.width() > 0 and geo.height() > 0:
                 return (geo.width(), geo.height(), geo.x(), geo.y())
         return (1920, 1080, 0, 0)
 
+    def _ensure_within_screen_bounds(self, scr=None, pad: int = 8) -> Tuple[int, int]:
+        self._load_multimon_state()
+        target_scr = scr or getattr(self, "_bound_screen", None) or self._resolve_target_screen() or self.screen()
+        self._bound_screen = target_scr
+        _, _, ox, oy = self._screen_metrics(target_scr)
+        if self._norm_pos is not None:
+            lx, ly = self._pos_from_norm(self._norm_pos[0], self._norm_pos[1], target_scr, pad=max(pad, 8))
+        elif self._saved_pos is not None:
+            lx, ly = self._clamp_local_pos(self._saved_pos[0], self._saved_pos[1], target_scr, pad=pad)
+        else:
+            default_norm = getattr(self, "_default_norm_pos", (1.0, 1.0))
+            self._norm_pos = default_norm
+            lx, ly = self._pos_from_norm(default_norm[0], default_norm[1], target_scr, pad=max(pad, 16))
+        lx, ly = self._clamp_local_pos(lx, ly, target_scr, pad=pad)
+        self._saved_pos = (lx, ly)
+        if self.isVisible():
+            if self._layer_win:
+                if self._ls_applied_pos != (lx, ly):
+                    self._ls_pending_pos = (lx, ly)
+                    self._flush_ls_margins()
+            else:
+                self.move(ox + lx, oy + ly)
+        return (lx, ly)
+
     def _effective_hud_size(self) -> Tuple[int, int]:
         sh = self.sizeHint()
-        w = max(160, sh.width(), self.width())
-        h = max(90, sh.height(), self.height())
+        cw = self.canvas.width() + 4 if hasattr(self, "canvas") else 160
+        ch = self.canvas.height() + 28 if hasattr(self, "canvas") else 64
+        w = max(120, sh.width(), cw)
+        h = max(48, sh.height(), ch)
         return (w, h)
 
     def _clamp_local_pos(self, lx: int, ly: int, scr, pad: int = 8) -> Tuple[int, int]:
@@ -1291,8 +1814,9 @@ class QtGameHud(QWidget):
                 sx, sy = self._clamp_local_pos(self._saved_pos[0], self._saved_pos[1], target_scr, pad=16)
                 self._norm_pos = self._norm_from_pos(sx, sy, target_scr, pad=16)
             else:
-                self._norm_pos = (1.0, 1.0)
-                sx, sy = self._pos_from_norm(1.0, 1.0, target_scr, pad=16)
+                dn = getattr(self, "_default_norm_pos", (1.0, 1.0))
+                self._norm_pos = dn
+                sx, sy = self._pos_from_norm(dn[0], dn[1], target_scr, pad=16)
             self._saved_pos = (sx, sy)
             if self._is_wayland():
                 self._layer_win = _LayerShellBridge.configure(self, sx, sy, target_screen=target_scr)
@@ -1461,3 +1985,156 @@ class QtGameHud(QWidget):
                 self._save_multimon_state()
             event.accept()
 
+
+class _DungeonCanvas(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.model: Dict[str, Any] = game_overlay.overlay_model({}, set(), set(), [], {})
+        self.scale_factor: float = 1.0
+        self.search_dirs: List[Path] = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
+        self.bg_opacity: int = 0
+        self.orientation: str = "vertical"
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._recompute_size()
+
+    def set_data(self, model: Dict[str, Any], scale: float, search_dirs: List[Path]) -> None:
+        self.model = model
+        self.scale_factor = scale
+        self.search_dirs = search_dirs
+        self._recompute_size()
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if val != self.bg_opacity:
+            self.bg_opacity = val
+            self.update()
+
+    def set_orientation(self, mode: str) -> None:
+        val = mode if mode in ("vertical", "horizontal") else "vertical"
+        if val != self.orientation:
+            self.orientation = val
+            self._recompute_size()
+            self.update()
+
+    def _recompute_size(self) -> None:
+        dungeons = _dungeon_rows_from_model(self.model)
+        if self.orientation == "horizontal":
+            w, h = _dungeon_horizontal_size(dungeons, self.scale_factor)
+        else:
+            w, h = _dungeon_vertical_size(dungeons, self.scale_factor)
+        self.setFixedSize(w, h)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        if self.bg_opacity > 0:
+            bg_alpha = int(round(self.bg_opacity * 2.55))
+            bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
+            rad = max(4.0, 7.0 * self.scale_factor)
+            p.setBrush(QColor(12, 22, 18, bg_alpha))
+            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
+        dungeons = _dungeon_rows_from_model(self.model)
+        if self.orientation == "horizontal":
+            _paint_dungeons_horizontal(p, dungeons, self.scale_factor, self.search_dirs, _HudCanvas._draw_outlined_text)
+        else:
+            _paint_dungeons_vertical(p, dungeons, self.width(), self.scale_factor, self.search_dirs, _HudCanvas._draw_outlined_text)
+        p.end()
+
+
+class QtDungeonHud(QtGameHud):
+    # Separate repositionable overlay window for grouped dungeon items (vertical side strip or horizontal bar).
+
+    def __init__(self, state: QtAppState, fonts: FontsQt, position_file: Optional[Path] = None) -> None:
+        pos_f = Path(position_file) if position_file else (state_dir() / "dungeon_overlay_position.json")
+        super().__init__(state, fonts, position_file=pos_f)
+        self.setWindowTitle("OoT Randomizer Dungeons HUD")
+        self.panel.layout().removeWidget(self.canvas)
+        self.canvas.deleteLater()
+        self.canvas = _DungeonCanvas(self.panel)
+        self.panel.layout().addWidget(self.canvas)
+        self.opts_btn.setText("Dock")
+        self.opts_btn.setToolTip("Embed dungeon items back into the main overlay window")
+        self.opts_btn.clicked.disconnect()
+        self.opts_btn.clicked.connect(self._dock_back)
+        self.orient_btn = QPushButton("⇕", self.panel)
+        self.orient_btn.setToolTip("Switch between Vertical (side edge) and Horizontal (top/bottom edge) layout")
+        self.orient_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.orient_btn.clicked.connect(self._toggle_orientation)
+        ctrl_lay = self._ctrl_bar.layout()
+        idx_opts = ctrl_lay.indexOf(self.opts_btn)
+        ctrl_lay.insertWidget(max(0, idx_opts), self.orient_btn)
+        self._hover_controls.append(self.orient_btn)
+        self._sync_sections_from_state()
+        self._set_controls_hovered(False)
+
+    def _dock_back(self) -> None:
+        if self.state is not None and hasattr(self.state, "set_hud_dungeon_placement"):
+            self.state.set_hud_dungeon_placement("embedded")
+
+    def _toggle_orientation(self) -> None:
+        cur = str(getattr(self.state, "hud_dungeon_orientation", self.canvas.orientation) or "vertical")
+        nxt = "horizontal" if cur == "vertical" else "vertical"
+        if self.state is not None and hasattr(self.state, "set_hud_dungeon_orientation"):
+            self.state.set_hud_dungeon_orientation(nxt)
+        else:
+            self.canvas.set_orientation(nxt)
+            self.adjustSize()
+
+    def _sync_sections_from_state(self) -> None:
+        bg_op = max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0
+        self.opacity_slider.blockSignals(True)
+        self.opacity_slider.setValue(bg_op)
+        self.opacity_slider.blockSignals(False)
+        self.canvas.set_bg_opacity(bg_op)
+        orient = str(getattr(self.state, "hud_dungeon_orientation", "vertical") or "vertical") if self.state is not None else "vertical"
+        if hasattr(self, "orient_btn"):
+            self.orient_btn.setText("⇔" if orient == "horizontal" else "⇕")
+        if hasattr(self.canvas, "set_orientation"):
+            self.canvas.set_orientation(orient)
+        if self.state is not None and hasattr(self.state, "hud_scale"):
+            st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
+            if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:
+                self.scale_factor = st_sc
+                self.canvas.set_data(self.canvas.model, self.scale_factor, self.canvas.search_dirs)
+        self.adjustSize()
+        if self.isVisible():
+            self._ensure_within_screen_bounds()
+
+    def _load_multimon_state(self) -> None:
+        if getattr(self, "_mm_state_loaded", False):
+            return
+        self._mm_state_loaded = True
+        self._preferred_screen_name = None
+        self._norm_pos = None
+        self._bound_screen = None
+        if self.position_file.is_file():
+            try:
+                raw = json.loads(self.position_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    sn = raw.get("screen_name")
+                    if isinstance(sn, str) and sn.strip():
+                        self._preferred_screen_name = sn.strip()
+                    rx, ry = raw.get("rx"), raw.get("ry")
+                    if isinstance(rx, (int, float)) and isinstance(ry, (int, float)):
+                        self._norm_pos = (max(0.0, min(1.0, float(rx))), max(0.0, min(1.0, float(ry))))
+            except Exception:
+                pass
+
+    def _save_multimon_state(self) -> None:
+        self._save_prefs()
+        try:
+            data = json.loads(self.position_file.read_text(encoding="utf-8")) if self.position_file.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            if getattr(self, "_preferred_screen_name", None):
+                data["screen_name"] = self._preferred_screen_name
+            if getattr(self, "_norm_pos", None) is not None:
+                data["rx"] = round(float(self._norm_pos[0]), 4)
+                data["ry"] = round(float(self._norm_pos[1]), 4)
+            self.position_file.parent.mkdir(parents=True, exist_ok=True)
+            self.position_file.write_text(json.dumps(data), encoding="utf-8")
+        except Exception:
+            pass

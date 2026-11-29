@@ -5,6 +5,7 @@ from typing import Dict, List, Optional, Tuple
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDialog,
     QFrame,
     QGridLayout,
@@ -27,7 +28,7 @@ OVERLAY_CATEGORIES: List[Tuple[str, List[Tuple[str, str, str]]]] = [
         [
             ("rewards", "Dungeon Rewards (Stones & Medallions)", "Spiritual Stones and Medallions row below base inventory"),
             ("songs", "Songs", "Child and Adult warp songs row"),
-            ("keys", "Dungeon Keys & Boss Keys", "Per-dungeon small key counts and boss key icons"),
+            ("keys", "Dungeon Items (Keys, Boss Keys, Maps & Compasses)", "Grouped per-dungeon small keys, boss keys, maps, and compasses"),
             ("souls", "Enemy / NPC Souls", "Soul counter row (shown in Soul Shuffle seeds)"),
         ],
     ),
@@ -64,6 +65,9 @@ class OverlayOptionsDialog(QDialog):
 
         self._initial_sections: Dict[str, bool] = self.state.hud_sections_dict()
         self._initial_opacity: int = int(getattr(self.state, "hud_bg_opacity", 0) or 0)
+        self._initial_dungeon_placement: str = str(getattr(self.state, "hud_dungeon_placement", "embedded") or "embedded")
+        self._initial_dungeon_orientation: str = str(getattr(self.state, "hud_dungeon_orientation", "vertical") or "vertical")
+        self._initial_auto_launch: bool = bool(getattr(self.state, "hud_auto_launch_with_longshot", False))
         self._controls: Dict[str, Tuple[QCheckBox, QWidget, str]] = {}
         self._section_headers: List[QLabel] = []
 
@@ -193,6 +197,50 @@ class OverlayOptionsDialog(QDialog):
         grid.addWidget(self._opacity_cell, row_i, 0, 1, 2)
         row_i += 1
 
+        self._dungeon_place_cell = QWidget(page)
+        dp_lay = QHBoxLayout(self._dungeon_place_cell)
+        dp_lay.setContentsMargins(2, 4, 2, 4)
+        dp_lay.setSpacing(12)
+        dp_lbl = QLabel("Dungeon items window placement", self._dungeon_place_cell)
+        dp_lay.addWidget(dp_lbl)
+        self.dungeon_placement_combo = QComboBox(self._dungeon_place_cell)
+        self.dungeon_placement_combo.addItem("Embedded in main overlay", "embedded")
+        self.dungeon_placement_combo.addItem("Separate repositionable window", "separate")
+        self.dungeon_placement_combo.setCurrentIndex(1 if self._initial_dungeon_placement == "separate" else 0)
+        self.dungeon_placement_combo.setToolTip("Show grouped dungeon keys/maps/compasses inside the main HUD or in their own movable overlay window")
+        self.dungeon_placement_combo.currentIndexChanged.connect(self._on_dungeon_placement_changed)
+        dp_lay.addWidget(self.dungeon_placement_combo, 1)
+        grid.addWidget(self._dungeon_place_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._dungeon_orient_cell = QWidget(page)
+        do_lay = QHBoxLayout(self._dungeon_orient_cell)
+        do_lay.setContentsMargins(2, 4, 2, 4)
+        do_lay.setSpacing(12)
+        do_lbl = QLabel("Separate dungeon window layout", self._dungeon_orient_cell)
+        do_lay.addWidget(do_lbl)
+        self.dungeon_orientation_combo = QComboBox(self._dungeon_orient_cell)
+        self.dungeon_orientation_combo.addItem("Vertical strip (side edge)", "vertical")
+        self.dungeon_orientation_combo.addItem("Horizontal bar (top / bottom edge)", "horizontal")
+        self.dungeon_orientation_combo.setCurrentIndex(1 if self._initial_dungeon_orientation == "horizontal" else 0)
+        self.dungeon_orientation_combo.setToolTip("Orientation used when dungeon items are shown in their own separate window")
+        self.dungeon_orientation_combo.currentIndexChanged.connect(self._on_dungeon_orientation_changed)
+        do_lay.addWidget(self.dungeon_orientation_combo, 1)
+        grid.addWidget(self._dungeon_orient_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._auto_launch_cell = QWidget(page)
+        al_lay = QHBoxLayout(self._auto_launch_cell)
+        al_lay.setContentsMargins(2, 4, 2, 4)
+        self.auto_launch_cb = QCheckBox("Auto-launch in-game overlay when starting Longshot", self._auto_launch_cell)
+        self.auto_launch_cb.setChecked(self._initial_auto_launch)
+        self.auto_launch_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_launch_cb.setToolTip("Automatically enable the in-game HUD overlay whenever Longshot is launched from the app")
+        self.auto_launch_cb.toggled.connect(self._on_auto_launch_toggled)
+        al_lay.addWidget(self.auto_launch_cb, 1)
+        grid.addWidget(self._auto_launch_cell, row_i, 0, 1, 2)
+        row_i += 1
+
         grid.setRowStretch(row_i, 1)
         scroll.setWidget(page)
         f_lay.addWidget(scroll)
@@ -231,6 +279,22 @@ class OverlayOptionsDialog(QDialog):
         self.state.set_hud_bg_opacity(val)
         self._update_summary()
 
+    def _on_dungeon_placement_changed(self, _idx: int) -> None:
+        mode = str(self.dungeon_placement_combo.currentData() or "embedded")
+        if hasattr(self.state, "set_hud_dungeon_placement"):
+            self.state.set_hud_dungeon_placement(mode)
+        self._update_summary()
+
+    def _on_dungeon_orientation_changed(self, _idx: int) -> None:
+        mode = str(self.dungeon_orientation_combo.currentData() or "vertical")
+        if hasattr(self.state, "set_hud_dungeon_orientation"):
+            self.state.set_hud_dungeon_orientation(mode)
+        self._update_summary()
+    def _on_auto_launch_toggled(self, checked: bool) -> None:
+        if hasattr(self.state, "set_hud_auto_launch_with_longshot"):
+            self.state.set_hud_auto_launch_with_longshot(checked)
+        self._update_summary()
+
     def _set_all(self, enabled: bool) -> None:
         bulk = {k: enabled for k in self._controls}
         for _k, (cb, _cell, _lbl) in self._controls.items():
@@ -251,6 +315,18 @@ class OverlayOptionsDialog(QDialog):
         self.opacity_slider.setValue(op)
         self.opacity_slider.blockSignals(False)
         self.opacity_val_lbl.setText(f"{op}%")
+        dp = str(getattr(self.state, "hud_dungeon_placement", "embedded") or "embedded")
+        self.dungeon_placement_combo.blockSignals(True)
+        self.dungeon_placement_combo.setCurrentIndex(1 if dp == "separate" else 0)
+        self.dungeon_placement_combo.blockSignals(False)
+        do_mode = str(getattr(self.state, "hud_dungeon_orientation", "vertical") or "vertical")
+        self.dungeon_orientation_combo.blockSignals(True)
+        self.dungeon_orientation_combo.setCurrentIndex(1 if do_mode == "horizontal" else 0)
+        self.dungeon_orientation_combo.blockSignals(False)
+        al = bool(getattr(self.state, "hud_auto_launch_with_longshot", False))
+        self.auto_launch_cb.blockSignals(True)
+        self.auto_launch_cb.setChecked(al)
+        self.auto_launch_cb.blockSignals(False)
         self._update_summary()
 
     def _apply_filter(self, text: str) -> None:
@@ -260,6 +336,9 @@ class OverlayOptionsDialog(QDialog):
         for key, (_cb, cell, label) in self._controls.items():
             cell.setVisible(not q or q in key.casefold() or q in label.casefold())
         self._opacity_cell.setVisible(not q or "opacity" in q or "background" in q or "appearance" in q)
+        self._dungeon_place_cell.setVisible(not q or "dungeon" in q or "window" in q or "placement" in q or "separate" in q or "key" in q)
+        self._dungeon_orient_cell.setVisible(not q or "dungeon" in q or "vertical" in q or "horizontal" in q or "layout" in q or "orientation" in q)
+        self._auto_launch_cell.setVisible(not q or "launch" in q or "longshot" in q or "auto" in q)
 
     def _update_summary(self) -> None:
         enabled_labels = [lbl for _k, (cb, _cell, lbl) in self._controls.items() if cb.isChecked()]
@@ -275,5 +354,5 @@ class OverlayOptionsDialog(QDialog):
             )
 
     def reject(self) -> None:
-        self.state.set_hud_sections_bulk(self._initial_sections, bg_opacity=self._initial_opacity)
+        self.state.set_hud_sections_bulk(self._initial_sections, bg_opacity=self._initial_opacity, dungeon_placement=self._initial_dungeon_placement, auto_launch_with_longshot=self._initial_auto_launch, dungeon_orientation=self._initial_dungeon_orientation)
         super().reject()

@@ -113,6 +113,12 @@ class QtAppState(QObject):
         self.hud_show_heart_pieces: bool = self.app_state.get("hud_show_heart_pieces", True) is not False
         self.hud_show_checks: bool = self.app_state.get("hud_show_checks", True) is not False
         self.hud_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_bg_opacity", 0) or 0)))
+        _dp = str(self.app_state.get("hud_dungeon_placement", "embedded") or "embedded")
+        self.hud_dungeon_placement: str = _dp if _dp in ("embedded", "separate") else "embedded"
+        _do = str(self.app_state.get("hud_dungeon_orientation", "vertical") or "vertical")
+        self.hud_dungeon_orientation: str = _do if _do in ("vertical", "horizontal") else "vertical"
+        self.hud_auto_launch_with_longshot: bool = self.app_state.get("hud_auto_launch_with_longshot", False) is True
+        self.hud_scale: float = max(0.75, min(1.6, float(self.app_state.get("hud_scale", 1.0) or 1.0)))
         self.save_path: str = str(self.app_state.get("save_path") or "") if not self.auto_save else ""
         self.slot: str = str(self.app_state.get("slot") or "My game")
         self.extra_emulators: str = str(self.app_state.get("extra_emulators") or "")
@@ -310,7 +316,7 @@ class QtAppState(QObject):
         self.write_app_state(**{attr: val})
         self.hud_sections_changed.emit()
 
-    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None) -> None:
+    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None, dungeon_placement: Optional[str] = None, auto_launch_with_longshot: Optional[bool] = None, dungeon_orientation: Optional[str] = None) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
             if k in sections:
@@ -324,6 +330,17 @@ class QtAppState(QObject):
             if op != self.hud_bg_opacity:
                 self.hud_bg_opacity = op
                 updates["hud_bg_opacity"] = op
+        if dungeon_placement in ("embedded", "separate") and dungeon_placement != self.hud_dungeon_placement:
+            self.hud_dungeon_placement = dungeon_placement
+            updates["hud_dungeon_placement"] = dungeon_placement
+        if dungeon_orientation in ("vertical", "horizontal") and dungeon_orientation != self.hud_dungeon_orientation:
+            self.hud_dungeon_orientation = dungeon_orientation
+            updates["hud_dungeon_orientation"] = dungeon_orientation
+        if auto_launch_with_longshot is not None:
+            al = bool(auto_launch_with_longshot)
+            if al != self.hud_auto_launch_with_longshot:
+                self.hud_auto_launch_with_longshot = al
+                updates["hud_auto_launch_with_longshot"] = al
         if updates:
             self.write_app_state(**updates)
             self.hud_sections_changed.emit()
@@ -333,6 +350,37 @@ class QtAppState(QObject):
 
     def set_hud_show_keys(self, enabled: bool) -> None:
         self.set_hud_section("keys", enabled)
+
+    def set_hud_dungeon_placement(self, mode: str) -> None:
+        val = mode if mode in ("embedded", "separate") else "embedded"
+        if val == self.hud_dungeon_placement:
+            return
+        self.hud_dungeon_placement = val
+        self.write_app_state(hud_dungeon_placement=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_dungeon_orientation(self, mode: str) -> None:
+        val = mode if mode in ("vertical", "horizontal") else "vertical"
+        if val == self.hud_dungeon_orientation:
+            return
+        self.hud_dungeon_orientation = val
+        self.write_app_state(hud_dungeon_orientation=val)
+        self.hud_sections_changed.emit()
+    def set_hud_auto_launch_with_longshot(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_auto_launch_with_longshot:
+            return
+        self.hud_auto_launch_with_longshot = val
+        self.write_app_state(hud_auto_launch_with_longshot=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_scale(self, scale: float) -> None:
+        val = max(0.75, min(1.6, round(float(scale), 2)))
+        if abs(val - self.hud_scale) < 0.001:
+            return
+        self.hud_scale = val
+        self.write_app_state(hud_scale=val)
+        self.hud_sections_changed.emit()
 
     def set_hud_bg_opacity(self, pct: int) -> None:
         val = max(0, min(90, int(pct)))

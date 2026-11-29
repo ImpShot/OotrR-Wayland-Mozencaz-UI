@@ -3198,6 +3198,9 @@ class MainWindow(QMainWindow):
         launch_cwd = os.path.dirname(bin_dir) if os.path.basename(bin_dir).lower() == "bin" else bin_dir
         try:
             subprocess.Popen([binary], cwd=launch_cwd, env=clean_subprocess_env(), close_fds=True)
+            host = self.window()
+            if host is not self and hasattr(host, "_maybe_auto_launch_overlay"):
+                host._maybe_auto_launch_overlay()
         except OSError as exc:
             QMessageBox.critical(
                 self,

@@ -275,6 +275,9 @@ class RandomizerWindow(QMainWindow):
 
         return None
 
+    def _maybe_auto_launch_overlay(self) -> None:
+        if bool(getattr(self.state, "hud_auto_launch_with_longshot", False)) and hasattr(self, "tracker_page"):
+            self.tracker_page.ensure_hud_enabled()
     def _launch_longshot(self) -> None:
         binary = self._resolve_longshot_binary()
         if binary is None or not binary.is_file():
@@ -293,6 +296,7 @@ class RandomizerWindow(QMainWindow):
         launch_cwd = binary.parent.parent if binary.parent.name.lower() == "bin" else binary.parent
         try:
             subprocess.Popen([str(binary)], cwd=str(launch_cwd), env=env, close_fds=True)
+            self._maybe_auto_launch_overlay()
         except OSError as exc:
             QMessageBox.critical(
                 self,

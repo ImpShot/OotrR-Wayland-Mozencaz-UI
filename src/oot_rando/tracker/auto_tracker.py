@@ -293,7 +293,7 @@ def normalize_item_aliases(counts, known=None):
             known.add(canonical)
 
 
-def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None):
+def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None, options=None):
     from oot_rando.patching.key_adapter import FOLDER_DUNGEON, RING_DUNGEONS, dungeon_keys
     apos = chr(39)
     ring_totals = {FOLDER_DUNGEON[f].replace(apos, ""): n for f, n in RING_DUNGEONS.items()}
@@ -315,6 +315,11 @@ def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None)
             sk = f"Small Key ({norm})"
             known.add(sk)
             counts[sk] = max(int(counts.get(sk, 0)), ring_totals.get(norm, int(amt)))
+            from oot_rando.patching.key_adapter import keyring_gives_boss_key
+            if keyring_gives_boss_key(options):
+                bk = f"Boss Key ({norm})"
+                known.add(bk)
+                counts[bk] = max(int(counts.get(bk, 0)), 1)
 
 def resolve_snapshot_inventory(
     snapshot,
@@ -730,6 +735,7 @@ class TrackerSession:
         self._soul_reasons = {}
         self._inventory = (Counter(), set())
         self._keys = dungeon_keys((self.metadata or {}).get('keys'), None)   # 0 found until a save is read
+        self._dungeon_items = self._build_dungeon_items(None)
         self._fingerprint = None
         self._logic, self._logic_error = None, ''
         self._observed, self._goal = False, False
@@ -809,6 +815,21 @@ class TrackerSession:
         """``[(dungeon, (found, total) or None, boss key or None)]`` at the latest read."""
         with self._lock:
             return list(self._keys)
+
+    def _dungeon_options(self):
+        opts = dict((self.manifest or {}).get('options') or {})
+        logic_cfg = (self.metadata or {}).get('logic') or {}
+        for k, v in (logic_cfg.get('settings') or {}).items():
+            opts.setdefault(k, v)
+        return opts
+
+    def _build_dungeon_items(self, snapshot, observed_checks=None):
+        from oot_rando.patching.key_adapter import dungeon_items
+        return dungeon_items((self.metadata or {}).get('keys'), snapshot, options=self._dungeon_options(), observed_checks=observed_checks)
+
+    def dungeon_items(self):
+        with self._lock:
+            return [dict(row) for row in self._dungeon_items]
 
     def souls(self):
         """Souls of the seed by zone, with whether each one is owned (see :func:`soul_zones`)."""
@@ -1140,6 +1161,12 @@ class TrackerSession:
             inventory = (inv_counts, inv_known)
             from oot_rando.patching.key_adapter import dungeon_keys
             keys = dungeon_keys(self.metadata.get('keys'), snapshot)
+            obs_for_dungeons = Counter()
+            for gid in automatic:
+                row = (self.metadata.get('checks') or {}).get(gid) or {}
+                if isinstance(row, dict) and row.get('item'):
+                    obs_for_dungeons[row['item']] += 1
+            dungeons = self._build_dungeon_items(snapshot, obs_for_dungeons)
             mtime_val = int(snapshot.get('mtime_ns') or 0)
             stamp = datetime.fromtimestamp(mtime_val / 1e9).strftime('%H:%M:%S') if mtime_val > 0 else datetime.now().strftime('%H:%M:%S')
             status = 'Synced with end-of-run snapshot' if retained_end_of_run else 'Synced with the latest save'
@@ -1158,6 +1185,7 @@ class TrackerSession:
                 self._goal = self._goal or goal
                 self._inventory = inventory
                 self._keys = keys
+                self._dungeon_items = dungeons
                 self._last_slot_name = slot_lbl
                 self._last_mtime_ns = mtime_val
                 self._fingerprint, self._observed, self._source_path = full_token, True, path

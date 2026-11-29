@@ -60,10 +60,18 @@ ICONS = {
     'Stone of Agony': ['Item_AgonyStone'],
 }
 # Dungeon keys row: one cell per dungeon (tracker label -> abbreviation).
-KEY_ABBR = {'Forest Temple': 'FO', 'Fire Temple': 'FI', 'Water Temple': 'WA', 'Shadow Temple': 'SH',
-            'Spirit Temple': 'SP', 'Bottom of the Well': 'BW', 'Gerudo Training Ground': 'GTG',
-            "Ganon's Castle": 'GC'}
+KEY_ABBR = {
+    'Deku Tree': 'DT', 'Dodongos Cavern': 'DC', "Dodongo's Cavern": 'DC',
+    'Jabu Jabus Belly': 'JB', "Jabu-Jabu's Belly": 'JB',
+    'Forest Temple': 'FO', 'Fire Temple': 'FI', 'Water Temple': 'WA',
+    'Shadow Temple': 'SH', 'Spirit Temple': 'SP', 'Bottom of the Well': 'BW',
+    'Ice Cavern': 'IC', 'Gerudo Training Ground': 'GTG',
+    'Ganons Castle': 'GC', "Ganon's Castle": 'GC',
+}
+SMALL_KEY_ICON = 'Item_Dungeon_SmallKey'
 BOSS_KEY_ICON = 'Item_Dungeon_BossKey'
+MAP_ICON = 'Item_Dungeon_Map'
+COMPASS_ICON = 'Item_Dungeon_Compass'
 SONG_ROWS = [
     [('Zeldas Lullaby', 'ZL', 'Song_Lullaby', '#d8c448'),
      ('Eponas Song', 'Ep', 'Song_Epona', '#d67b38'),
@@ -90,7 +98,7 @@ def icon_name(item, level):
 
 
 def all_icon_names():
-    return sorted({name for names in ICONS.values() for name in names} | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
+    return sorted({name for names in ICONS.values() for name in names} | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
 
 
 def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
@@ -598,7 +606,7 @@ if __name__ == '__main__':
     tk.Label(app, textvariable=tk.StringVar(value='Overlay demo: close this window to quit.')).pack(padx=20, pady=20)
     app.mainloop()
 
-def overlay_model(counts, readable, tracked, checks, states, keys=None):
+def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
         norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
@@ -645,5 +653,32 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None):
                             cell["badge"] = str(b_cnt)
                         if "text" in cell and b_cnt > 0:
                             cell["text"] = str(b_cnt)
+    if isinstance(model, dict):
+        if dungeon_items is not None:
+            d_list = []
+            for entry in dungeon_items:
+                d = dict(entry)
+                d.setdefault("abbr", KEY_ABBR.get(d.get("dungeon", ""), str(d.get("dungeon", ""))[:2].upper()))
+                d_list.append(d)
+            model["dungeons"] = d_list
+        else:
+            model["dungeons"] = [
+                {
+                    "folder": "",
+                    "dungeon": k["dungeon"],
+                    "abbr": k["abbr"],
+                    "label": k["dungeon"],
+                    "era": "child" if k["abbr"] in ("DT", "DC", "JB", "BW") else "adult",
+                    "small": k["small"],
+                    "small_complete": (k["small"] is None) or (k["small"][0] >= k["small"][1]),
+                    "keyring_enabled": False,
+                    "keyring_collected": False,
+                    "boss": k["boss"],
+                    "map": None,
+                    "compass": None,
+                    "complete": bool(k.get("complete")),
+                }
+                for k in (model.get("keys") or ())
+            ]
     return model
 
