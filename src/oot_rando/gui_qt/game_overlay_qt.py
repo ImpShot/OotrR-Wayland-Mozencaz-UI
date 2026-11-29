@@ -798,6 +798,408 @@ def _paint_dungeons_horizontal(p: QPainter, dungeons: List[Dict[str, Any]], scal
             tx += tw + gap
         cur_x += gw
 
+def _make_heart_path(hx: float, hy: float, hsz: float) -> QPainterPath:
+    hpath = QPainterPath()
+    cxh = hx + hsz * 0.5
+    hpath.moveTo(cxh, hy + hsz * 0.92)
+    hpath.cubicTo(hx + hsz * 0.02, hy + hsz * 0.58, hx, hy + hsz * 0.14, hx + hsz * 0.28, hy + hsz * 0.08)
+    hpath.cubicTo(hx + hsz * 0.42, hy + hsz * 0.05, cxh, hy + hsz * 0.22, cxh, hy + hsz * 0.28)
+    hpath.cubicTo(cxh, hy + hsz * 0.22, hx + hsz * 0.58, hy + hsz * 0.05, hx + hsz * 0.72, hy + hsz * 0.08)
+    hpath.cubicTo(hx + hsz, hy + hsz * 0.14, hx + hsz * 0.98, hy + hsz * 0.58, cxh, hy + hsz * 0.92)
+    hpath.closeSubpath()
+    return hpath
+
+
+def _has_vitals_content(model: Dict[str, Any], sections: Dict[str, bool]) -> bool:
+    if any(sections.get(k, True) for k in ("hearts", "magic", "skulltulas", "heart_pieces", "rupees", "checks")):
+        return True
+    return bool(model.get("souls")) and bool(sections.get("souls", True))
+
+
+def _heart_grid_metrics(model: Dict[str, Any], avail_w: int, scale: float) -> Tuple[int, int, float, float, int]:
+    hearts_n = max(3, min(20, int(model.get("hearts") or 3)))
+    max_life = max(hearts_n * 4, int(model.get("max_life") or (hearts_n * 4)))
+    n_hearts = max(3, min(20, max_life // 4))
+    rows = 2 if n_hearts > 10 else 1
+    gap = max(2.0, 2.5 * scale)
+    sz = min(max(12.0, 17.0 * scale), max(10.0, (float(avail_w) - 9.0 * gap) / 10.0))
+    total_h = int(round(rows * sz + (rows - 1) * gap))
+    return (n_hearts, rows, sz, gap, max(12, total_h))
+
+
+def _draw_dynamic_hearts(p: QPainter, model: Dict[str, Any], x0: float, y0: float, avail_w: int, scale: float) -> int:
+    n_hearts, _rows, sz, gap, total_h = _heart_grid_metrics(model, avail_w, scale)
+    max_life = max(n_hearts * 4, int(model.get("max_life") or (n_hearts * 4)))
+    cur_life = max(0, min(max_life, int(model.get("life") if "life" in model else max_life)))
+    dbl_def = bool(model.get("double_defense"))
+    outline_col = QColor("#ffffff") if dbl_def else QColor("#f2b8c2")
+    outline_w = max(1.2, 1.5 * scale) if dbl_def else max(0.8, 1.0 * scale)
+    for i in range(n_hearts):
+        r = i // 10
+        c = i % 10
+        hx = x0 + c * (sz + gap)
+        hy = y0 + r * (sz + gap)
+        q_val = max(0, min(4, cur_life - i * 4))
+        hpath = _make_heart_path(hx, hy, sz)
+        p.save()
+        p.setClipPath(hpath)
+        p.fillRect(QRectF(hx, hy, sz, sz), QColor(36, 26, 30, 195))
+        if q_val >= 4:
+            p.fillRect(QRectF(hx, hy, sz, sz), QColor("#e03e52"))
+        elif q_val > 0:
+            half = sz * 0.5
+            quads = (
+                QRectF(hx, hy, half, half),
+                QRectF(hx, hy + half, half, half + 1.0),
+                QRectF(hx + half, hy + half, half + 1.0, half + 1.0),
+                QRectF(hx + half, hy, half + 1.0, half),
+            )
+            for qi in range(q_val):
+                p.fillRect(quads[qi], QColor("#e03e52"))
+        p.restore()
+        p.save()
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(outline_col if q_val > 0 or dbl_def else QColor(125, 132, 140, 170), outline_w))
+        p.drawPath(hpath)
+        p.restore()
+    return total_h
+
+
+def _draw_health_bar(p: QPainter, model: Dict[str, Any], x0: float, y0: float, avail_w: int, bar_h: int, scale: float, draw_text_fn, val_font: QFont) -> int:
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    ico_sz = max(11, int(round(13 * scale)))
+    ico_gap = max(4.0, 4.5 * scale)
+    hearts_n = max(3, int(model.get("hearts") or 3))
+    max_life = max(hearts_n * 4, int(model.get("max_life") or (hearts_n * 4)))
+    cur_life = max(0, min(max_life, int(model.get("life") if "life" in model else max_life)))
+    dbl_def = bool(model.get("double_defense"))
+    ratio = float(cur_life) / float(max(1, max_life))
+    hy = y0 + (bar_h - ico_sz) / 2.0
+    hpath = _make_heart_path(x0, hy, float(ico_sz))
+    p.save()
+    p.setBrush(QColor("#e03e52"))
+    p.setPen(QPen(QColor("#ffffff" if dbl_def else "#ffd6dc"), max(1.1, 1.3 * scale) if dbl_def else max(0.9, 1.0 * scale)))
+    p.drawPath(hpath)
+    p.restore()
+    bx = x0 + ico_sz + ico_gap
+    bw = max(40.0, float(avail_w) - ico_sz - ico_gap)
+    bh = max(9.0, bar_h - 3.0)
+    by = y0 + (bar_h - bh) / 2.0
+    rad = bh * 0.42
+    p.save()
+    p.setBrush(QColor(24, 18, 22, 185))
+    p.setPen(QPen(QColor("#ffffff" if dbl_def else "#d98896"), max(1.3, 1.6 * scale) if dbl_def else 1.0))
+    p.drawRoundedRect(QRectF(bx, by, bw, bh), rad, rad)
+    if ratio > 0.0:
+        fill_col = QColor("#e03e52" if ratio > 0.5 else ("#e8923a" if ratio > 0.25 else "#ff3b3b"))
+        fw = max(bh * 0.6, (bw - 2.0) * ratio)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fill_col)
+        p.drawRoundedRect(QRectF(bx + 1.0, by + 1.0, min(bw - 2.0, fw), bh - 2.0), max(2.0, rad - 1.0), max(2.0, rad - 1.0))
+    p.restore()
+    cur_h = round(cur_life / 4.0, 2)
+    max_h = max_life // 4
+    cur_s = str(int(cur_h)) if abs(cur_h - round(cur_h)) < 0.01 else f"{cur_h:g}"
+    hp_lbl = f"{cur_s}/{max_h}" + (" 2xDEF" if dbl_def else "")
+    draw_text_fn(p, QRectF(bx + 4.0, y0, bw - 8.0, bar_h), hp_lbl, text_c, shadow_c, val_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    return bar_h
+
+
+def _draw_magic_bar(p: QPainter, model: Dict[str, Any], x0: float, y0: float, avail_w: int, bar_h: int, scale: float, search_dirs: List[Path], draw_text_fn, small_font: QFont, val_font: QFont) -> int:
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+    ico_sz = max(11, int(round(13 * scale)))
+    ico_gap = max(4.0, 4.5 * scale)
+    mlvl = max(0, min(2, int(model.get("magic_level") or 0)))
+    max_mp = int(model.get("max_magic") or (96 if mlvl >= 2 else (48 if mlvl == 1 else 0)))
+    cur_mp = max(0, min(max_mp, int(model.get("magic") if "magic" in model else max_mp))) if max_mp > 0 else 0
+    m_tok = "Item_FairyBless_MPDouble" if mlvl >= 2 else "Item_FairyBless_MP"
+    m_pm = _resolve_hud_icon(m_tok, search_dirs, ico_sz, mlvl > 0)
+    if not m_pm.isNull():
+        p.drawPixmap(int(round(x0)), int(round(y0 + (bar_h - m_pm.height()) / 2.0)), m_pm)
+    else:
+        draw_text_fn(p, QRectF(x0, y0, ico_sz + 2, bar_h), "MP", QColor("#4fd1ff" if mlvl >= 2 else ("#46d67a" if mlvl == 1 else missing_c)), shadow_c, small_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    bx = x0 + ico_sz + ico_gap
+    full_bw = max(40.0, float(avail_w) - ico_sz - ico_gap)
+    bw = full_bw if mlvl >= 2 else max(36.0, full_bw * 0.56)
+    bh = max(9.0, bar_h - 3.0)
+    by = y0 + (bar_h - bh) / 2.0
+    rad = bh * 0.42
+    p.save()
+    p.setBrush(QColor(16, 24, 28, 185))
+    if mlvl >= 2:
+        p.setPen(QPen(QColor("#b8eeff"), max(1.4, 1.7 * scale)))
+    elif mlvl == 1:
+        p.setPen(QPen(QColor("#8ee0a8"), 1.0))
+    else:
+        p.setPen(QPen(QColor(130, 140, 148, 120), 1.0))
+    p.drawRoundedRect(QRectF(bx, by, bw, bh), rad, rad)
+    if max_mp > 0 and cur_mp > 0:
+        m_ratio = float(cur_mp) / float(max_mp)
+        m_fill = QColor("#2eb8ff" if mlvl >= 2 else "#38c96b")
+        fw = max(bh * 0.5, (bw - 2.0) * m_ratio)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(m_fill)
+        p.drawRoundedRect(QRectF(bx + 1.0, by + 1.0, min(bw - 2.0, fw), bh - 2.0), max(2.0, rad - 1.0), max(2.0, rad - 1.0))
+    p.restore()
+    if mlvl >= 2:
+        draw_text_fn(p, QRectF(bx + 4.0, y0, bw - 8.0, bar_h), "2x", QColor("#d4f4ff"), shadow_c, val_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        draw_text_fn(p, QRectF(bx + 4.0, y0, bw - 8.0, bar_h), f"{cur_mp}/{max_mp}", text_c, shadow_c, val_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    elif mlvl == 1:
+        draw_text_fn(p, QRectF(bx + 4.0, y0, bw - 8.0, bar_h), f"{cur_mp}/{max_mp}", text_c, shadow_c, val_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    else:
+        draw_text_fn(p, QRectF(bx + 4.0, y0, bw - 8.0, bar_h), "—", missing_c, shadow_c, val_font, Qt.AlignmentFlag.AlignCenter)
+    return bar_h
+
+
+def _draw_counters_row(p: QPainter, model: Dict[str, Any], sections: Dict[str, bool], x0: int, y: int, avail_w: int, line: int, scale: float, search_dirs: List[Path], draw_text_fn, small_font: QFont, bold_font: QFont) -> None:
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+    stat_ico = max(11, int(round(13 * scale)))
+    c_gap = max(3.0, 3.0 * scale)
+    p.setFont(bold_font)
+    fm_bold = p.fontMetrics()
+    counter_widgets = []
+    if sections.get("skulltulas", True):
+        skulls = max(0, int(model.get("skulltulas") or 0))
+        gs_txt = str(skulls)
+        gs_tw = fm_bold.horizontalAdvance(gs_txt)
+        gs_pm = _resolve_hud_icon("Item_Token_Gold", search_dirs, stat_ico, skulls > 0)
+        gs_iw = float(gs_pm.width()) if not gs_pm.isNull() else float(16 * scale)
+        def _draw_gs(bx: float, _gs=skulls, _txt=gs_txt, _pm=gs_pm, _iw=gs_iw, _tw=gs_tw, _y=y) -> None:
+            if not _pm.isNull():
+                p.drawPixmap(int(round(bx)), int(round(_y + (line - _pm.height()) / 2.0)), _pm)
+            else:
+                draw_text_fn(p, QRectF(bx, _y, _iw + 4, line), "GS", QColor("#e6c253"), shadow_c, small_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            draw_text_fn(p, QRectF(bx + _iw + c_gap, _y, _tw + 6.0, line), _txt, QColor("#e6c253") if _gs > 0 else missing_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        counter_widgets.append(("skulltulas", gs_iw + c_gap + gs_tw, _draw_gs))
+    if sections.get("heart_pieces", True):
+        hp = max(0, int(model.get("heart_pieces") or 0)) % 4
+        hp_txt = f"{hp}/4"
+        hp_tw = fm_bold.horizontalAdvance(hp_txt)
+        hp_ico = float(stat_ico)
+        def _draw_hp(bx: float, _hp=hp, _txt=hp_txt, _ico=hp_ico, _tw=hp_tw, _y=y) -> None:
+            hy = _y + (line - _ico) / 2.0
+            cxh = bx + _ico * 0.5
+            hpath = _make_heart_path(bx, hy, _ico)
+            p.save()
+            p.setClipPath(hpath)
+            p.fillRect(QRectF(bx, hy, _ico, _ico), QColor(52, 58, 64, 195))
+            half_h = _ico * 0.5
+            quads = (QRectF(bx + half_h, hy, half_h + 1.0, half_h), QRectF(bx + half_h, hy + half_h, half_h + 1.0, half_h + 1.0), QRectF(bx, hy + half_h, half_h, half_h + 1.0), QRectF(bx, hy, half_h, half_h))
+            for q_idx in range(_hp):
+                p.fillRect(quads[q_idx], QColor("#e8566a"))
+            p.setPen(QPen(QColor(16, 16, 16, 180), max(0.8, 0.9 * scale)))
+            p.drawLine(QPointF(cxh, hy), QPointF(cxh, hy + _ico))
+            p.drawLine(QPointF(bx, hy + half_h), QPointF(bx + _ico, hy + half_h))
+            p.restore()
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor("#f5d6db") if _hp > 0 else missing_c, max(1.0, 1.1 * scale)))
+            p.drawPath(hpath)
+            draw_text_fn(p, QRectF(bx + _ico + c_gap, _y, _tw + 6.0, line), _txt, QColor("#f2798a") if _hp > 0 else missing_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        counter_widgets.append(("heart_pieces", hp_ico + c_gap + hp_tw, _draw_hp))
+    if sections.get("rupees", True):
+        rupees = max(0, int(model.get("rupees") or 0))
+        rp_txt = str(rupees)
+        rp_tw = fm_bold.horizontalAdvance(rp_txt)
+        rp_pm = _resolve_hud_icon("Obj_Rupee_Green", search_dirs, stat_ico, rupees > 0)
+        rp_iw = float(rp_pm.width()) if not rp_pm.isNull() else float(12 * scale)
+        def _draw_rp(bx: float, _rp=rupees, _txt=rp_txt, _pm=rp_pm, _iw=rp_iw, _tw=rp_tw, _y=y) -> None:
+            if not _pm.isNull():
+                p.drawPixmap(int(round(bx)), int(round(_y + (line - _pm.height()) / 2.0)), _pm)
+            else:
+                draw_text_fn(p, QRectF(bx, _y, _iw + 2, line), "◆", QColor("#5ce08e"), shadow_c, small_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            draw_text_fn(p, QRectF(bx + _iw + c_gap, _y, _tw + 6.0, line), _txt, QColor("#5ce08e") if _rp > 0 else missing_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        counter_widgets.append(("rupees", rp_iw + c_gap + rp_tw, _draw_rp))
+    n_cw = len(counter_widgets)
+    if n_cw == 1:
+        cname, cw, cdraw = counter_widgets[0]
+        if cname == "rupees":
+            cdraw(float(x0 + avail_w) - cw)
+        elif cname == "heart_pieces":
+            cdraw(float(x0) + (avail_w - cw) / 2.0)
+        else:
+            cdraw(float(x0))
+    elif n_cw > 1:
+        total_cw = sum(cw for _, cw, _ in counter_widgets)
+        step_gap = max(4.0, (float(avail_w) - total_cw) / float(n_cw - 1))
+        cx_cur = float(x0)
+        for idx_c, (_cname, cw, cdraw) in enumerate(counter_widgets):
+            if idx_c == n_cw - 1:
+                cx_cur = max(cx_cur, float(x0 + avail_w) - cw)
+            cdraw(cx_cur)
+            cx_cur += cw + step_gap
+
+
+def _vitals_section_height(model: Dict[str, Any], sections: Dict[str, bool], scale: float, line: int, avail_w: int = 240, health_style: str = "hearts") -> int:
+    bar_h = max(13, int(round(15 * scale)))
+    bar_gap = max(2, int(round(3 * scale)))
+    h = 0
+    if sections.get("hearts", True):
+        if health_style == "hearts":
+            _n, _r, _sz, _g, hh = _heart_grid_metrics(model, avail_w, scale)
+            h += hh + bar_gap
+        else:
+            h += bar_h + bar_gap
+    if sections.get("magic", True):
+        h += bar_h + bar_gap
+    if any(sections.get(k, True) for k in ("skulltulas", "heart_pieces", "rupees")):
+        h += line
+    if model.get("souls") and sections.get("souls", True):
+        h += line
+    if sections.get("checks", True):
+        h += line
+    return h
+
+
+def _paint_vitals_section(
+    p: QPainter,
+    model: Dict[str, Any],
+    sections: Dict[str, bool],
+    x0: int,
+    y0: int,
+    avail_w: int,
+    scale: float,
+    line: int,
+    search_dirs: List[Path],
+    draw_text_fn,
+    health_style: str = "hearts",
+) -> int:
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    accent_c = QColor(getattr(game_overlay, "ACCENT", "#a2e2b8"))
+    small_font = QFont()
+    small_font.setPointSizeF(max(5.8, 6.6 * scale))
+    small_font.setBold(True)
+    val_font = QFont()
+    val_font.setPointSizeF(max(6.4, 7.4 * scale))
+    val_font.setBold(True)
+    bold_font = QFont()
+    bold_font.setPointSizeF(max(7.5, 9.0 * scale))
+    bold_font.setBold(True)
+    bar_h = max(13, int(round(15 * scale)))
+    bar_gap = max(2, int(round(3 * scale)))
+    y = y0
+    if sections.get("hearts", True):
+        if health_style == "hearts":
+            y += _draw_dynamic_hearts(p, model, float(x0), float(y), avail_w, scale) + bar_gap
+        else:
+            y += _draw_health_bar(p, model, float(x0), float(y), avail_w, bar_h, scale, draw_text_fn, val_font) + bar_gap
+    if sections.get("magic", True):
+        y += _draw_magic_bar(p, model, float(x0), float(y), avail_w, bar_h, scale, search_dirs, draw_text_fn, small_font, val_font) + bar_gap
+    if any(sections.get(k, True) for k in ("skulltulas", "heart_pieces", "rupees")):
+        _draw_counters_row(p, model, sections, x0, y, avail_w, line, scale, search_dirs, draw_text_fn, small_font, bold_font)
+        y += line
+    def _draw_count(name: str, done_v: int, total_v: int) -> None:
+        nonlocal y
+        row_r = QRectF(x0, y, avail_w, line)
+        draw_text_fn(p, row_r, name, text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        draw_text_fn(p, row_r, f"{done_v}/{total_v}", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        y += line
+    souls = model.get("souls")
+    if souls and sections.get("souls", True):
+        _draw_count("Souls", int(souls[0]), int(souls[1]))
+    if sections.get("checks", True):
+        _draw_count("Checks", int(model.get("done") or 0), int(model.get("total") or 0))
+    return y - y0
+
+
+def _stats_horizontal_size(model: Dict[str, Any], sections: Dict[str, bool], scale: float, health_style: str = "hearts") -> Tuple[int, int]:
+    pad = max(4, int(round(5 * scale)))
+    bar_h = max(13, int(round(15 * scale)))
+    bar_gap = max(2, int(round(3 * scale)))
+    line = max(13, int(round(16 * scale)))
+    sep_w = max(10, int(round(12 * scale)))
+    has_left = bool(sections.get("hearts", True) or sections.get("magic", True))
+    has_cnt = any(sections.get(k, True) for k in ("skulltulas", "heart_pieces", "rupees"))
+    has_prog = bool((model.get("souls") and sections.get("souls", True)) or sections.get("checks", True))
+    has_right = has_cnt or has_prog
+    left_w = max(175, int(round(196 * scale))) if has_left else 0
+    right_w = max(175, int(round(196 * scale))) if has_right else 0
+    left_h = 0
+    if sections.get("hearts", True):
+        if health_style == "hearts":
+            _n, _r, _sz, _g, hh = _heart_grid_metrics(model, left_w, scale)
+            left_h += hh
+        else:
+            left_h += bar_h
+    if sections.get("magic", True):
+        left_h += (bar_gap if left_h > 0 else 0) + bar_h
+    right_h = (line if has_cnt else 0) + ((bar_gap if has_cnt else 0) + line if has_prog else 0)
+    w = 2 * pad + left_w + (sep_w if (has_left and has_right) else 0) + right_w
+    h = 2 * pad + max(24, left_h, right_h)
+    return (max(180, w), max(32, h))
+
+
+def _paint_vitals_horizontal(p: QPainter, model: Dict[str, Any], sections: Dict[str, bool], w: int, h: int, scale: float, search_dirs: List[Path], draw_text_fn, health_style: str = "hearts") -> None:
+    pad = max(4, int(round(5 * scale)))
+    bar_h = max(13, int(round(15 * scale)))
+    bar_gap = max(2, int(round(3 * scale)))
+    line = max(13, int(round(16 * scale)))
+    sep_w = max(10, int(round(12 * scale)))
+    text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    accent_c = QColor(getattr(game_overlay, "ACCENT", "#a2e2b8"))
+    small_font = QFont()
+    small_font.setPointSizeF(max(5.8, 6.6 * scale))
+    small_font.setBold(True)
+    val_font = QFont()
+    val_font.setPointSizeF(max(6.4, 7.4 * scale))
+    val_font.setBold(True)
+    bold_font = QFont()
+    bold_font.setPointSizeF(max(7.2, 8.6 * scale))
+    bold_font.setBold(True)
+    has_left = bool(sections.get("hearts", True) or sections.get("magic", True))
+    has_cnt = any(sections.get(k, True) for k in ("skulltulas", "heart_pieces", "rupees"))
+    souls = model.get("souls") if sections.get("souls", True) else None
+    show_checks = bool(sections.get("checks", True))
+    has_prog = bool(souls or show_checks)
+    has_right = has_cnt or has_prog
+    left_w = max(175, int(round(196 * scale))) if has_left else 0
+    cx = pad
+    if has_left:
+        lh = 0
+        if sections.get("hearts", True):
+            lh += _heart_grid_metrics(model, left_w, scale)[4] if health_style == "hearts" else bar_h
+        if sections.get("magic", True):
+            lh += (bar_gap if lh > 0 else 0) + bar_h
+        ly = int(round((h - lh) / 2.0))
+        if sections.get("hearts", True):
+            if health_style == "hearts":
+                ly += _draw_dynamic_hearts(p, model, float(cx), float(ly), left_w, scale) + bar_gap
+            else:
+                ly += _draw_health_bar(p, model, float(cx), float(ly), left_w, bar_h, scale, draw_text_fn, val_font) + bar_gap
+        if sections.get("magic", True):
+            _draw_magic_bar(p, model, float(cx), float(ly), left_w, bar_h, scale, search_dirs, draw_text_fn, small_font, val_font)
+        cx += left_w
+    if has_left and has_right:
+        p.save()
+        p.setPen(QPen(QColor(217, 177, 59, 115), 1.0))
+        sx = cx + sep_w * 0.5
+        p.drawLine(QPointF(sx, pad + 2), QPointF(sx, h - pad - 2))
+        p.restore()
+        cx += sep_w
+    if has_right:
+        rw = max(120, w - cx - pad)
+        rh = (line if has_cnt else 0) + ((bar_gap if has_cnt else 0) + line if has_prog else 0)
+        ry = int(round((h - rh) / 2.0))
+        if has_cnt:
+            _draw_counters_row(p, model, sections, cx, ry, rw, line, scale, search_dirs, draw_text_fn, small_font, bold_font)
+            ry += line + bar_gap
+        if has_prog:
+            if souls and show_checks:
+                half_w = rw * 0.46
+                draw_text_fn(p, QRectF(cx, ry, half_w, line), f"Souls {int(souls[0])}/{int(souls[1])}", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                draw_text_fn(p, QRectF(cx + rw * 0.48, ry, rw * 0.52, line), f"Checks {int(model.get('done') or 0)}/{int(model.get('total') or 0)}", text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            elif souls:
+                draw_text_fn(p, QRectF(cx, ry, rw, line), "Souls", text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                draw_text_fn(p, QRectF(cx, ry, rw, line), f"{int(souls[0])}/{int(souls[1])}", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            elif show_checks:
+                draw_text_fn(p, QRectF(cx, ry, rw, line), "Checks", text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                draw_text_fn(p, QRectF(cx, ry, rw, line), f"{int(model.get('done') or 0)}/{int(model.get('total') or 0)}", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
 class _HudCanvas(QWidget):
     """Mozencaz v0.8.5 borderless HUD renderer with outlined text and floating icons."""
 
@@ -814,11 +1216,14 @@ class _HudCanvas(QWidget):
             "rupees": True,
             "skulltulas": True,
             "hearts": True,
+            "magic": True,
             "heart_pieces": True,
             "checks": True,
         }
         self.bg_opacity: int = 0
         self.dungeon_placement: str = "embedded"
+        self.stats_placement: str = "embedded"
+        self.health_style: str = "hearts"
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._recompute_size()
 
@@ -879,6 +1284,22 @@ class _HudCanvas(QWidget):
     def _show_embedded_dungeons(self) -> bool:
         return bool(self.sections.get("keys", True)) and self.dungeon_placement == "embedded"
 
+    def set_stats_placement(self, mode: str) -> None:
+        val = mode if mode in ("embedded", "separate") else "embedded"
+        if val != self.stats_placement:
+            self.stats_placement = val
+            self._recompute_size()
+            self.update()
+
+    def set_health_style(self, style: str) -> None:
+        val = style if style in ("hearts", "bar") else "hearts"
+        if val != self.health_style:
+            self.health_style = val
+            self._recompute_size()
+            self.update()
+    def _show_embedded_stats(self) -> bool:
+        return self.stats_placement == "embedded" and _has_vitals_content(self.model, self.sections)
+
     def _metrics(self) -> Tuple[int, int, int, int]:
         s = self.scale_factor
         cell = max(16, int(round(26 * s)))
@@ -909,13 +1330,10 @@ class _HudCanvas(QWidget):
         if dungeons:
             _dc, _dr, _dw, _dh, d_total_h = _dungeon_grid_layout(dungeons, w - 2 * pad, s)
             h += d_total_h + gap + max(2, int(round(2 * s)))
-        text_lines = (
-            int(self._has_counter_row())
-            + int(bool(self.model.get("souls")) and bool(self.sections.get("souls", True)))
-            + int(bool(self.sections.get("checks", True)))
-        )
-        if text_lines > 0:
-            h += max(3, int(round(4 * s))) + text_lines * line
+        if self._show_embedded_stats():
+            vh = _vitals_section_height(self.model, self.sections, s, line, w - 2 * pad, self.health_style)
+            if vh > 0:
+                h += max(3, int(round(4 * s))) + vh
         self.setFixedSize(max(160, w), max(64, h))
 
     @staticmethod
@@ -1079,175 +1497,9 @@ class _HudCanvas(QWidget):
         if dungeons:
             y += max(2, int(round(2 * s)))
             y += _paint_dungeon_groups(p, dungeons, pad, y, w - 2 * pad, s, self.search_dirs, self._draw_outlined_text) + gap
-        y += max(3, int(round(4 * s)))
-
-        def _draw_count(name: str, done_v: int, total_v: int) -> None:
-            nonlocal y
-            row_r = QRectF(pad, y, w - 2 * pad, line)
-            self._draw_outlined_text(
-                p, row_r, name, text_c, shadow_c, bold_font,
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            )
-            self._draw_outlined_text(
-                p, row_r, f"{done_v}/{total_v}", accent_c, shadow_c, bold_font,
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-            )
-            y += line
-
-        # Dynamic counters row: Gold Skulltulas, Total Hearts, Heart Pieces, and Rupees
-        if self._has_counter_row():
-            stat_ico = max(11, int(round(13 * s)))
-            ico_gap = max(3.0, 3.0 * s)
-            p.setFont(bold_font)
-            fm_bold = p.fontMetrics()
-            counter_widgets = []
-
-            def _make_heart_path(hx: float, hy: float, hsz: float) -> QPainterPath:
-                hpath = QPainterPath()
-                cxh = hx + hsz * 0.5
-                hpath.moveTo(cxh, hy + hsz * 0.92)
-                hpath.cubicTo(hx + hsz * 0.02, hy + hsz * 0.58, hx, hy + hsz * 0.14, hx + hsz * 0.28, hy + hsz * 0.08)
-                hpath.cubicTo(hx + hsz * 0.42, hy + hsz * 0.05, cxh, hy + hsz * 0.22, cxh, hy + hsz * 0.28)
-                hpath.cubicTo(cxh, hy + hsz * 0.22, hx + hsz * 0.58, hy + hsz * 0.05, hx + hsz * 0.72, hy + hsz * 0.08)
-                hpath.cubicTo(hx + hsz, hy + hsz * 0.14, hx + hsz * 0.98, hy + hsz * 0.58, cxh, hy + hsz * 0.92)
-                hpath.closeSubpath()
-                return hpath
-
-            if self.sections.get("skulltulas", True):
-                skulls = max(0, int(self.model.get("skulltulas") or 0))
-                gs_txt = str(skulls)
-                gs_tw = fm_bold.horizontalAdvance(gs_txt)
-                gs_pm = _resolve_hud_icon("Item_Token_Gold", self.search_dirs, stat_ico, skulls > 0)
-                gs_iw = float(gs_pm.width()) if not gs_pm.isNull() else float(16 * s)
-                gs_w = gs_iw + ico_gap + gs_tw
-
-                def _draw_gs(bx: float, _gs=skulls, _txt=gs_txt, _pm=gs_pm, _iw=gs_iw, _tw=gs_tw) -> None:
-                    if not _pm.isNull():
-                        p.drawPixmap(int(round(bx)), int(round(y + (line - _pm.height()) / 2.0)), _pm)
-                    else:
-                        self._draw_outlined_text(
-                            p, QRectF(bx, y, _iw + 4, line), "GS", QColor("#e6c253"), shadow_c, small_font,
-                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                        )
-                    self._draw_outlined_text(
-                        p, QRectF(bx + _iw + ico_gap, y, _tw + 6.0, line), _txt,
-                        QColor("#e6c253") if _gs > 0 else missing_c, shadow_c, bold_font,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    )
-
-                counter_widgets.append(("skulltulas", gs_w, _draw_gs))
-
-            if self.sections.get("hearts", True):
-                hearts_n = max(3, int(self.model.get("hearts") or 3))
-                ht_txt = str(hearts_n)
-                ht_tw = fm_bold.horizontalAdvance(ht_txt)
-                ht_ico = float(stat_ico)
-                ht_w = ht_ico + ico_gap + ht_tw
-
-                def _draw_hearts(bx: float, _hn=hearts_n, _txt=ht_txt, _ico=ht_ico, _tw=ht_tw) -> None:
-                    hy = y + (line - _ico) / 2.0
-                    hpath = _make_heart_path(bx, hy, _ico)
-                    p.save()
-                    p.setBrush(QColor("#e03e52"))
-                    p.setPen(QPen(QColor("#ffd6dc"), max(0.9, 1.0 * s)))
-                    p.drawPath(hpath)
-                    p.restore()
-                    self._draw_outlined_text(
-                        p, QRectF(bx + _ico + ico_gap, y, _tw + 6.0, line), _txt,
-                        QColor("#ff8fa0") if _hn > 3 else text_c, shadow_c, bold_font,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    )
-
-                counter_widgets.append(("hearts", ht_w, _draw_hearts))
-
-            if self.sections.get("heart_pieces", True):
-                hp = max(0, int(self.model.get("heart_pieces") or 0)) % 4
-                hp_txt = f"{hp}/4"
-                hp_tw = fm_bold.horizontalAdvance(hp_txt)
-                hp_ico = float(stat_ico)
-                hp_w = hp_ico + ico_gap + hp_tw
-
-                def _draw_hp(bx: float, _hp=hp, _txt=hp_txt, _ico=hp_ico, _tw=hp_tw) -> None:
-                    hy = y + (line - _ico) / 2.0
-                    cxh = bx + _ico * 0.5
-                    hpath = _make_heart_path(bx, hy, _ico)
-                    p.save()
-                    p.setClipPath(hpath)
-                    p.fillRect(QRectF(bx, hy, _ico, _ico), QColor(52, 58, 64, 195))
-                    half_h = _ico * 0.5
-                    quads = (
-                        QRectF(bx + half_h, hy, half_h + 1.0, half_h),
-                        QRectF(bx + half_h, hy + half_h, half_h + 1.0, half_h + 1.0),
-                        QRectF(bx, hy + half_h, half_h, half_h + 1.0),
-                        QRectF(bx, hy, half_h, half_h),
-                    )
-                    for q_idx in range(_hp):
-                        p.fillRect(quads[q_idx], QColor("#e8566a"))
-                    p.setPen(QPen(QColor(16, 16, 16, 180), max(0.8, 0.9 * s)))
-                    p.drawLine(QPointF(cxh, hy), QPointF(cxh, hy + _ico))
-                    p.drawLine(QPointF(bx, hy + half_h), QPointF(bx + _ico, hy + half_h))
-                    p.restore()
-                    p.setBrush(Qt.BrushStyle.NoBrush)
-                    p.setPen(QPen(QColor("#f5d6db") if _hp > 0 else missing_c, max(1.0, 1.1 * s)))
-                    p.drawPath(hpath)
-                    self._draw_outlined_text(
-                        p, QRectF(bx + _ico + ico_gap, y, _tw + 6.0, line), _txt,
-                        QColor("#f2798a") if _hp > 0 else missing_c, shadow_c, bold_font,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    )
-
-                counter_widgets.append(("heart_pieces", hp_w, _draw_hp))
-
-            if self.sections.get("rupees", True):
-                rupees = max(0, int(self.model.get("rupees") or 0))
-                rp_txt = str(rupees)
-                rp_tw = fm_bold.horizontalAdvance(rp_txt)
-                rp_pm = _resolve_hud_icon("Obj_Rupee_Green", self.search_dirs, stat_ico, rupees > 0)
-                rp_iw = float(rp_pm.width()) if not rp_pm.isNull() else float(12 * s)
-                rp_w = rp_iw + ico_gap + rp_tw
-
-                def _draw_rp(bx: float, _rp=rupees, _txt=rp_txt, _pm=rp_pm, _iw=rp_iw, _tw=rp_tw) -> None:
-                    if not _pm.isNull():
-                        p.drawPixmap(int(round(bx)), int(round(y + (line - _pm.height()) / 2.0)), _pm)
-                    else:
-                        self._draw_outlined_text(
-                            p, QRectF(bx, y, _iw + 2, line), "◆", QColor("#5ce08e"), shadow_c, small_font,
-                            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                        )
-                    self._draw_outlined_text(
-                        p, QRectF(bx + _iw + ico_gap, y, _tw + 6.0, line), _txt,
-                        QColor("#5ce08e") if _rp > 0 else missing_c, shadow_c, bold_font,
-                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                    )
-
-                counter_widgets.append(("rupees", rp_w, _draw_rp))
-
-            avail_cw = max(1.0, float(w - 2 * pad))
-            n_cw = len(counter_widgets)
-            if n_cw == 1:
-                cname, cw, cdraw = counter_widgets[0]
-                if cname == "rupees":
-                    cdraw(float(w - pad) - cw)
-                elif cname in ("hearts", "heart_pieces"):
-                    cdraw((w - cw) / 2.0)
-                else:
-                    cdraw(float(pad))
-            else:
-                total_cw = sum(cw for _, cw, _ in counter_widgets)
-                step_gap = max(4.0, (avail_cw - total_cw) / float(n_cw - 1))
-                cx_cur = float(pad)
-                for idx_c, (_cname, cw, cdraw) in enumerate(counter_widgets):
-                    if idx_c == n_cw - 1:
-                        cx_cur = max(cx_cur, float(w - pad) - cw)
-                    cdraw(cx_cur)
-                    cx_cur += cw + step_gap
-            y += line
-
-        souls = self.model.get("souls")
-        if souls and self.sections.get("souls", True):
-            _draw_count("Souls", int(souls[0]), int(souls[1]))
-        if self.sections.get("checks", True):
-            _draw_count("Checks", int(self.model.get("done") or 0), int(self.model.get("total") or 0))
+        if self._show_embedded_stats():
+            y += max(3, int(round(4 * s)))
+            _paint_vitals_section(p, self.model, self.sections, pad, y, w - 2 * pad, s, line, self.search_dirs, self._draw_outlined_text, self.health_style)
         p.end()
 
 class QtGameHud(QWidget):
@@ -1509,7 +1761,10 @@ class QtGameHud(QWidget):
             self.adjustSize()
 
     def _on_opacity_changed(self, value: int) -> None:
-        if self.state is not None and hasattr(self.state, "set_hud_bg_opacity"):
+        wkey = getattr(self, "_opacity_key", "main")
+        if self.state is not None and hasattr(self.state, "set_hud_window_opacity"):
+            self.state.set_hud_window_opacity(wkey, value)
+        elif self.state is not None and hasattr(self.state, "set_hud_bg_opacity"):
             self.state.set_hud_bg_opacity(value)
         else:
             self.canvas.set_bg_opacity(value)
@@ -1537,6 +1792,10 @@ class QtGameHud(QWidget):
         self.canvas.set_bg_opacity(bg_op)
         dp = str(getattr(self.state, "hud_dungeon_placement", "embedded") or "embedded") if self.state is not None else "embedded"
         self.canvas.set_dungeon_placement(dp)
+        sp = str(getattr(self.state, "hud_stats_placement", "embedded") or "embedded") if self.state is not None else "embedded"
+        self.canvas.set_stats_placement(sp)
+        hs = str(getattr(self.state, "hud_health_style", "hearts") or "hearts") if self.state is not None else "hearts"
+        self.canvas.set_health_style(hs)
         if self.state is not None and hasattr(self.state, "hud_scale"):
             st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
             if abs(st_sc - self.scale_factor) >= 0.001:
@@ -2051,6 +2310,7 @@ class QtDungeonHud(QtGameHud):
         pos_f = Path(position_file) if position_file else (state_dir() / "dungeon_overlay_position.json")
         super().__init__(state, fonts, position_file=pos_f)
         self.setWindowTitle("OoT Randomizer Dungeons HUD")
+        self._opacity_key: str = "dungeon"
         self.panel.layout().removeWidget(self.canvas)
         self.canvas.deleteLater()
         self.canvas = _DungeonCanvas(self.panel)
@@ -2084,7 +2344,7 @@ class QtDungeonHud(QtGameHud):
             self.adjustSize()
 
     def _sync_sections_from_state(self) -> None:
-        bg_op = max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0
+        bg_op = self.state.effective_hud_opacity("dungeon") if (self.state is not None and hasattr(self.state, "effective_hud_opacity")) else (max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0)
         self.opacity_slider.blockSignals(True)
         self.opacity_slider.setValue(bg_op)
         self.opacity_slider.blockSignals(False)
@@ -2094,6 +2354,190 @@ class QtDungeonHud(QtGameHud):
             self.orient_btn.setText("⇔" if orient == "horizontal" else "⇕")
         if hasattr(self.canvas, "set_orientation"):
             self.canvas.set_orientation(orient)
+        if self.state is not None and hasattr(self.state, "hud_scale"):
+            st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
+            if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:
+                self.scale_factor = st_sc
+                self.canvas.set_data(self.canvas.model, self.scale_factor, self.canvas.search_dirs)
+        self.adjustSize()
+        if self.isVisible():
+            self._ensure_within_screen_bounds()
+
+    def _load_multimon_state(self) -> None:
+        if getattr(self, "_mm_state_loaded", False):
+            return
+        self._mm_state_loaded = True
+        self._preferred_screen_name = None
+        self._norm_pos = None
+        self._bound_screen = None
+        if self.position_file.is_file():
+            try:
+                raw = json.loads(self.position_file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    sn = raw.get("screen_name")
+                    if isinstance(sn, str) and sn.strip():
+                        self._preferred_screen_name = sn.strip()
+                    rx, ry = raw.get("rx"), raw.get("ry")
+                    if isinstance(rx, (int, float)) and isinstance(ry, (int, float)):
+                        self._norm_pos = (max(0.0, min(1.0, float(rx))), max(0.0, min(1.0, float(ry))))
+            except Exception:
+                pass
+
+    def _save_multimon_state(self) -> None:
+        self._save_prefs()
+        try:
+            data = json.loads(self.position_file.read_text(encoding="utf-8")) if self.position_file.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            if getattr(self, "_preferred_screen_name", None):
+                data["screen_name"] = self._preferred_screen_name
+            if getattr(self, "_norm_pos", None) is not None:
+                data["rx"] = round(float(self._norm_pos[0]), 4)
+                data["ry"] = round(float(self._norm_pos[1]), 4)
+            self.position_file.parent.mkdir(parents=True, exist_ok=True)
+            self.position_file.write_text(json.dumps(data), encoding="utf-8")
+        except Exception:
+            pass
+
+
+class _StatsCanvas(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.model: Dict[str, Any] = game_overlay.overlay_model({}, set(), set(), [], {})
+        self.scale_factor: float = 1.0
+        self.search_dirs: List[Path] = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
+        self.sections: Dict[str, bool] = {"hearts": True, "magic": True, "skulltulas": True, "heart_pieces": True, "rupees": True, "souls": True, "checks": True}
+        self.bg_opacity: int = 0
+        self.orientation: str = "vertical"
+        self.health_style: str = "hearts"
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._recompute_size()
+
+    def set_data(self, model: Dict[str, Any], scale: float, search_dirs: List[Path]) -> None:
+        self.model = model
+        self.scale_factor = scale
+        self.search_dirs = search_dirs
+        self._recompute_size()
+        self.update()
+
+    def set_sections(self, sec_map: Dict[str, bool]) -> None:
+        if isinstance(sec_map, dict):
+            for k, v in sec_map.items():
+                if k in self.sections:
+                    self.sections[k] = bool(v)
+        self._recompute_size()
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if val != self.bg_opacity:
+            self.bg_opacity = val
+            self.update()
+
+    def set_orientation(self, mode: str) -> None:
+        val = mode if mode in ("vertical", "horizontal") else "vertical"
+        if val != self.orientation:
+            self.orientation = val
+            self._recompute_size()
+            self.update()
+
+    def set_health_style(self, style: str) -> None:
+        val = style if style in ("hearts", "bar") else "hearts"
+        if val != self.health_style:
+            self.health_style = val
+            self._recompute_size()
+            self.update()
+
+    def _recompute_size(self) -> None:
+        s = self.scale_factor
+        if self.orientation == "horizontal":
+            w, h = _stats_horizontal_size(self.model, self.sections, s, self.health_style)
+            self.setFixedSize(w, h)
+            return
+        pad = max(3, int(round(4 * s)))
+        line = max(12, int(round(15 * s)))
+        w = _hud_base_width(s)
+        vh = _vitals_section_height(self.model, self.sections, s, line, w - 2 * pad, self.health_style)
+        self.setFixedSize(w, max(28, 2 * pad + vh))
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        if self.bg_opacity > 0:
+            bg_alpha = int(round(self.bg_opacity * 2.55))
+            bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
+            rad = max(4.0, 7.0 * self.scale_factor)
+            p.setBrush(QColor(12, 22, 18, bg_alpha))
+            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
+        s = self.scale_factor
+        if self.orientation == "horizontal":
+            _paint_vitals_horizontal(p, self.model, self.sections, self.width(), self.height(), s, self.search_dirs, _HudCanvas._draw_outlined_text, self.health_style)
+        else:
+            pad = max(3, int(round(4 * s)))
+            line = max(12, int(round(15 * s)))
+            _paint_vitals_section(p, self.model, self.sections, pad, pad, self.width() - 2 * pad, s, line, self.search_dirs, _HudCanvas._draw_outlined_text, self.health_style)
+        p.end()
+
+
+class QtStatsHud(QtGameHud):
+    # Separate repositionable overlay window for Health, Dynamic Magic Meter, and Counters.
+
+    def __init__(self, state: QtAppState, fonts: FontsQt, position_file: Optional[Path] = None) -> None:
+        pos_f = Path(position_file) if position_file else (state_dir() / "stats_overlay_position.json")
+        super().__init__(state, fonts, position_file=pos_f)
+        self.setWindowTitle("OoT Randomizer Vitals & Counters HUD")
+        self._opacity_key: str = "stats"
+        self._default_norm_pos: Tuple[float, float] = (1.0, 0.08)
+        self.panel.layout().removeWidget(self.canvas)
+        self.canvas.deleteLater()
+        self.canvas = _StatsCanvas(self.panel)
+        self.panel.layout().addWidget(self.canvas)
+        self.opts_btn.setText("Dock")
+        self.opts_btn.setToolTip("Embed health, magic, and counters back into the main overlay window")
+        self.opts_btn.clicked.disconnect()
+        self.opts_btn.clicked.connect(self._dock_back)
+        self.orient_btn = QPushButton("⇕", self.panel)
+        self.orient_btn.setToolTip("Switch between Stacked card and Horizontal edge bar layout")
+        self.orient_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.orient_btn.clicked.connect(self._toggle_orientation)
+        ctrl_lay = self._ctrl_bar.layout()
+        idx_opts = ctrl_lay.indexOf(self.opts_btn)
+        ctrl_lay.insertWidget(max(0, idx_opts), self.orient_btn)
+        self._hover_controls.append(self.orient_btn)
+        self._sync_sections_from_state()
+        self._set_controls_hovered(False)
+
+    def _dock_back(self) -> None:
+        if self.state is not None and hasattr(self.state, "set_hud_stats_placement"):
+            self.state.set_hud_stats_placement("embedded")
+
+    def _toggle_orientation(self) -> None:
+        cur = str(getattr(self.state, "hud_stats_orientation", getattr(self.canvas, "orientation", "vertical")) or "vertical")
+        nxt = "horizontal" if cur == "vertical" else "vertical"
+        if self.state is not None and hasattr(self.state, "set_hud_stats_orientation"):
+            self.state.set_hud_stats_orientation(nxt)
+        elif hasattr(self.canvas, "set_orientation"):
+            self.canvas.set_orientation(nxt)
+            self.adjustSize()
+
+    def _sync_sections_from_state(self) -> None:
+        sec_map = self.state.hud_sections_dict() if (self.state is not None and hasattr(self.state, "hud_sections_dict")) else {}
+        bg_op = self.state.effective_hud_opacity("stats") if (self.state is not None and hasattr(self.state, "effective_hud_opacity")) else (max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0)
+        self.opacity_slider.blockSignals(True)
+        self.opacity_slider.setValue(bg_op)
+        self.opacity_slider.blockSignals(False)
+        self.canvas.set_sections(sec_map)
+        self.canvas.set_bg_opacity(bg_op)
+        orient = str(getattr(self.state, "hud_stats_orientation", "vertical") or "vertical") if self.state is not None else "vertical"
+        if hasattr(self, "orient_btn"):
+            self.orient_btn.setText("⇔" if orient == "horizontal" else "⇕")
+        if hasattr(self.canvas, "set_orientation"):
+            self.canvas.set_orientation(orient)
+        hs = str(getattr(self.state, "hud_health_style", "hearts") or "hearts") if self.state is not None else "hearts"
+        if hasattr(self.canvas, "set_health_style"):
+            self.canvas.set_health_style(hs)
         if self.state is not None and hasattr(self.state, "hud_scale"):
             st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
             if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:

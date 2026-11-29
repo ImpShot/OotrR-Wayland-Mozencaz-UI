@@ -205,6 +205,7 @@ class TrackerPageQt(QWidget):
         self._popout: Optional[_TrackerPopoutDialog] = None
         self._hud: Any = None
         self._dungeon_hud: Any = None
+        self._stats_hud: Any = None
         self._last_hud_sig: Any = None
 
         lay = QVBoxLayout(self)
@@ -953,6 +954,8 @@ class TrackerPageQt(QWidget):
             self._hud.update_model(model, live_active=live_ok)
             if self._dungeon_hud is not None:
                 self._dungeon_hud.update_model(model, live_active=live_ok)
+            if self._stats_hud is not None:
+                self._stats_hud.update_model(model, live_active=live_ok)
         extra = []
         if self._hud.icons and getattr(self._hud.icons, "status", ""):
             extra.append(self._hud.icons.status)
@@ -992,10 +995,40 @@ class TrackerPageQt(QWidget):
             self._dungeon_hud._ensure_within_screen_bounds()
         elif self._dungeon_hud is not None and self._dungeon_hud.enabled:
             self._dungeon_hud.toggle()
+        want_stats = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and str(getattr(self.state, "hud_stats_placement", "embedded")) == "separate"
+        )
+        if want_stats:
+            if self._stats_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtStatsHud
+                self._stats_hud = QtStatsHud(self.state, self.fonts)
+                self._stats_hud.closed_hud.connect(lambda: self.state.set_hud_stats_placement("embedded"))
+            if self._hud is not None:
+                self._stats_hud.auto_follow_game = self._hud.auto_follow_game
+                self._stats_hud._sync_mode_btn()
+                self._stats_hud._load_multimon_state()
+                if not getattr(self._stats_hud, "_preferred_screen_name", None):
+                    main_scr = getattr(self._hud, "_bound_screen", None) or getattr(self._hud, "_preferred_screen_name", None)
+                    if isinstance(main_scr, str):
+                        self._stats_hud._preferred_screen_name = main_scr
+                    elif main_scr is not None:
+                        self._stats_hud._preferred_screen_name = main_scr.name()
+                        self._stats_hud._bound_screen = main_scr
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._stats_hud.enabled:
+                self._stats_hud.toggle()
+            self._stats_hud._ensure_within_screen_bounds()
+        elif self._stats_hud is not None and self._stats_hud.enabled:
+            self._stats_hud.toggle()
 
     def _on_hud_closed(self) -> None:
         if self._dungeon_hud is not None and self._dungeon_hud.enabled:
             self._dungeon_hud.toggle()
+        if self._stats_hud is not None and self._stats_hud.enabled:
+            self._stats_hud.toggle()
         self.hud_btn.setText("In-game overlay")
         self._poll_timer.setInterval(2000)
         self.hud_status_lbl.setText("Overlay hidden")
@@ -1009,6 +1042,10 @@ class TrackerPageQt(QWidget):
             if self._dungeon_hud.enabled:
                 self._dungeon_hud.toggle()
             self._dungeon_hud.close()
+        if self._stats_hud is not None:
+            if self._stats_hud.enabled:
+                self._stats_hud.toggle()
+            self._stats_hud.close()
         if self._popout is not None:
             self._popout.close()
 

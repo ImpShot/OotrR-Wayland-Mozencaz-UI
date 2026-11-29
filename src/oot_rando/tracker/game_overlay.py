@@ -624,6 +624,26 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
         else:
             hp_val = max(0, int((counts or {}).get("Piece of Heart", 0) or 0)) % 4
         model["heart_pieces"] = hp_val
+        hearts_n = max(3, int(model.get("hearts") or 3))
+        max_life = max(hearts_n * 4, int((counts or {}).get("MaxLife", 0) or 0))
+        if "CurrentLife" in (counts or {}):
+            cur_life = max(0, min(max_life, int((counts or {}).get("CurrentLife", 0) or 0)))
+        else:
+            cur_life = max_life
+        magic_lvl = max(0, min(2, int((counts or {}).get("Magic Meter", 0) or 0)))
+        max_mp = int((counts or {}).get("MaxMP", 0) or 0)
+        if max_mp <= 0:
+            max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
+        if "CurrentMP" in (counts or {}):
+            cur_mp = max(0, min(max_mp, int((counts or {}).get("CurrentMP", 0) or 0))) if max_mp > 0 else 0
+        else:
+            cur_mp = max_mp
+        model["life"] = cur_life
+        model["max_life"] = max_life
+        model["magic"] = cur_mp
+        model["max_magic"] = max_mp
+        model["magic_level"] = magic_lvl
+        model["double_defense"] = bool((counts or {}).get("Double Defense", 0))
         bottle_icons = set(ICONS.get("Bottle", ("Item_Bottle",))) if "ICONS" in globals() else {"Item_Bottle"}
         for val in model.values():
             if not isinstance(val, list):

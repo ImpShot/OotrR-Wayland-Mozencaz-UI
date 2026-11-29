@@ -110,9 +110,19 @@ class QtAppState(QObject):
         self.hud_show_rupees: bool = self.app_state.get("hud_show_rupees", True) is not False
         self.hud_show_skulltulas: bool = self.app_state.get("hud_show_skulltulas", True) is not False
         self.hud_show_hearts: bool = self.app_state.get("hud_show_hearts", True) is not False
+        self.hud_show_magic: bool = self.app_state.get("hud_show_magic", True) is not False
         self.hud_show_heart_pieces: bool = self.app_state.get("hud_show_heart_pieces", True) is not False
         self.hud_show_checks: bool = self.app_state.get("hud_show_checks", True) is not False
         self.hud_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_bg_opacity", 0) or 0)))
+        self.hud_sync_opacity: bool = self.app_state.get("hud_sync_opacity", True) is not False
+        self.hud_dungeon_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_dungeon_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_stats_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_stats_bg_opacity", self.hud_bg_opacity) or 0)))
+        _sp = str(self.app_state.get("hud_stats_placement", "embedded") or "embedded")
+        self.hud_stats_placement: str = _sp if _sp in ("embedded", "separate") else "embedded"
+        _so = str(self.app_state.get("hud_stats_orientation", "vertical") or "vertical")
+        self.hud_stats_orientation: str = _so if _so in ("vertical", "horizontal") else "vertical"
+        _hs = str(self.app_state.get("hud_health_style", "hearts") or "hearts")
+        self.hud_health_style: str = _hs if _hs in ("hearts", "bar") else "hearts"
         _dp = str(self.app_state.get("hud_dungeon_placement", "embedded") or "embedded")
         self.hud_dungeon_placement: str = _dp if _dp in ("embedded", "separate") else "embedded"
         _do = str(self.app_state.get("hud_dungeon_orientation", "vertical") or "vertical")
@@ -298,6 +308,7 @@ class QtAppState(QObject):
         "rupees",
         "skulltulas",
         "hearts",
+        "magic",
         "heart_pieces",
         "checks",
     )
@@ -316,7 +327,7 @@ class QtAppState(QObject):
         self.write_app_state(**{attr: val})
         self.hud_sections_changed.emit()
 
-    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None, dungeon_placement: Optional[str] = None, auto_launch_with_longshot: Optional[bool] = None, dungeon_orientation: Optional[str] = None) -> None:
+    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None, dungeon_placement: Optional[str] = None, auto_launch_with_longshot: Optional[bool] = None, dungeon_orientation: Optional[str] = None, stats_placement: Optional[str] = None, sync_opacity: Optional[bool] = None, dungeon_bg_opacity: Optional[int] = None, stats_bg_opacity: Optional[int] = None, stats_orientation: Optional[str] = None, health_style: Optional[str] = None) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
             if k in sections:
@@ -341,6 +352,30 @@ class QtAppState(QObject):
             if al != self.hud_auto_launch_with_longshot:
                 self.hud_auto_launch_with_longshot = al
                 updates["hud_auto_launch_with_longshot"] = al
+        if stats_placement in ("embedded", "separate") and stats_placement != self.hud_stats_placement:
+            self.hud_stats_placement = stats_placement
+            updates["hud_stats_placement"] = stats_placement
+        if stats_orientation in ("vertical", "horizontal") and stats_orientation != self.hud_stats_orientation:
+            self.hud_stats_orientation = stats_orientation
+            updates["hud_stats_orientation"] = stats_orientation
+        if health_style in ("hearts", "bar") and health_style != self.hud_health_style:
+            self.hud_health_style = health_style
+            updates["hud_health_style"] = health_style
+        if sync_opacity is not None:
+            so = bool(sync_opacity)
+            if so != self.hud_sync_opacity:
+                self.hud_sync_opacity = so
+                updates["hud_sync_opacity"] = so
+        if dungeon_bg_opacity is not None:
+            dop = max(0, min(90, int(dungeon_bg_opacity)))
+            if dop != self.hud_dungeon_bg_opacity:
+                self.hud_dungeon_bg_opacity = dop
+                updates["hud_dungeon_bg_opacity"] = dop
+        if stats_bg_opacity is not None:
+            sop = max(0, min(90, int(stats_bg_opacity)))
+            if sop != self.hud_stats_bg_opacity:
+                self.hud_stats_bg_opacity = sop
+                updates["hud_stats_bg_opacity"] = sop
         if updates:
             self.write_app_state(**updates)
             self.hud_sections_changed.emit()
@@ -382,12 +417,86 @@ class QtAppState(QObject):
         self.write_app_state(hud_scale=val)
         self.hud_sections_changed.emit()
 
+    def effective_hud_opacity(self, window_key: str = "main") -> int:
+        if self.hud_sync_opacity or window_key == "main":
+            return max(0, min(90, int(self.hud_bg_opacity)))
+        if window_key == "dungeon":
+            return max(0, min(90, int(self.hud_dungeon_bg_opacity)))
+        if window_key == "stats":
+            return max(0, min(90, int(self.hud_stats_bg_opacity)))
+        return max(0, min(90, int(self.hud_bg_opacity)))
+
+    def set_hud_sync_opacity(self, synced: bool) -> None:
+        val = bool(synced)
+        if val == self.hud_sync_opacity:
+            return
+        self.hud_sync_opacity = val
+        updates: Dict[str, Any] = {"hud_sync_opacity": val}
+        if val:
+            self.hud_dungeon_bg_opacity = self.hud_bg_opacity
+            self.hud_stats_bg_opacity = self.hud_bg_opacity
+            updates["hud_dungeon_bg_opacity"] = self.hud_bg_opacity
+            updates["hud_stats_bg_opacity"] = self.hud_bg_opacity
+        self.write_app_state(**updates)
+        self.hud_sections_changed.emit()
+
+    def set_hud_stats_orientation(self, mode: str) -> None:
+        val = mode if mode in ("vertical", "horizontal") else "vertical"
+        if val == self.hud_stats_orientation:
+            return
+        self.hud_stats_orientation = val
+        self.write_app_state(hud_stats_orientation=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_health_style(self, style: str) -> None:
+        val = style if style in ("hearts", "bar") else "hearts"
+        if val == self.hud_health_style:
+            return
+        self.hud_health_style = val
+        self.write_app_state(hud_health_style=val)
+        self.hud_sections_changed.emit()
+    def set_hud_stats_placement(self, mode: str) -> None:
+        val = mode if mode in ("embedded", "separate") else "embedded"
+        if val == self.hud_stats_placement:
+            return
+        self.hud_stats_placement = val
+        self.write_app_state(hud_stats_placement=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_window_opacity(self, window_key: str, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if self.hud_sync_opacity or window_key == "main":
+            self.set_hud_bg_opacity(val)
+            return
+        if window_key == "dungeon":
+            if val == self.hud_dungeon_bg_opacity:
+                return
+            self.hud_dungeon_bg_opacity = val
+            self.write_app_state(hud_dungeon_bg_opacity=val)
+            self.hud_sections_changed.emit()
+        elif window_key == "stats":
+            if val == self.hud_stats_bg_opacity:
+                return
+            self.hud_stats_bg_opacity = val
+            self.write_app_state(hud_stats_bg_opacity=val)
+            self.hud_sections_changed.emit()
+
     def set_hud_bg_opacity(self, pct: int) -> None:
         val = max(0, min(90, int(pct)))
-        if val == self.hud_bg_opacity:
+        updates: Dict[str, Any] = {}
+        if val != self.hud_bg_opacity:
+            self.hud_bg_opacity = val
+            updates["hud_bg_opacity"] = val
+        if self.hud_sync_opacity:
+            if val != self.hud_dungeon_bg_opacity:
+                self.hud_dungeon_bg_opacity = val
+                updates["hud_dungeon_bg_opacity"] = val
+            if val != self.hud_stats_bg_opacity:
+                self.hud_stats_bg_opacity = val
+                updates["hud_stats_bg_opacity"] = val
+        if not updates:
             return
-        self.hud_bg_opacity = val
-        self.write_app_state(hud_bg_opacity=self.hud_bg_opacity)
+        self.write_app_state(**updates)
         self.hud_sections_changed.emit()
         self.state_changed.emit()
 

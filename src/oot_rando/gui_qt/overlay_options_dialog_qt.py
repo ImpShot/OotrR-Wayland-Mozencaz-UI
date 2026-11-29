@@ -37,7 +37,8 @@ OVERLAY_CATEGORIES: List[Tuple[str, List[Tuple[str, str, str]]]] = [
         [
             ("rupees", "Rupees", "Live / saved Rupee count"),
             ("skulltulas", "Gold Skulltula Tokens", "Collected Gold Skulltula token counter"),
-            ("hearts", "Total Hearts", "Maximum heart container count (3–20)"),
+            ("hearts", "Health Bar", "Visual health bar showing current and maximum hearts (with Double Defense border)"),
+            ("magic", "Dynamic Magic Meter", "Live magic bar that expands and shifts color/border when 2x Magic is obtained"),
             ("heart_pieces", "Heart Pieces (x/4)", "Fractional Piece of Heart progress toward the next heart"),
             ("checks", "Check Progress (Done / Total)", "Completed checks out of total seed locations"),
         ],
@@ -68,6 +69,12 @@ class OverlayOptionsDialog(QDialog):
         self._initial_dungeon_placement: str = str(getattr(self.state, "hud_dungeon_placement", "embedded") or "embedded")
         self._initial_dungeon_orientation: str = str(getattr(self.state, "hud_dungeon_orientation", "vertical") or "vertical")
         self._initial_auto_launch: bool = bool(getattr(self.state, "hud_auto_launch_with_longshot", False))
+        self._initial_stats_placement: str = str(getattr(self.state, "hud_stats_placement", "embedded") or "embedded")
+        self._initial_stats_orientation: str = str(getattr(self.state, "hud_stats_orientation", "vertical") or "vertical")
+        self._initial_health_style: str = str(getattr(self.state, "hud_health_style", "hearts") or "hearts")
+        self._initial_sync_opacity: bool = bool(getattr(self.state, "hud_sync_opacity", True))
+        self._initial_dungeon_opacity: int = int(getattr(self.state, "hud_dungeon_bg_opacity", self._initial_opacity) or 0)
+        self._initial_stats_opacity: int = int(getattr(self.state, "hud_stats_bg_opacity", self._initial_opacity) or 0)
         self._controls: Dict[str, Tuple[QCheckBox, QWidget, str]] = {}
         self._section_headers: List[QLabel] = []
 
@@ -197,6 +204,52 @@ class OverlayOptionsDialog(QDialog):
         grid.addWidget(self._opacity_cell, row_i, 0, 1, 2)
         row_i += 1
 
+        self._sync_opacity_cell = QWidget(page)
+        so_lay = QHBoxLayout(self._sync_opacity_cell)
+        so_lay.setContentsMargins(2, 2, 2, 2)
+        self.sync_opacity_cb = QCheckBox("Sync background opacity across all overlay windows", self._sync_opacity_cell)
+        self.sync_opacity_cb.setChecked(self._initial_sync_opacity)
+        self.sync_opacity_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sync_opacity_cb.setToolTip("When unchecked, each separate overlay window keeps its own background opacity")
+        self.sync_opacity_cb.toggled.connect(self._on_sync_opacity_toggled)
+        so_lay.addWidget(self.sync_opacity_cb, 1)
+        grid.addWidget(self._sync_opacity_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._indiv_opacity_cell = QWidget(page)
+        io_lay = QVBoxLayout(self._indiv_opacity_cell)
+        io_lay.setContentsMargins(16, 2, 2, 4)
+        io_lay.setSpacing(4)
+        d_op_row = QHBoxLayout()
+        d_op_row.addWidget(QLabel("Dungeon window opacity", self._indiv_opacity_cell))
+        self.dungeon_opacity_slider = QSlider(Qt.Orientation.Horizontal, self._indiv_opacity_cell)
+        self.dungeon_opacity_slider.setRange(0, 90)
+        self.dungeon_opacity_slider.setSingleStep(5)
+        self.dungeon_opacity_slider.setValue(self._initial_dungeon_opacity)
+        self.dungeon_opacity_slider.valueChanged.connect(self._on_dungeon_opacity_changed)
+        d_op_row.addWidget(self.dungeon_opacity_slider, 1)
+        self.dungeon_opacity_val_lbl = QLabel(f"{self._initial_dungeon_opacity}%", self._indiv_opacity_cell)
+        self.dungeon_opacity_val_lbl.setObjectName("SmallLabel")
+        self.dungeon_opacity_val_lbl.setFixedWidth(36)
+        d_op_row.addWidget(self.dungeon_opacity_val_lbl)
+        io_lay.addLayout(d_op_row)
+        s_op_row = QHBoxLayout()
+        s_op_row.addWidget(QLabel("Vitals & counters window opacity", self._indiv_opacity_cell))
+        self.stats_opacity_slider = QSlider(Qt.Orientation.Horizontal, self._indiv_opacity_cell)
+        self.stats_opacity_slider.setRange(0, 90)
+        self.stats_opacity_slider.setSingleStep(5)
+        self.stats_opacity_slider.setValue(self._initial_stats_opacity)
+        self.stats_opacity_slider.valueChanged.connect(self._on_stats_opacity_changed)
+        s_op_row.addWidget(self.stats_opacity_slider, 1)
+        self.stats_opacity_val_lbl = QLabel(f"{self._initial_stats_opacity}%", self._indiv_opacity_cell)
+        self.stats_opacity_val_lbl.setObjectName("SmallLabel")
+        self.stats_opacity_val_lbl.setFixedWidth(36)
+        s_op_row.addWidget(self.stats_opacity_val_lbl)
+        io_lay.addLayout(s_op_row)
+        self._indiv_opacity_cell.setVisible(not self._initial_sync_opacity)
+        grid.addWidget(self._indiv_opacity_cell, row_i, 0, 1, 2)
+        row_i += 1
+
         self._dungeon_place_cell = QWidget(page)
         dp_lay = QHBoxLayout(self._dungeon_place_cell)
         dp_lay.setContentsMargins(2, 4, 2, 4)
@@ -227,6 +280,51 @@ class OverlayOptionsDialog(QDialog):
         self.dungeon_orientation_combo.currentIndexChanged.connect(self._on_dungeon_orientation_changed)
         do_lay.addWidget(self.dungeon_orientation_combo, 1)
         grid.addWidget(self._dungeon_orient_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._stats_place_cell = QWidget(page)
+        sp_lay = QHBoxLayout(self._stats_place_cell)
+        sp_lay.setContentsMargins(2, 4, 2, 4)
+        sp_lay.setSpacing(12)
+        sp_lay.addWidget(QLabel("Health, magic & counters placement", self._stats_place_cell))
+        self.stats_placement_combo = QComboBox(self._stats_place_cell)
+        self.stats_placement_combo.addItem("Embedded at bottom of main overlay", "embedded")
+        self.stats_placement_combo.addItem("Separate repositionable window", "separate")
+        self.stats_placement_combo.setCurrentIndex(1 if self._initial_stats_placement == "separate" else 0)
+        self.stats_placement_combo.setToolTip("Keep health, magic, Skulltulas, Heart Pieces, Rupees, Souls, and Checks in the main overlay or detach them into their own movable window")
+        self.stats_placement_combo.currentIndexChanged.connect(self._on_stats_placement_changed)
+        sp_lay.addWidget(self.stats_placement_combo, 1)
+        grid.addWidget(self._stats_place_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._stats_orient_cell = QWidget(page)
+        sor_lay = QHBoxLayout(self._stats_orient_cell)
+        sor_lay.setContentsMargins(2, 4, 2, 4)
+        sor_lay.setSpacing(12)
+        sor_lay.addWidget(QLabel("Separate vitals window layout", self._stats_orient_cell))
+        self.stats_orientation_combo = QComboBox(self._stats_orient_cell)
+        self.stats_orientation_combo.addItem("Stacked (compact card)", "vertical")
+        self.stats_orientation_combo.addItem("Horizontal bar (top / bottom edge)", "horizontal")
+        self.stats_orientation_combo.setCurrentIndex(1 if self._initial_stats_orientation == "horizontal" else 0)
+        self.stats_orientation_combo.setToolTip("Orientation used when health, magic, and counters are in their own separate window")
+        self.stats_orientation_combo.currentIndexChanged.connect(self._on_stats_orientation_changed)
+        sor_lay.addWidget(self.stats_orientation_combo, 1)
+        grid.addWidget(self._stats_orient_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._health_style_cell = QWidget(page)
+        hs_lay = QHBoxLayout(self._health_style_cell)
+        hs_lay.setContentsMargins(2, 4, 2, 4)
+        hs_lay.setSpacing(12)
+        hs_lay.addWidget(QLabel("Health display style", self._health_style_cell))
+        self.health_style_combo = QComboBox(self._health_style_cell)
+        self.health_style_combo.addItem("Dynamic Hearts (OoT style)", "hearts")
+        self.health_style_combo.addItem("Health Bar (compact)", "bar")
+        self.health_style_combo.setCurrentIndex(1 if self._initial_health_style == "bar" else 0)
+        self.health_style_combo.setToolTip("Display health as dynamic heart containers (10 per row, up to 20) or a compact bar")
+        self.health_style_combo.currentIndexChanged.connect(self._on_health_style_changed)
+        hs_lay.addWidget(self.health_style_combo, 1)
+        grid.addWidget(self._health_style_cell, row_i, 0, 1, 2)
         row_i += 1
 
         self._auto_launch_cell = QWidget(page)
@@ -290,6 +388,40 @@ class OverlayOptionsDialog(QDialog):
         if hasattr(self.state, "set_hud_dungeon_orientation"):
             self.state.set_hud_dungeon_orientation(mode)
         self._update_summary()
+    def _on_stats_orientation_changed(self, _idx: int) -> None:
+        mode = str(self.stats_orientation_combo.currentData() or "vertical")
+        if hasattr(self.state, "set_hud_stats_orientation"):
+            self.state.set_hud_stats_orientation(mode)
+        self._update_summary()
+
+    def _on_health_style_changed(self, _idx: int) -> None:
+        style = str(self.health_style_combo.currentData() or "hearts")
+        if hasattr(self.state, "set_hud_health_style"):
+            self.state.set_hud_health_style(style)
+        self._update_summary()
+    def _on_stats_placement_changed(self, _idx: int) -> None:
+        mode = str(self.stats_placement_combo.currentData() or "embedded")
+        if hasattr(self.state, "set_hud_stats_placement"):
+            self.state.set_hud_stats_placement(mode)
+        self._update_summary()
+
+    def _on_sync_opacity_toggled(self, checked: bool) -> None:
+        self._indiv_opacity_cell.setVisible(not checked)
+        if hasattr(self.state, "set_hud_sync_opacity"):
+            self.state.set_hud_sync_opacity(checked)
+        self._update_summary()
+
+    def _on_dungeon_opacity_changed(self, value: int) -> None:
+        val = max(0, min(90, int(value)))
+        self.dungeon_opacity_val_lbl.setText(f"{val}%")
+        if hasattr(self.state, "set_hud_window_opacity"):
+            self.state.set_hud_window_opacity("dungeon", val)
+
+    def _on_stats_opacity_changed(self, value: int) -> None:
+        val = max(0, min(90, int(value)))
+        self.stats_opacity_val_lbl.setText(f"{val}%")
+        if hasattr(self.state, "set_hud_window_opacity"):
+            self.state.set_hud_window_opacity("stats", val)
     def _on_auto_launch_toggled(self, checked: bool) -> None:
         if hasattr(self.state, "set_hud_auto_launch_with_longshot"):
             self.state.set_hud_auto_launch_with_longshot(checked)
@@ -327,6 +459,33 @@ class OverlayOptionsDialog(QDialog):
         self.auto_launch_cb.blockSignals(True)
         self.auto_launch_cb.setChecked(al)
         self.auto_launch_cb.blockSignals(False)
+        sp_mode = str(getattr(self.state, "hud_stats_placement", "embedded") or "embedded")
+        self.stats_placement_combo.blockSignals(True)
+        self.stats_placement_combo.setCurrentIndex(1 if sp_mode == "separate" else 0)
+        self.stats_placement_combo.blockSignals(False)
+        so_mode = str(getattr(self.state, "hud_stats_orientation", "vertical") or "vertical")
+        self.stats_orientation_combo.blockSignals(True)
+        self.stats_orientation_combo.setCurrentIndex(1 if so_mode == "horizontal" else 0)
+        self.stats_orientation_combo.blockSignals(False)
+        hs_mode = str(getattr(self.state, "hud_health_style", "hearts") or "hearts")
+        self.health_style_combo.blockSignals(True)
+        self.health_style_combo.setCurrentIndex(1 if hs_mode == "bar" else 0)
+        self.health_style_combo.blockSignals(False)
+        sync_op = bool(getattr(self.state, "hud_sync_opacity", True))
+        self.sync_opacity_cb.blockSignals(True)
+        self.sync_opacity_cb.setChecked(sync_op)
+        self.sync_opacity_cb.blockSignals(False)
+        self._indiv_opacity_cell.setVisible(not sync_op)
+        dop = max(0, min(90, int(getattr(self.state, "hud_dungeon_bg_opacity", op) or 0)))
+        self.dungeon_opacity_slider.blockSignals(True)
+        self.dungeon_opacity_slider.setValue(dop)
+        self.dungeon_opacity_slider.blockSignals(False)
+        self.dungeon_opacity_val_lbl.setText(f"{dop}%")
+        sop = max(0, min(90, int(getattr(self.state, "hud_stats_bg_opacity", op) or 0)))
+        self.stats_opacity_slider.blockSignals(True)
+        self.stats_opacity_slider.setValue(sop)
+        self.stats_opacity_slider.blockSignals(False)
+        self.stats_opacity_val_lbl.setText(f"{sop}%")
         self._update_summary()
 
     def _apply_filter(self, text: str) -> None:
@@ -339,6 +498,11 @@ class OverlayOptionsDialog(QDialog):
         self._dungeon_place_cell.setVisible(not q or "dungeon" in q or "window" in q or "placement" in q or "separate" in q or "key" in q)
         self._dungeon_orient_cell.setVisible(not q or "dungeon" in q or "vertical" in q or "horizontal" in q or "layout" in q or "orientation" in q)
         self._auto_launch_cell.setVisible(not q or "launch" in q or "longshot" in q or "auto" in q)
+        self._stats_place_cell.setVisible(not q or "health" in q or "magic" in q or "counter" in q or "vital" in q or "separate" in q or "window" in q)
+        self._stats_orient_cell.setVisible(not q or "health" in q or "vital" in q or "horizontal" in q or "vertical" in q or "layout" in q)
+        self._health_style_cell.setVisible(not q or "health" in q or "heart" in q or "bar" in q or "style" in q)
+        self._sync_opacity_cell.setVisible(not q or "opacity" in q or "sync" in q)
+        self._indiv_opacity_cell.setVisible((not self.sync_opacity_cb.isChecked()) and (not q or "opacity" in q))
 
     def _update_summary(self) -> None:
         enabled_labels = [lbl for _k, (cb, _cell, lbl) in self._controls.items() if cb.isChecked()]
@@ -354,5 +518,5 @@ class OverlayOptionsDialog(QDialog):
             )
 
     def reject(self) -> None:
-        self.state.set_hud_sections_bulk(self._initial_sections, bg_opacity=self._initial_opacity, dungeon_placement=self._initial_dungeon_placement, auto_launch_with_longshot=self._initial_auto_launch, dungeon_orientation=self._initial_dungeon_orientation)
+        self.state.set_hud_sections_bulk(self._initial_sections, bg_opacity=self._initial_opacity, dungeon_placement=self._initial_dungeon_placement, auto_launch_with_longshot=self._initial_auto_launch, dungeon_orientation=self._initial_dungeon_orientation, stats_placement=self._initial_stats_placement, sync_opacity=self._initial_sync_opacity, dungeon_bg_opacity=self._initial_dungeon_opacity, stats_bg_opacity=self._initial_stats_opacity, stats_orientation=self._initial_stats_orientation, health_style=self._initial_health_style)
         super().reject()

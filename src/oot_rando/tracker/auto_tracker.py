@@ -81,6 +81,8 @@ POUCH_BOTTLE_INT_HASHES = (
     0xC92B16BE,  # PouchData.BottleE
 )
 MAX_LIFE_INT_HASH = 0xFBE01DA1      # PlayerStatus.MaxLife (quarter-hearts; 12 = 3 hearts)
+CURRENT_LIFE_INT_HASH = 0x31AB5580  # PlayerStatus.Life (current quarter-hearts)
+CURRENT_MP_INT_HASH = 0x76B18200    # PlayerStatus.MP (0..48 single, 0..96 double)
 HEART_PIECE_INT_HASH = 0x51EC97B3   # PouchData.Obj_Heart_Piece (0..3)
 GOLD_TOKEN_INT_HASH = 0x04735978    # PouchData.Item_Token_Gold
 ITEM_ALIASES = {
@@ -409,7 +411,29 @@ def resolve_snapshot_inventory(
     check_hearts = 3 + int(counts.get("Heart Container", 0)) + (int(counts.get("Piece of Heart", 0)) // 4)
     max_life_raw = int(ints_map.get(MAX_LIFE_INT_HASH, 0) or 0) if isinstance(ints_map, dict) else 0
     life_hearts = (max_life_raw // 4) if max_life_raw >= 12 else 0
-    counts["Hearts"] = max(check_hearts, life_hearts)
+    max_hearts = max(check_hearts, life_hearts)
+    counts["Hearts"] = max_hearts
+    max_life_q = max(max_hearts * 4, max_life_raw)
+    counts["MaxLife"] = max_life_q
+    if isinstance(ints_map, dict) and CURRENT_LIFE_INT_HASH in ints_map:
+        cur_life_raw = max(0, int(ints_map.get(CURRENT_LIFE_INT_HASH, 0) or 0))
+        counts["CurrentLife"] = min(max_life_q, cur_life_raw)
+        known.add("CurrentLife")
+    else:
+        counts["CurrentLife"] = max_life_q
+    magic_lvl = max(0, min(2, int(counts.get("Magic Meter", 0) or 0)))
+    raw_mp = int(ints_map.get(CURRENT_MP_INT_HASH, 0) or 0) if (isinstance(ints_map, dict) and CURRENT_MP_INT_HASH in ints_map) else None
+    if raw_mp is not None:
+        if raw_mp > 48 and magic_lvl < 2:
+            magic_lvl = 2
+        elif raw_mp > 0 and magic_lvl < 1:
+            magic_lvl = 1
+        known.add("CurrentMP")
+    max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
+    cur_mp = max(0, min(max_mp, raw_mp)) if (raw_mp is not None and max_mp > 0) else max_mp
+    counts["Magic Meter"] = max(int(counts.get("Magic Meter", 0) or 0), magic_lvl)
+    counts["CurrentMP"] = cur_mp
+    counts["MaxMP"] = max_mp
     if isinstance(ints_map, dict) and HEART_PIECE_INT_HASH in ints_map:
         try:
             hp_rem = max(0, int(ints_map[HEART_PIECE_INT_HASH])) % 4
