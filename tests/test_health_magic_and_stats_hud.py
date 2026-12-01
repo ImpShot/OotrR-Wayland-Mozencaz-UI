@@ -56,6 +56,38 @@ class HealthMagicAndStatsHudTests(unittest.TestCase):
         self.assertEqual((m2["magic"], m2["max_magic"], m2["magic_level"]), (84, 96, 2))
         self.assertTrue(m2["double_defense"])
 
+    def test_remake_240_mp_stays_single_magic_and_480_is_double(self):
+        snap_1x_remake = {
+            "bool": {2972749939: True, 2278180902: False},
+            "int": {
+                auto_tracker.CURRENT_MP_INT_HASH: 240,
+                auto_tracker.MAX_MP_INT_HASH: 240,
+            },
+        }
+        meta = {
+            "inventory": [
+                {"item": "Magic Meter", "hash": "2972749939", "count": 1},
+                {"item": "Magic Meter", "hash": "2278180902", "count": 2},
+            ],
+            "checks": {},
+        }
+        c1, k1, _ = auto_tracker.resolve_snapshot_inventory(snap_1x_remake, meta)
+        self.assertEqual((c1["Magic Meter"], c1["CurrentMP"], c1["MaxMP"]), (1, 240, 240))
+        m1 = game_overlay.overlay_model(c1, k1, set(), [], {})
+        self.assertEqual((m1["magic"], m1["max_magic"], m1["magic_level"]), (240, 240, 1))
+
+        snap_2x_remake = {
+            "bool": {2972749939: True, 2278180902: True},
+            "int": {
+                auto_tracker.CURRENT_MP_INT_HASH: 360,
+                auto_tracker.MAX_MP_INT_HASH: 480,
+            },
+        }
+        c2, k2, _ = auto_tracker.resolve_snapshot_inventory(snap_2x_remake, meta)
+        self.assertEqual((c2["Magic Meter"], c2["CurrentMP"], c2["MaxMP"]), (2, 360, 480))
+        m2 = game_overlay.overlay_model(c2, k2, set(), [], {})
+        self.assertEqual((m2["magic"], m2["max_magic"], m2["magic_level"]), (360, 480, 2))
+
     @unittest.skipIf(QApplication is None, "PySide6 not installed")
     def test_stats_hud_placement_and_sync_vs_individual_opacity(self):
         from oot_rando.gui_qt.game_overlay_qt import QtDungeonHud, QtGameHud, QtStatsHud

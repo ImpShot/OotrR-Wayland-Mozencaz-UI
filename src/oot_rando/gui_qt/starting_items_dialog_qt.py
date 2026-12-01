@@ -69,8 +69,8 @@ ITEM_CATEGORIES: List[Tuple[str, List[Tuple[str, object]]]] = [
         ("__HEADER__", "Bottles"),
         ("Bottle", 5),
         ("__HEADER__", "Hearts & Tokens"),
-        ("Heart Container", 17),
-        ("Piece of Heart", 8),
+        ("Heart Container", 8),
+        ("Piece of Heart", 36),
         ("Gold Skulltula Token", 100),
     ]),
     ("Stones & Medallions", [

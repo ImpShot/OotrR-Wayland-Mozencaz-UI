@@ -82,7 +82,8 @@ POUCH_BOTTLE_INT_HASHES = (
 )
 MAX_LIFE_INT_HASH = 0xFBE01DA1      # PlayerStatus.MaxLife (quarter-hearts; 12 = 3 hearts)
 CURRENT_LIFE_INT_HASH = 0x31AB5580  # PlayerStatus.Life (current quarter-hearts)
-CURRENT_MP_INT_HASH = 0x76B18200    # PlayerStatus.MP (0..48 single, 0..96 double)
+CURRENT_MP_INT_HASH = 0x76B18200    # PlayerStatus.MP (0..240 single, 0..480 double in Remake; 0..48/96 N64)
+MAX_MP_INT_HASH = 0x12D63A97        # PlayerStatus max MP (240 single, 480 double in Remake)
 CURRENT_BANC_STR_HASH = 0x1D6189DA  # Sequence_CurrentBanc (active scene/area string)
 CURRENT_BGM_STR_HASH = 0xCAD3FFE5   # Active area BGM (distinguishes seamless sub-areas like Lon Lon Ranch)
 
@@ -518,13 +519,31 @@ def resolve_snapshot_inventory(
         counts["CurrentLife"] = max_life_q
     magic_lvl = max(0, min(2, int(counts.get("Magic Meter", 0) or 0)))
     raw_mp = int(ints_map.get(CURRENT_MP_INT_HASH, 0) or 0) if (isinstance(ints_map, dict) and CURRENT_MP_INT_HASH in ints_map) else None
-    if raw_mp is not None:
-        if raw_mp > 48 and magic_lvl < 2:
+    raw_max_mp = int(ints_map.get(MAX_MP_INT_HASH, 0) or 0) if (isinstance(ints_map, dict) and MAX_MP_INT_HASH in ints_map) else None
+    if raw_max_mp is not None and raw_max_mp > 0:
+        if raw_max_mp > 240 and magic_lvl < 2:
             magic_lvl = 2
-        elif raw_mp > 0 and magic_lvl < 1:
+        elif magic_lvl < 1:
             magic_lvl = 1
+        max_mp = raw_max_mp
+        if raw_mp is not None:
+            known.add("CurrentMP")
+    elif raw_mp is not None:
+        if raw_mp > 240:
+            magic_lvl = max(magic_lvl, 2)
+            max_mp = 480
+        elif raw_mp > 96:
+            magic_lvl = max(magic_lvl, 1)
+            max_mp = 480 if magic_lvl >= 2 else 240
+        else:
+            if raw_mp > 48 and magic_lvl < 2:
+                magic_lvl = 2
+            elif raw_mp > 0 and magic_lvl < 1:
+                magic_lvl = 1
+            max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
         known.add("CurrentMP")
-    max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
+    else:
+        max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
     cur_mp = max(0, min(max_mp, raw_mp)) if (raw_mp is not None and max_mp > 0) else max_mp
     counts["Magic Meter"] = max(int(counts.get("Magic Meter", 0) or 0), magic_lvl)
     counts["CurrentMP"] = cur_mp
