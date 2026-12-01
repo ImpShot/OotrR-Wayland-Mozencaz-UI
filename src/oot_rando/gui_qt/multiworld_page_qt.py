@@ -259,11 +259,18 @@ class MultiworldPageQt(QWidget):
 
     def set_seed_manifest(self, manifest: Optional[dict]) -> None:
         self.stop_client()
-        ap = (manifest or {}).get("settings", {}).get("archipelago") if isinstance(manifest, dict) else None
-        if ap:
+        info = manifest.get("archipelago") if isinstance(manifest, dict) else None
+        ap = (manifest.get("settings") or {}).get("archipelago") if isinstance(manifest, dict) else None
+        if isinstance(info, dict) or isinstance(ap, dict):
             self._ap_manifest = manifest
-            slot = str(ap.get("player_name") or ap.get("slot") or "")
-            if slot and not self.slot_edit.text().strip():
+            slot = str(
+                (info.get("slot_name") if isinstance(info, dict) else None)
+                or (ap.get("slot_name") if isinstance(ap, dict) else None)
+                or (ap.get("player_name") if isinstance(ap, dict) else None)
+                or (ap.get("slot") if isinstance(ap, dict) else None)
+                or ""
+            )
+            if slot:
                 self.slot_edit.setText(slot)
             self.status_lbl.setText("Ready to connect: checks found in game are sent to the server.")
         else:
