@@ -11,6 +11,18 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+
+def _resolve_theme_colors(state):
+    def _qc(attr, fallback):
+        raw = getattr(state, attr, None) if state is not None else None
+        c = QColor(str(raw).strip()) if raw else QColor(fallback)
+        return c if c.isValid() else QColor(fallback)
+    return (
+        _qc("hud_theme_bg_color", "#0c1612"),
+        _qc("hud_theme_border_color", "#d9b13b"),
+        _qc("hud_theme_accent_color", "#a2e2b8"),
+        _qc("hud_theme_text_color", "#f5f5f5"),
+    )
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from oot_rando.gui.party_save_card import _icon_search_dirs
@@ -1232,6 +1244,10 @@ class _HudCanvas(QWidget):
             "checks": True,
         }
         self.bg_opacity: int = 0
+        self.theme_bg: QColor = QColor(12, 22, 18)
+        self.theme_border: QColor = QColor(217, 177, 59)
+        self.theme_accent: QColor = QColor(162, 226, 184)
+        self.theme_text: QColor = QColor(245, 245, 245)
         self.dungeon_placement: str = "embedded"
         self.stats_placement: str = "embedded"
         self.health_style: str = "hearts"
@@ -1373,8 +1389,8 @@ class _HudCanvas(QWidget):
             bg_alpha = int(round(self.bg_opacity * 2.55))
             bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
             rad = max(4.0, 7.0 * self.scale_factor)
-            p.setBrush(QColor(12, 22, 18, bg_alpha))
-            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
+            p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), bd_alpha), 1.0))
             p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
 
         text_c = QColor(getattr(game_overlay, "TEXT", "#f5f5f5"))
@@ -1801,6 +1817,13 @@ class QtGameHud(QWidget):
         self.opacity_slider.blockSignals(False)
         self.canvas.set_sections(sec_map)
         self.canvas.set_bg_opacity(bg_op)
+        tb, tbd, ta, tt = _resolve_theme_colors(self.state)
+        if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
+            self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
+            if hasattr(self.canvas, chr(95) + chr(97) + chr(112) + chr(112) + chr(108) + chr(121) + chr(95) + chr(115) + chr(116) + chr(121) + chr(108) + chr(101)):
+                self.canvas._apply_style()
+            else:
+                self.canvas.update()
         dp = str(getattr(self.state, "hud_dungeon_placement", "embedded") or "embedded") if self.state is not None else "embedded"
         self.canvas.set_dungeon_placement(dp)
         sp = str(getattr(self.state, "hud_stats_placement", "embedded") or "embedded") if self.state is not None else "embedded"
@@ -2263,6 +2286,10 @@ class _DungeonCanvas(QWidget):
         self.scale_factor: float = 1.0
         self.search_dirs: List[Path] = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
         self.bg_opacity: int = 0
+        self.theme_bg: QColor = QColor(12, 22, 18)
+        self.theme_border: QColor = QColor(217, 177, 59)
+        self.theme_accent: QColor = QColor(162, 226, 184)
+        self.theme_text: QColor = QColor(245, 245, 245)
         self.orientation: str = "vertical"
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._recompute_size()
@@ -2303,8 +2330,8 @@ class _DungeonCanvas(QWidget):
             bg_alpha = int(round(self.bg_opacity * 2.55))
             bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
             rad = max(4.0, 7.0 * self.scale_factor)
-            p.setBrush(QColor(12, 22, 18, bg_alpha))
-            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
+            p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), bd_alpha), 1.0))
             p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
         dungeons = _dungeon_rows_from_model(self.model)
         if self.orientation == "horizontal":
@@ -2360,6 +2387,13 @@ class QtDungeonHud(QtGameHud):
         self.opacity_slider.setValue(bg_op)
         self.opacity_slider.blockSignals(False)
         self.canvas.set_bg_opacity(bg_op)
+        tb, tbd, ta, tt = _resolve_theme_colors(self.state)
+        if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
+            self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
+            if hasattr(self.canvas, chr(95) + chr(97) + chr(112) + chr(112) + chr(108) + chr(121) + chr(95) + chr(115) + chr(116) + chr(121) + chr(108) + chr(101)):
+                self.canvas._apply_style()
+            else:
+                self.canvas.update()
         orient = str(getattr(self.state, "hud_dungeon_orientation", "vertical") or "vertical") if self.state is not None else "vertical"
         if hasattr(self, "orient_btn"):
             self.orient_btn.setText("⇔" if orient == "horizontal" else "⇕")
@@ -2419,6 +2453,10 @@ class _StatsCanvas(QWidget):
         self.search_dirs: List[Path] = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
         self.sections: Dict[str, bool] = {"hearts": True, "magic": True, "skulltulas": True, "heart_pieces": True, "rupees": True, "souls": True, "checks": True}
         self.bg_opacity: int = 0
+        self.theme_bg: QColor = QColor(12, 22, 18)
+        self.theme_border: QColor = QColor(217, 177, 59)
+        self.theme_accent: QColor = QColor(162, 226, 184)
+        self.theme_text: QColor = QColor(245, 245, 245)
         self.orientation: str = "vertical"
         self.health_style: str = "hearts"
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -2479,8 +2517,8 @@ class _StatsCanvas(QWidget):
             bg_alpha = int(round(self.bg_opacity * 2.55))
             bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
             rad = max(4.0, 7.0 * self.scale_factor)
-            p.setBrush(QColor(12, 22, 18, bg_alpha))
-            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
+            p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), bd_alpha), 1.0))
             p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
         s = self.scale_factor
         if self.orientation == "horizontal":
@@ -2541,6 +2579,13 @@ class QtStatsHud(QtGameHud):
         self.opacity_slider.blockSignals(False)
         self.canvas.set_sections(sec_map)
         self.canvas.set_bg_opacity(bg_op)
+        tb, tbd, ta, tt = _resolve_theme_colors(self.state)
+        if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
+            self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
+            if hasattr(self.canvas, chr(95) + chr(97) + chr(112) + chr(112) + chr(108) + chr(121) + chr(95) + chr(115) + chr(116) + chr(121) + chr(108) + chr(101)):
+                self.canvas._apply_style()
+            else:
+                self.canvas.update()
         orient = str(getattr(self.state, "hud_stats_orientation", "vertical") or "vertical") if self.state is not None else "vertical"
         if hasattr(self, "orient_btn"):
             self.orient_btn.setText("⇔" if orient == "horizontal" else "⇕")
@@ -2602,6 +2647,10 @@ class _AreaChecksCanvas(QWidget):
         self.scale_factor: float = 1.0
         self.search_dirs: List[Path] = []
         self.bg_opacity: int = 0
+        self.theme_bg: QColor = QColor(12, 22, 18)
+        self.theme_border: QColor = QColor(217, 177, 59)
+        self.theme_accent: QColor = QColor(162, 226, 184)
+        self.theme_text: QColor = QColor(245, 245, 245)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._recompute_size()
 
@@ -2634,8 +2683,8 @@ class _AreaChecksCanvas(QWidget):
             bg_alpha = int(round(self.bg_opacity * 2.55))
             bd_alpha = min(130, int(round(self.bg_opacity * 1.6)))
             rad = max(4.0, 7.0 * self.scale_factor)
-            p.setBrush(QColor(12, 22, 18, bg_alpha))
-            p.setPen(QPen(QColor(217, 177, 59, bd_alpha), 1.0))
+            p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
+            p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), bd_alpha), 1.0))
             p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
         s = self.scale_factor
         pad = max(5, int(round(6 * s)))
@@ -2710,6 +2759,13 @@ class QtAreaChecksHud(QtGameHud):
         self.opacity_slider.setValue(bg_op)
         self.opacity_slider.blockSignals(False)
         self.canvas.set_bg_opacity(bg_op)
+        tb, tbd, ta, tt = _resolve_theme_colors(self.state)
+        if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
+            self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
+            if hasattr(self.canvas, chr(95) + chr(97) + chr(112) + chr(112) + chr(108) + chr(121) + chr(95) + chr(115) + chr(116) + chr(121) + chr(108) + chr(101)):
+                self.canvas._apply_style()
+            else:
+                self.canvas.update()
         if self.state is not None and hasattr(self.state, "hud_scale"):
             st_sc = max(0.75, min(1.6, float(getattr(self.state, "hud_scale", self.scale_factor) or 1.0)))
             if abs(st_sc - self.scale_factor) >= 0.001 or abs(st_sc - self.canvas.scale_factor) >= 0.001:
@@ -2766,6 +2822,10 @@ class _StickyNotesCard(QFrame):
         self.scale_factor: float = 1.0
         self.search_dirs: List[Path] = []
         self.bg_opacity: int = 0
+        self.theme_bg: QColor = QColor(12, 22, 18)
+        self.theme_border: QColor = QColor(217, 177, 59)
+        self.theme_accent: QColor = QColor(162, 226, 184)
+        self.theme_text: QColor = QColor(245, 245, 245)
         self._locked: bool = False
         self._focused: bool = False
 
@@ -2870,11 +2930,12 @@ class _StickyNotesCard(QFrame):
         else:
             bg_alpha = 0
             bd_alpha = 65
-        bd_color = f"rgba(217, 177, 59, {bd_alpha})" if not self._locked else f"rgba(162, 226, 184, {bd_alpha})"
+        bd_c = self.theme_border if not self._locked else self.theme_accent
+        bd_color = f"rgba({bd_c.red()}, {bd_c.green()}, {bd_c.blue()}, {bd_alpha})"
         self.setStyleSheet(
-            f"QFrame#StickyNotesCard {{ background-color: rgba(14, 28, 22, {bg_alpha}); "
+            f"QFrame#StickyNotesCard {{ background-color: rgba({self.theme_bg.red()}, {self.theme_bg.green()}, {self.theme_bg.blue()}, {bg_alpha}); "
             f"border: 1px solid {bd_color}; border-radius: 8px; }}"
-            "QPlainTextEdit { background: transparent; color: #f4eedc; border: none; selection-background-color: rgba(217, 177, 59, 120); }"
+            f"QPlainTextEdit {{ background: transparent; color: {self.theme_text.name()}; border: none; selection-background-color: rgba({self.theme_accent.red()}, {self.theme_accent.green()}, {self.theme_accent.blue()}, 120); }}"
         )
 
 
@@ -2976,6 +3037,13 @@ class QtStickyNotesHud(QtGameHud):
         self.opacity_slider.setValue(bg_op)
         self.opacity_slider.blockSignals(False)
         self.canvas.set_bg_opacity(bg_op)
+        tb, tbd, ta, tt = _resolve_theme_colors(self.state)
+        if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
+            self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
+            if hasattr(self.canvas, chr(95) + chr(97) + chr(112) + chr(112) + chr(108) + chr(121) + chr(95) + chr(115) + chr(116) + chr(121) + chr(108) + chr(101)):
+                self.canvas._apply_style()
+            else:
+                self.canvas.update()
         if (
             not getattr(self, "_dirty", False)
             and self.state is not None
