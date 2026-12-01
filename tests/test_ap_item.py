@@ -49,8 +49,8 @@ class Units(unittest.TestCase):
         from oot_rando.game.remake_world import item_actor
         actor = item_actor(ap_item.ap_item('Sword (Ami)'), 'KokiriForest')
         self.assertTrue(ap_item.is_ap_actor(actor))
-        self.assertTrue(can_take(actor, 'chest') and can_take(actor, 'world'))
-        self.assertFalse(can_take(actor, 'shop'))
+        self.assertTrue(can_take(actor, 'chest') and can_take(actor, 'world') and can_take(actor, 'shop'))
+        self.assertFalse(can_take(actor, 'event'))
 
     def test_texts_name_item_and_player(self):
         french = ap_item.ap_messages('Sword', 'Ami', 'EUfr')

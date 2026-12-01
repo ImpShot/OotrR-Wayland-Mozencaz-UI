@@ -147,6 +147,7 @@ class LiveDelivery:
             self.status = 'no save of this seed loaded' + running_game_hint(self.live)
             return None
         self.waiting = len(self.deliverer.pending(keys, bools))
+        stale_recv = []
         if self.signal is not None:
             if bools.get(self.signal) is not False:
                 self.status = 'waiting for the game mailbox'
@@ -155,15 +156,25 @@ class LiveDelivery:
             # Retry that request after the usual timeout; the dispatcher's Got
             # guard makes a delayed/repeated request harmless. Paused games keep
             # the shared signal true and cannot receive a second request.
+            stale_recv = [k for k, flag in self.deliverer.recv.items() if bools.get(flag) is True]
             bools = dict(bools)
             bools.update({flag: False for flag in self.deliverer.recv.values()})
+        missing_flags = [k for k in keys if k in self.deliverer.records and self.deliverer.got[k] not in bools]
         key = self.deliverer.step(keys, bools, self.clock())
-        self.status = f'{self.waiting} item(s) to hand over' if self.waiting else 'every received item is in game'
+        if self.waiting:
+            self.status = f'{self.waiting} item(s) to hand over'
+        elif missing_flags:
+            self.status = f'{len(missing_flags)} item(s) missing mailbox flags in save (rebuild/reinstall mod)'
+        else:
+            self.status = 'every received item is in game'
         if self.deliverer.aside:
             self.status += f' ({len(self.deliverer.aside)} set aside: not taken yet, retried later)'
         if key is None:
             return None
         try:
+            for other in stale_recv:
+                if other != key:
+                    set_bool_in(self.live, self.deliverer.recv[other], False)
             set_bool_in(self.live, self.deliverer.recv[key], True)
             if self.signal is not None:
                 set_bool_in(self.live, self.signal, True)

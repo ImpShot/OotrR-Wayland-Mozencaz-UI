@@ -307,8 +307,8 @@ def can_take(canonical, form, ap=(), actor=''):
     if canonical.startswith('Shop_'):
         return form == 'shop'           # shop-only purchases (bottle contents, refills…)
     if canonical.startswith('Item_AP_'):
-        # Another player's item (Archipelago medallion): forms proven for new pouch actors.
-        return form in ('chest', 'world')
+        # Another player's item (Archipelago medallion): chests, pickups, and derived shop shelves.
+        return form in ('chest', 'world', 'shop')
     if is_trap_actor(canonical):
         # Fake item trap (patching/fake_traps.py): its freeze reads the IsGet flag the
         # pouch writes on the item's get event, as for the souls: chests and pickups

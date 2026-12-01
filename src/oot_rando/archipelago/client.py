@@ -375,7 +375,10 @@ class ArchipelagoClient:
                 self._send(socket, {'cmd': 'Sync'})
             else:
                 for item in items:
-                    if item.get('player') != self.slot:
+                    if item.get('location') == -1:
+                        self._log(f'Received {self.item_name(item.get("item"))} from server '
+                                  '(server grants have no mailbox entry and cannot be handed over automatically)')
+                    elif item.get('player') != self.slot:
                         self._log(f'Received {self.item_name(item.get("item"))} from '
                                   f'{self._name("player", item.get("player"), None)}')
             self.on_change()

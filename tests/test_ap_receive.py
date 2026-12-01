@@ -125,5 +125,33 @@ class SharedMailboxTests(unittest.TestCase):
             write.assert_called_once_with(d.live, d.deliverer.recv['a'], True)
 
 
+    def test_stale_recv_cleared_before_signaling_next_item(self):
+        from unittest.mock import patch
+        d = self.delivery()
+        writes = []
+        def write(live, key, value):
+            writes.append((key, value))
+            self.bools[key] = value
+        with patch('oot_rando.tracker.live_memory.set_bool_in', side_effect=write):
+            for _ in range(MAX_SIGNALS):
+                self.assertEqual(d.step(['a', 'b'])['key'], 'a')
+                self.bools[d.signal] = False  # event dropped; Recv.a stays True
+                self.now += RETRY_SECONDS + 1
+            writes.clear()
+            self.assertEqual(d.step(['a', 'b'])['key'], 'b')
+            self.assertEqual(writes, [
+                (d.deliverer.recv['a'], False),
+                (d.deliverer.recv['b'], True),
+                (d.signal, True),
+            ])
+
+
+    def test_missing_got_flag_reports_status_warning(self):
+        d = self.delivery()
+        del self.bools[d.deliverer.got['a']]
+        self.assertIsNone(d.step(['a']))
+        self.assertIn('missing mailbox flags', d.status)
+
+
 if __name__ == '__main__':
     unittest.main()

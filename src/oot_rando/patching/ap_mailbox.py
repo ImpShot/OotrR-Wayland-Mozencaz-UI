@@ -197,8 +197,7 @@ def add_entries(raw, items, dispatch=False):
             link(first, show)
             last, sub_flows = show, []
         else:
-            first = editor.subflow(name, '', GET_ENTRY, {'ActorName': record['actor'], 'IsNpcEventStarter': False})
-            last, sub_flows = first, [first]
+            first, last, sub_flows = give_events(name, record['actor'])
         link(last, got_event(record))
         add_entry(name, first, sub_flows)
     if dispatch and items:
@@ -228,8 +227,11 @@ def add_entries(raw, items, dispatch=False):
         while event is not None:
             chain.append(event.name)
             event = event.data.nxt.v if getattr(event.data, 'nxt', None) is not None else None
+        from oot_rando.patching.song_adapter import is_song_actor
         name = record['event']
-        wanted = [name, name + '_Show', name + '_Got'] if record['style'] == 'pickup' else [name, name + '_Got']
+        display_only = record['actor'] in DISPLAY_ONLY or is_song_actor(record['actor'])
+        wanted = ([name, name + '_Show', name + '_Got']
+                  if record['style'] == 'pickup' or display_only else [name, name + '_Got'])
         if chain != wanted:
             raise ValueError('Reception entry wrongly chained: ' + name)
     return result
