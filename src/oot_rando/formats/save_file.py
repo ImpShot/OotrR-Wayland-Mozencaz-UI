@@ -93,6 +93,8 @@ def decode_progress(data):
              for key, pointer in sections[22].items()}
     uint64 = {key: struct.unpack('<Q', span(pointer, 8))[0]
               for key, pointer in sections[24].items()}
+    vectors = {key: struct.unpack('<fff', span(pointer, 12))
+               for key, pointer in sections[10].items()}
 
     sparse_start = sections[32][PROGRESS_TYPE_HASH]
     span(sparse_start, 8)
@@ -127,7 +129,8 @@ def decode_progress(data):
     return {'bool': bools, 'bool64': flags64, 'bool64_complete': True,
             'int': integers, 'uint': dict(sections[20]), 'int64': int64,
             'uint64': uint64, 'enum': dict(sections[6]), 'strings': strings,
-            'format_version': version, 'sha256': hashlib.sha256(data).hexdigest()}
+            'vectors': vectors, 'format_version': version,
+            'sha256': hashlib.sha256(data).hexdigest()}
 
 
 def _stamp(stat):

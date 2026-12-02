@@ -50,6 +50,8 @@ SETTING_GROUPS = (
     ("Open world", "Zones and quests open from the start.",
      ["game:open_forest", "starting_age", "open_kakariko", "open_door_of_time", "door_of_time_requirement",
       "spiritual_stones", "zora_fountain", "gerudo_fortress", "open_gerudo_valley_bridge", "skip_child_zelda"]),
+    ("Goal", "What opens the way to Ganon.",
+     ["bridge", "ganon_trials", "trials", "medallion_locked_trials"]),
     ("Logic and accessibility", "",
      ["accessibility", "logic_no_night_tokens_without_suns_song", "game:skulltulas_always_present"]),
     ("Item pool", "What is shuffled and what you start with.",
@@ -65,7 +67,7 @@ SETTING_GROUPS = (
     ("Dungeon contents", "",
      ["shuffle_mapcompass", "shuffle_smallkeys", "key_rings", "key_rings_list", "shuffle_bosskeys"]),
     ("Enemy souls", "", ["shuffle_enemy_spawns"]),
-    ("Minigames", "", ["big_poe_count", "chicken_count"]),
+    ("Minigames", "", ["big_poe_first_count", "big_poe_count", "chicken_count"]),
 )
 
 HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests")
@@ -953,7 +955,23 @@ class NewSeedPageQt(QWidget):
             if info_btn is not None:
                 top.addWidget(info_btn)
 
-            if opt.kind == "int":
+            if opt.kind == "int" and bool(getattr(opt, "random", False)):
+                combo = QComboBox(row_wrap)
+                combo.setMinimumWidth(110)
+                combo.addItem("Random", "random")
+                int_choices = (
+                    [v for v in opt.supported_ints if v != "random"]
+                    if getattr(opt, "supported_ints", None)
+                    else list(range(int(opt.minimum), int(opt.maximum) + 1))
+                )
+                for iv in int_choices:
+                    combo.addItem(str(iv), int(iv))
+                combo.currentIndexChanged.connect(
+                    lambda _idx, n=opt.name, c=combo: self._on_option_changed(n, c.currentData())
+                )
+                top.addWidget(combo)
+                self._option_widgets[opt.name] = ("int_or_random", combo)
+            elif opt.kind == "int":
                 spin = QSpinBox(row_wrap)
                 min_v = max(1, int(opt.minimum)) if opt.name == "chicken_count" else int(opt.minimum)
                 spin.setRange(min_v, int(opt.maximum))
@@ -1004,6 +1022,9 @@ class NewSeedPageQt(QWidget):
             if name == "key_rings_list":
                 val = str(self._full_values.get("key_rings") or "").strip().lower()
                 rec["widget"].setVisible(match and val == "choose")
+            elif name == "trials":
+                val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
+                rec["widget"].setVisible(match and val == "set")
             else:
                 rec["widget"].setVisible(match)
 
@@ -1081,10 +1102,49 @@ class NewSeedPageQt(QWidget):
         val = str(self._full_values.get("key_rings") or "").strip().lower()
         self._key_rings_container.setVisible(val == "choose")
 
+    def _reconcile_dependent_options(self, changed_key: str = "") -> None:
+        """Keep paired constraints valid (e.g. 1 <= big_poe_first_count < big_poe_count <= 10)."""
+        if "big_poe_first_count" in self._full_values and "big_poe_count" in self._full_values:
+            c1 = self._full_values.get("big_poe_first_count")
+            c2 = self._full_values.get("big_poe_count")
+            if type(c1) is int and type(c2) is int and c2 <= c1:
+                if changed_key == "big_poe_first_count":
+                    new_c2 = min(10, c1 + 1)
+                    self._full_values["big_poe_count"] = new_c2
+                    self._sync_single_option_widget("big_poe_count", new_c2)
+                else:
+                    new_c1 = max(1, c2 - 1)
+                    self._full_values["big_poe_first_count"] = new_c1
+                    self._sync_single_option_widget("big_poe_first_count", new_c1)
+
+    def _sync_single_option_widget(self, name: str, val: Any) -> None:
+        entry = self._option_widgets.get(name)
+        if entry is None:
+            return
+        kind, widget = entry
+        prev = self._updating
+        self._updating = True
+        try:
+            if kind == "int":
+                clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
+                widget.setValue(clamped)
+            elif kind == "int_or_random":
+                target = "random" if str(val).lower() in ("random", "randomized") else int(val)
+                idx = widget.findData(target)
+                if idx >= 0:
+                    widget.setCurrentIndex(idx)
+            elif kind == "choice":
+                idx = widget.findData(val)
+                if idx >= 0:
+                    widget.setCurrentIndex(idx)
+        finally:
+            self._updating = prev
+
     def _on_option_changed(self, name: str, value: Any) -> None:
         if self._updating:
             return
         self._full_values[name] = value
+        self._reconcile_dependent_options(changed_key=name)
         if name == "key_rings":
             self._sync_key_rings_visibility()
         self._update_changes_and_presets()
@@ -1114,6 +1174,14 @@ class NewSeedPageQt(QWidget):
         if name in base:
             vals = dict(self._full_values)
             vals[name] = base[name]
+            if name in ("big_poe_first_count", "big_poe_count"):
+                c1 = vals.get("big_poe_first_count")
+                c2 = vals.get("big_poe_count")
+                if type(c1) is int and type(c2) is int and c2 <= c1:
+                    if name == "big_poe_first_count":
+                        vals["big_poe_count"] = min(10, c1 + 1)
+                    else:
+                        vals["big_poe_first_count"] = max(1, c2 - 1)
             self._apply_full_dict(vals)
 
     def _apply_full_dict(self, values: Dict[str, Any]) -> None:
@@ -1128,6 +1196,21 @@ class NewSeedPageQt(QWidget):
                     clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
                     widget.setValue(clamped)
                     self._full_values[name] = clamped
+                elif kind == "int_or_random":
+                    if str(val).lower() in ("random", "randomized"):
+                        idx = widget.findData("random")
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                        self._full_values[name] = "random"
+                    else:
+                        opt = rando_options.BY_NAME.get(name)
+                        iv = int(val)
+                        if opt is not None:
+                            iv = max(int(opt.minimum), min(int(opt.maximum), iv))
+                        idx = widget.findData(iv)
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                        self._full_values[name] = iv
                 elif kind == "choice":
                     idx = widget.findData(val)
                     if idx >= 0:
@@ -1554,7 +1637,9 @@ class NewSeedPageQt(QWidget):
         try:
             settings = self.build_settings()
             if p.suffix.lower() in (".yaml", ".yml"):
-                yaml_txt = rando_options.to_ap_yaml(
+                from oot_rando.archipelago.bridge import to_ap_yaml
+
+                yaml_txt = to_ap_yaml(
                     settings.full or rando_options.defaults(),
                     name=self.state.slot or "Player",
                     open_forest=settings.open_forest,

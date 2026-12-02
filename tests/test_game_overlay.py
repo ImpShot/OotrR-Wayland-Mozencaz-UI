@@ -39,7 +39,7 @@ class OverlayModelTests(unittest.TestCase):
     def test_model_holds_only_the_grid_and_the_two_counts(self):
         self.assertEqual(
             set(overlay_model({}, set(), set(), [], {})),
-            {'cells', 'songs', 'keys', 'souls', 'bottle_count', 'skulltulas', 'rupees', 'hearts', 'heart_pieces', 'done', 'total'},
+            {'cells', 'songs', 'keys', 'dungeons', 'souls', 'bottle_count', 'skulltulas', 'rupees', 'hearts', 'life', 'max_life', 'magic', 'max_magic', 'magic_level', 'double_defense', 'area_checks', 'heart_pieces', 'done', 'total'},
         )
 
     def test_skulltula_and_rupee_counts(self):
