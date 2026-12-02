@@ -72,15 +72,12 @@ class PartiesPageQt(QWidget):
         self.party_library_error: str = ""
         self.last_switch_note: str = ""
 
-        self._parties_enabled: bool = bool(self.state.app_state.get("parties_enabled", False))
-        self._open_library()
-        if (
-            "parties_enabled" not in self.state.app_state
-            and self.party_library is not None
-            and (self.party_library.active_id or bool(self.party_library.list()))
-        ):
+        if "parties_enabled" in self.state.app_state:
+            self._parties_enabled = bool(self.state.app_state.get("parties_enabled"))
+        else:
             self._parties_enabled = True
             self.state.write_app_state(parties_enabled=True)
+        self._open_library()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)

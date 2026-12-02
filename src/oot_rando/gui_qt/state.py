@@ -901,22 +901,38 @@ def discover_parties_root(saved_root: str = "") -> Path:
         return local
 
     candidates = []
-    parent = app_dir().parent
-    if parent.is_dir():
+    app_root = app_dir()
+    parent = app_root.parent
+    search_parents = [parent]
+    if parent.name == "dist":
+        search_parents.extend([parent.parent, parent.parent.parent])
+    seen_dirs = set()
+    for base in search_parents:
+        if not base.is_dir():
+            continue
+        check_cands = [base / "Parties"]
         try:
-            for sib in parent.iterdir():
-                if not sib.is_dir() or sib.name.startswith(".") or sib == app_dir():
+            for sib in base.iterdir():
+                if not sib.is_dir() or sib.name.startswith(".") or sib == app_root:
                     continue
-                cand = sib / "Parties"
-                lib_json = cand / "library.json"
-                if lib_json.is_file() and any(cand.glob("*/party.json")):
-                    try:
-                        mt = lib_json.stat().st_mtime
-                    except OSError:
-                        mt = 0.0
-                    candidates.append((mt, cand))
+                check_cands.append(sib / "Parties")
         except OSError:
             pass
+        for cand in check_cands:
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                resolved = cand
+            if resolved in seen_dirs:
+                continue
+            seen_dirs.add(resolved)
+            lib_json = cand / "library.json"
+            if lib_json.is_file() and any(cand.glob("*/party.json")):
+                try:
+                    mt = lib_json.stat().st_mtime
+                except OSError:
+                    mt = 0.0
+                candidates.append((mt, cand))
 
     if candidates:
         candidates.sort(key=lambda item: item[0], reverse=True)

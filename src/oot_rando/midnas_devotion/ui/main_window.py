@@ -2248,7 +2248,7 @@ class MainWindow(QMainWindow):
         self._active_party_seed_id = ""
         self._party_records_cache = []
         rstate = read_randomizer_state()
-        parties_enabled = bool(rstate.get("parties_enabled", False))
+        parties_enabled = rstate.get("parties_enabled", True) is not False
         saved_root = str(rstate.get("parties_root") or "").strip()
 
         cand_roots: List[_Path] = []

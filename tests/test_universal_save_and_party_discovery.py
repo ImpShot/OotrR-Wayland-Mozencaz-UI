@@ -86,6 +86,41 @@ class PartyAutoEnableAndMergedSeedTests(unittest.TestCase):
                 self.assertFalse(page._parties_enabled)
                 page.deleteLater()
 
+    def test_parties_enabled_by_default_on_fresh_install_even_when_library_empty(self):
+        from oot_rando.gui_qt.parties_page_qt import PartiesPageQt
+        from oot_rando.gui_qt.setup_page import SetupPage
+        from oot_rando.gui_qt.state import QtAppState
+
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_root = Path(tmp) / "Parties"
+            empty_root.mkdir(parents=True)
+            written = {}
+            with mock.patch.object(QtAppState, "read_app_state", return_value={"parties_root": str(empty_root)}), mock.patch.object(QtAppState, "write_app_state", side_effect=lambda **kw: written.update(kw)):
+                st = QtAppState()
+                page = PartiesPageQt(st, on_new_party=lambda: None)
+                setup = SetupPage(st)
+                self.assertTrue(page._parties_enabled)
+                self.assertTrue(setup.parties_cb.isChecked())
+                self.assertTrue(written.get("parties_enabled"))
+                setup.deleteLater()
+                page.deleteLater()
+
+    def test_discover_parties_root_searches_parent_workspace_when_running_inside_dist(self):
+        from oot_rando.gui_qt.state import discover_parties_root
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            dist_app = workspace / "repo" / "dist" / "OoT-Randomizer-linux"
+            dist_app.mkdir(parents=True)
+            sib_parties = workspace / "OoT-Randomizer-linux" / "Parties"
+            pdir = sib_parties / "p1"
+            pdir.mkdir(parents=True)
+            (pdir / "party.json").write_text(json.dumps({"id": "p1", "name": "Run 1"}), encoding="utf-8")
+            (sib_parties / "library.json").write_text(json.dumps({"version": 1, "active": "p1"}), encoding="utf-8")
+            with mock.patch("oot_rando.paths.app_dir", return_value=dist_app):
+                found = discover_parties_root("")
+            self.assertEqual(found.resolve(), sib_parties.resolve())
+
 
 
 class PatchRevisionRegenTests(unittest.TestCase):
