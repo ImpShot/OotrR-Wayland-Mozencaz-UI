@@ -26,14 +26,16 @@ from PySide6.QtWidgets import (
 from oot_rando.midnas_devotion.core.config import MANAGED_MOD_NAMES, AppConfig, StandaloneMod
 from oot_rando.native_dialogs import ask_open_file
 from oot_rando.midnas_devotion.core.preflight import (
-    SUPPORTED_ARCHIVE_EXTS,
     ArchiveHandle,
     PreflightReport,
     inspect_archive,
     install_archive_to_dir,
+    is_character_archive_variant,
+    is_supported_archive_path,
     list_archive_variants,
     run_advanced_checks,
     sanitize_mod_name,
+    strip_archive_ext,
 )
 
 # Column indices
@@ -55,7 +57,7 @@ def _extract_archive_paths(mime_data) -> List[str]:
     for url in mime_data.urls():
         if url.isLocalFile():
             p = url.toLocalFile()
-            if os.path.isfile(p) and os.path.splitext(p)[1].lower() in SUPPORTED_ARCHIVE_EXTS:
+            if is_supported_archive_path(p):
                 paths.append(p)
     return paths
 
@@ -99,6 +101,12 @@ def _classify_row(status: str, plain: bool = False) -> Tuple[str, str, QColor, Q
         return ("warn", "⚠ File Conflict", *c_warn)
     if "AUTO_MERGE_BARS" in st:
         return ("ok", "⇄ Auto-Merged Audio", *c_auto)
+    if "AUTO_MERGE_PACK" in st:
+        return ("ok", "⇄ Auto-Merged Actor Pack", *c_auto)
+    if "AUTO_MERGE_MALS" in st:
+        return ("ok", "⇄ Auto-Merged Dialogue", *c_auto)
+    if "AUTO_MERGE_UI" in st:
+        return ("ok", "⇄ Auto-Merged UI", *c_auto)
     if st == "SUB_OK":
         return ("ok", "✓ Safe (Subfile)", *c_ok)
     return ("ok", "✓ Safe", *c_ok)
@@ -145,6 +153,7 @@ class PreflightDialog(QDialog):
         self.archive: Optional[ArchiveHandle] = None
         self.current_report: Optional[PreflightReport] = None
         self.installed_mod_name: Optional[str] = None
+        self.installed_as_character_path: Optional[str] = None
 
         self.setWindowTitle("Check & Add Mod Archive (.zip / .7z / .rar / .tar.*)")
         self.resize(1120, 700)
@@ -386,7 +395,7 @@ class PreflightDialog(QDialog):
         if not self.archive:
             return
         variant = self.variant_combo.currentData() or ""
-        suggested = os.path.basename(variant) if variant else os.path.splitext(os.path.basename(self.archive.path))[0]
+        suggested = os.path.basename(variant) if variant else strip_archive_ext(self.archive.path)
         self.name_edit.setText(sanitize_mod_name(suggested))
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
@@ -436,7 +445,19 @@ class PreflightDialog(QDialog):
         over_n = sum(1 for r in report.rows if "OVER_RESTBL" in r.status or "SUB_OVER" in r.status)
         tight_n = sum(1 for r in report.rows if "TIGHT" in r.status)
         dec_err_n = sum(1 for r in report.rows if "DECOMPRESS_ERR" in r.status)
-        safe_n = sum(1 for r in report.rows if r.status in ("OK", "SUB_OK", "AUTO_MERGE_BARS"))
+        safe_n = sum(
+            1
+            for r in report.rows
+            if r.status
+            in (
+                "OK",
+                "SUB_OK",
+                "AUTO_MERGE_BARS",
+                "AUTO_MERGE_PACK",
+                "AUTO_MERGE_MALS",
+                "AUTO_MERGE_UI",
+            )
+        )
         issue_n = len(report.rows) - safe_n
 
         # 1. Update 4 traffic-light pills
@@ -447,15 +468,17 @@ class PreflightDialog(QDialog):
             self.pill_exefs.setText("✓ No Code Mods")
             self.pill_exefs.setStyleSheet(_pill_style("ok", self._plain))
 
-        auto_bars_rows = [r for r in report.rows if ("AUTO_MERGE_BARS" in r.status or "AUTO_MERGE_PACK" in r.status)]
+        auto_merge_rows = [r for r in report.rows if "AUTO_MERGE_" in r.status]
         if overlap_rows:
             owners = sorted({o for r in overlap_rows for o in r.overlap_with})
             self.pill_overlap.setText(f"⚠ {len(overlap_rows)} Conflict(s)")
             self.pill_overlap.setToolTip("Collides with: " + ", ".join(owners))
             self.pill_overlap.setStyleSheet(_pill_style("warn", self._plain))
-        elif auto_bars_rows:
-            self.pill_overlap.setText(f"⇄ {len(auto_bars_rows)} Auto-Merged Audio")
-            self.pill_overlap.setToolTip("Shared .bars audio table(s) touch different tracks and merge automatically on build.")
+        elif auto_merge_rows:
+            self.pill_overlap.setText(f"⇄ {len(auto_merge_rows)} Auto-Merged")
+            self.pill_overlap.setToolTip(
+                "Shared audio, actor, dialogue, or UI archives touch compatible entries and merge automatically on build."
+            )
             self.pill_overlap.setStyleSheet(_pill_style("ok", self._plain))
         else:
             self.pill_overlap.setText("✓ No File Conflicts")
@@ -619,7 +642,23 @@ class PreflightDialog(QDialog):
             )
             return
         variant = self.variant_combo.currentData() or ""
+        install_as_char = False
         install_parent = self.cfg.staged_mods_dir
+        if is_character_archive_variant(self.archive, variant):
+            choice = QMessageBox.question(
+                self,
+                "Playable Character Mod Detected",
+                f"'{mod_name}' replaces Link's player model/actor files.\n\n"
+                "Install it into Step 1 (Playable Character) instead of Step 3 (Extra Mods) "
+                "so characters stay cleanly separated?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Yes,
+            )
+            if choice == QMessageBox.StandardButton.Cancel:
+                return
+            if choice == QMessageBox.StandardButton.Yes:
+                install_as_char = True
+                install_parent = self.cfg.core_slot_dir("character")
         try:
             from oot_rando.midnas_devotion.core.dedupe import (
                 check_mod_duplicates,
@@ -648,11 +687,22 @@ class PreflightDialog(QDialog):
             QMessageBox.critical(self, "Install Failed", str(exc))
             return
 
-        self.installed_mod_name = os.path.basename(dst)
-        QMessageBox.information(
-            self,
-            "Mod Added",
-            f"Added '{self.installed_mod_name}' to your Extra Mods list.\n\n"
-            "Make sure it's checked in Step 3, then click Apply & Build in Step 4.",
-        )
+        if install_as_char:
+            self.installed_as_character_path = os.path.abspath(dst)
+            self.installed_mod_name = None
+            QMessageBox.information(
+                self,
+                "Character Mod Installed",
+                f"Installed '{os.path.basename(dst)}' into Step 1 (Playable Character).\n\n"
+                "Click Apply & Build in Step 4 to weave it into your game.",
+            )
+        else:
+            self.installed_as_character_path = None
+            self.installed_mod_name = os.path.basename(dst)
+            QMessageBox.information(
+                self,
+                "Mod Added",
+                f"Added '{self.installed_mod_name}' to your Extra Mods list.\n\n"
+                "Make sure it's checked in Step 3, then click Apply & Build in Step 4.",
+            )
         self.accept()

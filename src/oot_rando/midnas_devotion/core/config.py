@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import glob
+import hashlib
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from oot_rando.midnas_devotion.core.formats import (
     BARS_EXTS,
@@ -34,6 +35,9 @@ RSTB_REL = os.path.join(
 MANAGED_MOD_NAMES = {
     "Merged_Zelda_Rando",
 }
+
+MIDNA_MERGE_META_FILENAME = ".midna_merge_meta.json"
+MIDNA_MERGE_SCHEMA_VERSION = 1
 
 UI_MERGE_EXTS = (".blarc.zs", ".blarc", ".bntx.zs", ".bntx")
 ACTOR_PACK_EXTS = (".pack.zs", ".pack")
@@ -332,13 +336,78 @@ class StandaloneMod:
     rel_files: List[str] = field(default_factory=list)
 
 
+def _locate_mod_romfs_dir(mod_dir: str) -> Optional[str]:
+    """Locate ``romfs/`` inside ``mod_dir`` case-insensitively."""
+    direct = os.path.join(mod_dir, "romfs")
+    if os.path.isdir(direct):
+        return direct
+    if not os.path.isdir(mod_dir):
+        return None
+    try:
+        for entry in os.listdir(mod_dir):
+            if entry.lower() == "romfs":
+                cand = os.path.join(mod_dir, entry)
+                if os.path.isdir(cand):
+                    return cand
+    except OSError:
+        return None
+    return None
+
+
+def resolve_mod_folder_input(folder_path: str, *, kind_label: str = "mod") -> str:
+    """Resolve a user-chosen mod/seed folder, unwrapping a single wrapper folder and normalizing ``RomFS/`` casing."""
+    p = os.path.abspath(os.path.expanduser(folder_path))
+    if os.path.basename(p).lower() == "romfs":
+        p = os.path.dirname(p)
+
+    def _normalize_root(candidate: str) -> bool:
+        exact = os.path.join(candidate, "romfs")
+        if os.path.isdir(exact):
+            return True
+        found = _locate_mod_romfs_dir(candidate)
+        if not found:
+            return False
+        if found != exact:
+            try:
+                os.rename(found, exact)
+            except OSError:
+                pass
+        return os.path.isdir(exact) or os.path.isdir(found)
+
+    if os.path.isdir(p):
+        if _normalize_root(p):
+            return p
+        try:
+            subdirs = [
+                os.path.join(p, entry)
+                for entry in sorted(os.listdir(p))
+                if not entry.startswith(".") and os.path.isdir(os.path.join(p, entry))
+            ]
+        except OSError:
+            subdirs = []
+        if len(subdirs) == 1 and _normalize_root(subdirs[0]):
+            return os.path.abspath(subdirs[0])
+
+    if kind_label == "seed":
+        raise RuntimeError(f"Selected seed folder does not contain a 'romfs' subfolder:\n{p}")
+    raise RuntimeError(
+        f"Selected folder does not contain a 'romfs' subfolder:\n{p}\n\n"
+        "Choose the mod's main folder (the one right above romfs/)."
+    )
+
+
 def _is_character_mod_dir(mod_dir: str) -> bool:
     """Heuristic check for playable character replacement mods (player actor/model files)."""
-    romfs = os.path.join(mod_dir, "romfs")
+    romfs = _locate_mod_romfs_dir(mod_dir)
+    if not romfs:
+        return False
     for root, _, files in os.walk(romfs):
         for fn in files:
             rel = os.path.relpath(os.path.join(root, fn), romfs).replace("\\", "/").lower()
-            if "player" in rel and (rel.startswith("pack/actor/") or rel.startswith("model/")):
+            base = os.path.basename(rel)
+            if (rel.startswith("pack/actor/") or rel.startswith("model/")) and (
+                "player" in rel or base.startswith("link")
+            ):
                 return True
     return False
 
@@ -352,6 +421,7 @@ class AppConfig:
         self.settings_path = settings_path or os.path.join(self.config_dir, "settings.json")
 
         self.romfs_dir: str = ""
+        self.nup_path: str = ""
         self.live_mods_dir: str = ""
         self.backup_dir: str = ""
         self.uninstalled_seeds_dir: str = ""
@@ -370,12 +440,27 @@ class AppConfig:
         self.load_settings()
 
     @property
+    def base_romfs_cache_dir(self) -> str:
+        return os.path.join(self.workspace_dir, "base_romfs")
+
+    @property
     def sandbox_mods_dir(self) -> str:
         return os.path.join(self.workspace_dir, "sandbox", "mods")
 
     @property
     def staged_mods_dir(self) -> str:
         return os.path.join(self.workspace_dir, "staged_mods")
+
+    @property
+    def staged_for_generation_dir(self) -> str:
+        return self.staged_mods_dir
+
+    @property
+    def custom_seed_folders(self) -> List[str]:
+        raw = self.saved_state.get("custom_seed_paths")
+        if not isinstance(raw, list):
+            return []
+        return [str(x) for x in raw if isinstance(x, str) and str(x).strip()]
 
     @property
     def disabled_mods_dir(self) -> str:
@@ -491,6 +576,95 @@ class AppConfig:
             and self.workspace_dir
         )
 
+    def ensure_base_romfs(self, extra_rel_paths: Iterable[str] = ()) -> str:
+        """Provision needed vanilla ``romfs/`` files on-demand into ``workspace_dir/base_romfs`` from ``nup_path``."""
+        existing = str(self.romfs_dir or "").strip()
+        cache_dir = os.path.abspath(os.path.expanduser(self.base_romfs_cache_dir)) if self.workspace_dir else ""
+        if existing:
+            ex_abs = os.path.abspath(os.path.expanduser(existing))
+            has_zsdic = os.path.isfile(os.path.join(ex_abs, "Pack", "ZsDic.pack.zs"))
+            if has_zsdic and (not cache_dir or _norm_path_key(ex_abs) != _norm_path_key(cache_dir)):
+                return existing
+            if has_zsdic and not extra_rel_paths:
+                return existing
+
+        nup_raw = str(self.nup_path or "").strip()
+        nup_abs = os.path.abspath(os.path.expanduser(nup_raw)) if nup_raw else ""
+        if not nup_abs or not os.path.isfile(nup_abs) or not cache_dir:
+            if cache_dir and os.path.isfile(os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")):
+                self.romfs_dir = cache_dir
+                return cache_dir
+            return existing
+
+        os.makedirs(cache_dir, exist_ok=True)
+        wanted: List[str] = ["Pack/ZsDic.pack.zs"]
+        for rel in extra_rel_paths:
+            clean = str(rel or "").replace("\\", "/").lstrip("/")
+            if clean.startswith("romfs/"):
+                clean = clean[len("romfs/") :]
+            if clean and clean not in wanted:
+                wanted.append(clean)
+
+        missing = [rel for rel in wanted if not os.path.isfile(os.path.join(cache_dir, *rel.split("/")))]
+        rstb_dir = os.path.join(cache_dir, "System", "Resource")
+        need_rstb = not (
+            os.path.isdir(rstb_dir)
+            and any(
+                fn.startswith("ResourceSizeTable") and fn.endswith(".rsizetable.zs")
+                for fn in os.listdir(rstb_dir)
+            )
+        )
+
+        if missing or need_rstb:
+            try:
+                from oot_rando.formats.inspect_nup import Nup
+
+                nup = Nup(nup_abs)
+                try:
+                    if need_rstb:
+                        for key in list(nup.entries.keys()):
+                            stripped = key.split("/", 1)[1] if "/" in key else key
+                            if (
+                                stripped.startswith("romfs/System/Resource/ResourceSizeTable")
+                                and stripped.endswith(".rsizetable.zs")
+                            ):
+                                rel = stripped[len("romfs/") :]
+                                if rel not in missing:
+                                    missing.append(rel)
+                    for rel in missing:
+                        nup_key = f"romfs/{rel}"
+                        try:
+                            member_key = nup.latest(nup_key)
+                        except KeyError:
+                            continue
+                        data = nup.read(member_key)
+                        dst = os.path.join(cache_dir, *rel.split("/"))
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        fd, tmp_p = tempfile.mkstemp(prefix=".nup_romfs_", suffix=".tmp", dir=os.path.dirname(dst))
+                        try:
+                            with os.fdopen(fd, "wb") as fh:
+                                fh.write(data)
+                            os.replace(tmp_p, dst)
+                        except Exception:
+                            try:
+                                if os.path.exists(tmp_p):
+                                    os.remove(tmp_p)
+                            except OSError:
+                                pass
+                            raise
+                finally:
+                    try:
+                        nup.stream.close()
+                    except Exception:
+                        pass
+            except Exception:
+                _LOG.debug("On-demand NUP romfs provisioning skipped/failed for %s", nup_abs, exc_info=True)
+
+        if os.path.isfile(os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")):
+            self.romfs_dir = cache_dir
+            return cache_dir
+        return existing
+
     def get_codecs(self) -> Optional[CodecBundle]:
         if not self.is_configured:
             return None
@@ -542,6 +716,7 @@ class AppConfig:
                 return
             self.saved_state = data
             self.romfs_dir = str(data.get("romfs_dir", "") or "")
+            self.nup_path = str(data.get("nup_path", "") or "")
             self.live_mods_dir = str(data.get("live_mods_dir", "") or "")
             self.backup_dir = str(data.get("backup_dir", "") or "")
             self.uninstalled_seeds_dir = str(data.get("uninstalled_seeds_dir", "") or "")
@@ -654,20 +829,32 @@ class AppConfig:
 
     def sync_from_randomizer(self, mods_dir: Optional[str] = None, *, persist: bool = False) -> bool:
         """Prioritize the main randomizer's Setup mods/port paths over Midna's local settings."""
+        rstate = read_randomizer_state()
         if mods_dir is None:
-            rando_mods = str(read_randomizer_state().get("mods_dir") or "").strip()
+            rando_mods = str(rstate.get("mods_dir") or "").strip()
         else:
             rando_mods = str(mods_dir or "").strip()
 
         self.rando_synced_keys = set()
+        changed = False
+        rando_nup = str(rstate.get("game_file") or rstate.get("nup") or "").strip()
+        if rando_nup:
+            abs_nup = os.path.abspath(os.path.expanduser(rando_nup))
+            if os.path.isfile(abs_nup):
+                if self.nup_path != abs_nup:
+                    self.nup_path = abs_nup
+                    changed = True
+                self.rando_synced_keys.add("nup_path")
+
         if not rando_mods:
-            return False
+            if persist and changed:
+                self.save_settings()
+            return changed
 
         abs_mods = os.path.abspath(os.path.expanduser(rando_mods))
         prev_mods = os.path.abspath(os.path.expanduser(self.live_mods_dir)) if self.live_mods_dir else ""
         prev_port = os.path.dirname(prev_mods) if prev_mods and os.path.basename(prev_mods).lower() == "mods" else ""
         new_port = os.path.dirname(abs_mods) if abs_mods and os.path.basename(abs_mods).lower() == "mods" else ""
-        changed = False
 
         if abs_mods and self.live_mods_dir != abs_mods:
             self.live_mods_dir = abs_mods
@@ -1001,6 +1188,8 @@ class AppConfig:
         if state_updates:
             self.saved_state.update(state_updates)
         self.saved_state["romfs_dir"] = self.romfs_dir
+        if self.nup_path:
+            self.saved_state["nup_path"] = self.nup_path
         self.saved_state["live_mods_dir"] = self.live_mods_dir
         self.saved_state["backup_dir"] = self.backup_dir
         self.saved_state["uninstalled_seeds_dir"] = self.uninstalled_seeds_dir
@@ -1074,14 +1263,7 @@ class AppConfig:
         return entries
 
     def link_custom_core_mod(self, slot: str, folder_path: str) -> CoreModEntry:
-        p = os.path.abspath(os.path.expanduser(folder_path))
-        if os.path.basename(p).lower() == "romfs":
-            p = os.path.dirname(p)
-        if not os.path.isdir(os.path.join(p, "romfs")):
-            raise RuntimeError(
-                f"Selected folder does not contain a 'romfs' subfolder:\n{p}\n\n"
-                "Choose the mod's main folder (the one right above romfs/)."
-            )
+        p = resolve_mod_folder_input(folder_path, kind_label="mod")
         cmap = self._custom_core_map()
         existing_keys = {_norm_path_key(x) for x in cmap[slot]}
         if _norm_path_key(p) not in existing_keys:
@@ -1182,14 +1364,7 @@ class AppConfig:
 
     def add_mod_folder_to_list(self, folder_path: str) -> str:
         """Link any visual/UI/model mod folder (from ``UserModLibrary`` or elsewhere) into the right-hand list."""
-        p = os.path.abspath(os.path.expanduser(folder_path))
-        if os.path.basename(p).lower() == "romfs":
-            p = os.path.dirname(p)
-        if not os.path.isdir(os.path.join(p, "romfs")):
-            raise RuntimeError(
-                f"Selected folder does not contain a 'romfs' subfolder:\n{p}\n\n"
-                "Choose the mod's main folder (the one right above romfs/)."
-            )
+        p = resolve_mod_folder_input(folder_path, kind_label="mod")
         paths = self._migrate_legacy_visual_mods()
         if _norm_path_key(p) not in {_norm_path_key(x) for x in paths}:
             paths.append(p)
@@ -1202,11 +1377,7 @@ class AppConfig:
 
     def add_custom_seed_folder(self, folder_path: str) -> str:
         """Register an external randomizer seed folder containing ``romfs/``."""
-        p = os.path.abspath(os.path.expanduser(folder_path))
-        if os.path.basename(p).lower() == "romfs":
-            p = os.path.dirname(p)
-        if not os.path.isdir(os.path.join(p, "romfs")):
-            raise RuntimeError(f"Selected seed folder does not contain a 'romfs' subfolder:\n{p}")
+        p = resolve_mod_folder_input(folder_path, kind_label="seed")
         raw = self.saved_state.get("custom_seed_paths")
         seeds = [str(x) for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
         if _norm_path_key(p) not in {_norm_path_key(x) for x in seeds}:
@@ -1215,23 +1386,115 @@ class AppConfig:
         return p
 
     @staticmethod
-    def is_malon_skeleton_conflict(char_path: Optional[str], mod_path: Optional[str]) -> bool:
-        """Detects the known Playable Malon + Adult Malon N64 NPC skeleton conflict."""
+    def detect_skeleton_conflict(char_path: Optional[str], mod_path: Optional[str]) -> str:
+        """Return a human-readable incompatibility reason when ``mod_path`` conflicts with ``char_path``'s swapped NPC skeleton/Havok physics, or ``""``."""
         if not char_path or not mod_path:
-            return False
+            return ""
         c_name = os.path.basename(char_path).lower()
-        if "malon" not in c_name:
-            return False
         m_name = os.path.basename(mod_path).lower()
-        if "malon" in m_name and ("n64" in m_name or "proportion" in m_name):
-            return True
-        mod_romfs = os.path.join(mod_path, "romfs")
-        if os.path.isdir(mod_romfs):
-            for root, _, files in os.walk(mod_romfs):
-                for fn in files:
-                    if "malon_adult" in fn.lower() and fn.lower().endswith(".bfres.zs"):
-                        return True
-        return False
+        mod_romfs = _locate_mod_romfs_dir(mod_path)
+        char_actor_dir = os.path.join(_locate_mod_romfs_dir(char_path) or os.path.join(char_path, "romfs"), "Pack", "Actor")
+
+        swapped_npc_tokens: List[str] = []
+        if os.path.isdir(char_actor_dir):
+            try:
+                for fn in os.listdir(char_actor_dir):
+                    low = fn.lower()
+                    if low.startswith("npc_") and low.endswith(ACTOR_PACK_EXTS):
+                        ext_len = len(".pack.zs") if low.endswith(".pack.zs") else len(".pack")
+                        tok = low[len("npc_") : -ext_len]
+                        if tok and tok not in ("link", "player"):
+                            swapped_npc_tokens.append(tok)
+            except OSError:
+                pass
+
+        is_malon_char = ("malon" in c_name) or any(t.startswith("malon") for t in swapped_npc_tokens)
+        if is_malon_char:
+            if "malon" in m_name and any(k in m_name for k in ("n64", "proportion", "skeleton", "havok")):
+                return "Incompatible bone/Havok skeleton with Playable Malon"
+            if mod_romfs and os.path.isdir(mod_romfs):
+                for _root, _, files in os.walk(mod_romfs):
+                    for fn in files:
+                        low_fn = fn.lower()
+                        if "malon_adult" in low_fn and low_fn.endswith((".bfres.zs", ".bfres")):
+                            return "Incompatible Adult Malon model/skeleton with Playable Malon"
+
+        skeleton_keywords = ("n64", "proportion", "skeleton", "havok")
+        for tok in swapped_npc_tokens:
+            base_tok = tok.split("_")[0]
+            if base_tok and base_tok in m_name and any(k in m_name for k in skeleton_keywords):
+                return f"Incompatible {base_tok.title()} skeleton/Havok physics with selected playable character"
+        return ""
+
+    @staticmethod
+    def is_malon_skeleton_conflict(char_path: Optional[str], mod_path: Optional[str]) -> bool:
+        """Detects incompatible Playable Character + swapped NPC skeleton/Havok conflicts (including Playable Malon)."""
+        return bool(AppConfig.detect_skeleton_conflict(char_path, mod_path))
+
+    @staticmethod
+    def compute_merge_signature(
+        *,
+        char_path: Optional[str] = None,
+        rando_path: Optional[str] = None,
+        enabled_standalone_names: Sequence[str] = (),
+        enabled_standalone: Optional[Sequence[StandaloneMod]] = None,
+        vanilla_playthrough: bool = False,
+        prefer_rando_logo: bool = False,
+        auto_merge_bars: bool = True,
+        seed_id: str = "",
+    ) -> str:
+        """Compute a deterministic SHA-256 signature of all inputs affecting ``Merged_Zelda_Rando``."""
+        is_vanilla = bool(vanilla_playthrough) or not bool(rando_path)
+        char_norm = _norm_path_key(char_path) if char_path else ""
+        rando_norm = "" if is_vanilla else (_norm_path_key(rando_path) if rando_path else "")
+        eff_seed_id = "" if is_vanilla else str(seed_id or "").strip()
+        if not eff_seed_id and not is_vanilla and rando_path:
+            mf = os.path.join(rando_path, "manifest.json")
+            if os.path.isfile(mf):
+                try:
+                    with open(mf, "r", encoding="utf-8") as fh:
+                        doc = json.load(fh)
+                    if isinstance(doc, dict):
+                        eff_seed_id = str(doc.get("seed_id") or "").strip()
+                except Exception:
+                    pass
+        raw_names: List[str] = list(enabled_standalone_names)
+        if enabled_standalone is not None and not raw_names:
+            raw_names = [m.name if hasattr(m, "name") else str(m) for m in enabled_standalone]
+        ordered_clean: List[str] = []
+        seen_names: set[str] = set()
+        for raw_n in raw_names:
+            clean_n = str(raw_n or "").strip()
+            if clean_n and clean_n not in seen_names:
+                seen_names.add(clean_n)
+                ordered_clean.append(clean_n)
+        payload = {
+            "schema": MIDNA_MERGE_SCHEMA_VERSION,
+            "vanilla": is_vanilla,
+            "seed_id": eff_seed_id,
+            "rando_path": rando_norm,
+            "char_path": char_norm,
+            "enabled_standalone": ordered_clean,
+            "prefer_rando_logo": bool(prefer_rando_logo),
+            "auto_merge_bars": bool(auto_merge_bars),
+        }
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def read_active_merge_meta(self) -> Optional[Dict]:
+        """Read ``.midna_merge_meta.json`` from the active ``Merged_Zelda_Rando`` directory if present."""
+        merged_dir = self._active_merged_dir()
+        if not merged_dir:
+            return None
+        meta_p = os.path.join(merged_dir, MIDNA_MERGE_META_FILENAME)
+        if not os.path.isfile(meta_p):
+            return None
+        try:
+            with open(meta_p, "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            return doc if isinstance(doc, dict) else None
+        except Exception:
+            return None
 
     def mod_merge_kind(self, mod: StandaloneMod) -> str:
         """
@@ -1510,6 +1773,14 @@ class AppConfig:
         auto_merged: Dict[str, Tuple[List[str], List[str]]] = {}
         codecs: Optional[CodecBundle] = None
         codecs_checked = False
+
+        if self.nup_path and (pack_sources_by_rel or bars_sources_by_rel):
+            overlap_rels = [
+                r for r in (*pack_sources_by_rel.keys(), *bars_sources_by_rel.keys())
+                if len(file_owners.get(r, ())) >= 2
+            ]
+            if overlap_rels:
+                self.ensure_base_romfs(extra_rel_paths=overlap_rels)
 
         for rel, owners in sorted(file_owners.items()):
             if len(owners) < 2:

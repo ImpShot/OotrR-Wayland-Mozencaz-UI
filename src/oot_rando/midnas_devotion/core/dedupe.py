@@ -261,9 +261,12 @@ def collect_existing_mod_targets(
         seen.add(key)
         targets.append(ExistingModTarget(name=name, path=os.path.abspath(path), origin=origin))
 
-    mods_seq = standalone_mods if standalone_mods is not None else cfg.scan_standalone_mods()
+    mods_seq = standalone_mods if standalone_mods is not None else cfg.find_standalone_mods()
     for m in mods_seq:
         _add(m.name, m.source_path, m.origin)
+
+    for c in cfg.find_core_mods("character"):
+        _add(c.name, c.path, "character")
 
     if cfg.backup_dir and os.path.isdir(cfg.backup_dir):
         try:
@@ -383,6 +386,73 @@ def find_internal_duplicates(standalone_mods: Sequence[StandaloneMod]) -> Dict[s
     return dupes
 
 
+def scan_all_duplicates(
+    standalone_mods: object,
+    *,
+    near_overlap_threshold: float = 0.70,
+    near_name_threshold: float = 0.85,
+) -> List[Dict[str, object]]:
+    """Scan ``standalone_mods`` (or ``AppConfig``) for exact content duplicates and high-similarity near-duplicates."""
+    if hasattr(standalone_mods, "find_standalone_mods"):
+        mods_seq: Sequence[StandaloneMod] = standalone_mods.find_standalone_mods()  # type: ignore[union-attr]
+    else:
+        mods_seq = standalone_mods  # type: ignore[assignment]
+    exact_map = find_internal_duplicates(mods_seq)
+    seen_pairs: set[Tuple[str, str]] = set()
+    rows: List[Dict[str, object]] = []
+
+    for mod_name, others in sorted(exact_map.items()):
+        for other in others:
+            a, b = sorted((mod_name, other))
+            pair = (a, b)
+            if pair in seen_pairs:
+                continue
+            seen_pairs.add(pair)
+            rows.append(
+                {
+                    "mod_a": a,
+                    "mod_b": b,
+                    "kind": "Exact Duplicate",
+                    "overlap_ratio": 1.0,
+                    "name_similarity": name_similarity(a, b),
+                    "detail": "100% identical RomFS file hashes (safe to remove one copy)",
+                }
+            )
+
+    fps = {m.name: fingerprint_mod_dir(m.source_path, display_name=m.name) for m in mods_seq}
+    names = sorted(fps.keys())
+    for i, na in enumerate(names):
+        fa = fps[na]
+        files_a = set(fa.file_crcs.keys())
+        if not files_a:
+            continue
+        for nb in names[i + 1 :]:
+            pair = (na, nb)
+            if pair in seen_pairs:
+                continue
+            fb = fps[nb]
+            files_b = set(fb.file_crcs.keys())
+            if not files_b:
+                continue
+            union = files_a | files_b
+            shared = files_a & files_b
+            overlap_pct = (len(shared) / len(union)) if union else 0.0
+            nsim = name_similarity(na, nb)
+            if overlap_pct >= near_overlap_threshold or nsim >= near_name_threshold:
+                seen_pairs.add(pair)
+                rows.append(
+                    {
+                        "mod_a": na,
+                        "mod_b": nb,
+                        "kind": "Near Duplicate",
+                        "overlap_ratio": overlap_pct,
+                        "name_similarity": nsim,
+                        "detail": f"{int(round(overlap_pct * 100))}% shared RomFS files · {int(round(nsim * 100))}% name match",
+                    }
+                )
+    return rows
+
+
 def format_duplicate_summary(matches: Sequence[DuplicateMatch], max_items: int = 4) -> str:
     """Format duplicate matches into concise bullet lines for dialogs."""
     origin_labels = {
@@ -390,6 +460,7 @@ def format_duplicate_summary(matches: Sequence[DuplicateMatch], max_items: int =
         "staged": "Staged Mods",
         "linked": "Linked Folder",
         "library": "User Mod Library",
+        "character": "Character Mods",
     }
     lines: List[str] = []
     for m in list(matches)[:max_items]:
