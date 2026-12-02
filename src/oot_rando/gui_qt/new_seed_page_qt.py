@@ -37,6 +37,7 @@ from oot_rando.seed_loadouts import (
     SeedLoadoutStore,
     apply_midna_preset_headless_or_live,
     coerce_full_options,
+    extract_ap_yaml_open_forest,
     list_available_midna_presets,
 )
 
@@ -1097,10 +1098,15 @@ class NewSeedPageQt(QWidget):
         preview_lbl.setVisible(not items)
 
     def _sync_key_rings_visibility(self) -> None:
-        if self._key_rings_container is None:
-            return
-        val = str(self._full_values.get("key_rings") or "").strip().lower()
-        self._key_rings_container.setVisible(val == "choose")
+        if self._key_rings_container is not None:
+            val = str(self._full_values.get("key_rings") or "").strip().lower()
+            self._key_rings_container.setVisible(val == "choose")
+        trials_rec = self._setting_rows.get("trials")
+        if trials_rec is not None:
+            gt_val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
+            query = self.setting_search.text().strip().casefold()
+            match = (not query) or (query in trials_rec["search"])
+            trials_rec["widget"].setVisible(match and gt_val == "set")
 
     def _reconcile_dependent_options(self, changed_key: str = "") -> None:
         """Keep paired constraints valid (e.g. 1 <= big_poe_first_count < big_poe_count <= 10)."""
@@ -1126,8 +1132,9 @@ class NewSeedPageQt(QWidget):
         self._updating = True
         try:
             if kind == "int":
-                clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
-                widget.setValue(clamped)
+                if str(val).lower() not in ("random", "randomized"):
+                    clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
+                    widget.setValue(clamped)
             elif kind == "int_or_random":
                 target = "random" if str(val).lower() in ("random", "randomized") else int(val)
                 idx = widget.findData(target)
@@ -1140,12 +1147,14 @@ class NewSeedPageQt(QWidget):
         finally:
             self._updating = prev
 
+    _set_widget_value = _sync_single_option_widget
+
     def _on_option_changed(self, name: str, value: Any) -> None:
         if self._updating:
             return
         self._full_values[name] = value
         self._reconcile_dependent_options(changed_key=name)
-        if name == "key_rings":
+        if name in ("key_rings", "ganon_trials"):
             self._sync_key_rings_visibility()
         self._update_changes_and_presets()
 
@@ -1193,6 +1202,9 @@ class NewSeedPageQt(QWidget):
                 if kind == "bool":
                     widget.setChecked(bool(val))
                 elif kind == "int":
+                    if str(val).lower() in ("random", "randomized"):
+                        self._full_values[name] = "random"
+                        continue
                     clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
                     widget.setValue(clamped)
                     self._full_values[name] = clamped
@@ -1585,6 +1597,9 @@ class NewSeedPageQt(QWidget):
             text = p.read_text(encoding="utf-8")
             if p.suffix.lower() in (".yaml", ".yml"):
                 vals, ignored = rando_options.from_ap_yaml(text)
+                of_val = extract_ap_yaml_open_forest(text)
+                if of_val is not None and "open_forest" in self._game_cbs:
+                    self._game_cbs["open_forest"].setChecked(of_val)
                 coerced, c_notes = coerce_full_options(vals)
                 self._active_seed_loadout = ""
                 self._apply_full_dict(coerced)

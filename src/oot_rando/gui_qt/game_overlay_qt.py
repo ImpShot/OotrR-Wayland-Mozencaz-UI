@@ -1035,12 +1035,34 @@ def _dungeon_rows_from_model(model: Dict[str, Any]) -> List[Dict[str, Any]]:
     ]
 
 
+def _hud_two_split_songs(raw_songs: Any) -> Tuple[List[Dict[str, Any]], set]:
+    """Group 13 Remake songs into 2 splits (6 standard + 7 warp/Scarecrow) so Scarecrows Song never clips."""
+    non_empty = [list(srow) for srow in (raw_songs or ()) if srow]
+    if not non_empty:
+        return [], set()
+    if len(non_empty) >= 2:
+        grp0 = non_empty[0]
+        grp1 = [sg for grp in non_empty[1:] for sg in grp]
+        merged_groups = [grp0, grp1] if grp1 else [grp0]
+    else:
+        merged_groups = non_empty
+    flat = [sg for grp in merged_groups for sg in grp]
+    splits = set()
+    if len(merged_groups) >= 2 and merged_groups[0] and merged_groups[1]:
+        splits.add(len(merged_groups[0]))
+    return flat, splits
+
+
 def _hud_base_width(scale: float) -> int:
-    cell = max(7, int(round(26 * scale)))
-    gap = max(1, int(round(2 * scale)))
-    pad = max(1, int(round(3 * scale)))
+    s = max(0.25, min(3.50, float(scale or 1.0)))
+    base_s = max(0.95, s)
+    ratio = s / base_s
+    cell = max(22, int(round(26 * base_s)))
+    gap = max(2, int(round(2 * base_s)))
+    pad = max(3, int(round(3 * base_s)))
     cols = max([len(row) for row in getattr(game_overlay, "GRID", ())] + [9])
-    return max(72, 2 * pad + cols * cell + max(0, cols - 1) * gap)
+    lw = 2 * pad + cols * cell + max(0, cols - 1) * gap
+    return max(72, int(round(lw * ratio)))
 
 
 def _dungeon_is_keyless(entry: Dict[str, Any]) -> bool:
@@ -1098,7 +1120,7 @@ def _dungeon_fonts_and_icon_sz(scale: float) -> Tuple[QFont, QFont, QFont, int]:
     val_font = QFont()
     val_font.setPointSizeF(max(6.0, 6.9 * scale))
     val_font.setBold(True)
-    ico_sz = max(9, int(round(13 * scale)))
+    ico_sz = max(11, int(round(13 * scale)))
     return sec_font, hdr_font, val_font, ico_sz
 
 
@@ -1265,19 +1287,19 @@ def _dungeon_grid_layout(dungeons: Any, avail_w: int, scale: float) -> Tuple[int
     if isinstance(dungeons, int):
         if dungeons <= 0:
             return (0, 0, 0, 0, 0)
-        gap = max(1, int(round(3 * scale)))
+        gap = max(2, int(round(3 * scale)))
         rows = (dungeons + 1) // 2
-        tile_w = max(36, int((avail_w - gap) // 2))
-        tile_h = max(20, int(round(36 * scale)))
+        tile_w = max(84, int((avail_w - gap) // 2))
+        tile_h = max(32, int(round(36 * scale)))
         return (2, rows, tile_w, tile_h, rows * tile_h + max(0, rows - 1) * gap)
     if not dungeons:
         return (0, 0, 0, 0, 0)
     groups = _dungeon_era_groups(dungeons)
     show_hdr = len(groups) > 1
-    hdr_h = max(9, int(round(12 * scale))) if show_hdr else 0
-    gap = max(1, int(round(3 * scale)))
-    sec_gap = max(2, int(round(5 * scale)))
-    full_h = max(20, int(round(36 * scale)))
+    hdr_h = max(11, int(round(12 * scale))) if show_hdr else 0
+    gap = max(2, int(round(3 * scale)))
+    sec_gap = max(4, int(round(5 * scale)))
+    full_h = max(32, int(round(36 * scale)))
     total_h = 0
     for g_idx, (_title, group) in enumerate(groups):
         if g_idx > 0:
@@ -1289,7 +1311,7 @@ def _dungeon_grid_layout(dungeons: Any, avail_w: int, scale: float) -> Tuple[int
             if r_idx > 0:
                 total_h += gap
             total_h += full_h
-    tile_w = max(36, int((avail_w - gap) // 2))
+    tile_w = max(84, int((avail_w - gap) // 2))
     return (2, len(groups), tile_w, full_h, total_h)
 
 
@@ -1357,11 +1379,11 @@ def _paint_dungeon_groups(
     sec_font, hdr_font, val_font, ico_sz = _dungeon_fonts_and_icon_sz(scale)
     groups = _dungeon_era_groups(dungeons)
     show_hdr = len(groups) > 1
-    hdr_h = max(9, int(round(12 * scale))) if show_hdr else 0
-    gap = max(1, int(round(3 * scale)))
-    sec_gap = max(2, int(round(5 * scale)))
-    full_h = max(20, int(round(36 * scale)))
-    tile_w = max(36, int((avail_w - gap) // 2))
+    hdr_h = max(11, int(round(12 * scale))) if show_hdr else 0
+    gap = max(2, int(round(3 * scale)))
+    sec_gap = max(4, int(round(5 * scale)))
+    full_h = max(32, int(round(36 * scale)))
+    tile_w = max(84, int((avail_w - gap) // 2))
     shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
     adult_c = QColor("#e8c36b")
     cur_y = y0
@@ -1908,6 +1930,7 @@ class _HudCanvas(QWidget):
         self.dungeon_placement: str = "embedded"
         self.stats_placement: str = "embedded"
         self.health_style: str = "hearts"
+        self._logical_draw_spec: Optional[Tuple[int, int, float, float]] = None
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._recompute_size()
 
@@ -1995,42 +2018,55 @@ class _HudCanvas(QWidget):
         return self.stats_placement == "embedded" and _has_vitals_content(self.model, self.sections)
 
     def _metrics(self) -> Tuple[int, int, int, int]:
-        s = float(self.scale_factor)
-        cell = max(7, int(round(26 * s)))
-        gap = max(1, int(round(2 * s)))
-        pad = max(1, int(round(3 * s)))
-        line = max(6, int(round(15 * s)))
+        s = max(0.25, min(3.50, float(self.scale_factor or 1.0)))
+        base_s = max(0.95, s)
+        cell = max(22, int(round(26 * base_s)))
+        gap = max(2, int(round(2 * base_s)))
+        pad = max(3, int(round(3 * base_s)))
+        line = max(12, int(round(15 * base_s)))
         return cell, gap, pad, line
 
     def _recompute_size(self) -> None:
+        s = max(0.25, min(3.50, float(self.scale_factor or 1.0)))
+        base_s = max(0.95, s)
+        ratio = s / base_s
         cell, gap, pad, line = self._metrics()
-        s = float(self.scale_factor)
         cells = self._visible_cells()
-        songs = (self.model.get("songs") or []) if self.sections.get("songs", True) else []
+        raw_songs = (self.model.get("songs") or []) if self.sections.get("songs", True) else []
+        flat_songs, split_indices = _hud_two_split_songs(raw_songs)
         dungeons = _dungeon_rows_from_model(self.model) if self._show_embedded_dungeons() else []
         cols = max([len(row) for row in cells] + [9])
-        w = 2 * pad + cols * cell + max(0, cols - 1) * gap
-        rows = len(cells)
-        h = 2 * pad + rows * (cell + gap)
-        if songs:
-            non_empty = [srow for srow in songs if srow]
-            flat_songs = [sg for srow in non_empty for sg in srow]
-            n_songs = max(1, len(flat_songs))
-            n_splits = max(0, len(non_empty) - 1)
-            avail_w = w - 2 * pad
-            sgap = max(1, int(round(2 * s)))
-            ggap = max(2, int(round(6 * s))) if n_splits > 0 else sgap
-            total_gaps = max(0, n_songs - 1) * sgap + n_splits * (ggap - sgap)
-            scell = max(8, int((avail_w - total_gaps) // n_songs))
-            h += scell + gap + max(1, int(round(2 * s)))
+        lw = 2 * pad + cols * cell + max(0, cols - 1) * gap
+        if flat_songs:
+            n_songs = len(flat_songs)
+            sgap = max(2, int(round(2 * base_s)))
+            ggap = max(4, int(round(6 * base_s))) if split_indices else sgap
+            total_gaps = max(0, n_songs - 1) * sgap + len(split_indices) * (ggap - sgap)
+            min_scell = max(14, int(round(15 * base_s)))
+            lw = max(lw, 2 * pad + n_songs * min_scell + total_gaps)
         if dungeons:
-            _dc, _dr, _dw, _dh, d_total_h = _dungeon_grid_layout(dungeons, w - 2 * pad, s)
-            h += d_total_h + gap + max(1, int(round(2 * s)))
+            dgap = max(2, int(round(3 * base_s)))
+            min_tile_w = max(84, int(round(88 * base_s)))
+            lw = max(lw, 2 * pad + 2 * min_tile_w + dgap)
+        rows = len(cells)
+        lh = 2 * pad + rows * (cell + gap)
+        if flat_songs:
+            n_songs = len(flat_songs)
+            avail_w = lw - 2 * pad
+            sgap = max(2, int(round(2 * base_s)))
+            ggap = max(4, int(round(6 * base_s))) if split_indices else sgap
+            total_gaps = max(0, n_songs - 1) * sgap + len(split_indices) * (ggap - sgap)
+            scell = max(14, int((avail_w - total_gaps) // n_songs))
+            lh += scell + gap + max(2, int(round(2 * base_s)))
+        if dungeons:
+            _dc, _dr, _dw, _dh, d_total_h = _dungeon_grid_layout(dungeons, lw - 2 * pad, base_s)
+            lh += d_total_h + gap + max(2, int(round(2 * base_s)))
         if self._show_embedded_stats():
-            vh = _vitals_section_height(self.model, self.sections, s, line, w - 2 * pad, self.health_style)
+            vh = _vitals_section_height(self.model, self.sections, base_s, line, lw - 2 * pad, self.health_style)
             if vh > 0:
-                h += max(2, int(round(4 * s))) + vh
-        self.setFixedSize(max(72, w), max(32, h))
+                lh += max(3, int(round(4 * base_s))) + vh
+        self._logical_draw_spec = (lw, lh, base_s, ratio)
+        self.setFixedSize(max(72, int(round(lw * ratio))), max(32, int(round(lh * ratio))))
 
     @staticmethod
     def _draw_outlined_text(
@@ -2050,6 +2086,11 @@ class _HudCanvas(QWidget):
         p.drawText(rect, flags, text)
 
     def paintEvent(self, _event) -> None:
+        spec = self._logical_draw_spec
+        if spec is None:
+            self._recompute_size()
+            spec = self._logical_draw_spec or (self.width(), self.height(), max(0.95, float(self.scale_factor or 1.0)), 1.0)
+        lw, _lh, base_s, ratio = spec
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
@@ -2057,10 +2098,12 @@ class _HudCanvas(QWidget):
         if self.bg_opacity > 0:
             bg_alpha = int(round(self.bg_opacity * 2.55))
             bd_alpha = min(145, int(round(self.bg_opacity * 1.75)))
-            rad = max(3.5, 7.0 * self.scale_factor)
+            rad = max(3.5, 7.0 * float(self.scale_factor))
             p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
             p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), bd_alpha), 1.0))
             p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
+        if ratio < 0.999:
+            p.scale(ratio, ratio)
 
         text_c = self.theme_text
         shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
@@ -2069,23 +2112,21 @@ class _HudCanvas(QWidget):
         unknown_c = QColor(getattr(game_overlay, "UNKNOWN_FG", "#6e7780"))
 
         cell, gap, pad, line = self._metrics()
-        s = self.scale_factor
-        w = self.width()
+        avail_w = lw - 2 * pad
 
         abbr_font = QFont()
-        abbr_font.setPointSizeF(max(5.5, 8.0 * s))
+        abbr_font.setPointSizeF(max(6.5, 8.0 * base_s))
         abbr_font.setBold(True)
 
         level_font = QFont()
-        level_font.setPointSizeF(max(5.2, 7.2 * s))
+        level_font.setPointSizeF(max(6.0, 7.2 * base_s))
         level_font.setBold(True)
 
         small_font = QFont()
-        small_font.setPointSizeF(max(5.0, 6.6 * s))
+        small_font.setPointSizeF(max(5.8, 6.6 * base_s))
         small_font.setBold(True)
 
         y = pad
-        avail_w = w - 2 * pad
         cells = self._visible_cells()
         for row in cells:
             row_w = len(row) * cell + max(0, len(row) - 1) * gap
@@ -2111,18 +2152,18 @@ class _HudCanvas(QWidget):
                     lvl = int(entry.get("level") or 0)
                     max_lvls = int(entry.get("levels") or 1)
                     if owned and max_lvls > 1 and lvl >= 1:
-                        lrect = QRectF(x, y, cell - max(1.0, s), cell)
+                        lrect = QRectF(x, y, cell - max(1.0, base_s), cell)
                         self._draw_outlined_text(
                             p, lrect, str(lvl), accent_c, shadow_c, level_font,
                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
                         )
                 elif shape and state != "unknown":
-                    inset = max(2.0, 5.0 * s)
+                    inset = max(3.0, 5.0 * base_s)
                     fill = QColor(col_hex) if owned else QColor(0, 0, 0, 0)
                     edge = text_c if owned else missing_c
                     p.setBrush(QBrush(fill) if owned else Qt.BrushStyle.NoBrush)
                     if shape == "stone":
-                        p.setPen(QPen(edge, max(1.0, 1.6 * s)))
+                        p.setPen(QPen(edge, max(1.2, 1.6 * base_s)))
                         poly = QPolygonF([
                             QPointF(x + cell / 2.0, y + inset),
                             QPointF(x + cell - inset, y + cell / 2.0),
@@ -2131,7 +2172,7 @@ class _HudCanvas(QWidget):
                         ])
                         p.drawPolygon(poly)
                     else:
-                        p.setPen(QPen(edge, max(1.2, 2.0 * s)))
+                        p.setPen(QPen(edge, max(1.4, 2.0 * base_s)))
                         p.drawEllipse(QRectF(x + inset, y + inset, cell - 2.0 * inset, cell - 2.0 * inset))
                 else:
                     if owned:
@@ -2144,7 +2185,7 @@ class _HudCanvas(QWidget):
                     lvl = int(entry.get("level") or 0)
                     max_lvls = int(entry.get("levels") or 1)
                     if max_lvls > 1 and lvl >= 1:
-                        lrect = QRectF(x, y, cell - max(1.0, s), cell)
+                        lrect = QRectF(x, y, cell - max(1.0, base_s), cell)
                         self._draw_outlined_text(
                             p, lrect, str(lvl), accent_c, shadow_c, level_font,
                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
@@ -2152,24 +2193,17 @@ class _HudCanvas(QWidget):
                 x += cell + gap
             y += cell + gap
 
-        songs = (self.model.get("songs") or []) if self.show_songs else []
-        if songs:
-            non_empty_groups = [srow for srow in songs if srow]
-            flat_songs = [sg for srow in non_empty_groups for sg in srow]
-            split_indices = set()
-            acc_idx = 0
-            for grp in non_empty_groups[:-1]:
-                acc_idx += len(grp)
-                split_indices.add(acc_idx)
-            n_songs = max(1, len(flat_songs))
-            avail_w = w - 2 * pad
-            sgap = max(1, int(round(2 * s)))
-            ggap = max(2, int(round(6 * s))) if split_indices else sgap
+        raw_songs = (self.model.get("songs") or []) if self.show_songs else []
+        flat_songs, split_indices = _hud_two_split_songs(raw_songs)
+        if flat_songs:
+            n_songs = len(flat_songs)
+            sgap = max(2, int(round(2 * base_s)))
+            ggap = max(4, int(round(6 * base_s))) if split_indices else sgap
             total_gaps = max(0, n_songs - 1) * sgap + len(split_indices) * (ggap - sgap)
-            scell = max(8, int((avail_w - total_gaps) // n_songs))
+            scell = max(14, int((avail_w - total_gaps) // n_songs))
             row_w = n_songs * scell + total_gaps
-            sx = pad + (avail_w - row_w) / 2.0
-            y += max(1, int(round(2 * s)))
+            sx = pad + max(0.0, (avail_w - row_w) / 2.0)
+            y += max(2, int(round(2 * base_s)))
             for s_idx, sg in enumerate(flat_songs):
                 if s_idx in split_indices:
                     sx += (ggap - sgap)
@@ -2192,11 +2226,11 @@ class _HudCanvas(QWidget):
 
         dungeons = _dungeon_rows_from_model(self.model) if self._show_embedded_dungeons() else []
         if dungeons:
-            y += max(1, int(round(2 * s)))
-            y += _paint_dungeon_groups(p, dungeons, pad, y, w - 2 * pad, s, self.search_dirs, self._draw_outlined_text) + gap
+            y += max(2, int(round(2 * base_s)))
+            y += _paint_dungeon_groups(p, dungeons, pad, y, avail_w, base_s, self.search_dirs, self._draw_outlined_text) + gap
         if self._show_embedded_stats():
-            y += max(2, int(round(4 * s)))
-            _paint_vitals_section(p, self.model, self.sections, pad, y, w - 2 * pad, s, line, self.search_dirs, self._draw_outlined_text, self.health_style)
+            y += max(3, int(round(4 * base_s)))
+            _paint_vitals_section(p, self.model, self.sections, pad, y, avail_w, base_s, line, self.search_dirs, self._draw_outlined_text, self.health_style)
         p.end()
 
 
@@ -2271,6 +2305,9 @@ class QtGameHud(QWidget):
         self.auto_follow_game: bool = True
         self.scale_factor: float = 1.0
         self._saved_pos: Optional[Tuple[int, int]] = None
+        self._norm_pos: Optional[Tuple[float, float]] = None
+        self._preferred_screen_name: Optional[str] = None
+        self._bound_screen: Any = None
         self._drag_offset: Optional[QPoint] = None
         self._kwin_applied: bool = False
         self._layer_win: Optional[int] = None
@@ -2460,8 +2497,9 @@ class QtGameHud(QWidget):
                 self._saved_pos = (int(raw["x"]), int(raw["y"]))
             if isinstance(raw.get("rx"), (int, float)) and isinstance(raw.get("ry"), (int, float)):
                 self._norm_pos = (max(0.0, min(1.0, float(raw["rx"]))), max(0.0, min(1.0, float(raw["ry"]))))
-            if isinstance(raw.get("screen_name"), str) and raw["screen_name"].strip():
-                self._preferred_screen_name = raw["screen_name"].strip()
+            pref_scr = raw.get("preferred_screen") or raw.get("screen_name")
+            if isinstance(pref_scr, str) and pref_scr.strip():
+                self._preferred_screen_name = pref_scr.strip()
             if "scale" in raw:
                 self.scale_factor = max(0.50, min(2.00, float(raw["scale"])))
             if "pinned" in raw:
@@ -2479,6 +2517,7 @@ class QtGameHud(QWidget):
                 "layout_locked": bool(getattr(self, "_layout_locked", False)),
             }
             if getattr(self, "_preferred_screen_name", None):
+                payload["preferred_screen"] = self._preferred_screen_name
                 payload["screen_name"] = self._preferred_screen_name
             if getattr(self, "_norm_pos", None) is not None:
                 payload["rx"] = round(float(self._norm_pos[0]), 4)
@@ -2648,7 +2687,7 @@ class QtGameHud(QWidget):
             try:
                 raw = json.loads(Path(pos_path).read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
-                    sn = raw.get("screen_name")
+                    sn = raw.get("preferred_screen") or raw.get("screen_name")
                     if isinstance(sn, str) and sn.strip() and not self._preferred_screen_name:
                         self._preferred_screen_name = sn.strip()
                     rx, ry = raw.get("rx"), raw.get("ry")
@@ -2666,6 +2705,7 @@ class QtGameHud(QWidget):
             if not isinstance(data, dict):
                 data = {}
             if getattr(self, "_preferred_screen_name", None):
+                data["preferred_screen"] = self._preferred_screen_name
                 data["screen_name"] = self._preferred_screen_name
             if getattr(self, "_norm_pos", None) is not None:
                 data["rx"] = round(float(self._norm_pos[0]), 4)
@@ -2855,16 +2895,16 @@ class QtGameHud(QWidget):
         screens = QGuiApplication.screens()
         if not screens:
             return None
-        grect = _query_game_window_rect()
-        if grect is not None:
-            g_scr = _screen_for_rect(grect, screens)
-            if g_scr is not None:
-                return g_scr
         pref = getattr(self, "_preferred_screen_name", None)
         if pref:
             for s in screens:
                 if s.name() == pref:
                     return s
+        grect = _query_game_window_rect()
+        if grect is not None:
+            g_scr = _screen_for_rect(grect, screens)
+            if g_scr is not None:
+                return g_scr
         return QGuiApplication.primaryScreen() or screens[0]
 
     def _cycle_monitor(self) -> None:
@@ -2881,8 +2921,6 @@ class QtGameHud(QWidget):
         self._norm_pos = norms[self._corner_idx]
         scr = getattr(self, "_bound_screen", None) or self._resolve_target_screen() or self.screen()
         self._bound_screen = scr
-        if scr is not None:
-            self._preferred_screen_name = scr.name()
         nx, ny = self._pos_from_norm(self._norm_pos[0], self._norm_pos[1], scr, pad=16)
         _, _, ox, oy = self._screen_metrics(scr)
         self._saved_pos = (nx, ny)
@@ -2945,8 +2983,6 @@ class QtGameHud(QWidget):
             self._refresh_hud_geometry()
             target_scr = self._resolve_target_screen()
             self._bound_screen = target_scr
-            if target_scr is not None and not self._preferred_screen_name:
-                self._preferred_screen_name = target_scr.name()
             _, _, ox, oy = self._screen_metrics(target_scr)
             if self._norm_pos is not None:
                 sx, sy = self._pos_from_norm(self._norm_pos[0], self._norm_pos[1], target_scr, pad=16)
@@ -3122,8 +3158,6 @@ class QtGameHud(QWidget):
         try:
             was_vis = self.isVisible()
             self._bound_screen = target_scr
-            if not getattr(self, "_is_aux_hud", False):
-                self._preferred_screen_name = target_scr.name()
             self._last_game_bounds = None
             if was_vis:
                 self.hide()
@@ -3280,10 +3314,11 @@ class QtGameHud(QWidget):
         if getattr(self, "_drag_offset", None) is not None:
             gp = event.globalPosition().toPoint()
             target = gp - self._drag_offset
-            scr = QGuiApplication.screenAt(gp) or getattr(self, "_bound_screen", None) or self._resolve_target_screen()
+            hit_scr = QGuiApplication.screenAt(gp)
+            scr = hit_scr or getattr(self, "_bound_screen", None) or self._resolve_target_screen()
             self._bound_screen = scr
-            if scr is not None:
-                self._preferred_screen_name = scr.name()
+            if hit_scr is not None and not getattr(self, "_is_aux_hud", False):
+                self._preferred_screen_name = hit_scr.name()
             _, _, ox, oy = self._screen_metrics(scr)
             lx, ly = self._clamp_local_pos(target.x() - ox, target.y() - oy, scr, pad=4)
             self._saved_pos = (lx, ly)

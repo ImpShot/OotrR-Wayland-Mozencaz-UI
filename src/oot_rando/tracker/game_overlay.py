@@ -127,7 +127,7 @@ def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
             level = int(inventory.get(item, 0))
             eff_label = label
             eff_icon = icon_name(item, level)
-            if item == 'Zeldas Letter' and not level and int(inventory.get('Rutos Letter', 0)) > 0:
+            if item == 'Zeldas Letter' and int(inventory.get('Zeldas Letter', 0)) == 0 and int(inventory.get('Rutos Letter', 0)) > 0:
                 level = 1
                 eff_label = "Ruto's Letter"
                 eff_icon = icon_name('Rutos Letter', 1)

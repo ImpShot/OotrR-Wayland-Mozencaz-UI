@@ -124,9 +124,24 @@ CURRENT_BGM_STR_HASH = 0xCAD3FFE5   # Active area BGM (distinguishes seamless su
 PLAYER_CURRENT_POS_VEC_HASH = 0x307D7D97  # PlayerStatus.CurrentPos (live runtime Vector3)
 PLAYER_SAVE_POS_VEC_HASH = 0xC884818D     # PlayerStatus.SavePos (saved & runtime Vector3)
 
+_SHARED_MINIBOSS_BANC_TOKENS = (
+    "dinolfosstage",
+    "ironknuckleblackstage",
+    "ironknucklewhitestage",
+    "lizalfosstage",
+    "stalfosstage",
+    "stalfosweakstage",
+    "wolfosstage",
+    "wolfoswhitestage",
+)
+
 _BOSS_BANC_ZONE_KEYS = (
+    ("enemymuseum", "DreamWorld"),
+    ("bossrushintervalroom", "DreamWorld"),
+    ("bossrush", "DreamWorld"),
     ("gohmastage", "InsideTheDekuTree"),
     ("kingdodongostage", "DodongoCavern"),
+    ("dodongostage", "DodongoCavern"),
     ("barinadestage", "InsideJabuJabuBelly"),
     ("bigoctostage", "InsideJabuJabuBelly"),
     ("phantomganonstage", "ForestTemple"),
@@ -136,11 +151,15 @@ _BOSS_BANC_ZONE_KEYS = (
     ("morphastage", "WaterTemple"),
     ("darklinkstage", "WaterTemple"),
     ("bongobongostage", "ShadowTemple"),
+    ("deadhandstage", "BottomOfTheWell"),
     ("twinrovastage", "SpiritTemple"),
     ("naborustage", "SpiritTemple"),
+    ("gerudothiefstage", "GerudoFortress"),
     ("ganondorfstage", "InsideGanonCastle"),
-    ("ganonstage", "GanonCastle"),
+    ("ganonstage", "InsideGanonCastle"),
     ("ganonbattle", "GanonCastle"),
+    ("finalbattlefield", "GanonCastle"),
+    *((tok, "DreamWorld") for tok in _SHARED_MINIBOSS_BANC_TOKENS),
 )
 
 # 2026 remake ShopParam ``SoldOutGameData`` gates:
@@ -173,12 +192,14 @@ def banc_to_region(banc_name: str) -> str:
     if not raw:
         return ""
     from oot_rando.game.tracking_metadata import ZONE_LABELS as _ZLABELS
+    # Normalize path-like bancs (e.g. KakarikoVillage/KakarikoVillage_Child, DreamWorld/EnemyMuseum)
+    parts = [p for p in raw.replace(chr(92), "/").split("/") if p]
+    if len(parts) > 1 and parts[0] in _ZLABELS:
+        return _ZLABELS[parts[0]]
     compact = raw.lower().replace("_", "").replace("-", "").replace(" ", "")
     for token, zkey in _BOSS_BANC_ZONE_KEYS:
         if token in compact and zkey in _ZLABELS:
             return _ZLABELS[zkey]
-    # Normalize path-like bancs (e.g. KakarikoVillage/KakarikoVillage_Child)
-    parts = [p for p in raw.replace(chr(92), "/").split("/") if p]
     cands = [parts[0], parts[-1]] if len(parts) > 1 else [raw]
     for cand in cands:
         base = cand.split("_", 1)[0]
@@ -191,6 +212,8 @@ def banc_to_region(banc_name: str) -> str:
             return _ZLABELS[k]
     # Fallback aliases for interior / boss / sub-stage banc names
     aliases = (
+        ("enemymuseum", "DreamWorld"),
+        ("bossrushintervalroom", "DreamWorld"),
         ("dekutree", "InsideTheDekuTree"),
         ("dodongo", "DodongoCavern"),
         ("jabujabu", "InsideJabuJabuBelly"),
@@ -231,12 +254,14 @@ def banc_to_region(banc_name: str) -> str:
         ("lonlon", "LonLonRanch"),
         ("gerudovalley", "GerudoValley"),
         ("gerudofortress", "GerudoFortress"),
+        ("thieveshideout", "GerudoFortress"),
+        ("hideout", "GerudoFortress"),
         ("wasteland", "HountedWasteland"),
         ("colossus", "DesertColossus"),
         ("dreamworld", "DreamWorld"),
     )
     for token, zkey in aliases:
-        if token in low and zkey in _ZLABELS:
+        if (token in low or token in compact) and zkey in _ZLABELS:
             return _ZLABELS[zkey]
     return raw.split("_", 1)[0]
 
@@ -295,6 +320,11 @@ def resolve_current_area(strings_map, prev_area: str = "", vectors_map=None) -> 
         return ("", "")
     from oot_rando.game.tracking_metadata import ZONE_LABELS as _ZLABELS
     valid_zone_labels = set(_ZLABELS.values())
+    compact_banc = raw_banc.lower().replace("_", "").replace("-", "").replace(" ", "")
+    if "dreamworld" not in compact_banc and any(tok in compact_banc for tok in _SHARED_MINIBOSS_BANC_TOKENS):
+        prev_clean = str(prev_area or "").strip()
+        if prev_clean in valid_zone_labels:
+            return (prev_clean, raw_banc)
     area_label = banc_to_region(raw_banc)
     pos = _extract_player_pos(vectors_map)
     if area_label == "Hyrule Field":
@@ -555,6 +585,12 @@ def _extract_seed_options(manifest=None, metadata=None):
             for k, v in settings_blk.items():
                 if k != "full" and not isinstance(v, dict):
                     opts.setdefault(k, v)
+        ap_blk = manifest.get("archipelago") or {}
+        if isinstance(ap_blk, dict):
+            ap_opts = ap_blk.get("options") or {}
+            if isinstance(ap_opts, dict):
+                for k, v in ap_opts.items():
+                    opts.setdefault(k, v)
     if isinstance(metadata, dict):
         logic_cfg = metadata.get("logic") or {}
         if isinstance(logic_cfg, dict):
@@ -673,7 +709,7 @@ def resolve_snapshot_inventory(
     tracked_set = set(tracked_items or ())
     start_hc, start_hp = count_starting_hearts(manifest)
     for item_name, amt in observed_checks.items():
-        if item_name in ("Heart Container", "Piece of Heart"):
+        if item_name in ("Heart Container", "Piece of Heart", "Piece of Heart (Treasure Chest Game)"):
             continue
         if item_name == "Gold Skulltula Token" or item_name.startswith(("Small Key (", "Small Key Ring (", "Boss Key (")):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
@@ -686,7 +722,11 @@ def resolve_snapshot_inventory(
         ):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
     total_hc = start_hc + int(observed_checks.get("Heart Container", 0))
-    total_hp = start_hp + int(observed_checks.get("Piece of Heart", 0))
+    total_hp = (
+        start_hp
+        + int(observed_checks.get("Piece of Heart", 0))
+        + int(observed_checks.get("Piece of Heart (Treasure Chest Game)", 0))
+    )
     if total_hc > 0:
         counts["Heart Container"] = max(int(counts.get("Heart Container", 0)), total_hc)
     if total_hp > 0:
@@ -709,8 +749,20 @@ def resolve_snapshot_inventory(
             counts["Gold Skulltula Token"] = max(int(counts.get("Gold Skulltula Token", 0)), pouch_gs)
         if GOLD_TOKEN_INT_HASH in ints_map:
             known.add("Gold Skulltula Token")
-    check_hearts = 3 + int(counts.get("Heart Container", 0)) + (int(counts.get("Piece of Heart", 0)) // 4)
     max_life_raw = int(ints_map.get(MAX_LIFE_INT_HASH, 0) or 0) if isinstance(ints_map, dict) else 0
+    if max_life_raw >= 12:
+        known.add("Heart Container")
+        known.add("Piece of Heart")
+        known.add("Piece of Heart (Treasure Chest Game)")
+        ram_extra_hearts = max(0, (max_life_raw - 12) // 4)
+        modeled_extra = int(counts.get("Heart Container", 0)) + (
+            (int(counts.get("Piece of Heart", 0)) + int(counts.get("Piece of Heart (Treasure Chest Game)", 0))) // 4
+        )
+        if ram_extra_hearts > modeled_extra:
+            counts["Heart Container"] = int(counts.get("Heart Container", 0)) + (ram_extra_hearts - modeled_extra)
+    check_hearts = 3 + int(counts.get("Heart Container", 0)) + (
+        (int(counts.get("Piece of Heart", 0)) + int(counts.get("Piece of Heart (Treasure Chest Game)", 0))) // 4
+    )
     life_hearts = (max_life_raw // 4) if max_life_raw >= 12 else 0
     max_hearts = max(check_hearts, life_hearts)
     counts["Hearts"] = max_hearts

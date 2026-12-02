@@ -302,7 +302,7 @@ def _build_row_cells(row, counts, known, tracked, *, skip_bottle=False):
         level = int(counts.get(item, 0))
         eff_label = label
         eff_icon = game_overlay.icon_name(item, level)
-        if item == "Zeldas Letter" and not level and int(counts.get("Rutos Letter", 0)) > 0:
+        if item == "Zeldas Letter" and int(counts.get("Zeldas Letter", 0)) == 0 and int(counts.get("Rutos Letter", 0)) > 0:
             level = 1
             eff_label = "Ruto's Letter"
             eff_icon = game_overlay.icon_name("Rutos Letter", 1)
@@ -352,10 +352,22 @@ def _build_grid_and_badges(counts, known, tracked):
 
 def _compute_dungeon_items(metadata, manifest, snapshot):
     from oot_rando.tracker.dungeon_items import dungeon_items
-    opts = dict((manifest or {}).get("options") or {})
-    full_opts = (((manifest or {}).get("settings") or {}).get("full") or {})
-    for k, v in full_opts.items():
-        opts.setdefault(k, v)
+    mf = manifest if isinstance(manifest, dict) else {}
+    settings_block = mf.get("settings")
+    ap_block = mf.get("archipelago")
+    opts = {}
+    for candidate in (
+        mf.get("options"),
+        settings_block.get("full") if isinstance(settings_block, dict) else None,
+        ap_block.get("options") if isinstance(ap_block, dict) else None,
+    ):
+        if isinstance(candidate, dict):
+            for k, v in candidate.items():
+                opts.setdefault(k, v)
+    if isinstance(settings_block, dict):
+        for k, v in settings_block.items():
+            if k != "full" and not isinstance(v, dict):
+                opts.setdefault(k, v)
     logic_cfg = (metadata or {}).get("logic") or {}
     for k, v in (logic_cfg.get("settings") or {}).items():
         opts.setdefault(k, v)
@@ -514,10 +526,10 @@ def build_party_summary_from_counts(
     items_grid, upgrades, fairy_rewards, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(norm_counts, known or set(), tracked or set())
     str_lvl = int(norm_counts.get("Progressive Strength Upgrade", 0))
     scl_lvl = int(norm_counts.get("Progressive Scale", 0))
-    z_letter_lvl = 1 if norm_counts.get("Zeldas Letter", 0) else 0
-    r_letter_lvl = 1 if norm_counts.get("Rutos Letter", 0) else 0
+    z_letter_lvl = 1 if int(norm_counts.get("Zeldas Letter", 0)) > 0 else 0
+    r_letter_lvl = 1 if int(norm_counts.get("Rutos Letter", 0)) > 0 else 0
     letter_lvl = 1 if (z_letter_lvl or r_letter_lvl) else 0
-    letter_item = "Rutos Letter" if (r_letter_lvl and not z_letter_lvl) else "Zeldas Letter"
+    letter_item = "Rutos Letter" if (z_letter_lvl == 0 and r_letter_lvl > 0) else "Zeldas Letter"
     quest_items = [
         {
             "label": "Strength",

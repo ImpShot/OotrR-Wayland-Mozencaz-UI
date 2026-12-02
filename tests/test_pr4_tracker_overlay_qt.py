@@ -437,6 +437,269 @@ class TestPr4TrackerOverlayAndQt(unittest.TestCase):
             mw_page.set_seed_manifest({"archipelago": {"slot_name": "LinkSlot42"}})
             self.assertEqual(mw_page.slot_edit.text(), "LinkSlot42")
 
+    def test_monitor_pinning_wins_over_game_rect_and_survives_sync_visibility(self) -> None:
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QGuiApplication
+        from oot_rando.gui_qt import game_overlay_qt
+
+        class _FakeScreen:
+            def __init__(self, name: str, x: int, y: int, w: int = 1920, h: int = 1080) -> None:
+                self._name = name
+                self._rect = QRect(x, y, w, h)
+
+            def name(self) -> str:
+                return self._name
+
+            def geometry(self) -> QRect:
+                return self._rect
+
+            def availableGeometry(self) -> QRect:
+                return self._rect
+
+        scr1 = _FakeScreen("DP-1", 0, 0)
+        scr2 = _FakeScreen("HDMI-A-1", 1920, 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            st = self._make_state(base / "state")
+            pos_file = base / "overlay_pos.json"
+            aux_file = base / "dungeon_pos.json"
+            hud = game_overlay_qt.QtGameHud(st, FontsQt(), position_file=pos_file)
+            aux = game_overlay_qt.QtDungeonHud(st, FontsQt(), position_file=aux_file)
+            hud.register_aux_hud(aux)
+            self.addCleanup(aux.close)
+            self.addCleanup(hud.close)
+
+            # Game window sits on DP-1 (0..1920), while user cycles/pins HUD onto HDMI-A-1
+            with (
+                mock.patch.object(QGuiApplication, "screens", return_value=[scr1, scr2]),
+                mock.patch.object(QGuiApplication, "primaryScreen", return_value=scr1),
+                mock.patch.object(QGuiApplication, "screenAt", side_effect=lambda pt: scr1 if pt.x() < 1920 else scr2),
+                mock.patch.object(game_overlay_qt, "_query_game_window_rect", return_value=(100, 100, 1280, 720)),
+                mock.patch.object(game_overlay_qt, "_is_game_or_overlay_focused", return_value=True),
+                mock.patch.object(hud, "_game_running_now", return_value=True),
+            ):
+                # Unpinned: follows game window on DP-1 and does NOT auto-pin _preferred_screen_name
+                self.assertIsNone(hud._preferred_screen_name)
+                self.assertIs(hud._resolve_target_screen(), scr1)
+                hud.enabled = True
+                hud._sync_visibility()
+                self.assertIsNone(hud._preferred_screen_name)
+
+                # Explicit monitor cycle pins HUD (and slaved aux HUD) to HDMI-A-1
+                hud._cycle_screen()
+                self.assertEqual(hud._preferred_screen_name, "HDMI-A-1")
+                self.assertIs(hud._resolve_target_screen(), scr2)
+                self.assertIs(aux._resolve_target_screen(), scr2)
+
+                # Subsequent 500ms visibility ticks keep HDMI-A-1 instead of snapping back to DP-1
+                hud._sync_visibility()
+                self.assertEqual(hud._preferred_screen_name, "HDMI-A-1")
+                self.assertIs(hud._resolve_target_screen(), scr2)
+
+                saved = json.loads(pos_file.read_text(encoding="utf-8"))
+                self.assertEqual(saved.get("preferred_screen"), "HDMI-A-1")
+                self.assertEqual(saved.get("screen_name"), "HDMI-A-1")
+
+    def test_sub_095_scale_hud_canvas_13_songs_and_embedded_dungeons_no_clipping(self) -> None:
+        from PySide6.QtGui import QImage, QPainter
+        from oot_rando.gui_qt import game_overlay_qt
+        from oot_rando.tracker.dungeon_items import dungeon_items
+
+        key_rows = [
+            {"dungeon": "Deku Tree", "folder": "InsideTheDekuTree"},
+            {"dungeon": "Dodongo's Cavern", "folder": "DodongoCavern"},
+            {"dungeon": "Forest Temple", "folder": "ForestTemple", "small": {"found": 1, "held": 11, "total": 5}, "boss": {"hash": 2}},
+            {"dungeon": "Fire Temple", "folder": "FireTemple", "small": {"found": 3, "held": 13, "total": 8}, "boss": {"hash": 4}},
+            {"dungeon": "Water Temple", "folder": "WaterTemple", "small": {"found": 5, "held": 15, "total": 6}, "boss": {"hash": 6}},
+        ]
+        d_rows = dungeon_items(key_rows, {"int": {1: 2, 3: 8, 5: 0}, "bool": {2: True, 4: False, 6: False}})
+        model = game_overlay.overlay_model(
+            {"Scarecrows Song": 1, "Zeldas Lullaby": 1, "Prelude of Light": 1},
+            set(),
+            set(),
+            [],
+            {},
+            dungeon_items=d_rows,
+        )
+
+        flat_songs, splits = game_overlay_qt._hud_two_split_songs(model["songs"])
+        self.assertEqual(len(flat_songs), 13)
+        self.assertEqual(flat_songs[-1]["item"], "Scarecrows Song")
+        self.assertEqual(splits, {6})
+
+        canvas = game_overlay_qt._HudCanvas()
+        self.addCleanup(canvas.close)
+        canvas.set_data(model, 0.82, [])
+
+        spec = canvas._logical_draw_spec
+        self.assertIsNotNone(spec)
+        lw, lh, base_s, ratio = spec
+        self.assertAlmostEqual(base_s, 0.95, places=3)
+        self.assertAlmostEqual(ratio, 0.82 / 0.95, places=4)
+        self.assertEqual(canvas.width(), round(lw * ratio))
+        self.assertEqual(canvas.height(), round(lh * ratio))
+
+        # Verify logical width accommodates 2-column embedded dungeons (>= 84px tiles) and 13 songs (>= 14px cells)
+        _cell, _gap, pad, _line = canvas._metrics()
+        avail_w = lw - 2 * pad
+        dgap = max(2, round(3 * base_s))
+        self.assertGreaterEqual((avail_w - dgap) // 2, 84)
+
+        drawn_rects = []
+
+        class _RectSpyPainter(QPainter):
+            def drawText(self, *args, **kwargs):
+                if len(args) >= 3 and isinstance(args[-1], str):
+                    drawn_rects.append((args[0], args[-1]))
+                return super().drawText(*args, **kwargs)
+
+        img = QImage(canvas.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        with mock.patch.object(game_overlay_qt, "QPainter", _RectSpyPainter):
+            canvas.render(img)
+
+        sc_rects = [r for r, txt in drawn_rects if txt == "Sc" and hasattr(r, "right") and r.width() >= 14]
+        self.assertTrue(sc_rects, "Expected Scarecrows Song ('Sc') cell to be painted")
+        # Outlined text translates up to +1px in logical space; logical right edge must stay inside lw
+        for r in sc_rects:
+            self.assertLessEqual(r.right(), lw + 1.0)
+
+    def test_banc_to_region_dreamworld_boss_stages_and_path_prefixes(self) -> None:
+        from oot_rando.game.tracking_metadata import ZONE_LABELS
+        from oot_rando.tracker.auto_tracker import banc_to_region
+
+        self.assertEqual(banc_to_region("DreamWorld/EnemyMuseum"), ZONE_LABELS["DreamWorld"])
+        self.assertEqual(banc_to_region("BossRushIntervalRoom"), ZONE_LABELS["DreamWorld"])
+        self.assertEqual(banc_to_region("StalfosStage"), ZONE_LABELS["DreamWorld"])
+        self.assertEqual(banc_to_region("DodongoStage"), ZONE_LABELS["DodongoCavern"])
+        self.assertEqual(banc_to_region("DeadHandStage"), ZONE_LABELS["BottomOfTheWell"])
+        self.assertEqual(banc_to_region("GerudoThiefStage"), ZONE_LABELS["GerudoFortress"])
+        self.assertEqual(banc_to_region("ThievesHideout"), ZONE_LABELS["GerudoFortress"])
+        self.assertEqual(banc_to_region("GanonStage"), ZONE_LABELS["InsideGanonCastle"])
+        self.assertEqual(banc_to_region("FinalBattleField"), ZONE_LABELS["GanonCastle"])
+
+    def test_resolve_snapshot_inventory_hearts_reconcile_ap_options_and_rutos_letter(self) -> None:
+        from oot_rando.tracker import party_save_data
+        from oot_rando.tracker.auto_tracker import MAX_LIFE_INT_HASH, _extract_seed_options, resolve_snapshot_inventory
+
+        # 1. Piece of Heart (Treasure Chest Game) + MAX_LIFE_INT_HASH reconciliation
+        meta = {
+            "inventory": [],
+            "checks": {
+                "c_poh1": {"item": "Piece of Heart", "collection": {"type": "bool", "hash": "101"}},
+                "c_poh2": {"item": "Piece of Heart", "collection": {"type": "bool", "hash": "102"}},
+                "c_poh3": {"item": "Piece of Heart", "collection": {"type": "bool", "hash": "103"}},
+                "c_tcg": {"item": "Piece of Heart (Treasure Chest Game)", "collection": {"type": "bool", "hash": "104"}},
+            },
+        }
+        # 4 PoHs (= 1 extra heart -> 4 hearts) from checks, while MAX_LIFE_INT_HASH = 28 (7 hearts = 4 extra hearts)
+        snap = {
+            "bool": {101: True, 102: True, 103: True, 104: True},
+            "int": {MAX_LIFE_INT_HASH: 28},
+            "enum": {},
+            "strings": {},
+        }
+        counts, known, done = resolve_snapshot_inventory(snap, meta, manifest={})
+        self.assertEqual(done, 4)
+        self.assertEqual(counts["Piece of Heart"], 4)
+        self.assertEqual(counts["Heart Container"], 3)
+        self.assertEqual(counts["Hearts"], 7)
+        self.assertIn("Heart Container", known)
+        self.assertIn("Piece of Heart (Treasure Chest Game)", known)
+
+        # 2. _extract_seed_options & party_save_data._compute_dungeon_items read manifest['archipelago']['options']
+        ap_manifest = {
+            "archipelago": {
+                "options": {
+                    "key_rings": "all",
+                    "keyring_give_bk": True,
+                    "shuffle_mapcompass": "startwith",
+                }
+            }
+        }
+        opts = _extract_seed_options(ap_manifest, {})
+        self.assertEqual(opts.get("key_rings"), "all")
+        self.assertTrue(opts.get("keyring_give_bk"))
+
+        d_meta = {
+            "keys": [{"dungeon": "Forest Temple", "folder": "ForestTemple", "small": {"found": 1, "held": 11, "total": 5}, "boss": {"hash": 2}}],
+            "checks": {"c_ring": {"item": "Small Key Ring (Forest Temple)", "collection": {"type": "bool", "hash": "55"}}},
+        }
+        d_items = party_save_data._compute_dungeon_items(d_meta, ap_manifest, {"bool": {55: True}, "int": {}})
+        forest = next(d for d in d_items if d.get("folder") == "ForestTemple")
+        self.assertTrue(forest["keyring_enabled"])
+        self.assertTrue(forest["keyring_collected"])
+        self.assertTrue(forest["boss"])
+
+        # 3. F-11 Ruto's Letter substitution guard
+        ov_ruto = game_overlay.overlay_model({"Zeldas Letter": 0, "Rutos Letter": 1}, set(), set(), [], {})
+        zl_cell = next(c for row in ov_ruto["cells"] for c in row if c["item"] == "Zeldas Letter")
+        self.assertEqual(zl_cell["state"], "owned")
+        self.assertEqual(zl_cell["label"], "Ruto's Letter")
+
+    def test_seed_loadouts_random_ints_poe_clamp_and_yaml_open_forest_import(self) -> None:
+        from oot_rando import native_dialogs
+        from oot_rando.seed_loadouts import (
+            SeedLoadoutStore,
+            coerce_full_options,
+            extract_ap_yaml_open_forest,
+            loadouts_file_path,
+        )
+
+        # 1. coerce_full_options preserves 'random'/'randomized' ints and clamps partial big_poe_count: 3
+        coerced_rand, _ = coerce_full_options({"big_poe_count": "randomized", "big_poe_first_count": "random"})
+        self.assertEqual(coerced_rand["big_poe_count"], "random")
+        self.assertEqual(coerced_rand["big_poe_first_count"], "random")
+
+        coerced_poe3, _ = coerce_full_options({"big_poe_count": 3})
+        self.assertEqual(coerced_poe3["big_poe_count"], 3)
+        self.assertEqual(coerced_poe3["big_poe_first_count"], 2)
+
+        # 2. extract_ap_yaml_open_forest supports bool, int, open/closed, and single-entry weighted dict
+        self.assertIs(extract_ap_yaml_open_forest("game: OoT Remake\nOoT Remake:\n  open_forest: false\n"), False)
+        self.assertIs(extract_ap_yaml_open_forest("game: OoT Remake\nOoT Remake:\n  open_forest: 1\n"), True)
+        self.assertIs(extract_ap_yaml_open_forest("game: OoT Remake\nOoT Remake:\n  open_forest: closed\n"), False)
+        self.assertIs(
+            extract_ap_yaml_open_forest("game: OoT Remake\nOoT Remake:\n  open_forest:\n    open: 50\n    closed: 0\n"),
+            True,
+        )
+        self.assertIsNone(extract_ap_yaml_open_forest("game: OoT Remake\nOoT Remake:\n  bridge: open\n"))
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            # 3. loadouts_file_path accepts .json file path and migrates misnamed *.json directory
+            json_target = base / "custom_loadouts.json"
+            self.assertEqual(loadouts_file_path(json_target), json_target)
+            json_target.mkdir(parents=True)
+            (json_target / "seed_loadouts.json").write_text(
+                json.dumps({"schema_version": 1, "active": "Race", "loadouts": {"Race": {"open_forest": False, "full": {}}}}),
+                encoding="utf-8",
+            )
+            store = SeedLoadoutStore(json_target)
+            self.assertEqual(store.active_name(), "Race")
+            self.assertTrue(json_target.is_file())
+
+            # 4. NewSeedPageQt YAML import applies open_forest to checkbox and clamps partial big_poe_count: 3
+            st = self._make_state(base / "state")
+            ns_page = NewSeedPageQt(st)
+            self.addCleanup(ns_page.close)
+            self.assertTrue(ns_page._game_cbs["open_forest"].isChecked())
+
+            yaml_path = base / "player.yaml"
+            yaml_path.write_text(
+                "name: Link\ngame: OoT Remake\nOoT Remake:\n  open_forest: closed\n  big_poe_count: 3\n",
+                encoding="utf-8",
+            )
+            with (
+                mock.patch.object(native_dialogs, "ask_open_file", return_value=str(yaml_path)),
+                mock.patch("oot_rando.gui_qt.new_seed_page_qt.QMessageBox.information"),
+            ):
+                ns_page._import_settings_or_yaml_file()
+            self.assertFalse(ns_page._game_cbs["open_forest"].isChecked())
+            self.assertEqual(ns_page._full_values["big_poe_count"], 3)
+            self.assertEqual(ns_page._full_values["big_poe_first_count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

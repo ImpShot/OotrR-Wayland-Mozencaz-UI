@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,9 +16,77 @@ SCHEMA_VERSION = 1
 MAX_LOADOUT_NAME_LEN = 80
 
 
-def loadouts_file_path(custom_state_dir: Optional[Path] = None) -> Path:
-    base = Path(custom_state_dir) if custom_state_dir is not None else state_dir()
-    return base / "seed_loadouts.json"
+def loadouts_file_path(custom_state_dir: Optional[Path | str] = None) -> Path:
+    if custom_state_dir is None:
+        return state_dir() / "seed_loadouts.json"
+    p = Path(custom_state_dir)
+    return p if p.suffix.lower() == ".json" else (p / "seed_loadouts.json")
+
+
+def _migrate_misnamed_loadout_dir(target: Path) -> Path:
+    """If ``target`` accidentally exists as a directory named ``*.json`` containing ``seed_loadouts.json``,
+    migrate the inner JSON file up to ``target`` cleanly."""
+    if not target.is_dir():
+        return target
+    inner = target / "seed_loadouts.json"
+    inner_bytes: Optional[bytes] = None
+    if inner.is_file():
+        try:
+            inner_bytes = inner.read_bytes()
+        except OSError:
+            return inner
+    try:
+        shutil.rmtree(target)
+        if inner_bytes is not None:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(inner_bytes)
+        return target
+    except OSError:
+        return inner if inner.is_file() else target
+
+
+def extract_ap_yaml_open_forest(text: str) -> Optional[bool]:
+    """Extract ``open_forest`` from the ``OoT Remake`` section of an Archipelago YAML, or ``None``."""
+    try:
+        import yaml
+        document = yaml.safe_load(text)
+    except Exception:
+        return None
+    if not isinstance(document, dict):
+        return None
+    original = document.get("Ocarina of Time") or document.get("oot")
+    remake = document.get(rando_options.AP_GAME)
+    if not (
+        isinstance(remake, dict)
+        and (document.get("game") == rando_options.AP_GAME or not isinstance(original, dict))
+    ):
+        return None
+    extra = document.get(rando_options.AP_APP_SECTION)
+    if isinstance(extra, dict) and "open_forest" in extra:
+        raw: Any = extra["open_forest"]
+    elif "open_forest" in remake:
+        raw = remake["open_forest"]
+    else:
+        return None
+    if isinstance(raw, dict):
+        weighted = [
+            (k, w)
+            for k, w in raw.items()
+            if isinstance(w, (int, float)) and not isinstance(w, bool) and w > 0
+        ]
+        if len(weighted) != 1:
+            return None
+        raw = weighted[0][0]
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, int):
+        return bool(raw)
+    low_of = str(raw).strip().lower()
+    if low_of in ("true", "on", "1", "yes", "open"):
+        return True
+    if low_of in ("false", "off", "0", "no", "closed", "closed_deku"):
+        return False
+    return None
 
 
 def _clean_name(name: str) -> str:
@@ -34,7 +103,13 @@ def coerce_full_options(raw_full: Any) -> Tuple[Dict[str, Any], List[str]]:
     if not isinstance(raw_full, dict):
         return rando_options.validate(result), notes
 
-    for key, raw_val in raw_full.items():
+    raw_data = dict(raw_full)
+    for switch, count_key in (("big_poe_first_random", "big_poe_first_count"), ("big_poe_random", "big_poe_count")):
+        if raw_data.pop(switch, False) is True:
+            raw_data[count_key] = "random"
+    raw_data.pop("open_forest", None)
+
+    for key, raw_val in raw_data.items():
         if key not in rando_options.BY_NAME:
             notes.append(f"Ignored obsolete/unknown option: {key}")
             continue
@@ -65,7 +140,18 @@ def coerce_full_options(raw_full: Any) -> Tuple[Dict[str, Any], List[str]]:
             else:
                 notes.append(f"Reset non-boolean {key}")
         elif opt.kind == "int":
-            if isinstance(raw_val, int) and not isinstance(raw_val, bool):
+            allows_random = bool(
+                getattr(opt, "random", False)
+                or getattr(opt, "allows_random", False)
+                or "random" in getattr(opt, "choices", ())
+                or "random" in opt.allowed()
+            )
+            if isinstance(raw_val, str) and raw_val.strip().lower() in ("random", "randomized") and allows_random:
+                if opt.supported("random"):
+                    result[key] = "random"
+                else:
+                    notes.append(f"Reset unsupported {key}={raw_val!r}")
+            elif isinstance(raw_val, int) and not isinstance(raw_val, bool):
                 min_v = max(1, int(opt.minimum)) if key == "chicken_count" else int(opt.minimum)
                 clamped = max(min_v, min(int(opt.maximum), raw_val))
                 if opt.supported(clamped):
@@ -75,8 +161,15 @@ def coerce_full_options(raw_full: Any) -> Tuple[Dict[str, Any], List[str]]:
             else:
                 notes.append(f"Reset non-integer {key}")
         else:
-            if raw_val in opt.allowed() and opt.supported(raw_val):
-                result[key] = raw_val
+            cand_val = (
+                "random"
+                if isinstance(raw_val, str)
+                and raw_val.strip().lower() in ("random", "randomized")
+                and ("random" in getattr(opt, "choices", ()) or "random" in opt.allowed())
+                else raw_val
+            )
+            if cand_val in opt.allowed() and opt.supported(cand_val):
+                result[key] = cand_val
             else:
                 notes.append(f"Reset unsupported choice {key}={raw_val!r}")
 
@@ -93,6 +186,23 @@ def coerce_full_options(raw_full: Any) -> Tuple[Dict[str, Any], List[str]]:
     if result.get("key_rings") == "choose" and not result.get("key_rings_list"):
         result["key_rings"] = "all"
         notes.append("Switched empty Chosen Dungeons key rings to All Dungeons")
+
+    if type(result.get("big_poe_count")) is int and type(result.get("big_poe_first_count")) is int:
+        if "big_poe_first_count" not in raw_data:
+            result["big_poe_count"] = max(2, result["big_poe_count"])
+            result["big_poe_first_count"] = max(1, min(result["big_poe_first_count"], result["big_poe_count"] - 1))
+        elif "big_poe_count" not in raw_data and result["big_poe_count"] <= result["big_poe_first_count"]:
+            result["big_poe_count"] = min(10, result["big_poe_first_count"] + 1)
+        elif result["big_poe_count"] <= result["big_poe_first_count"]:
+            result["big_poe_first_count"] = max(1, result["big_poe_count"] - 1)
+            notes.append("Clamped big_poe_first_count below big_poe_count")
+
+    if (
+        type(result.get("trials")) is int
+        and type(result.get("medallion_locked_trials")) is int
+        and "medallion_locked_trials" not in raw_data
+    ):
+        result["medallion_locked_trials"] = min(result["medallion_locked_trials"], result["trials"])
 
     return rando_options.validate(result, supported_only=True), notes
 
@@ -111,7 +221,7 @@ def serialize_full_for_json(full_values: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class SeedLoadoutStore:
-    def __init__(self, custom_state_dir: Optional[Path] = None) -> None:
+    def __init__(self, custom_state_dir: Optional[Path | str] = None) -> None:
         self._state_dir = Path(custom_state_dir) if custom_state_dir is not None else None
 
     @property
@@ -119,7 +229,7 @@ class SeedLoadoutStore:
         return loadouts_file_path(self._state_dir)
 
     def _read_doc(self) -> Dict[str, Any]:
-        p = self.path
+        p = _migrate_misnamed_loadout_dir(self.path)
         if not p.is_file():
             return {"schema_version": SCHEMA_VERSION, "active": "", "loadouts": {}}
         try:
@@ -136,7 +246,7 @@ class SeedLoadoutStore:
             return {"schema_version": SCHEMA_VERSION, "active": "", "loadouts": {}}
 
     def _write_doc(self, doc: Dict[str, Any]) -> None:
-        p = self.path
+        p = _migrate_misnamed_loadout_dir(self.path)
         p.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": SCHEMA_VERSION,
