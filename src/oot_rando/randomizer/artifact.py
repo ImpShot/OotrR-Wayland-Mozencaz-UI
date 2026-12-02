@@ -21,7 +21,7 @@ ACCEPTED_GENERATORS = (
     ('0.12.5', 'ap-glitchless-v5'), ('0.12.6', 'ap-glitchless-v5'), ('0.12.7', 'ap-glitchless-v5'),
     ('0.12.8', 'ap-glitchless-v5'), ('0.12.16', 'ap-glitchless-v5'), ('0.12.18', 'ap-glitchless-v5'),
     ('0.12.19', 'ap-glitchless-v5'), ('0.12.20', 'ap-glitchless-v5'),
-    ('0.12.21', 'ap-glitchless-v5'), ('0.12.22', 'ap-glitchless-v5'), ('0.12.23', 'ap-glitchless-v5'), ('0.12.24', 'ap-glitchless-v5'), ('0.12.25', 'ap-glitchless-v5'), ('0.12.26', 'ap-glitchless-v5'), ('0.12.27', 'ap-glitchless-v5'))
+    ('0.12.21', 'ap-glitchless-v5'), ('0.12.22', 'ap-glitchless-v5'), ('0.12.23', 'ap-glitchless-v5'), ('0.12.24', 'ap-glitchless-v5'), ('0.12.25', 'ap-glitchless-v5'), ('0.12.26', 'ap-glitchless-v5'), ('0.12.27', 'ap-glitchless-v5'), ('0.12.28', 'ap-glitchless-v5'))
 
 
 QOL_FOLDER = 'OoT_QoL'
@@ -63,7 +63,7 @@ def read_artifact(directory):
     version = (manifest.get('generator_version'), manifest.get('adapter_version'))
     if version not in ACCEPTED_GENERATORS:
         raise ValueError('Unsupported generator version.')
-    if version[0] in {'0.2.0', '0.3.0', '0.4.0', '0.5.0', '0.6.0', '0.7.0', '0.8.0', '0.9.0', '0.10.0', '0.11.0', '0.11.1', '0.11.2', '0.11.3', '0.11.4', '0.10.1', '0.12.0', '0.12.1', '0.12.2', '0.12.3', '0.12.16', '0.12.18', '0.12.19', '0.12.20', '0.12.21', '0.12.22', '0.12.23', '0.12.24', '0.12.25', '0.12.26', '0.12.27'}:
+    if version[0] in {'0.2.0', '0.3.0', '0.4.0', '0.5.0', '0.6.0', '0.7.0', '0.8.0', '0.9.0', '0.10.0', '0.11.0', '0.11.1', '0.11.2', '0.11.3', '0.11.4', '0.10.1', '0.12.0', '0.12.1', '0.12.2', '0.12.3', '0.12.16', '0.12.18', '0.12.19', '0.12.20', '0.12.21', '0.12.22', '0.12.23', '0.12.24', '0.12.25', '0.12.26', '0.12.27', '0.12.28'}:
         settings.validate_supported()
     if version[0] in ('0.1.0', '0.4.0', '0.9.0', '0.10.0', '0.11.0', '0.11.1', '0.11.2', '0.11.3', '0.11.4', '0.10.1'):
         # Early 0.1 manifests predate the categories field and 0.4 manifests the

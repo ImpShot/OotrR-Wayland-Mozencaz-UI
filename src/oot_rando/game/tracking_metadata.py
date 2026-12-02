@@ -115,6 +115,12 @@ DUNGEON_LABELS = {
 def reward_label(item, actor=''):
     if item.startswith('Soul ('):
         return soul_label(item)
+    # A shelf left in place sells its own pack, which the logic item only approximates
+    # ('Buy Bombchu (20)' stands for the remake's 30-pack): name the real one.
+    from oot_rando.game.extra_sources import shop_ware_label
+    ware = shop_ware_label(actor)
+    if ware:
+        return ware
     canonical = actor.removeprefix('Obj_Rando_').removeprefix('Obj_RandoWater_').removeprefix('Shop_Rando_')
     tiers = {'Item_Hookshot': 'Hookshot', 'Item_Longshot': 'Longshot',
              'Item_Gauntlet_Goron': 'Goron\'s Bracelet', 'Item_Gauntlet_Silver': 'Silver Gauntlets',

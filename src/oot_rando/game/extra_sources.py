@@ -30,7 +30,7 @@ Only static evidence backs these adapters; each family needs an in-game pilot.
 """
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from oot_rando.game.item_forms import WORLD_CANONICAL
 from oot_rando.game.randomizer_categories import candidate_category
@@ -215,7 +215,11 @@ AREA_REGIONS = dict(TREE_REGIONS, **{
 SKIP_FOLDERS = ('DreamWorld', 'SageRoom')
 
 # Shelf actor → AP shop item. Items referenced by the AP logic keep their name;
-# the others are remake-only purchases. Bombchu sizes differ from N64.
+# the others are remake-only purchases. Bombchu sizes differ from N64: the AP world
+# only knows 5/10/20 packs and accepts any of them (helpers.json ``has_bombchus``), so
+# each remake pack stands for the nearest AP name here, for the logic only. What a
+# shelf really sells is in SHOP_BUNDLES below. These names also build the check
+# labels (game/check_names.py, label_overrides.json): do not rename them.
 SHOP_ITEMS = {
     'Shop_Bottle_BlueFire': 'Buy Blue Fire', 'Shop_Bottle_Bug': 'Buy Bottle Bug', 'Shop_Bottle_Fish': 'Buy Fish',
     'Shop_Bottle_Fairy': "Buy Fairy's Spirit", 'Shop_Weapon_Shield_Deku': 'Buy Deku Shield',
@@ -227,6 +231,31 @@ SHOP_ITEMS = {
     'Shop_BombchuBundle_05': 'Buy Bombchu (5)', 'Shop_BombchuBundle_06': 'Buy Bombchu (10)',
     'Shop_BombchuBundle_07': 'Buy Bombchu (20)', 'Shop_BombchuBundle_08': 'Buy Bombchu (20)',
 }
+# Ammunition shelves of the remake → (ware, amount sold): the pack's PouchContentParam
+# ``BundleActorNum`` (Shop_BombchuBundle_03 has none and sells a single Bombchu, for
+# 15 rupees like the others' per-unit price). The shops' price boards agree
+# (Shop_Board_Bundle_03/05/08/10/15/20/30/50). Checked against the game's packs by
+# tests/test_shop_bundles.py when OOT_NUP is set.
+SHOP_BUNDLES = {
+    'Shop_ArrowBundle_01': ('Arrows', 10), 'Shop_ArrowBundle_02': ('Arrows', 30),
+    'Shop_ArrowBundle_03': ('Arrows', 50),
+    'Shop_BombBundle_01': ('Bombs', 5), 'Shop_BombBundle_02': ('Bombs', 10),
+    'Shop_BombBundle_03': ('Bombs', 20), 'Shop_BombBundle_04': ('Bombs', 30),
+    'Shop_BombchuBundle_01': ('Bombchus', 10), 'Shop_BombchuBundle_02': ('Bombchus', 20),
+    'Shop_BombchuBundle_03': ('Bombchus', 1), 'Shop_BombchuBundle_04': ('Bombchus', 3),
+    'Shop_BombchuBundle_05': ('Bombchus', 5), 'Shop_BombchuBundle_06': ('Bombchus', 8),
+    'Shop_BombchuBundle_07': ('Bombchus', 15), 'Shop_BombchuBundle_08': ('Bombchus', 30),
+    'Shop_DekuNutBundle_01': ('Deku Nuts', 5), 'Shop_DekuNutBundle_02': ('Deku Nuts', 10),
+    'Shop_DekuSeedBundle_01': ('Deku Seeds', 30), 'Shop_DekuSeedBundle_02': ('Deku Seeds', 10),
+    'Shop_DekuStickBundle_Medium': ('Deku Sticks', 5),
+}
+
+
+def shop_ware_label(actor):
+    """What an ammunition shelf sells, as the player sees it ('Bombchus (30)'), else None."""
+    ware = SHOP_BUNDLES.get(actor or '')
+    return f'{ware[0]} ({ware[1]})' if ware else None
+
 SHOP_EXCLUDED_PREFIXES = ('Shop_Mask_', 'Shop_Board_', 'Shop_Item_Base', 'Shop_Sword_')
 # Shelves of one shop stand within a few metres (8 slots over ~4 m); two shops of
 # one map are tens of metres apart (Market: bazaar, potion shop, bombchu shop).
@@ -860,6 +889,34 @@ def match_sources(entries, data, logic, used=()):
             options = []
         if options and (len(options) == len(members) or source == 'shop'):
             kind = 'exact' if len(options) == 1 and len(members) == 1 else 'group'
+            if source == 'shop':
+                # Match each shop cluster to its own AP shop region (Market has three
+                # shops, Kakariko two), falling back to ``options`` for single-shop maps.
+                by_region = defaultdict(list)
+                for loc in options:
+                    by_region[logic.location_region[loc]].append(loc)
+                if len(by_region) > 1:
+                    clusters = defaultdict(list)
+                    for gid, key in shop_groups({e['id']: e for e in members}).items():
+                        clusters[key].append(entries[gid])
+                    pairs = [
+                        (sum((Counter(e['vanilla'] for e in shelves)
+                              & Counter(data.vanilla_item(loc) for loc in locs)).values()),
+                         key, region)
+                        for key, shelves in clusters.items()
+                        for region, locs in by_region.items()
+                    ]
+                    assigned, taken = {}, set()
+                    for _, key, region in sorted(pairs, key=lambda p: (-p[0], p[1], p[2])):
+                        if key not in assigned and region not in taken:
+                            assigned[key] = sorted(by_region[region])
+                            taken.add(region)
+                    for key, shelves in clusters.items():
+                        chosen = assigned.get(key, list(options))
+                        for entry in shelves:
+                            entry.update(kind='group', ap=list(chosen))
+                    used.update(options)
+                    continue
             for entry in members:
                 entry.update(kind=kind, ap=list(options))
             used.update(options)

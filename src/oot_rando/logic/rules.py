@@ -55,10 +55,15 @@ ESCAPE_RULES = {
 }
 
 
-# AP Rules.set_shop_rules: Python-only rules added to every location selling
-# these items (wallet for the price, adult-only tunics, bottle, bombchu bag).
-_SHOP_WALLET1 = ('Buy Arrows (50)', 'Buy Fish', 'Buy Goron Tunic', 'Buy Bombchu (20)', 'Buy Bombs (30)')
-_SHOP_WALLET2 = ('Buy Zora Tunic', 'Buy Blue Fire')
+# Shop rules for unshuffled shelves (wallet for the remake's price, adult-only
+# tunics, bottle, bombchu pack). The remake's wallets hold 200 / 500 / 1000
+# rupees (Item_Wallet_Small / Medium / Large):
+# - > 500: Goron Tunic (600) and Zora Tunic (600) need two Progressive Wallets;
+# - 201..500: Bombchu 15/20/30-packs cost 210/240/300 ('Buy Bombchu (20)');
+# - <= 200: Blue Fire (200), Fish (50), Arrows 50 (70), Bombs 30 (110), etc.
+#   fit in the starting 200-rupee wallet.
+_SHOP_WALLET1 = ('Buy Bombchu (20)',)
+_SHOP_WALLET2 = ('Buy Goron Tunic', 'Buy Zora Tunic')
 _SHOP_ADULT = ('Buy Goron Tunic', 'Buy Zora Tunic')
 _SHOP_BOTTLE = ('Buy Blue Fire', 'Buy Blue Potion', 'Buy Bottle Bug', 'Buy Fish', 'Buy Green Potion', 'Buy Poe',
                 'Buy Red Potion [30]', 'Buy Red Potion [40]', 'Buy Red Potion [50]', "Buy Fairy's Spirit",
@@ -69,6 +74,11 @@ _SHOP_BOMBCHU = ('Buy Bombchu (10)', 'Buy Bombchu (20)', 'Buy Bombchu (5)')
 LOGIC_BOTTLES = ('Bottle', 'Bottle with Milk', 'Bottle with Red Potion', 'Bottle with Green Potion',
                  'Bottle with Blue Potion', 'Bottle with Fairy', 'Bottle with Fish', 'Bottle with Blue Fire',
                  'Bottle with Bugs', 'Bottle with Poe', 'Deliver Letter', 'Sell Big Poe')
+
+
+def shop_needs_wallet(item):
+    """Whether ``item`` exceeds the remake's starting 200-rupee wallet."""
+    return item in _SHOP_WALLET1 or item in _SHOP_WALLET2
 
 
 def shop_rule(item):

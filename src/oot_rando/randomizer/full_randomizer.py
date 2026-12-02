@@ -8,7 +8,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Callable
 
-from oot_rando.logic.rules import TRIALS, Logic, age_member, vanilla_placements
+from oot_rando.logic.rules import TRIALS, Logic, age_member, shop_needs_wallet, shop_rule, vanilla_placements
 from oot_rando.logic import rando_options
 from oot_rando.logic.rando_options import ap_settings  # noqa: F401  (moved to logic, re-exported)
 from oot_rando.game.remake_world import (PROGRESSIVE, BASE_REQUIRED, STATIC_TIER_SOURCES, static_tier_gid, item_actor,
@@ -453,6 +453,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         keep_purchases = options['shopsanity'] != 'all'
         referenced = {shop_purchase(i) for i in probe.referenced}
         copies = Counter(shop_purchase(shuffled[g]['vanilla']) for g in shop_slots)
+        free_copies = Counter(shop_purchase(shuffled[g]['vanilla']) for g in shop_slots
+                              if not shop_needs_wallet(shuffled[g]['vanilla']))
         # Counted per shop, not per map folder (the Market has three shops).
         from oot_rando.game.extra_sources import shop_groups
         shop_of = shop_groups({gid: shuffled[gid] for gid in shop_slots})
@@ -464,10 +466,19 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             for gid in shop_rng.shuffle(slots):
                 if wanted <= 0:
                     break
-                purchase = shop_purchase(shuffled[gid]['vanilla'])
-                if keep_purchases and purchase in referenced and copies[purchase] <= 1:
-                    continue
+                vanilla = shuffled[gid]['vanilla']
+                purchase = shop_purchase(vanilla)
+                if keep_purchases and purchase in referenced:
+                    # Keep a copy priced <= 200 rupees when one exists (Bombchu 1/3/5/8/10
+                    # vs the 210/240/300-rupee packs); else keep the last copy (600-rupee tunics).
+                    if free_copies[purchase] > 0:
+                        if not shop_needs_wallet(vanilla) and free_copies[purchase] <= 1:
+                            continue
+                    elif copies[purchase] <= 1:
+                        continue
                 copies[purchase] -= 1
+                if not shop_needs_wallet(vanilla):
+                    free_copies[purchase] -= 1
                 selected_shops.add(gid)
                 wanted -= 1
     for gid in shop_slots:
@@ -488,7 +499,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         if entry['kind'] in ('exact', 'group'):
             for location in entry['ap']:
                 base[location] = None
-        logic.virtual[vname(entry['id'])] = rule_members(entry) + list(entry.get('guards', []))
+        members = (shop_virtual_members(entry, shuffled, data, logic)
+                   if entry['source'] == 'shop' else rule_members(entry))
+        logic.virtual[vname(entry['id'])] = members + list(entry.get('guards', []))
         if entry['id'] not in shuffled:
             base[vname(entry['id'])] = entry['vanilla']
     for location in unmatched_ap:
@@ -996,6 +1009,16 @@ SHOP_PURCHASE = {item: group for group, items in SHOP_EQUIVALENTS for item in it
 def shop_purchase(item):
     """What a shop slot's purchase counts as for the keep-one-copy rule."""
     return SHOP_PURCHASE.get(item, item)
+
+
+def shop_virtual_members(entry, shuffled, data, logic):
+    """Entering the shop suffices for a 10-rupee shuffled slot; a kept shelf also
+    needs the purchase rule of its vanilla ware (wallet, adult tunic, bottle, bag)."""
+    region = logic.location_region[entry['ap'][0]]
+    needed = None if entry['id'] in shuffled else shop_rule(entry['vanilla'])
+    if needed is None:
+        return ['Region|' + region]
+    return [loc for loc in entry['ap'] if shop_rule(data.vanilla_item(loc)) == needed] or list(entry['ap'])
 
 
 def shop_count(value, rng):

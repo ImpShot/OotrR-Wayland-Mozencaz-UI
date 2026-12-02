@@ -15,9 +15,14 @@ from oot_rando.logic.world import World
 class ShopRuleTests(unittest.TestCase):
     def test_ap_set_shop_rules(self):
         self.assertEqual(shop_rule('Buy Zora Tunic'), '(Progressive_Wallet, 2) and is_adult')
-        self.assertEqual(shop_rule('Buy Goron Tunic'), 'Progressive_Wallet and is_adult')
-        self.assertEqual(shop_rule('Buy Fish'), 'Progressive_Wallet and has_bottle')
+        self.assertEqual(shop_rule('Buy Goron Tunic'), '(Progressive_Wallet, 2) and is_adult')
+        self.assertEqual(shop_rule('Buy Bombchu (20)'), 'Progressive_Wallet and found_bombchus')
+        self.assertEqual(shop_rule('Buy Bombchu (10)'), 'found_bombchus')
         self.assertEqual(shop_rule('Buy Bombchu (5)'), 'found_bombchus')
+        self.assertEqual(shop_rule('Buy Blue Fire'), 'has_bottle')
+        self.assertEqual(shop_rule('Buy Fish'), 'has_bottle')
+        self.assertIsNone(shop_rule('Buy Arrows (50)'))
+        self.assertIsNone(shop_rule('Buy Bombs (30)'))
         self.assertIsNone(shop_rule('Buy Deku Shield'))
 
 
@@ -489,13 +494,21 @@ class LogicTests(unittest.TestCase):
         self.assertIn(chest, self.reachable({chest: None}, {'Time Travel': 1, 'Magic Bean': 1}))
 
     def test_shop_wallet_age_and_bottle(self):
-        shops = {'ZD Shop Item 1': None, 'Market Potion Shop Item 8': None, 'KF Shop Item 1': None}
+        shops = {'ZD Shop Item 1': None, 'GC Shop Item 5': None, 'Market Bombchu Shop Item 5': None,
+                 'Market Potion Shop Item 8': None, 'KF Shop Item 1': None}
         everything_but = {item: 9 for item in self.logic.referenced}
         without_wallet = dict(everything_but, **{'Progressive Wallet': 0})
         reached = self.reachable(shops, without_wallet)
         self.assertNotIn('ZD Shop Item 1', reached)
-        self.assertNotIn('Market Potion Shop Item 8', reached)
+        self.assertNotIn('GC Shop Item 5', reached)
+        self.assertNotIn('Market Bombchu Shop Item 5', reached)
+        self.assertIn('Market Potion Shop Item 8', reached)   # 50 rupees fits in the 200-rupee wallet
         self.assertIn('KF Shop Item 1', reached)
+        one_wallet = self.reachable(shops, dict(everything_but, **{'Progressive Wallet': 1}))
+        self.assertIn('Market Bombchu Shop Item 5', one_wallet)
+        self.assertNotIn('GC Shop Item 5', one_wallet)        # 600 rupees needs the 1000-rupee wallet
+        self.assertNotIn('ZD Shop Item 1', one_wallet)
+        self.assertIn('GC Shop Item 5', self.reachable(shops, everything_but))
         self.assertIn('ZD Shop Item 1', self.reachable(shops, everything_but))
 
     def test_logic_bottles_match_ap_group(self):

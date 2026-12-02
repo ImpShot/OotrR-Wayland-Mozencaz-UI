@@ -864,7 +864,7 @@ class TrackerSession:
             exits = {(a, b): set(items) for a, b, items in graph['exits']}
             self._logic = Logic(data, graph['settings'], exits, graph['locations'])
             self._logic.virtual = graph['virtual']
-            self._fixed = self.fixed_items(data, self._logic)
+            self._fixed = self.fixed_items(data, self._logic, (self.metadata or {}).get('checks'))
             self._earned = self.earned_items(data, self._fixed)
         except (OSError, ValueError, KeyError, ImportError) as error:
             self._logic_error = str(error)
@@ -978,18 +978,28 @@ class TrackerSession:
     FIXED_LOCATIONS = ('Master Sword Pedestal',)
 
     @classmethod
-    def fixed_items(cls, data, logic):
+    def fixed_items(cls, data, logic, checks=None):
         """{location: vanilla item} for those locations, leaving out every one that a check of
         this seed stands for (a shuffled shop shelf, say): only items the seed did not move."""
-        shuffled = {name for names in (logic.virtual or {}).values() for name in names}
+        virtual = logic.virtual or {}
+        shuffled = {split_age_member(name)[1] for names in virtual.values() for name in names}
+        shops_mapped = any('#shop#' in key for key in virtual)
         fixed = {}
         for location in logic.location_names():
             if location in shuffled:
                 continue
-            if data.location_type(location) in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
+            kind = data.location_type(location)
+            if kind == 'Shop' and shops_mapped:
+                continue
+            if kind in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
                 item = data.vanilla_item(location)
                 if item:
                     fixed[location] = item
+        for gid, row in (checks or {}).items():
+            location, item = row.get('location'), row.get('item') or ''
+            if ('#shop#' in gid and location in virtual and item.startswith('Buy ')
+                    and not (row.get('actor') or '').startswith('Shop_Rando')):
+                fixed[location] = item
         return fixed
 
     @staticmethod
