@@ -30,7 +30,7 @@ from oot_rando.gui_qt.state import (
     detect_hud_theme_preset,
     normalize_hud_hex_color,
 )
-from oot_rando.gui_qt.theme_qt import COLORS, FontsQt, build_shell_stylesheet
+from oot_rando.gui_qt.theme_qt import COLORS, FontsQt, build_shell_stylesheet, install_wheel_guard
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -85,6 +85,7 @@ class OverlayOptionsDialog(QDialog):
         self.setMinimumSize(580, 440)
         self.setObjectName("ShellContent")
         self.setStyleSheet(build_shell_stylesheet(self._fonts))
+        install_wheel_guard(self)
 
         self._initial_sections: Dict[str, bool] = self.state.hud_sections_dict()
         self._initial_opacity: int = int(getattr(self.state, "hud_bg_opacity", 0) or 0)

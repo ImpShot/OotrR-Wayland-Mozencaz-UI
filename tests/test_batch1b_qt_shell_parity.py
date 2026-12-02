@@ -142,6 +142,59 @@ class QtShellParityBatch1BTests(unittest.TestCase):
                 finally:
                     win.close()
 
+    def test_wheel_over_closed_combobox_never_changes_value_and_scrolls_page(self):
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QWheelEvent
+        from PySide6.QtWidgets import QComboBox, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget
+        from oot_rando.gui_qt.theme_qt import install_wheel_guard
+
+        install_wheel_guard()
+        scroll = QScrollArea()
+        scroll.resize(320, 120)
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        combo = QComboBox(body)
+        combo.addItems(["Vanilla", "Shuffled", "Random"])
+        combo.setCurrentIndex(1)
+        spin = QSpinBox(body)
+        spin.setRange(0, 100)
+        spin.setValue(42)
+        slider = QSlider(Qt.Orientation.Horizontal, body)
+        slider.setRange(0, 90)
+        slider.setValue(33)
+        lay.addWidget(combo)
+        lay.addWidget(spin)
+        lay.addWidget(slider)
+        for _ in range(20):
+            spacer = QWidget(body)
+            spacer.setMinimumHeight(40)
+            lay.addWidget(spacer)
+        scroll.setWidget(body)
+        scroll.setWidgetResizable(True)
+        scroll.show()
+        self._app.processEvents()
+        try:
+            for w in (combo, spin, slider):
+                before = scroll.verticalScrollBar().value()
+                ev = QWheelEvent(
+                    QPointF(8, 8),
+                    w.mapToGlobal(QPointF(8, 8)),
+                    QPoint(0, -120),
+                    QPoint(0, -120),
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                    Qt.ScrollPhase.NoScrollPhase,
+                    False,
+                )
+                QApplication.sendEvent(w, ev)
+                self._app.processEvents()
+                self.assertGreater(scroll.verticalScrollBar().value(), before)
+            self.assertEqual(combo.currentIndex(), 1)
+            self.assertEqual(spin.value(), 42)
+            self.assertEqual(slider.value(), 33)
+        finally:
+            scroll.close()
+
 
 if __name__ == "__main__":
     unittest.main()

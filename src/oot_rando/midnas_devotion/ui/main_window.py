@@ -440,6 +440,11 @@ class MainWindow(QMainWindow):
             "} "
         )
         self.setCentralWidget(central)
+        try:
+            from oot_rando.gui_qt.theme_qt import install_wheel_guard
+            install_wheel_guard(self)
+        except Exception:
+            pass
         outer_root = QVBoxLayout(central)
         outer_root.setContentsMargins(0, 0, 0, 0)
         outer_root.setSpacing(0)
