@@ -29,6 +29,7 @@ import math
 import struct
 import uuid
 
+from oot_rando.catalog.traps import is_trap_actor
 from oot_rando.formats import byml_codec
 from oot_rando.formats.inspect_resources import sarc
 from oot_rando.game.item_forms import (WORLD_CANONICAL, DROP_PREFIX, SHOP_PREFIX, build_pack, canonical_of,
@@ -749,7 +750,11 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
             'AlwaysEventMember': True, 'UseEventUniqueAin': True,
             'EventUniqueAin': 'Work/AI/Root/Event/' + event_name + '.ain'}})
         components['EventPerformerRef'] = '?' + event_param
-        also = (SOUL_FLAG_PREFIX + record['canonical'],) if record['canonical'].startswith('Item_Soul_') else ()
+        also = (
+            (SOUL_FLAG_PREFIX + record['canonical'],)
+            if (record['canonical'].startswith('Item_Soul_') or is_trap_actor(record['canonical']))
+            else ()
+        )
         # A minor reward's check is collected when it drops while the pouch can take it
         # (its short pick-up runs no get event); a key reward's once its get event put
         # it in the pouch.

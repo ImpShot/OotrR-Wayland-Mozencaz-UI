@@ -53,15 +53,15 @@ class ServiceTests(unittest.TestCase):
     def test_stable_full_seed_identity_uses_its_historical_option_defaults(self):
         from oot_rando.logic import rando_options
         with tempfile.TemporaryDirectory() as directory:
-            for version in ('0.9.0', '0.10.0'):
+            for version in ('0.9.0', '0.10.0', '0.12.5', '0.12.26', '0.12.27'):
                 with self.subTest(version=version):
                     root = self.make_artifact(Path(directory) / version, 'historical-full')
                     path = root / 'manifest.json'
                     manifest = json.loads(path.read_text(encoding='utf-8'))
-                    historical = rando_options.defaults()
+                    historical = rando_options.recorded(rando_options.defaults())
                     for name in ('key_rings_list', 'open_gerudo_valley_bridge', 'shuffle_trees',
                                  'shuffle_master_sword'):
-                        historical.pop(name)
+                        historical.pop(name, None)
                     manifest['settings'].update(randomize_chests=False, full=historical)
                     identity = hashlib.sha256(json.dumps(
                         {'generator': version, 'adapter': ADAPTER_VERSION, 'settings': manifest['settings']},
@@ -70,6 +70,20 @@ class ServiceTests(unittest.TestCase):
                     path.write_text(json.dumps(manifest), encoding='utf-8')
                     (root / 'checks.json').write_text(json.dumps({'seed_id': identity, 'checks': []}), encoding='utf-8')
                     self.assertEqual(read_artifact(root)[0]['seed_id'], identity)
+                    tampered = dict(manifest)
+                    tampered['settings'] = dict(manifest['settings'], seed='tampered-seed')
+                    path.write_text(json.dumps(tampered), encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, 'Seed identity does not match'):
+                        read_artifact(root)
+                    # Current generator version never falls back when an option default is omitted.
+                    cur_manifest = dict(manifest, generator_version=GENERATOR_VERSION)
+                    cur_manifest['seed_id'] = hashlib.sha256(json.dumps(
+                        {'generator': GENERATOR_VERSION, 'adapter': ADAPTER_VERSION, 'settings': manifest['settings']},
+                        ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                    path.write_text(json.dumps(cur_manifest), encoding='utf-8')
+                    (root / 'checks.json').write_text(json.dumps({'seed_id': cur_manifest['seed_id'], 'checks': []}), encoding='utf-8')
+                    with self.assertRaisesRegex(ValueError, 'Seed identity does not match'):
+                        read_artifact(root)
 
     def test_mod_target_accepts_hookshot_and_emulator_but_rejects_original_romfs(self):
         with tempfile.TemporaryDirectory() as directory:

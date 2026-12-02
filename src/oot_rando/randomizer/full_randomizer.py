@@ -421,6 +421,10 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             return entry['kind'] != 'junk' or entry['reason'] in SAFE_JUNK
         if not options['shuffle_chests']:
             return False
+        if entry['id'] == TREASURE_GAME_REWARD:
+            if forced is not None and entry['id'] in forced:
+                return True
+            return bool(options.get('shuffle_npc_gifts'))
         if item in ring_keys:
             return True       # the ring replaces every small key of the dungeon
         if item in ring_dungeon_keys:

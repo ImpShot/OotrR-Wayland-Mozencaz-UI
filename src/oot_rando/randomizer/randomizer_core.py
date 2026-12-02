@@ -76,10 +76,10 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.27'  # Merge of main 0.8.6 (trials, Big Poes, map tracker) into dev
+GENERATOR_VERSION = '0.12.28'  # Fake item trap world/drop/song fixes and Treasure Chest Game vanilla reward guard
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 1
+PATCH_REVISION = 2
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -1311,6 +1311,29 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             ap_modified, ap_new = build_ap_files(ap_read, ap_items, messages)
             modified.update(ap_modified)
             new.update(ap_new)
+    # Songs in chests or as pickups (and song fake traps): drawn as Sheik's harp in their colour
+    # (patching/song_models.py). Built before fake_traps so song traps inherit the tinted harp model.
+    from oot_rando.catalog.traps import actor_trap, is_trap_actor, model_actor
+
+    def _harp_song(placement):
+        reward = _reward(placement)
+        if reward in song_models.SONG_COLOURS:
+            return reward
+        if is_trap_actor(reward):
+            lender = model_actor(actor_trap(reward))
+            if lender in song_models.SONG_COLOURS:
+                return lender
+        return None
+
+    harp_songs = sorted({s for p in plan['placements'] if p['form'] in ('chest', 'world')
+                         for s in (_harp_song(p),) if s is not None})
+    plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
+    if harp_songs:
+        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
+        harp_modified, harp_new = song_models.build_files(
+            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
+        modified.update(harp_modified)
+        new.update(harp_new)
     # Fake item traps: the imitation items, their freeze sensor and texts (patching/fake_traps.py).
     from oot_rando.patching.fake_traps import build_trap_files, placed_traps, trap_records
     traps = placed_traps(plan['placements'])
@@ -1441,16 +1464,6 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         if path in modified or path in new:
             raise ValueError('Shopkeeper pack already modified: ' + seller)
         modified[path], _ = limit_shop_stock(decompress(read(path), dictionaries_), slots)
-    # Songs in chests or as pickups: drawn as Sheik's harp in their colour (patching/song_models.py).
-    harp_songs = sorted({_reward(p) for p in plan['placements']
-                         if p['form'] in ('chest', 'world') and _reward(p) in song_models.SONG_COLOURS})
-    plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
-    if harp_songs:
-        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
-        harp_modified, harp_new = song_models.build_files(
-            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
-        modified.update(harp_modified)
-        new.update(harp_new)
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
     if derived or repeatables:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
