@@ -348,6 +348,52 @@ class FormatsCoreTests(unittest.TestCase):
             recomp = matched_comp.compress(payload)
             self.assertEqual(zstd.get_frame_parameters(recomp).dict_id, 303)
 
+    def test_codec_bundle_bcett_zsdic_and_compressor_for(self):
+        with tempfile.TemporaryDirectory() as td:
+            romfs = os.path.join(td, "romfs")
+            os.makedirs(os.path.join(romfs, "Pack"), exist_ok=True)
+            zsdic_bytes, _ = _build_synthetic_zsdic_pack()
+            Path(romfs, "Pack", "ZsDic.pack.zs").write_bytes(zsdic_bytes)
+
+            bundle = formats.CodecBundle(romfs)
+            self.assertIsNotNone(bundle.dctx_bcett)
+            self.assertIsNotNone(bundle.cctx_bcett)
+            self.assertIn((bundle.dctx_bcett, bundle.cctx_bcett), bundle.codecs)
+            self.assertEqual(bundle.by_dict_id[303], (bundle.dctx_bcett, bundle.cctx_bcett))
+
+            bcett_rel = "Banc/KokiriForest/KokiriForest_Dynamic.bcett.byml.zs"
+            bcett_comp = bundle.compressor_for(bcett_rel)
+            pack_comp = bundle.compressor_for("Pack/Actor/Npc_Zelda.pack.zs")
+            zs_comp = bundle.compressor_for("Model/Link.bfres.zs")
+            rstb_comp = bundle.compressor_for("System/Resource/ResourceSizeTable.Product.111.rsizetable.zs")
+            raw_comp = bundle.compressor_for("Mals/USen.Product.110.sarc")
+
+            for comp in (bcett_comp, pack_comp, zs_comp, rstb_comp, raw_comp):
+                self.assertIsInstance(comp, zstd.ZstdCompressor)
+            self.assertIs(bundle.compressor_for(r"Banc\KokiriForest\KokiriForest_Static.bcett.byml.zs"), bcett_comp)
+
+            payload = bytes(
+                byml.Writer(
+                    {"Actors": [{"Name": "Obj_TBox_A_01", "Hash": byml.UInt64(0x123456789ABCDEF0)}]},
+                    be=False,
+                    version=7,
+                ).get_bytes()
+            )
+            bcett_path = os.path.join(td, "out", bcett_rel)
+            formats.write_maybe_zstd(bcett_path, payload, bcett_comp, bundle)
+
+            on_disk_raw = Path(bcett_path).read_bytes()
+            self.assertEqual(zstd.get_frame_parameters(on_disk_raw).dict_id, 303)
+            self.assertEqual(zstd.get_frame_parameters(pack_comp.compress(payload)).dict_id, 101)
+            self.assertEqual(zstd.get_frame_parameters(rstb_comp.compress(payload)).dict_id, 0)
+
+            dec_bytes, detected_comp = bundle.detect_zstd(bcett_path)
+            self.assertEqual(dec_bytes, payload)
+            self.assertIsInstance(detected_comp, zstd.ZstdCompressor)
+            recompressed = detected_comp.compress(dec_bytes)
+            self.assertEqual(zstd.get_frame_parameters(recompressed).dict_id, 303)
+            self.assertEqual(bundle.decompress_bytes(recompressed)[0], payload)
+
     def test_actor_pack_merge_8byte_alignment_and_nested_msbt_three_way(self):
         with tempfile.TemporaryDirectory() as td:
             romfs = os.path.join(td, "romfs")

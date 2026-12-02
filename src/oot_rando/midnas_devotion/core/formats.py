@@ -103,6 +103,13 @@ class CodecBundle:
         self.cctx_pack = _ThreadLocalCompressor(level=10, dict_bytes=pack_bytes)
         self.dctx_zs = _ThreadLocalDecompressor(zs_bytes)
         self.cctx_zs = _ThreadLocalCompressor(level=10, dict_bytes=zs_bytes)
+        self.dctx_bcett: Optional[_ThreadLocalDecompressor] = None
+        self.cctx_bcett: Optional[_ThreadLocalCompressor] = None
+        bcett_entry = dic_sarc.get_file("bcett.byml.zsdic")
+        if bcett_entry is not None:
+            bcett_bytes = bytes(bcett_entry.data)
+            self.dctx_bcett = _ThreadLocalDecompressor(bcett_bytes)
+            self.cctx_bcett = _ThreadLocalCompressor(level=10, dict_bytes=bcett_bytes)
 
         self.by_dict_id: Dict[int, Tuple[_ThreadLocalDecompressor, _ThreadLocalCompressor]] = {}
         self.codecs: List[Tuple[_ThreadLocalDecompressor, _ThreadLocalCompressor]] = [
@@ -110,11 +117,15 @@ class CodecBundle:
             (self.dctx_zs, self.cctx_zs),
             (self.dctx_pack, self.cctx_pack),
         ]
+        if self.dctx_bcett is not None and self.cctx_bcett is not None:
+            self.codecs.append((self.dctx_bcett, self.cctx_bcett))
 
         named_pairs = {
             "zs.zsdic": (zs_bytes, self.dctx_zs, self.cctx_zs),
             "pack.zsdic": (pack_bytes, self.dctx_pack, self.cctx_pack),
         }
+        if bcett_entry is not None and self.dctx_bcett is not None and self.cctx_bcett is not None:
+            named_pairs["bcett.byml.zsdic"] = (bytes(bcett_entry.data), self.dctx_bcett, self.cctx_bcett)
         for entry in dic_sarc.get_files():
             if entry.name in named_pairs:
                 ebytes, dec, comp = named_pairs[entry.name]
@@ -167,6 +178,17 @@ class CodecBundle:
             if res is not None:
                 return res
         raise RuntimeError("Could not decompress Zstd buffer with raw or ZsDic dictionaries")
+
+    def compressor_for(self, path: str) -> zstd.ZstdCompressor:
+        """Return an unwrapped ``zstd.ZstdCompressor`` matching ``path``'s dictionary convention."""
+        low = path.replace("\\", "/").lower()
+        if low.endswith(".pack.zs"):
+            return self.cctx_pack._instance()
+        if low.endswith(".bcett.byml.zs") and self.cctx_bcett is not None:
+            return self.cctx_bcett._instance()
+        if low.endswith(".zs") and not low.endswith(".rsizetable.zs"):
+            return self.cctx_zs._instance()
+        return self.cctx_raw._instance()
 
     def detect_zstd(self, path: str) -> Tuple[bytes, zstd.ZstdCompressor]:
         """Read and decompress a ``.zs`` file, returning ``(plain_bytes, matching_compressor)``."""
