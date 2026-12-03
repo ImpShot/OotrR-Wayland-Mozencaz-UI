@@ -232,7 +232,7 @@ class SetupPage(QWidget):
             "Keep each adventure with its save (adds My Games to the menu)",
             mg_card,
         )
-        self.parties_cb.setChecked(bool(self.state.app_state.get("parties_enabled", False)))
+        self.parties_cb.setChecked(self.state.app_state.get("parties_enabled", True) is not False)
         self.parties_cb.toggled.connect(self._handle_parties_toggled)
         mg_lay.addWidget(self.parties_cb)
         lay.addWidget(mg_card)
@@ -579,7 +579,7 @@ class SetupPage(QWidget):
         self.startup_upd_cb.setChecked(st.check_updates)
         self.startup_upd_cb.blockSignals(False)
         self.parties_cb.blockSignals(True)
-        self.parties_cb.setChecked(bool(st.app_state.get("parties_enabled", False)))
+        self.parties_cb.setChecked(st.app_state.get("parties_enabled", True) is not False)
         self.parties_cb.blockSignals(False)
         self.conn_status_lbl.setText(st.connection_status)
         self.turbo_cb.blockSignals(True)

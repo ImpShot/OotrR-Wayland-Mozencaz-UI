@@ -444,6 +444,11 @@ class MainWindow(QMainWindow):
             "} "
         )
         self.setCentralWidget(central)
+        try:
+            from oot_rando.gui_qt.theme_qt import install_wheel_guard
+            install_wheel_guard(self)
+        except Exception:
+            pass
         outer_root = QVBoxLayout(central)
         outer_root.setContentsMargins(0, 0, 0, 0)
         outer_root.setSpacing(0)
@@ -2288,7 +2293,7 @@ class MainWindow(QMainWindow):
         self._active_party_seed_id = ""
         self._party_records_cache = []
         rstate = read_randomizer_state()
-        parties_enabled = bool(rstate.get("parties_enabled", False))
+        parties_enabled = rstate.get("parties_enabled", True) is not False
         saved_root = str(rstate.get("parties_root") or "").strip()
 
         cand_roots: List[_Path] = []

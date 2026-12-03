@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from oot_rando import native_dialogs
 from oot_rando.gui.party_save_card import summarize_party_save
 from oot_rando.gui_qt.midna_bridge import midna_stage_root, party_seed_dir, run_with_midna_bridge
-from oot_rando.gui_qt.party_save_card_qt import PartySaveCardWidget
+from oot_rando.gui_qt.party_save_card_qt import DungeonItemsFlyout, PartySaveCardWidget, SaveNotesDialog
 from oot_rando.gui_qt.state import QtAppState, discover_parties_root
 from oot_rando.parties import PartyLibrary
 from oot_rando.party_health import check_party_health, format_party_health_plain
@@ -72,15 +72,12 @@ class PartiesPageQt(QWidget):
         self.party_library_error: str = ""
         self.last_switch_note: str = ""
 
-        self._parties_enabled: bool = bool(self.state.app_state.get("parties_enabled", False))
-        self._open_library()
-        if (
-            "parties_enabled" not in self.state.app_state
-            and self.party_library is not None
-            and (self.party_library.active_id or bool(self.party_library.list()))
-        ):
+        if "parties_enabled" in self.state.app_state:
+            self._parties_enabled = bool(self.state.app_state.get("parties_enabled"))
+        else:
             self._parties_enabled = True
             self.state.write_app_state(parties_enabled=True)
+        self._open_library()
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -741,6 +738,27 @@ class PartiesPageQt(QWidget):
         hlth_btn.clicked.connect(lambda _=False, k=ident: self._health_check(k))
         btn_row.addWidget(hlth_btn)
 
+        party_name = str(party.get("name", "Unnamed"))
+        dng_btn = QPushButton("Dungeons", card)
+        dng_btn.setObjectName("SecondaryButton")
+        dng_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        dng_btn.setToolTip("Show Small Keys, Boss Keys, Maps, and Compasses for this save")
+        dng_btn.clicked.connect(
+            lambda _=False, s=summary, nm=party_name, b=dng_btn: self._open_dungeon_flyout(s, nm, b)
+        )
+        btn_row.addWidget(dng_btn)
+
+        note_key = f"party:{ident}"
+        note_txt = self.state.load_sticky_note(note_key) if hasattr(self.state, "load_sticky_note") else ""
+        notes_btn = QPushButton("Notes ●" if note_txt.strip() else "Notes", card)
+        notes_btn.setObjectName("SecondaryButton")
+        notes_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        notes_btn.setToolTip(self._format_note_tooltip(note_txt))
+        notes_btn.clicked.connect(
+            lambda _=False, nk=note_key, nm=party_name, b=notes_btn: self._open_party_notes(nk, nm, b)
+        )
+        btn_row.addWidget(notes_btn)
+
         btn_row.addStretch(1)
 
         del_btn = QPushButton("Delete", card)
@@ -752,6 +770,28 @@ class PartiesPageQt(QWidget):
 
         c_lay.addLayout(btn_row)
         return card
+
+    @staticmethod
+    def _format_note_tooltip(text: str) -> str:
+        clean = str(text or "").strip()
+        if not clean:
+            return "View or edit sticky notes for this save"
+        preview = clean if len(clean) <= 160 else (clean[:157] + "...")
+        return "Sticky Note:\n" + preview
+
+    def _open_dungeon_flyout(self, summary: Any, party_name: str, anchor: QPushButton) -> None:
+        fly = DungeonItemsFlyout(summary if isinstance(summary, dict) else {}, party_name=party_name, parent=anchor)
+        fly.popup_near(anchor)
+
+    def _open_party_notes(self, note_key: str, party_name: str, btn: QPushButton) -> None:
+        dlg = SaveNotesDialog(self.state, note_key, party_name=party_name, parent=self)
+
+        def _sync_btn(txt: str) -> None:
+            btn.setText("Notes ●" if str(txt or "").strip() else "Notes")
+            btn.setToolTip(self._format_note_tooltip(txt))
+
+        dlg.notes_saved.connect(_sync_btn)
+        dlg.exec()
 
     def _run_job(self, status_msg: str, fn: Callable[[], Any], on_done: Callable[[Any], None]) -> None:
         if self._worker is not None and self._worker.isRunning():

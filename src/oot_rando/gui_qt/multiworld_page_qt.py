@@ -259,10 +259,12 @@ class MultiworldPageQt(QWidget):
 
     def set_seed_manifest(self, manifest: Optional[dict]) -> None:
         self.stop_client()
-        ap = (manifest or {}).get("settings", {}).get("archipelago") if isinstance(manifest, dict) else None
-        if ap:
+        ap = None
+        if isinstance(manifest, dict):
+            ap = manifest.get("archipelago") or (manifest.get("settings") or {}).get("archipelago")
+        if isinstance(ap, dict) and ap:
             self._ap_manifest = manifest
-            slot = str(ap.get("player_name") or ap.get("slot") or "")
+            slot = str(ap.get("slot_name") or ap.get("player_name") or ap.get("slot") or "")
             if slot and not self.slot_edit.text().strip():
                 self.slot_edit.setText(slot)
             self.status_lbl.setText("Ready to connect: checks found in game are sent to the server.")
@@ -488,7 +490,9 @@ class MultiworldPageQt(QWidget):
         if not chosen:
             return
         try:
-            settings = bridge.settings_from_patch(
+            from oot_rando.randomizer.randomizer_core import settings_from_patch
+
+            settings = settings_from_patch(
                 bridge.load_patch(chosen),
                 self.state.skulltulas_always_present,
             ).validate_supported()

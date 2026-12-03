@@ -235,42 +235,95 @@ def _select_party_save(saves_dir, seed_marker=None):
     return sav, (mt_ns, sz), snap
 
 
+_UNSHUFFLED_CACHE = {}
+
+
+def unshuffled_check_ids(seed_dir):
+    """Ids of ``checks.json`` rows left vanilla (``randomized: false``), cached by mtime."""
+    cpath = Path(seed_dir) / "checks.json"
+    try:
+        mtime = cpath.stat().st_mtime_ns
+    except OSError:
+        return frozenset()
+    key = str(cpath)
+    hit = _UNSHUFFLED_CACHE.get(key)
+    if hit is not None and hit[0] == mtime:
+        return hit[1]
+    try:
+        rows = json.loads(cpath.read_text(encoding="utf-8")).get("checks") or []
+    except Exception:
+        rows = []
+    ids = frozenset(
+        str(r.get("id")) for r in rows if isinstance(r, dict) and r.get("id") and r.get("randomized") is False
+    )
+    if len(_UNSHUFFLED_CACHE) > 64:
+        _UNSHUFFLED_CACHE.clear()
+    _UNSHUFFLED_CACHE[key] = (mtime, ids)
+    return ids
+
+
+def _tracked_check_total(metadata):
+    rows = (metadata or {}).get("checks") if isinstance(metadata, dict) else None
+    if not isinstance(rows, dict):
+        return 0
+    uns = (metadata.get("_unshuffled") or ()) if isinstance(metadata, dict) else ()
+    return sum(
+        1 for g, r in rows.items()
+        if g not in uns and not (isinstance(r, dict) and r.get("randomized") is False)
+    )
+
+
 def _load_tracking_metadata(seed_path):
     """Prefer tracking.json (full inventory/check flags/seed_marker), falling back to checks.json."""
+    seed_p = Path(seed_path)
+    uns = unshuffled_check_ids(seed_p)
     for fname in ("tracking.json", "checks.json"):
-        meta_path = seed_path / fname
+        meta_path = seed_p / fname
         if not meta_path.is_file():
             continue
         try:
             raw = json.loads(meta_path.read_text(encoding="utf-8"))
             meta = raw.get("tracker") if isinstance(raw.get("tracker"), dict) else raw
             if isinstance(meta, dict):
+                if uns and isinstance(meta.get("checks"), dict):
+                    meta = dict(meta)
+                    meta["_unshuffled"] = uns
                 return meta, meta_path
         except Exception:
             continue
-    return {}, seed_path / "tracking.json"
+    return {}, seed_p / "tracking.json"
+
+
+def _build_row_cells(row, counts, known, tracked, *, skip_bottle=False):
+    line = []
+    for item, abbr, label, levels, colour in row:
+        if skip_bottle and item == "Bottle":
+            continue
+        level = int(counts.get(item, 0))
+        eff_label = label
+        eff_icon = game_overlay.icon_name(item, level)
+        if item == "Zeldas Letter" and int(counts.get("Zeldas Letter", 0)) == 0 and int(counts.get("Rutos Letter", 0)) > 0:
+            level = 1
+            eff_label = "Ruto's Letter"
+            eff_icon = game_overlay.icon_name("Rutos Letter", 1)
+        state = "owned" if level else ("missing" if (item in tracked and item in known) else "unknown")
+        line.append({
+            "item": item,
+            "abbr": abbr,
+            "label": eff_label,
+            "level": level,
+            "levels": levels,
+            "colour": colour,
+            "state": state,
+            "icon": eff_icon,
+        })
+    return line
 
 
 def _build_grid_and_badges(counts, known, tracked):
-    items_grid = []
-    for row in game_overlay.GRID[:3]:
-        line = []
-        for item, abbr, label, levels, colour in row:
-            if item == "Bottle":
-                continue
-            level = int(counts.get(item, 0))
-            state = "owned" if level else ("missing" if (item in tracked and item in known) else "unknown")
-            line.append({
-                "item": item,
-                "abbr": abbr,
-                "label": label,
-                "level": level,
-                "levels": levels,
-                "colour": colour,
-                "state": state,
-                "icon": game_overlay.icon_name(item, level),
-            })
-        items_grid.append(line)
+    items_grid = [_build_row_cells(row, counts, known, tracked, skip_bottle=True) for row in game_overlay.GRID[:2]]
+    upgrades = _build_row_cells(game_overlay.GRID[2], counts, known, tracked) if len(game_overlay.GRID) > 2 else []
+    fairy_rewards = _build_row_cells(game_overlay.GRID[3], counts, known, tracked) if len(game_overlay.GRID) > 3 else []
 
     stones = [
         {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
@@ -294,11 +347,42 @@ def _build_grid_and_badges(counts, known, tracked):
     songs_top = [{"item": it, "abbr": ab, "colour": col, "owned": _song_owned(it)} for it, ab, col in SONGS_TOP]
     songs_warp = [{"item": it, "abbr": ab, "colour": col, "owned": _song_owned(it)} for it, ab, col in SONGS_WARP]
     songs_extra = [{"item": it, "abbr": ab, "colour": col, "owned": _song_owned(it)} for it, ab, col in SONGS_EXTRA]
-    return items_grid, stones, medallions, songs_top, songs_warp, songs_extra
+    return items_grid, upgrades, fairy_rewards, stones, medallions, songs_top, songs_warp, songs_extra
 
 
-def _empty_summary(total, tracked):
-    items_grid, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(Counter(), set(), tracked)
+def _compute_dungeon_items(metadata, manifest, snapshot):
+    from oot_rando.tracker.dungeon_items import dungeon_items
+    mf = manifest if isinstance(manifest, dict) else {}
+    settings_block = mf.get("settings")
+    ap_block = mf.get("archipelago")
+    opts = {}
+    for candidate in (
+        mf.get("options"),
+        settings_block.get("full") if isinstance(settings_block, dict) else None,
+        ap_block.get("options") if isinstance(ap_block, dict) else None,
+    ):
+        if isinstance(candidate, dict):
+            for k, v in candidate.items():
+                opts.setdefault(k, v)
+    if isinstance(settings_block, dict):
+        for k, v in settings_block.items():
+            if k != "full" and not isinstance(v, dict):
+                opts.setdefault(k, v)
+    logic_cfg = (metadata or {}).get("logic") or {}
+    for k, v in (logic_cfg.get("settings") or {}).items():
+        opts.setdefault(k, v)
+    obs = Counter()
+    if isinstance(snapshot, dict) and isinstance(metadata, dict):
+        from oot_rando.tracker.auto_tracker import TrackerSession
+        for row in (metadata.get("checks") or {}).values():
+            ref = row.get("collection") if isinstance(row, dict) else None
+            if ref and row.get("item") and TrackerSession._collected(ref, snapshot, metadata) is True:
+                obs[row["item"]] += 1
+    return dungeon_items((metadata or {}).get("keys"), snapshot, options=opts, observed_checks=obs)
+
+
+def _empty_summary(total, tracked, dungeon_items=None):
+    items_grid, upgrades, fairy_rewards, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(Counter(), set(), tracked)
     bottles = [
         {"slot": f"B{i + 1}", "owned": False, "icon": game_overlay.icon_name("Bottle", 1)}
         for i in range(5)
@@ -314,15 +398,19 @@ def _empty_summary(total, tracked):
         "stones": stones,
         "medallions": medallions,
         "items": items_grid,
+        "upgrades": upgrades,
+        "fairy_rewards": fairy_rewards,
         "bottles": bottles,
         "songs_top": songs_top,
         "songs_warp": songs_warp,
         "songs_extra": songs_extra,
+        "dungeon_items": [dict(r) for r in (dungeon_items or ())],
     }
 
 def clear_save_summary_cache():
     """Clear cached save-card summaries so modified/newly created saves re-render immediately."""
     _SAVE_SUMMARY_CACHE.clear()
+    _UNSHUFFLED_CACHE.clear()
 
 
 def _load_seed_manifest(seed_path):
@@ -343,14 +431,13 @@ def summarize_party_save(seed_dir, saves_dir):
     seed_path = Path(seed_dir)
     metadata, meta_path = _load_tracking_metadata(seed_path)
     manifest, mf_path = _load_seed_manifest(seed_path)
-    checks_map = metadata.get("checks") if isinstance(metadata.get("checks"), dict) else {}
-    total = len(checks_map)
+    total = _tracked_check_total(metadata)
     tracked = {r.get("item") for r in metadata.get("inventory", []) if isinstance(r, dict) and r.get("item")}
     seed_marker = metadata.get("seed_marker")
 
     sav, stat_pair, preloaded_snap = _select_party_save(saves_dir, seed_marker=seed_marker)
     if sav is None or stat_pair is None:
-        return _empty_summary(total, tracked)
+        return _empty_summary(total, tracked, dungeon_items=_compute_dungeon_items(metadata, manifest, None))
 
     mt_ns, sz = stat_pair
     try:
@@ -373,7 +460,7 @@ def summarize_party_save(seed_dir, saves_dir):
         try:
             snapshot = load_snapshot(sav)
         except Exception:
-            return _empty_summary(total, tracked)
+            return _empty_summary(total, tracked, dungeon_items=_compute_dungeon_items(metadata, manifest, None))
 
     from oot_rando.tracker.auto_tracker import resolve_snapshot_inventory
     counts, known, done = resolve_snapshot_inventory(
@@ -382,6 +469,7 @@ def summarize_party_save(seed_dir, saves_dir):
         manifest,
         tracked_items=tracked,
     )
+    dungeons = _compute_dungeon_items(metadata, manifest, snapshot)
     result = build_party_summary_from_counts(
         counts,
         known,
@@ -393,6 +481,7 @@ def summarize_party_save(seed_dir, saves_dir):
         started=True,
         base_save_mtime_ns=mt_ns,
         live_active=False,
+        dungeon_items=dungeons,
     )
     if len(_SAVE_SUMMARY_CACHE) > 64:
         _SAVE_SUMMARY_CACHE.clear()
@@ -415,6 +504,7 @@ def build_party_summary_from_counts(
     started: bool = True,
     base_save_mtime_ns: int = 0,
     live_active: bool = False,
+    dungeon_items=None,
 ) -> dict:
     norm_counts = Counter(counts or {})
     echo_gem_lvl = max(int(norm_counts.get("Echo Gem", 0)), int(norm_counts.get("Stone of Agony", 0)))
@@ -433,13 +523,13 @@ def build_party_summary_from_counts(
     hearts = max(calc_hearts, int(norm_counts.get("Hearts", 0) or 0))
     skulltulas = int(norm_counts.get("Gold Skulltula Token", 0) or 0)
     rupees = int(norm_counts.get("Rupees", norm_counts.get("Rupee", 0)) or 0)
-    items_grid, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(norm_counts, known or set(), tracked or set())
+    items_grid, upgrades, fairy_rewards, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(norm_counts, known or set(), tracked or set())
     str_lvl = int(norm_counts.get("Progressive Strength Upgrade", 0))
     scl_lvl = int(norm_counts.get("Progressive Scale", 0))
-    z_letter_lvl = 1 if norm_counts.get("Zeldas Letter", 0) else 0
-    r_letter_lvl = 1 if norm_counts.get("Rutos Letter", 0) else 0
+    z_letter_lvl = 1 if int(norm_counts.get("Zeldas Letter", 0)) > 0 else 0
+    r_letter_lvl = 1 if int(norm_counts.get("Rutos Letter", 0)) > 0 else 0
     letter_lvl = 1 if (z_letter_lvl or r_letter_lvl) else 0
-    letter_item = "Rutos Letter" if (r_letter_lvl and not z_letter_lvl) else "Zeldas Letter"
+    letter_item = "Rutos Letter" if (z_letter_lvl == 0 and r_letter_lvl > 0) else "Zeldas Letter"
     quest_items = [
         {
             "label": "Strength",
@@ -477,11 +567,14 @@ def build_party_summary_from_counts(
         "stones": stones,
         "medallions": medallions,
         "items": items_grid,
+        "upgrades": upgrades,
+        "fairy_rewards": fairy_rewards,
         "bottles": bottles,
         "quest_items": quest_items,
         "songs_top": songs_top,
         "songs_warp": songs_warp,
         "songs_extra": songs_extra,
+        "dungeon_items": [dict(r) for r in (dungeon_items or ())],
     }
 
 
@@ -531,16 +624,23 @@ def load_party_card_snapshot(tracker_dir: Path, seed_id: str = ""):
 
 
 def reconcile_party_card_summary(disk_summary, snap_summary):
+    def _backfill_dungeons(chosen, fallback):
+        if isinstance(chosen, dict) and isinstance(fallback, dict) and not chosen.get("dungeon_items") and fallback.get("dungeon_items"):
+            out = dict(chosen)
+            out["dungeon_items"] = list(fallback["dungeon_items"])
+            return out
+        return chosen
+
     if not isinstance(snap_summary, dict) or not snap_summary.get("started"):
         return disk_summary
     if not isinstance(disk_summary, dict) or not disk_summary.get("started"):
-        return dict(snap_summary)
+        return _backfill_dungeons(dict(snap_summary), disk_summary)
     disk_mt = int(disk_summary.get("saved_mtime_ns") or 0)
     snap_base_mt = int(snap_summary.get("base_save_mtime_ns") or 0)
     if disk_mt > 0 and snap_base_mt > 0 and disk_mt > snap_base_mt:
         return disk_summary
     if disk_mt == snap_base_mt:
-        return dict(snap_summary)
+        return _backfill_dungeons(dict(snap_summary), disk_summary)
     return disk_summary
 
 

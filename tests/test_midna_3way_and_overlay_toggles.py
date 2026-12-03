@@ -189,7 +189,8 @@ class MidnaThreeWayAndOverlayToggleTests(unittest.TestCase):
                     canvas.set_sections(state.hud_sections_dict())
                     minimal_height = canvas.height()
                     self.assertLess(minimal_height, full_height)
-                    self.assertEqual(len(canvas._visible_cells()), 3)
+                    self.assertEqual(len(sample_model["cells"]), 5)
+                    self.assertEqual(len(canvas._visible_cells()), 2)
 
                     dlg.reject()
                     self.assertTrue(all(v is True for v in state.hud_sections_dict().values()))

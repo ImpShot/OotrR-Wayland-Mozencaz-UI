@@ -1,10 +1,10 @@
-from datetime import datetime
-import re
 # Shared application state for the native PySide6 OoT Randomizer shell.
+from datetime import datetime
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import QObject, Signal
 
@@ -15,6 +15,41 @@ from oot_rando.tracker import auto_tracker
 
 STATE = state_dir()
 ARCHIVE = data_dir() / "seeds-uninstalled"
+
+OVERLAY_THEME_PRESETS: Dict[str, Tuple[str, str, str, str]] = {
+    "default": ("#11161d", "#2b3748", "#4fd1c5", "#f3f6fa"),
+    "twilight": ("#161124", "#4a3570", "#b88cff", "#f4efff"),
+    "kokiri": ("#0c1813", "#d9b13b", "#a2e2b8", "#f5f5f5"),
+    "sheikah": ("#0d1924", "#2c6e8f", "#4fd1ff", "#eaf7ff"),
+    "crimson": ("#1f1014", "#6e2835", "#ff6b7d", "#fff0f2"),
+}
+
+OVERLAY_THEME_LABELS: List[Tuple[str, str]] = [
+    ("default", "Default"),
+    ("twilight", "Twilight"),
+    ("kokiri", "Kokiri"),
+    ("sheikah", "Sheikah"),
+    ("crimson", "Crimson"),
+]
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def normalize_hud_hex_color(raw: Any, fallback: str) -> str:
+    s = str(raw or "").strip()
+    if len(s) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in s):
+        s = f"#{s}"
+    if _HEX_COLOR_RE.match(s):
+        return s.lower()
+    return fallback.lower()
+
+
+def detect_hud_theme_preset(bg: str, border: str, accent: str, text: str) -> str:
+    quad = (bg.lower(), border.lower(), accent.lower(), text.lower())
+    for key, pal in OVERLAY_THEME_PRESETS.items():
+        if quad == pal:
+            return key
+    return "custom"
 
 
 def _default_eden_mods_dir() -> str:
@@ -103,6 +138,9 @@ class QtAppState(QObject):
         self.nup: str = str(self.app_state.get("game_file") or self.app_state.get("nup") or "")
         self.mods: str = str(self.app_state.get("mods_dir") or self.app_state.get("mods") or "")
         self.auto_save: bool = self.app_state.get("auto_save", True) is not False
+        self.show_unshuffled: bool = bool(self.app_state.get("show_unshuffled", False))
+        self.hud_show_upgrades: bool = self.app_state.get("hud_show_upgrades", True) is not False
+        self.hud_show_fairy_rewards: bool = self.app_state.get("hud_show_fairy_rewards", True) is not False
         self.hud_show_rewards: bool = self.app_state.get("hud_show_rewards", True) is not False
         self.hud_show_songs: bool = self.app_state.get("hud_show_songs", True) is not False
         self.hud_show_keys: bool = self.app_state.get("hud_show_keys", True) is not False
@@ -110,9 +148,54 @@ class QtAppState(QObject):
         self.hud_show_rupees: bool = self.app_state.get("hud_show_rupees", True) is not False
         self.hud_show_skulltulas: bool = self.app_state.get("hud_show_skulltulas", True) is not False
         self.hud_show_hearts: bool = self.app_state.get("hud_show_hearts", True) is not False
+        self.hud_show_magic: bool = self.app_state.get("hud_show_magic", True) is not False
         self.hud_show_heart_pieces: bool = self.app_state.get("hud_show_heart_pieces", True) is not False
         self.hud_show_checks: bool = self.app_state.get("hud_show_checks", True) is not False
         self.hud_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_bg_opacity", 0) or 0)))
+        self.hud_sync_opacity: bool = self.app_state.get("hud_sync_opacity", True) is not False
+        self.hud_dungeon_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_dungeon_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_stats_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_stats_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_area_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_area_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_show_area_checks: bool = bool(self.app_state.get("hud_show_area_checks", False))
+        self.hud_flyout_current_area_only: bool = bool(self.app_state.get("hud_flyout_current_area_only", False))
+        self.hud_sticky_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_sticky_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_show_sticky_notes: bool = bool(self.app_state.get("hud_show_sticky_notes", False))
+        _sp = str(self.app_state.get("hud_stats_placement", "embedded") or "embedded")
+        self.hud_stats_placement: str = _sp if _sp in ("embedded", "separate") else "embedded"
+        _so = str(self.app_state.get("hud_stats_orientation", "vertical") or "vertical")
+        self.hud_stats_orientation: str = _so if _so in ("vertical", "horizontal") else "vertical"
+        _hs = str(self.app_state.get("hud_health_style", "hearts") or "hearts")
+        self.hud_health_style: str = _hs if _hs in ("hearts", "bar") else "hearts"
+        _dp = str(self.app_state.get("hud_dungeon_placement", "embedded") or "embedded")
+        self.hud_dungeon_placement: str = _dp if _dp in ("embedded", "separate") else "embedded"
+        _do = str(self.app_state.get("hud_dungeon_orientation", "vertical") or "vertical")
+        self.hud_dungeon_orientation: str = _do if _do in ("vertical", "horizontal") else "vertical"
+        self.hud_auto_launch_with_longshot: bool = self.app_state.get("hud_auto_launch_with_longshot", False) is True
+        self.hud_scale: float = max(0.50, min(2.00, float(self.app_state.get("hud_scale", 1.0) or 1.0)))
+
+        _tp = str(self.app_state.get("hud_theme_preset", "default") or "default").strip().lower()
+        _def_pal = OVERLAY_THEME_PRESETS.get(_tp, OVERLAY_THEME_PRESETS["default"])
+        self.hud_theme_bg_color: str = normalize_hud_hex_color(self.app_state.get("hud_theme_bg_color"), _def_pal[0])
+        self.hud_theme_border_color: str = normalize_hud_hex_color(self.app_state.get("hud_theme_border_color"), _def_pal[1])
+        self.hud_theme_accent_color: str = normalize_hud_hex_color(self.app_state.get("hud_theme_accent_color"), _def_pal[2])
+        self.hud_theme_text_color: str = normalize_hud_hex_color(self.app_state.get("hud_theme_text_color"), _def_pal[3])
+        if _tp in OVERLAY_THEME_PRESETS and (
+            self.hud_theme_bg_color,
+            self.hud_theme_border_color,
+            self.hud_theme_accent_color,
+            self.hud_theme_text_color,
+        ) == OVERLAY_THEME_PRESETS[_tp]:
+            self.hud_theme_preset: str = _tp
+        elif _tp == "custom":
+            self.hud_theme_preset = "custom"
+        else:
+            self.hud_theme_preset = detect_hud_theme_preset(
+                self.hud_theme_bg_color,
+                self.hud_theme_border_color,
+                self.hud_theme_accent_color,
+                self.hud_theme_text_color,
+            )
+
         self.save_path: str = str(self.app_state.get("save_path") or "") if not self.auto_save else ""
         self.slot: str = str(self.app_state.get("slot") or "My game")
         self.extra_emulators: str = str(self.app_state.get("extra_emulators") or "")
@@ -196,7 +279,6 @@ class QtAppState(QObject):
         if changed:
             self.write_app_state(game_file=self.nup, mods_dir=self.mods)
 
-
     def adventure_name(self):
         """(name, hash) of the open adventure matching v0.8.5 Home & Sidebar."""
         rand_pat = re.compile(r"^[0-9a-f]{8,}$", re.IGNORECASE)
@@ -264,6 +346,14 @@ class QtAppState(QObject):
             self.follow_newest_save()
         self.state_changed.emit()
 
+    def set_show_unshuffled(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.show_unshuffled:
+            return
+        self.show_unshuffled = val
+        self.write_app_state(show_unshuffled=val)
+        self.state_changed.emit()
+
     def set_slot(self, value: str) -> None:
         value = value.strip() or "My game"
         if value == self.slot:
@@ -285,6 +375,8 @@ class QtAppState(QObject):
         self.write_app_state(experimental_updates=self.experimental_updates)
 
     HUD_SECTION_KEYS = (
+        "upgrades",
+        "fairy_rewards",
         "rewards",
         "songs",
         "keys",
@@ -292,6 +384,7 @@ class QtAppState(QObject):
         "rupees",
         "skulltulas",
         "hearts",
+        "magic",
         "heart_pieces",
         "checks",
     )
@@ -310,7 +403,87 @@ class QtAppState(QObject):
         self.write_app_state(**{attr: val})
         self.hud_sections_changed.emit()
 
-    def set_hud_sections_bulk(self, sections: Dict[str, bool], bg_opacity: Optional[int] = None) -> None:
+    def set_hud_theme(
+        self,
+        preset: Optional[str] = None,
+        *,
+        bg: Optional[str] = None,
+        border: Optional[str] = None,
+        accent: Optional[str] = None,
+        text: Optional[str] = None,
+    ) -> bool:
+        cur_preset = str(getattr(self, "hud_theme_preset", "default") or "default").strip().lower()
+        cur_bg = normalize_hud_hex_color(getattr(self, "hud_theme_bg_color", "#11161d"), "#11161d")
+        cur_bd = normalize_hud_hex_color(getattr(self, "hud_theme_border_color", "#2b3748"), "#2b3748")
+        cur_ac = normalize_hud_hex_color(getattr(self, "hud_theme_accent_color", "#4fd1c5"), "#4fd1c5")
+        cur_tx = normalize_hud_hex_color(getattr(self, "hud_theme_text_color", "#f3f6fa"), "#f3f6fa")
+
+        if preset is not None:
+            p_clean = str(preset).strip().lower()
+            if p_clean in OVERLAY_THEME_PRESETS and bg is None and border is None and accent is None and text is None:
+                new_bg, new_bd, new_ac, new_tx = OVERLAY_THEME_PRESETS[p_clean]
+                new_preset = p_clean
+            else:
+                pal = OVERLAY_THEME_PRESETS.get(p_clean, (cur_bg, cur_bd, cur_ac, cur_tx))
+                new_bg = normalize_hud_hex_color(bg, pal[0]) if bg is not None else pal[0]
+                new_bd = normalize_hud_hex_color(border, pal[1]) if border is not None else pal[1]
+                new_ac = normalize_hud_hex_color(accent, pal[2]) if accent is not None else pal[2]
+                new_tx = normalize_hud_hex_color(text, pal[3]) if text is not None else pal[3]
+                if p_clean in OVERLAY_THEME_PRESETS and (new_bg, new_bd, new_ac, new_tx) == OVERLAY_THEME_PRESETS[p_clean]:
+                    new_preset = p_clean
+                elif p_clean == "custom":
+                    new_preset = "custom"
+                else:
+                    new_preset = detect_hud_theme_preset(new_bg, new_bd, new_ac, new_tx)
+        else:
+            new_bg = normalize_hud_hex_color(bg, cur_bg) if bg is not None else cur_bg
+            new_bd = normalize_hud_hex_color(border, cur_bd) if border is not None else cur_bd
+            new_ac = normalize_hud_hex_color(accent, cur_ac) if accent is not None else cur_ac
+            new_tx = normalize_hud_hex_color(text, cur_tx) if text is not None else cur_tx
+            new_preset = detect_hud_theme_preset(new_bg, new_bd, new_ac, new_tx)
+
+        if (new_preset, new_bg, new_bd, new_ac, new_tx) == (cur_preset, cur_bg, cur_bd, cur_ac, cur_tx):
+            return False
+
+        self.hud_theme_preset = new_preset
+        self.hud_theme_bg_color = new_bg
+        self.hud_theme_border_color = new_bd
+        self.hud_theme_accent_color = new_ac
+        self.hud_theme_text_color = new_tx
+        self.write_app_state(
+            hud_theme_preset=new_preset,
+            hud_theme_bg_color=new_bg,
+            hud_theme_border_color=new_bd,
+            hud_theme_accent_color=new_ac,
+            hud_theme_text_color=new_tx,
+        )
+        self.hud_sections_changed.emit()
+        return True
+
+    def set_hud_sections_bulk(
+        self,
+        sections: Dict[str, bool],
+        bg_opacity: Optional[int] = None,
+        dungeon_placement: Optional[str] = None,
+        auto_launch_with_longshot: Optional[bool] = None,
+        dungeon_orientation: Optional[str] = None,
+        stats_placement: Optional[str] = None,
+        sync_opacity: Optional[bool] = None,
+        dungeon_bg_opacity: Optional[int] = None,
+        stats_bg_opacity: Optional[int] = None,
+        stats_orientation: Optional[str] = None,
+        health_style: Optional[str] = None,
+        show_area_checks: Optional[bool] = None,
+        area_bg_opacity: Optional[int] = None,
+        show_sticky_notes: Optional[bool] = None,
+        sticky_bg_opacity: Optional[int] = None,
+        flyout_current_area_only: Optional[bool] = None,
+        theme_preset: Optional[str] = None,
+        theme_bg_color: Optional[str] = None,
+        theme_border_color: Optional[str] = None,
+        theme_accent_color: Optional[str] = None,
+        theme_text_color: Optional[str] = None,
+    ) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
             if k in sections:
@@ -324,6 +497,95 @@ class QtAppState(QObject):
             if op != self.hud_bg_opacity:
                 self.hud_bg_opacity = op
                 updates["hud_bg_opacity"] = op
+        if dungeon_placement in ("embedded", "separate") and dungeon_placement != self.hud_dungeon_placement:
+            self.hud_dungeon_placement = dungeon_placement
+            updates["hud_dungeon_placement"] = dungeon_placement
+        if dungeon_orientation in ("vertical", "horizontal") and dungeon_orientation != self.hud_dungeon_orientation:
+            self.hud_dungeon_orientation = dungeon_orientation
+            updates["hud_dungeon_orientation"] = dungeon_orientation
+        if auto_launch_with_longshot is not None:
+            al = bool(auto_launch_with_longshot)
+            if al != self.hud_auto_launch_with_longshot:
+                self.hud_auto_launch_with_longshot = al
+                updates["hud_auto_launch_with_longshot"] = al
+        if stats_placement in ("embedded", "separate") and stats_placement != self.hud_stats_placement:
+            self.hud_stats_placement = stats_placement
+            updates["hud_stats_placement"] = stats_placement
+        if stats_orientation in ("vertical", "horizontal") and stats_orientation != self.hud_stats_orientation:
+            self.hud_stats_orientation = stats_orientation
+            updates["hud_stats_orientation"] = stats_orientation
+        if health_style in ("hearts", "bar") and health_style != self.hud_health_style:
+            self.hud_health_style = health_style
+            updates["hud_health_style"] = health_style
+        if sync_opacity is not None:
+            so = bool(sync_opacity)
+            if so != self.hud_sync_opacity:
+                self.hud_sync_opacity = so
+                updates["hud_sync_opacity"] = so
+        if dungeon_bg_opacity is not None:
+            dop = max(0, min(90, int(dungeon_bg_opacity)))
+            if dop != self.hud_dungeon_bg_opacity:
+                self.hud_dungeon_bg_opacity = dop
+                updates["hud_dungeon_bg_opacity"] = dop
+        if stats_bg_opacity is not None:
+            sop = max(0, min(90, int(stats_bg_opacity)))
+            if sop != self.hud_stats_bg_opacity:
+                self.hud_stats_bg_opacity = sop
+                updates["hud_stats_bg_opacity"] = sop
+        if show_area_checks is not None:
+            sac = bool(show_area_checks)
+            if sac != self.hud_show_area_checks:
+                self.hud_show_area_checks = sac
+                updates["hud_show_area_checks"] = sac
+        if area_bg_opacity is not None:
+            aop = max(0, min(90, int(area_bg_opacity)))
+            if aop != self.hud_area_bg_opacity:
+                self.hud_area_bg_opacity = aop
+                updates["hud_area_bg_opacity"] = aop
+        if show_sticky_notes is not None:
+            ssn = bool(show_sticky_notes)
+            if ssn != self.hud_show_sticky_notes:
+                self.hud_show_sticky_notes = ssn
+                updates["hud_show_sticky_notes"] = ssn
+        if sticky_bg_opacity is not None:
+            stop = max(0, min(90, int(sticky_bg_opacity)))
+            if stop != self.hud_sticky_bg_opacity:
+                self.hud_sticky_bg_opacity = stop
+                updates["hud_sticky_bg_opacity"] = stop
+        if flyout_current_area_only is not None:
+            fcao = bool(flyout_current_area_only)
+            if fcao != self.hud_flyout_current_area_only:
+                self.hud_flyout_current_area_only = fcao
+                updates["hud_flyout_current_area_only"] = fcao
+        if any(v is not None for v in (theme_preset, theme_bg_color, theme_border_color, theme_accent_color, theme_text_color)):
+            new_bg = normalize_hud_hex_color(theme_bg_color, self.hud_theme_bg_color) if theme_bg_color is not None else self.hud_theme_bg_color
+            new_bd = normalize_hud_hex_color(theme_border_color, self.hud_theme_border_color) if theme_border_color is not None else self.hud_theme_border_color
+            new_ac = normalize_hud_hex_color(theme_accent_color, self.hud_theme_accent_color) if theme_accent_color is not None else self.hud_theme_accent_color
+            new_tx = normalize_hud_hex_color(theme_text_color, self.hud_theme_text_color) if theme_text_color is not None else self.hud_theme_text_color
+            p_raw = str(theme_preset or "").strip().lower()
+            if p_raw in OVERLAY_THEME_PRESETS and (new_bg, new_bd, new_ac, new_tx) == OVERLAY_THEME_PRESETS[p_raw]:
+                new_pr = p_raw
+            elif p_raw == "custom":
+                new_pr = "custom"
+            else:
+                new_pr = detect_hud_theme_preset(new_bg, new_bd, new_ac, new_tx)
+            if (new_pr, new_bg, new_bd, new_ac, new_tx) != (
+                self.hud_theme_preset,
+                self.hud_theme_bg_color,
+                self.hud_theme_border_color,
+                self.hud_theme_accent_color,
+                self.hud_theme_text_color,
+            ):
+                self.hud_theme_preset = new_pr
+                self.hud_theme_bg_color = new_bg
+                self.hud_theme_border_color = new_bd
+                self.hud_theme_accent_color = new_ac
+                self.hud_theme_text_color = new_tx
+                updates["hud_theme_preset"] = new_pr
+                updates["hud_theme_bg_color"] = new_bg
+                updates["hud_theme_border_color"] = new_bd
+                updates["hud_theme_accent_color"] = new_ac
+                updates["hud_theme_text_color"] = new_tx
         if updates:
             self.write_app_state(**updates)
             self.hud_sections_changed.emit()
@@ -334,12 +596,231 @@ class QtAppState(QObject):
     def set_hud_show_keys(self, enabled: bool) -> None:
         self.set_hud_section("keys", enabled)
 
+    def set_hud_dungeon_placement(self, mode: str) -> None:
+        val = mode if mode in ("embedded", "separate") else "embedded"
+        if val == self.hud_dungeon_placement:
+            return
+        self.hud_dungeon_placement = val
+        self.write_app_state(hud_dungeon_placement=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_dungeon_orientation(self, mode: str) -> None:
+        val = mode if mode in ("vertical", "horizontal") else "vertical"
+        if val == self.hud_dungeon_orientation:
+            return
+        self.hud_dungeon_orientation = val
+        self.write_app_state(hud_dungeon_orientation=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_auto_launch_with_longshot(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_auto_launch_with_longshot:
+            return
+        self.hud_auto_launch_with_longshot = val
+        self.write_app_state(hud_auto_launch_with_longshot=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_scale(self, scale: float) -> None:
+        val = max(0.50, min(2.00, round(float(scale), 2)))
+        if abs(val - self.hud_scale) < 0.001:
+            return
+        self.hud_scale = val
+        self.write_app_state(hud_scale=val)
+        self.hud_sections_changed.emit()
+
+    def effective_hud_opacity(self, window_key: str = "main") -> int:
+        if self.hud_sync_opacity or window_key == "main":
+            return max(0, min(90, int(self.hud_bg_opacity)))
+        if window_key == "dungeon":
+            return max(0, min(90, int(self.hud_dungeon_bg_opacity)))
+        if window_key == "stats":
+            return max(0, min(90, int(self.hud_stats_bg_opacity)))
+        if window_key == "area":
+            return max(0, min(90, int(self.hud_area_bg_opacity)))
+        if window_key == "sticky":
+            return max(0, min(90, int(self.hud_sticky_bg_opacity)))
+        return max(0, min(90, int(self.hud_bg_opacity)))
+
+    def set_hud_sync_opacity(self, synced: bool) -> None:
+        val = bool(synced)
+        if val == self.hud_sync_opacity:
+            return
+        self.hud_sync_opacity = val
+        updates: Dict[str, Any] = {"hud_sync_opacity": val}
+        if val:
+            self.hud_dungeon_bg_opacity = self.hud_bg_opacity
+            self.hud_stats_bg_opacity = self.hud_bg_opacity
+            updates["hud_dungeon_bg_opacity"] = self.hud_bg_opacity
+            updates["hud_stats_bg_opacity"] = self.hud_bg_opacity
+            self.hud_area_bg_opacity = self.hud_bg_opacity
+            updates["hud_area_bg_opacity"] = self.hud_bg_opacity
+            self.hud_sticky_bg_opacity = self.hud_bg_opacity
+            updates["hud_sticky_bg_opacity"] = self.hud_bg_opacity
+        self.write_app_state(**updates)
+        self.hud_sections_changed.emit()
+
+    def set_hud_stats_orientation(self, mode: str) -> None:
+        val = mode if mode in ("vertical", "horizontal") else "vertical"
+        if val == self.hud_stats_orientation:
+            return
+        self.hud_stats_orientation = val
+        self.write_app_state(hud_stats_orientation=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_health_style(self, style: str) -> None:
+        val = style if style in ("hearts", "bar") else "hearts"
+        if val == self.hud_health_style:
+            return
+        self.hud_health_style = val
+        self.write_app_state(hud_health_style=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_stats_placement(self, mode: str) -> None:
+        val = mode if mode in ("embedded", "separate") else "embedded"
+        if val == self.hud_stats_placement:
+            return
+        self.hud_stats_placement = val
+        self.write_app_state(hud_stats_placement=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_window_opacity(self, window_key: str, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if self.hud_sync_opacity or window_key == "main":
+            self.set_hud_bg_opacity(val)
+            return
+        if window_key == "dungeon":
+            if val == self.hud_dungeon_bg_opacity:
+                return
+            self.hud_dungeon_bg_opacity = val
+            self.write_app_state(hud_dungeon_bg_opacity=val)
+            self.hud_sections_changed.emit()
+        elif window_key == "stats":
+            if val == self.hud_stats_bg_opacity:
+                return
+            self.hud_stats_bg_opacity = val
+            self.write_app_state(hud_stats_bg_opacity=val)
+            self.hud_sections_changed.emit()
+        elif window_key == "area":
+            if val == self.hud_area_bg_opacity:
+                return
+            self.hud_area_bg_opacity = val
+            self.write_app_state(hud_area_bg_opacity=val)
+            self.hud_sections_changed.emit()
+        elif window_key == "sticky":
+            if val == self.hud_sticky_bg_opacity:
+                return
+            self.hud_sticky_bg_opacity = val
+            self.write_app_state(hud_sticky_bg_opacity=val)
+            self.hud_sections_changed.emit()
+
+    def set_hud_show_area_checks(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_show_area_checks:
+            return
+        self.hud_show_area_checks = val
+        self.write_app_state(hud_show_area_checks=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_flyout_current_area_only(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_flyout_current_area_only:
+            return
+        self.hud_flyout_current_area_only = val
+        self.write_app_state(hud_flyout_current_area_only=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_show_sticky_notes(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_show_sticky_notes:
+            return
+        self.hud_show_sticky_notes = val
+        self.write_app_state(hud_show_sticky_notes=val)
+        self.hud_sections_changed.emit()
+
+    def sticky_notes_file(self) -> Path:
+        return STATE / "sticky_notes.json"
+
+    def sticky_note_context(self) -> tuple[str, str]:
+        if isinstance(self.party_context, dict):
+            pid = str(self.party_context.get("id") or "").strip()
+            pname = str(self.party_context.get("name") or "").strip()
+            psaves = str(self.party_context.get("saves") or "").strip()
+            if pid:
+                return (f"party:{pid}", pname or pid)
+            if psaves:
+                return (f"party_saves:{psaves}", pname or Path(psaves).name)
+        sp = str(self.save_path or "").strip()
+        if sp:
+            try:
+                p = Path(sp)
+                lbl = p.parent.name if p.name.lower() == "progress.sav" else p.stem
+                return (f"save:{p}", lbl or p.name)
+            except Exception:
+                return (f"save:{sp}", sp)
+        sn = str(self.seed_name or "").strip()
+        if sn:
+            return (f"seed:{sn}", sn)
+        return ("default", "Default")
+
+    def load_sticky_note(self, note_key: Optional[str] = None) -> str:
+        key = str(note_key or self.sticky_note_context()[0])
+        path = self.sticky_notes_file()
+        if not path.is_file():
+            return ""
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            notes = raw.get("notes") if isinstance(raw, dict) else None
+            entry = notes.get(key) if isinstance(notes, dict) else None
+            if isinstance(entry, dict):
+                return str(entry.get("text") or "")
+            if isinstance(entry, str):
+                return entry
+        except Exception:
+            pass
+        return ""
+
+    def save_sticky_note(self, text: str, note_key: Optional[str] = None, label: Optional[str] = None) -> None:
+        ctx_key, ctx_lbl = self.sticky_note_context()
+        key = str(note_key or ctx_key)
+        lbl = str(label if label is not None else ctx_lbl)
+        path = self.sticky_notes_file()
+        data: Dict[str, Any] = {"notes": {}}
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("notes"), dict):
+                    data = raw
+            except Exception:
+                pass
+        data.setdefault("notes", {})[key] = {"text": str(text or ""), "label": lbl}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
     def set_hud_bg_opacity(self, pct: int) -> None:
         val = max(0, min(90, int(pct)))
-        if val == self.hud_bg_opacity:
+        updates: Dict[str, Any] = {}
+        if val != self.hud_bg_opacity:
+            self.hud_bg_opacity = val
+            updates["hud_bg_opacity"] = val
+        if self.hud_sync_opacity:
+            if val != self.hud_dungeon_bg_opacity:
+                self.hud_dungeon_bg_opacity = val
+                updates["hud_dungeon_bg_opacity"] = val
+            if val != self.hud_stats_bg_opacity:
+                self.hud_stats_bg_opacity = val
+                updates["hud_stats_bg_opacity"] = val
+            if val != self.hud_area_bg_opacity:
+                self.hud_area_bg_opacity = val
+                updates["hud_area_bg_opacity"] = val
+            if val != self.hud_sticky_bg_opacity:
+                self.hud_sticky_bg_opacity = val
+                updates["hud_sticky_bg_opacity"] = val
+        if not updates:
             return
-        self.hud_bg_opacity = val
-        self.write_app_state(hud_bg_opacity=self.hud_bg_opacity)
+        self.write_app_state(**updates)
         self.hud_sections_changed.emit()
         self.state_changed.emit()
 
@@ -419,24 +900,39 @@ def discover_parties_root(saved_root: str = "") -> Path:
     if local.is_dir() and any(local.glob("*/party.json")):
         return local
 
-    # Check sibling folders under the same parent directory (e.g. OoT-Randomizer-linux/Parties)
     candidates = []
-    parent = app_dir().parent
-    if parent.is_dir():
+    app_root = app_dir()
+    parent = app_root.parent
+    search_parents = [parent]
+    if parent.name == "dist":
+        search_parents.extend([parent.parent, parent.parent.parent])
+    seen_dirs = set()
+    for base in search_parents:
+        if not base.is_dir():
+            continue
+        check_cands = [base / "Parties"]
         try:
-            for sib in parent.iterdir():
-                if not sib.is_dir() or sib.name.startswith(".") or sib == app_dir():
+            for sib in base.iterdir():
+                if not sib.is_dir() or sib.name.startswith(".") or sib == app_root:
                     continue
-                cand = sib / "Parties"
-                lib_json = cand / "library.json"
-                if lib_json.is_file() and any(cand.glob("*/party.json")):
-                    try:
-                        mt = lib_json.stat().st_mtime
-                    except OSError:
-                        mt = 0.0
-                    candidates.append((mt, cand))
+                check_cands.append(sib / "Parties")
         except OSError:
             pass
+        for cand in check_cands:
+            try:
+                resolved = cand.resolve()
+            except OSError:
+                resolved = cand
+            if resolved in seen_dirs:
+                continue
+            seen_dirs.add(resolved)
+            lib_json = cand / "library.json"
+            if lib_json.is_file() and any(cand.glob("*/party.json")):
+                try:
+                    mt = lib_json.stat().st_mtime
+                except OSError:
+                    mt = 0.0
+                candidates.append((mt, cand))
 
     if candidates:
         candidates.sort(key=lambda item: item[0], reverse=True)
@@ -473,4 +969,3 @@ def find_installed_seed_dir(mods_dir: str) -> Optional[Path]:
     if (merged / "manifest.json").is_file():
         return merged
     return None
-

@@ -2,9 +2,10 @@
 from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
-from PySide6.QtCore import QDir, QEvent, QObject, QTimer, Qt
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtCore import QDir, QEvent, QObject, QPointF, QTimer, Qt
+from PySide6.QtGui import QFont, QFontDatabase, QWheelEvent
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -136,22 +138,79 @@ class FontsQt:
 
 
 class WheelGuardFilter(QObject):
-    """Mouse wheel scrolls the page, never a combobox or spinbox under the pointer."""
+    """Mouse wheel scrolls the page, never a closed combobox, spinbox, or scroll-area slider under the pointer."""
+
+    def __init__(self, parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self._forwarding: bool = False
+
+    @staticmethod
+    def _enclosing_scroll_area(widget: Optional[QWidget]) -> Optional[QAbstractScrollArea]:
+        cur = widget.parentWidget() if isinstance(widget, QWidget) else None
+        while cur is not None:
+            if isinstance(cur, QAbstractScrollArea):
+                return cur
+            cur = cur.parentWidget()
+        return None
+
+    def _forward_to_scroll_area(self, widget: Optional[QWidget], event: QWheelEvent) -> None:
+        scroll = self._enclosing_scroll_area(widget)
+        vp = scroll.viewport() if scroll is not None else None
+        if vp is not None:
+            self._forwarding = True
+            try:
+                gpos = event.globalPosition()
+                lpos = QPointF(vp.mapFromGlobal(gpos.toPoint()))
+                fwd = QWheelEvent(
+                    lpos,
+                    gpos,
+                    event.pixelDelta(),
+                    event.angleDelta(),
+                    event.buttons(),
+                    event.modifiers(),
+                    event.phase(),
+                    event.isInverted(),
+                    event.source(),
+                )
+                QApplication.sendEvent(vp, fwd)
+            finally:
+                self._forwarding = False
+        else:
+            event.ignore()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QAbstractSpinBox)):
-            if isinstance(obj, QComboBox) and obj.view() is not None and obj.view().isVisible():
+        if event.type() != QEvent.Type.Wheel or self._forwarding or not isinstance(event, QWheelEvent):
+            return False
+        combo: Optional[QComboBox] = None
+        if isinstance(obj, QComboBox):
+            combo = obj
+        elif isinstance(obj, QWidget) and isinstance(obj.parentWidget(), QComboBox):
+            combo = obj.parentWidget()
+        if combo is not None:
+            view = combo.view()
+            if view is not None and view.isVisible():
                 return False
-            event.ignore()
+            self._forward_to_scroll_area(combo, event)
+            return True
+        if isinstance(obj, QAbstractSpinBox):
+            self._forward_to_scroll_area(obj, event)
+            return True
+        if isinstance(obj, QSlider) and self._enclosing_scroll_area(obj) is not None:
+            self._forward_to_scroll_area(obj, event)
             return True
         return False
 
 
 def install_wheel_guard(target: Optional[QObject] = None) -> WheelGuardFilter:
-    host = target or QApplication.instance()
+    host = QApplication.instance() or target
+    if host is not None:
+        existing = getattr(host, "_ootr_wheel_guard", None)
+        if isinstance(existing, WheelGuardFilter):
+            return existing
     flt = WheelGuardFilter(host)
     if host is not None:
         host.installEventFilter(flt)
+        host._ootr_wheel_guard = flt  # type: ignore[attr-defined]
     return flt
 
 

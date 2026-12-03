@@ -71,6 +71,41 @@ _SONG_STRING_TOKENS = {
     'Item_Melody_StormSong': 'Song of Storms',
 }
 
+_FALLBACK_SHOP_BUNDLES = {
+    'Shop_ArrowBundle_01': ('Arrows', 10),
+    'Shop_ArrowBundle_02': ('Arrows', 30),
+    'Shop_ArrowBundle_03': ('Arrows', 50),
+    'Shop_BombBundle_01': ('Bombs', 5),
+    'Shop_BombBundle_02': ('Bombs', 10),
+    'Shop_BombBundle_03': ('Bombs', 20),
+    'Shop_BombBundle_04': ('Bombs', 30),
+    'Shop_BombchuBundle_01': ('Bombchus', 10),
+    'Shop_BombchuBundle_02': ('Bombchus', 20),
+    'Shop_BombchuBundle_03': ('Bombchus', 1),
+    'Shop_BombchuBundle_04': ('Bombchus', 3),
+    'Shop_BombchuBundle_05': ('Bombchus', 5),
+    'Shop_BombchuBundle_06': ('Bombchus', 8),
+    'Shop_BombchuBundle_07': ('Bombchus', 15),
+    'Shop_BombchuBundle_08': ('Bombchus', 30),
+    'Shop_DekuNutBundle_01': ('Deku Nuts', 5),
+    'Shop_DekuNutBundle_02': ('Deku Nuts', 10),
+    'Shop_DekuSeedBundle_01': ('Deku Seeds', 30),
+    'Shop_DekuSeedBundle_02': ('Deku Seeds', 10),
+    'Shop_DekuStickBundle_Medium': ('Deku Sticks', 5),
+}
+
+
+def _resolve_shop_ware_label(actor):
+    act = str(actor or '').strip()
+    if not act:
+        return None
+    try:
+        from oot_rando.game.extra_sources import shop_ware_label
+        return shop_ware_label(act)
+    except ImportError:
+        ware = _FALLBACK_SHOP_BUNDLES.get(act)
+        return f'{ware[0]} ({ware[1]})' if ware else None
+
 
 # --- Bottle & PouchData GameData Int resolution helpers ---
 POUCH_BOTTLE_INT_HASHES = (
@@ -81,6 +116,248 @@ POUCH_BOTTLE_INT_HASHES = (
     0xC92B16BE,  # PouchData.BottleE
 )
 MAX_LIFE_INT_HASH = 0xFBE01DA1      # PlayerStatus.MaxLife (quarter-hearts; 12 = 3 hearts)
+CURRENT_LIFE_INT_HASH = 0x31AB5580  # PlayerStatus.Life (current quarter-hearts)
+CURRENT_MP_INT_HASH = 0x76B18200    # PlayerStatus.MP (0..240 single, 0..480 double in Remake; 0..48/96 N64)
+MAX_MP_INT_HASH = 0x12D63A97        # PlayerStatus max MP (240 single, 480 double in Remake)
+CURRENT_BANC_STR_HASH = 0x1D6189DA  # Sequence_CurrentBanc (active scene/area string)
+CURRENT_BGM_STR_HASH = 0xCAD3FFE5   # Active area BGM (distinguishes seamless sub-areas like Lon Lon Ranch)
+PLAYER_CURRENT_POS_VEC_HASH = 0x307D7D97  # PlayerStatus.CurrentPos (live runtime Vector3)
+PLAYER_SAVE_POS_VEC_HASH = 0xC884818D     # PlayerStatus.SavePos (saved & runtime Vector3)
+
+_SHARED_MINIBOSS_BANC_TOKENS = (
+    "dinolfosstage",
+    "ironknuckleblackstage",
+    "ironknucklewhitestage",
+    "lizalfosstage",
+    "stalfosstage",
+    "stalfosweakstage",
+    "wolfosstage",
+    "wolfoswhitestage",
+)
+
+_BOSS_BANC_ZONE_KEYS = (
+    ("enemymuseum", "DreamWorld"),
+    ("bossrushintervalroom", "DreamWorld"),
+    ("bossrush", "DreamWorld"),
+    ("gohmastage", "InsideTheDekuTree"),
+    ("kingdodongostage", "DodongoCavern"),
+    ("dodongostage", "DodongoCavern"),
+    ("barinadestage", "InsideJabuJabuBelly"),
+    ("bigoctostage", "InsideJabuJabuBelly"),
+    ("phantomganonstage", "ForestTemple"),
+    ("megstage", "ForestTemple"),
+    ("volvagiastage", "FireTemple"),
+    ("flaredancerstage", "FireTemple"),
+    ("morphastage", "WaterTemple"),
+    ("darklinkstage", "WaterTemple"),
+    ("bongobongostage", "ShadowTemple"),
+    ("deadhandstage", "BottomOfTheWell"),
+    ("twinrovastage", "SpiritTemple"),
+    ("naborustage", "SpiritTemple"),
+    ("gerudothiefstage", "GerudoFortress"),
+    ("ganondorfstage", "InsideGanonCastle"),
+    ("ganonstage", "InsideGanonCastle"),
+    ("ganonbattle", "GanonCastle"),
+    ("finalbattlefield", "GanonCastle"),
+    *((tok, "DreamWorld") for tok in _SHARED_MINIBOSS_BANC_TOKENS),
+)
+
+# 2026 remake ShopParam ``SoldOutGameData`` gates:
+# - ``Npc_Hylia_018_Shop_Child`` slot 4 (``Market#shop#Shop_BombBundle_01#4``) displays "Sold out"
+#   until Dodongo's Cavern completion (``Get_StoneOfFire_IsCompleted_Exp``).
+# - ``Npc_Hylia_020_Shop_{Child,Adult}`` slot 4 (``*#shop#Shop_Bottle_BlueFire#4``) displays "Sold out"
+#   until ``IsGet.Item_Bottle_BlueFire``.
+_STONE_OF_FIRE_QUEST_ENUM = 268612710
+_STONE_OF_FIRE_COMPLETE_VAL = 1275749364
+_STONE_OF_FIRE_EXP_BOOL = 2466661925
+_GOT_BLUE_FIRE_BOOL = 1406867110
+
+_REPEATABLE_TAGS = ("#pots#", "#crates#", "#bushes#", "#rocks#", "#beehives#", "#trees#")
+_MINOR_REPEATABLE_EXACT = frozenset(("Recovery Heart", "Magic Jar", "Scrub Seed"))
+_MINOR_REPEATABLE_PREFIXES = (
+    "Rupee (",
+    "Rupees (",
+    "Arrows (",
+    "Bombs (",
+    "Bombchus (",
+    "Deku Seeds (",
+    "Deku Nuts (",
+    "Deku Stick (",
+)
+
+
+def banc_to_region(banc_name: str) -> str:
+    """Map a Sequence_CurrentBanc value (e.g. HyruleField_Child) to a tracker ZONE_LABELS region."""
+    raw = str(banc_name or "").strip()
+    if not raw:
+        return ""
+    from oot_rando.game.tracking_metadata import ZONE_LABELS as _ZLABELS
+    # Normalize path-like bancs (e.g. KakarikoVillage/KakarikoVillage_Child, DreamWorld/EnemyMuseum)
+    parts = [p for p in raw.replace(chr(92), "/").split("/") if p]
+    if len(parts) > 1 and parts[0] in _ZLABELS:
+        return _ZLABELS[parts[0]]
+    compact = raw.lower().replace("_", "").replace("-", "").replace(" ", "")
+    for token, zkey in _BOSS_BANC_ZONE_KEYS:
+        if token in compact and zkey in _ZLABELS:
+            return _ZLABELS[zkey]
+    cands = [parts[0], parts[-1]] if len(parts) > 1 else [raw]
+    for cand in cands:
+        base = cand.split("_", 1)[0]
+        if base in _ZLABELS:
+            return _ZLABELS[base]
+    low = raw.lower()
+    # Longest prefix/substring match against ZONE_LABELS keys
+    for k in sorted(_ZLABELS.keys(), key=len, reverse=True):
+        if k != "Other" and k.lower() in low:
+            return _ZLABELS[k]
+    # Fallback aliases for interior / boss / sub-stage banc names
+    aliases = (
+        ("enemymuseum", "DreamWorld"),
+        ("bossrushintervalroom", "DreamWorld"),
+        ("dekutree", "InsideTheDekuTree"),
+        ("dodongo", "DodongoCavern"),
+        ("jabujabu", "InsideJabuJabuBelly"),
+        ("jabu", "InsideJabuJabuBelly"),
+        ("foresttemple", "ForestTemple"),
+        ("firetemple", "FireTemple"),
+        ("watertemple", "WaterTemple"),
+        ("shadowtemple", "ShadowTemple"),
+        ("spirittemple", "SpiritTemple"),
+        ("bottomofthewell", "BottomOfTheWell"),
+        ("well", "BottomOfTheWell"),
+        ("icecavern", "IceCavern"),
+        ("gerudotraining", "GerudoTrainingGround"),
+        ("insideganon", "InsideGanonCastle"),
+        ("ganonstower", "InsideGanonCastle"),
+        ("ganontower", "InsideGanonCastle"),
+        ("ganoncastle", "GanonCastle"),
+        ("hyrulecastle", "HyruleCastle"),
+        ("hyrulefield", "HyruleField"),
+        ("kokiri", "KokiriForest"),
+        ("linkshouse", "KokiriForest"),
+        ("lostwood", "LostWood"),
+        ("sacredforest", "SacredForestMeadow"),
+        ("templeoftime", "TempleOfTime"),
+        ("market", "Market"),
+        ("kakariko", "KakarikoVillage"),
+        ("windmill", "KakarikoVillage"),
+        ("graveyard", "Graveyard"),
+        ("dampe", "Graveyard"),
+        ("deathmountaincrater", "DeathMountainCrater"),
+        ("deathmountaintrail", "DeathMountainTrail"),
+        ("goron", "GoronCity"),
+        ("zorariver", "ZoraRiver"),
+        ("zoradomain", "ZoraDomain"),
+        ("zorafountain", "ZoraFountain"),
+        ("lakehylia", "LakeHylia"),
+        ("fishingpond", "LakeHylia"),
+        ("lonlon", "LonLonRanch"),
+        ("gerudovalley", "GerudoValley"),
+        ("gerudofortress", "GerudoFortress"),
+        ("thieveshideout", "GerudoFortress"),
+        ("hideout", "GerudoFortress"),
+        ("wasteland", "HountedWasteland"),
+        ("colossus", "DesertColossus"),
+        ("dreamworld", "DreamWorld"),
+    )
+    for token, zkey in aliases:
+        if (token in low or token in compact) and zkey in _ZLABELS:
+            return _ZLABELS[zkey]
+    return raw.split("_", 1)[0]
+
+
+_LLR_CENTER_X = -83.9327
+_LLR_CENTER_Z = 233.1313
+_LLR_COS_NEG_YAW = 0.9810828098
+_LLR_SIN_NEG_YAW = -0.1935833677
+
+
+def _extract_player_pos(vectors_map) -> tuple[float, float, float] | None:
+    """Return active (x, y, z) player position from live or saved GameData Vector3 entries."""
+    if not isinstance(vectors_map, dict):
+        return None
+    import math
+    for key in (PLAYER_CURRENT_POS_VEC_HASH, PLAYER_SAVE_POS_VEC_HASH):
+        vec = vectors_map.get(key)
+        if isinstance(vec, (tuple, list)) and len(vec) >= 3:
+            try:
+                x, y, z = float(vec[0]), float(vec[1]), float(vec[2])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(x) and math.isfinite(y) and math.isfinite(z) and (
+                abs(x) > 1e-4 or abs(y) > 1e-4 or abs(z) > 1e-4
+            ):
+                return (x, y, z)
+    return None
+
+
+def _classify_hyrule_field_pos(x: float, y: float, z: float, llr_label: str, lh_label: str) -> str:
+    """Classify 3D coordinates inside seamless HyruleField_* bancs (Ranch, Ranch Grotto, Lake Hylia, Field)."""
+    import math
+    # 1. Lon Lon Ranch underground grotto + vertical entrance shaft
+    if -58.0 <= x <= -28.0 and 282.0 <= z <= 312.0 and 128.0 <= y <= 153.0:
+        return llr_label
+    # 2. Lon Lon Ranch raised plateau, houses, stables, and silo/tower (in ranch-aligned local coords)
+    dx, dz = x - _LLR_CENTER_X, z - _LLR_CENTER_Z
+    lx = dx * _LLR_COS_NEG_YAW - dz * _LLR_SIN_NEG_YAW
+    lz = dx * _LLR_SIN_NEG_YAW + dz * _LLR_COS_NEG_YAW
+    if -78.0 <= lx <= 72.0 and -58.5 <= lz <= 66.0 and y >= 149.5:
+        return llr_label
+    # 3. Lake Hylia (LocationArea cylinder + lakeside lab/gate + fishing pond + lake grotto)
+    if math.hypot(x - (-205.4), z - 559.2) <= 199.5:
+        return lh_label
+    if (x <= -85.0 and z >= 395.0) or (x <= -40.0 and z >= 470.0):
+        return lh_label
+    return "Hyrule Field"
+
+
+def resolve_current_area(strings_map, prev_area: str = "", vectors_map=None) -> tuple[str, str]:
+    """Return (area_label, raw_banc) from snapshot strings/vectors, handling seamless 2026 remake sub-areas."""
+    if not isinstance(strings_map, dict):
+        return ("", "")
+    raw_banc = str(strings_map.get(CURRENT_BANC_STR_HASH) or "").strip()
+    if not raw_banc:
+        return ("", "")
+    from oot_rando.game.tracking_metadata import ZONE_LABELS as _ZLABELS
+    valid_zone_labels = set(_ZLABELS.values())
+    compact_banc = raw_banc.lower().replace("_", "").replace("-", "").replace(" ", "")
+    if "dreamworld" not in compact_banc and any(tok in compact_banc for tok in _SHARED_MINIBOSS_BANC_TOKENS):
+        prev_clean = str(prev_area or "").strip()
+        if prev_clean in valid_zone_labels:
+            return (prev_clean, raw_banc)
+    area_label = banc_to_region(raw_banc)
+    pos = _extract_player_pos(vectors_map)
+    if area_label == "Hyrule Field":
+        llr_label = _ZLABELS.get("LonLonRanch", "Lon Lon Ranch")
+        lh_label = _ZLABELS.get("LakeHylia", "Lake Hylia")
+        bgm = str(strings_map.get(CURRENT_BGM_STR_HASH) or "").strip().lower()
+        if any(tok in bgm for tok in ("lonlon", "malon")):
+            area_label = llr_label
+        elif any(tok in bgm for tok in ("lakehylia", "fishingpond", "drugstore")):
+            area_label = lh_label
+        elif pos is not None:
+            area_label = _classify_hyrule_field_pos(pos[0], pos[1], pos[2], llr_label, lh_label)
+        else:
+            prev_clean = str(prev_area or "").strip()
+            if prev_clean == llr_label and not any(tok in bgm for tok in ("hyrule", "field")):
+                area_label = llr_label
+            elif prev_clean == lh_label and not any(tok in bgm for tok in ("hyrule", "field", "lonlon")):
+                area_label = lh_label
+    elif area_label == "Market":
+        tot_label = _ZLABELS.get("TempleOfTime", "Temple of Time")
+        bgm = str(strings_map.get(CURRENT_BGM_STR_HASH) or "").strip().lower()
+        if (pos is not None and pos[0] >= 55.0) or any(
+            tok in bgm for tok in ("shrineoftime", "templeoftime", "timetemple")
+        ):
+            area_label = tot_label
+    if area_label not in valid_zone_labels:
+        prev_clean = str(prev_area or "").strip()
+        if prev_clean in valid_zone_labels:
+            return (prev_clean, raw_banc)
+        return ("", raw_banc)
+    return (area_label, raw_banc)
+
+
 HEART_PIECE_INT_HASH = 0x51EC97B3   # PouchData.Obj_Heart_Piece (0..3)
 GOLD_TOKEN_INT_HASH = 0x04735978    # PouchData.Item_Token_Gold
 ITEM_ALIASES = {
@@ -164,6 +441,7 @@ def is_bottle_item_or_actor(item_name="", actor="", reward=""):
             return True
     return False
 
+
 def _manifest_starting_source(manifest):
     """Return starting inventory payload from either solo ``manifest['starting']`` or AP ``manifest['archipelago']['starting']``."""
     if not isinstance(manifest, dict):
@@ -237,6 +515,7 @@ def count_starting_hearts(manifest):
                 pieces += amt
     return containers, pieces
 
+
 def resolve_bottle_count(snapshot, counts, observed_counts=None, max_bottles=5, starting_bottles=0, collected_bottles=None):
     """Compute unified bottle count (0..max_bottles) across PouchData.BottleA..E, starting items, checks, enums, and flags."""
     pouch_slot_count = 0
@@ -293,8 +572,36 @@ def normalize_item_aliases(counts, known=None):
             known.add(canonical)
 
 
-def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None):
+def _extract_seed_options(manifest=None, metadata=None):
+    opts = {}
+    if isinstance(manifest, dict):
+        opts.update(manifest.get("options") or {})
+        settings_blk = manifest.get("settings") or {}
+        if isinstance(settings_blk, dict):
+            full_opts = settings_blk.get("full") or {}
+            if isinstance(full_opts, dict):
+                for k, v in full_opts.items():
+                    opts.setdefault(k, v)
+            for k, v in settings_blk.items():
+                if k != "full" and not isinstance(v, dict):
+                    opts.setdefault(k, v)
+        ap_blk = manifest.get("archipelago") or {}
+        if isinstance(ap_blk, dict):
+            ap_opts = ap_blk.get("options") or {}
+            if isinstance(ap_opts, dict):
+                for k, v in ap_opts.items():
+                    opts.setdefault(k, v)
+    if isinstance(metadata, dict):
+        logic_cfg = metadata.get("logic") or {}
+        if isinstance(logic_cfg, dict):
+            for k, v in (logic_cfg.get("settings") or {}).items():
+                opts.setdefault(k, v)
+    return opts
+
+
+def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None, options=None):
     from oot_rando.patching.key_adapter import FOLDER_DUNGEON, RING_DUNGEONS, dungeon_keys
+    from oot_rando.tracker.dungeon_items import keyring_gives_boss_key
     apos = chr(39)
     ring_totals = {FOLDER_DUNGEON[f].replace(apos, ""): n for f, n in RING_DUNGEONS.items()}
     for dungeon, small, boss in dungeon_keys((metadata or {}).get("keys"), snapshot):
@@ -315,6 +622,11 @@ def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None)
             sk = f"Small Key ({norm})"
             known.add(sk)
             counts[sk] = max(int(counts.get(sk, 0)), ring_totals.get(norm, int(amt)))
+            if keyring_gives_boss_key(options):
+                bk = f"Boss Key ({norm})"
+                known.add(bk)
+                counts[bk] = max(int(counts.get(bk, 0)), 1)
+
 
 def resolve_snapshot_inventory(
     snapshot,
@@ -327,6 +639,36 @@ def resolve_snapshot_inventory(
 ):
     """Unified inventory, bottle, rupee, heart, skulltula, and song resolver shared by overlay and party save cards."""
     counts, known = TrackerSession.observed_inventory(snapshot, metadata or {})
+    bools_map = snapshot.get("bool") if isinstance(snapshot, dict) else None
+    if isinstance(bools_map, dict) and bools_map:
+        for h_w2 in (0xB5031190, 0xAFA4BB52):
+            if h_w2 in bools_map:
+                known.add("Progressive Wallet")
+                if bools_map[h_w2] is True:
+                    counts["Progressive Wallet"] = max(int(counts.get("Progressive Wallet", 0)), 2)
+        for h_w1 in (0xD1360DE8, 0x2D2C874B):
+            if h_w1 in bools_map:
+                known.add("Progressive Wallet")
+                if bools_map[h_w1] is True:
+                    counts["Progressive Wallet"] = max(int(counts.get("Progressive Wallet", 0)), 1)
+        for h_gc in (0x0E6264C7, 0xFEB4D56B):
+            if h_gc in bools_map:
+                known.add("Gerudo Membership Card")
+                if bools_map[h_gc] is True:
+                    counts["Gerudo Membership Card"] = max(int(counts.get("Gerudo Membership Card", 0)), 1)
+        if 0x944B78BE in bools_map:
+            known.add("Double Defense")
+            if bools_map[0x944B78BE] is True:
+                counts["Double Defense"] = max(int(counts.get("Double Defense", 0)), 1)
+        if 0x170B5DF2 in bools_map:
+            known.add("Rutos Letter")
+            if bools_map[0x170B5DF2] is True:
+                counts["Rutos Letter"] = max(int(counts.get("Rutos Letter", 0)), 1)
+        if 0x5E86FB4D in bools_map:
+            known.add("Scarecrow Song")
+            if bools_map[0x5E86FB4D] is True:
+                counts["Scarecrow Song"] = max(int(counts.get("Scarecrow Song", 0)), 1)
+                counts["Scarecrows Song"] = max(int(counts.get("Scarecrows Song", 0)), 1)
     apply_pouch_int_items(snapshot, counts, known)
     from oot_rando.tracker.party_save_data import _apply_string_snapshot_items
     _apply_string_snapshot_items(snapshot, counts)
@@ -337,6 +679,7 @@ def resolve_snapshot_inventory(
             if sg:
                 counts[sg] = max(int(counts.get(sg, 0)), 1)
     checks_map = (metadata or {}).get("checks") or {}
+    unshuffled = (metadata or {}).get("_unshuffled") or frozenset()
     if automatic_checks is None:
         automatic = {
             gid for gid, row in checks_map.items()
@@ -353,7 +696,7 @@ def resolve_snapshot_inventory(
         raw_item = ITEM_ALIASES.get(row.get("item"), row.get("item"))
         if raw_item:
             observed_checks[raw_item] += 1
-        if is_bottle_item_or_actor(raw_item or "", row.get("actor", ""), row.get("reward", "")) :
+        if is_bottle_item_or_actor(raw_item or "", row.get("actor", ""), row.get("reward", "")):
             bottle_checks += 1
     manual_extra = set()
     if isinstance(manual_checked, (set, frozenset, list, dict)):
@@ -361,14 +704,14 @@ def resolve_snapshot_inventory(
             row = checks_map.get(gid) or {}
             if isinstance(row, dict) and not row.get("collection"):
                 manual_extra.add(gid)
-                if is_bottle_item_or_actor(row.get("item", ""), row.get("actor", ""), row.get("reward", "")) :
+                if is_bottle_item_or_actor(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
                     bottle_checks += 1
     tracked_set = set(tracked_items or ())
     start_hc, start_hp = count_starting_hearts(manifest)
     for item_name, amt in observed_checks.items():
-        if item_name in ("Heart Container", "Piece of Heart"):
+        if item_name in ("Heart Container", "Piece of Heart", "Piece of Heart (Treasure Chest Game)"):
             continue
-        if item_name == "Gold Skulltula Token" or item_name.startswith(("Small Key (", "Small Key Ring (", "Boss Key (")) :
+        if item_name == "Gold Skulltula Token" or item_name.startswith(("Small Key (", "Small Key Ring (", "Boss Key (")):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
         elif (
             item_name in tracked_set
@@ -379,12 +722,17 @@ def resolve_snapshot_inventory(
         ):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
     total_hc = start_hc + int(observed_checks.get("Heart Container", 0))
-    total_hp = start_hp + int(observed_checks.get("Piece of Heart", 0))
+    total_hp = (
+        start_hp
+        + int(observed_checks.get("Piece of Heart", 0))
+        + int(observed_checks.get("Piece of Heart (Treasure Chest Game)", 0))
+    )
     if total_hc > 0:
         counts["Heart Container"] = max(int(counts.get("Heart Container", 0)), total_hc)
     if total_hp > 0:
         counts["Piece of Heart"] = max(int(counts.get("Piece of Heart", 0)), total_hp)
-    _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks)
+    opts = _extract_seed_options(manifest, metadata)
+    _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks, options=opts)
     b_cnt = resolve_bottle_count(
         snapshot,
         counts,
@@ -401,10 +749,62 @@ def resolve_snapshot_inventory(
             counts["Gold Skulltula Token"] = max(int(counts.get("Gold Skulltula Token", 0)), pouch_gs)
         if GOLD_TOKEN_INT_HASH in ints_map:
             known.add("Gold Skulltula Token")
-    check_hearts = 3 + int(counts.get("Heart Container", 0)) + (int(counts.get("Piece of Heart", 0)) // 4)
     max_life_raw = int(ints_map.get(MAX_LIFE_INT_HASH, 0) or 0) if isinstance(ints_map, dict) else 0
+    if max_life_raw >= 12:
+        known.add("Heart Container")
+        known.add("Piece of Heart")
+        known.add("Piece of Heart (Treasure Chest Game)")
+        ram_extra_hearts = max(0, (max_life_raw - 12) // 4)
+        modeled_extra = int(counts.get("Heart Container", 0)) + (
+            (int(counts.get("Piece of Heart", 0)) + int(counts.get("Piece of Heart (Treasure Chest Game)", 0))) // 4
+        )
+        if ram_extra_hearts > modeled_extra:
+            counts["Heart Container"] = int(counts.get("Heart Container", 0)) + (ram_extra_hearts - modeled_extra)
+    check_hearts = 3 + int(counts.get("Heart Container", 0)) + (
+        (int(counts.get("Piece of Heart", 0)) + int(counts.get("Piece of Heart (Treasure Chest Game)", 0))) // 4
+    )
     life_hearts = (max_life_raw // 4) if max_life_raw >= 12 else 0
-    counts["Hearts"] = max(check_hearts, life_hearts)
+    max_hearts = max(check_hearts, life_hearts)
+    counts["Hearts"] = max_hearts
+    max_life_q = max(max_hearts * 4, max_life_raw)
+    counts["MaxLife"] = max_life_q
+    if isinstance(ints_map, dict) and CURRENT_LIFE_INT_HASH in ints_map:
+        cur_life_raw = max(0, int(ints_map.get(CURRENT_LIFE_INT_HASH, 0) or 0))
+        counts["CurrentLife"] = min(max_life_q, cur_life_raw)
+        known.add("CurrentLife")
+    else:
+        counts["CurrentLife"] = max_life_q
+    magic_lvl = max(0, min(2, int(counts.get("Magic Meter", 0) or 0)))
+    raw_mp = int(ints_map.get(CURRENT_MP_INT_HASH, 0) or 0) if (isinstance(ints_map, dict) and CURRENT_MP_INT_HASH in ints_map) else None
+    raw_max_mp = int(ints_map.get(MAX_MP_INT_HASH, 0) or 0) if (isinstance(ints_map, dict) and MAX_MP_INT_HASH in ints_map) else None
+    if raw_max_mp is not None and raw_max_mp > 0:
+        if raw_max_mp > 240 and magic_lvl < 2:
+            magic_lvl = 2
+        elif magic_lvl < 1:
+            magic_lvl = 1
+        max_mp = raw_max_mp
+        if raw_mp is not None:
+            known.add("CurrentMP")
+    elif raw_mp is not None:
+        if raw_mp > 240:
+            magic_lvl = max(magic_lvl, 2)
+            max_mp = 480
+        elif raw_mp > 96:
+            magic_lvl = max(magic_lvl, 1)
+            max_mp = 480 if magic_lvl >= 2 else 240
+        else:
+            if raw_mp > 48 and magic_lvl < 2:
+                magic_lvl = 2
+            elif raw_mp > 0 and magic_lvl < 1:
+                magic_lvl = 1
+            max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
+        known.add("CurrentMP")
+    else:
+        max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
+    cur_mp = max(0, min(max_mp, raw_mp)) if (raw_mp is not None and max_mp > 0) else max_mp
+    counts["Magic Meter"] = max(int(counts.get("Magic Meter", 0) or 0), magic_lvl)
+    counts["CurrentMP"] = cur_mp
+    counts["MaxMP"] = max_mp
     if isinstance(ints_map, dict) and HEART_PIECE_INT_HASH in ints_map:
         try:
             hp_rem = max(0, int(ints_map[HEART_PIECE_INT_HASH])) % 4
@@ -419,14 +819,16 @@ def resolve_snapshot_inventory(
         counts["Rupees"] = rupee_val
         known.add("Rupees")
     normalize_item_aliases(counts, known)
-    return counts, known, len(automatic) + len(manual_extra)
+    done_auto = automatic - set(unshuffled) if unshuffled else automatic
+    done_manual = manual_extra - set(unshuffled) if unshuffled else manual_extra
+    return counts, known, len(done_auto) + len(done_manual)
 
 
 def _clone_snapshot(snapshot):
     if not isinstance(snapshot, dict):
         return snapshot
     out = dict(snapshot)
-    for k in ("bool", "bool64", "int", "enum", "strings"):
+    for k in ("bool", "bool64", "int", "enum", "strings", "vectors"):
         if isinstance(out.get(k), dict):
             out[k] = dict(out[k])
     return out
@@ -541,9 +943,14 @@ def find_save_slots(hookshot_root=None, title=None, mods=None):
 
 
 # Logic items bought in shops, and the inventory items of the save that prove Link has them.
-STAND_INS = ((('Buy Deku Nut (5)', 'Buy Deku Nut (10)'), ('Deku Nuts (5)', 'Deku Nuts (10)', 'Deku Nut Capacity')),
-             (('Buy Deku Stick (1)',), ('Deku Stick (1)', 'Deku Stick Capacity')),
-             (('Buy Deku Shield',), ('Deku Shield',)))
+STAND_INS = (
+    (('Buy Deku Nut (5)', 'Buy Deku Nut (10)'), ('Deku Nuts (5)', 'Deku Nuts (10)', 'Deku Nut Capacity')),
+    (('Buy Deku Stick (1)',), ('Deku Stick (1)', 'Deku Stick Capacity')),
+    (('Buy Deku Shield',), ('Deku Shield',)),
+    (('Buy Hylian Shield',), ('Hylian Shield',)),
+    (('Buy Bombchu (5)', 'Buy Bombchu (10)', 'Buy Bombchu (20)', 'Bombchu Drop'),
+     ('Bombchus', 'Bombchus (5)', 'Bombchus (10)', 'Bombchus (20)')),
+)
 
 
 def newest_save(hookshot_root=None, title=None, mods=None):
@@ -586,6 +993,7 @@ def default_port_save_roots():
         if root not in unique:
             unique.append(root)
     return unique
+
 
 def default_party_save_account(mods=None, save_path=None):
     """Find the canonical save/<account> folder for party creation without inferring from save mtimes."""
@@ -658,6 +1066,7 @@ def resolve_party_save_root(recorded_saves, mods=None, fallback_saves=None):
             pass
     if fallback_saves:
         candidates.append(Path(fallback_saves))
+
     def _newest_sav_mtime(folder):
         best = -1.0
         try:
@@ -754,6 +1163,79 @@ def played_map(snapshot):
     return name or None
 
 
+def _sanitize_seed_graph(wdata, graph, active_ring_sk):
+    """Strip fill-time keyring self-lock guards and filter removed symbols when World updated."""
+    known_regions = {r.get('region_name') for r in getattr(wdata, 'regions', ()) if isinstance(r, dict)}
+    known_locations = set(getattr(wdata, 'location_table', {}).keys())
+    known_items = set(getattr(wdata, 'item_table', {}).keys())
+    known_events = set()
+    for r in getattr(wdata, 'regions', ()):
+        if isinstance(r, dict):
+            known_events.update((r.get('events') or {}).keys())
+    remake = getattr(wdata, 'remake', None) or {}
+    for ev_map in (remake.get('events') or {}).values():
+        if isinstance(ev_map, dict):
+            known_events.update(ev_map.keys())
+    valid_tokens = known_items | known_events
+
+    def _valid_item_token(tok):
+        return tok.startswith('Soul (') or (not valid_tokens) or (tok in valid_tokens)
+
+    exits = {}
+    for row in (graph.get('exits') or ()):
+        if not isinstance(row, (list, tuple)) or len(row) != 3:
+            continue
+        a, b, items = row
+        if a in known_regions and b in known_regions:
+            exits[(str(a), str(b))] = {str(it) for it in (items or ()) if _valid_item_token(str(it))}
+
+    clean_locs = {}
+    raw_loc_reqs = graph.get('locations') or {}
+    if isinstance(raw_loc_reqs, dict):
+        for loc_name, reqs in raw_loc_reqs.items():
+            if loc_name not in known_locations:
+                continue
+            kept = [
+                str(it)
+                for it in (reqs or ())
+                if str(it) not in active_ring_sk and _valid_item_token(str(it))
+            ]
+            if kept:
+                clean_locs[str(loc_name)] = kept
+
+    clean_virtual = {}
+    raw_virtual = graph.get('virtual') or {}
+    if isinstance(raw_virtual, dict):
+        for vkey, members in raw_virtual.items():
+            if not isinstance(members, list):
+                continue
+            kept_m = []
+            for m in members:
+                ms = str(m)
+                if ms.startswith('Souls|'):
+                    parts = [p for p in ms.split('|')[1:] if _valid_item_token(p)]
+                    if parts:
+                        kept_m.append('Souls|' + '|'.join(parts))
+                    continue
+                _age, base_loc = split_age_member(ms)
+                if base_loc.startswith('Region|'):
+                    if base_loc[len('Region|'):] in known_regions:
+                        kept_m.append(ms)
+                elif base_loc in known_locations or base_loc in valid_tokens:
+                    kept_m.append(ms)
+            if kept_m or not members:
+                clean_virtual[str(vkey)] = kept_m
+    return exits, clean_locs, clean_virtual
+
+
+def _is_minor_repeatable_row(gid, row):
+    if not any(t in gid for t in _REPEATABLE_TAGS):
+        return False
+    item = str(row.get("item") or "")
+    actor = str(row.get("actor") or "")
+    return item in _MINOR_REPEATABLE_EXACT or item.startswith(_MINOR_REPEATABLE_PREFIXES) or actor == "Obj_Heart"
+
+
 class TrackerSession:
     """A session observes one selected save; rollbacks replace its automatic state."""
     def __init__(self, directory, slot, save_path='', live=None, manual_directory=None):
@@ -764,6 +1246,11 @@ class TrackerSession:
         self.manifest, catalogue = read_artifact(directory)
         self.seed_id, self.slot = self.manifest['seed_id'], slot
         self.checks = catalogue['checks']
+        self._unshuffled_ids = frozenset(
+            str(c['id'])
+            for c in self.checks
+            if isinstance(c, dict) and c.get('id') and c.get('randomized') is False
+        )
         self.save_path = '' if save_path is None else str(save_path)
         self.manual = ManualTracker(manual_directory if manual_directory is not None else state_dir() / 'tracker',
                                     self.seed_id, slot, [c['id'] for c in self.checks])
@@ -771,23 +1258,42 @@ class TrackerSession:
         if self.manifest.get('tracking'):
             self.metadata = json.loads((self.directory / 'tracking.json').read_text(encoding='utf-8'))
             self.metadata['_known64'] = set(self.metadata.get('known_bool64', []))
+            if self._unshuffled_ids:
+                self.metadata['_unshuffled'] = self._unshuffled_ids
         self._lock = threading.RLock()
+        self._current_banc = ""
+        self._current_area = ""
         self._automatic, self._access = set(), {}
+        self._available_ages = {}
+        self._dream_trophies = None
+        self._minor_b64_map = None
+        self._minor_persisted_cache = {}
+        self._banc_age_only = {}
+        for _chk in self.checks:
+            _cid = _chk.get('id')
+            _nm = str(_chk.get('name') or '').strip().lower()
+            if _cid:
+                if _nm.endswith('(child)'):
+                    self._banc_age_only[_cid] = 'child'
+                elif _nm.endswith('(adult)'):
+                    self._banc_age_only[_cid] = 'adult'
         self._soul_reasons = {}
         self.twins = {}                  # remake check id -> its logic row's id (tracker/check_twins)
         self.game_age = None             # 'child' or 'adult' in the latest save read, None until known
         self.game_map = None             # the map Link is on in the latest save read (Sequence_CurrentBanc)
         self._inventory = (Counter(), set())
         self._keys = dungeon_keys((self.metadata or {}).get('keys'), None)   # 0 found until a save is read
+        self._dungeon_items = self._build_dungeon_items(None)
         self._fingerprint = None
         self._logic, self._logic_error, self._fixed, self._earned = None, '', {}, frozenset()
         self._observed, self._goal = False, False
         self._link = 'none'   # see ``link``
         self._source_path = ''
         self._good_summary = None
+        active_count = sum(1 for c in self.checks if c.get('id') not in self._unshuffled_ids)
         self._summary = {'status': 'Choose a save to enable automatic tracking.',
                          'updated_at': '', 'automatic': 0, 'available': 0, 'blocked': 0,
-                         'unknown': len(self.checks)}
+                         'unknown': active_count}
 
     @property
     def link(self):
@@ -827,13 +1333,23 @@ class TrackerSession:
             row = (self.metadata or {}).get('checks', {}).get(ident, {})
             # A manually checked row is not evidence that the planned reward was obtained.
             reward = row.get('reward', '') if automatic else ''
+            if reward and isinstance(row, dict):
+                ware = _resolve_shop_ware_label(row.get('actor'))
+                if ware and reward.startswith('Buy '):
+                    reward = ware
             # No saved flag to read (an NPC gift, a shop refill, a source left in place
             # that keeps no flag): only a manual tick completes the row.
             untracked = self.metadata is not None and not row.get('collection')
             access = self._access.get(ident, 'unknown')
+            target_ident = self.twins.get(ident, ident)
             if ident in self.twins:                  # the logic row of the same place decides
-                access = self._access.get(self.twins[ident], access)
+                access = self._access.get(target_ident, access)
+            avail_ages = tuple((getattr(self, '_available_ages', None) or {}).get(target_ident, ()))
+            banc_only = (getattr(self, '_banc_age_only', None) or {}).get(ident)
+            if banc_only and avail_ages:
+                avail_ages = tuple(a for a in avail_ages if a == banc_only)
             return {'completed': completed, 'access': access,
+                    'available_ages': avail_ages,
                     'reward': reward, 'source': 'save' if automatic else (
                         'manual' if completed else ''), 'observed': automatic,
                     'untracked': untracked, 'missing_souls': tuple(self._soul_reasons.get(ident, ()))}
@@ -851,20 +1367,42 @@ class TrackerSession:
     def _get_logic(self):
         if self._logic is not None or self._logic_error:
             return self._logic
-        graph = self.metadata.get('logic')
+        graph = (self.metadata or {}).get('logic')
         if not graph:
             return None
         try:
             from oot_rando.logic.rules import Logic
             from oot_rando.logic.world import World
+            from oot_rando.patching.key_adapter import RING_DUNGEONS, ring_item, small_key_item
+            from oot_rando.randomizer.full_randomizer import key_ring_folders
             data = World()
-            if data.fingerprint() != self.metadata.get('logic_world_sha256'):
-                raise ValueError('Seed generated with another logic version: regenerate it '
-                                 'to filter accessibility.')
-            exits = {(a, b): set(items) for a, b, items in graph['exits']}
-            self._logic = Logic(data, graph['settings'], exits, graph['locations'])
-            self._logic.virtual = graph['virtual']
-            self._fixed = self.fixed_items(data, self._logic, (self.metadata or {}).get('checks'))
+            opts = self._dungeon_options()
+            seed_key = str(
+                (((getattr(self, 'manifest', None) or {}).get('settings') or {}).get('seed'))
+                or getattr(self, 'seed_id', '')
+                or ''
+            )
+            ring_folders = set(key_ring_folders(opts, seed_key)) if opts.get('key_rings') else set()
+            raw_loc_reqs = graph.get('locations') or {}
+            if isinstance(raw_loc_reqs, dict):
+                for folder in RING_DUNGEONS:
+                    sk = small_key_item(folder)
+                    if sum(1 for reqs in raw_loc_reqs.values() if sk in (reqs or ())) >= 15:
+                        ring_folders.add(folder)
+            active_ring_sk = {small_key_item(f) for f in ring_folders}
+            exits, clean_locs, clean_virtual = _sanitize_seed_graph(data, graph, active_ring_sk)
+            built = Logic(data, graph.get('settings'), exits, clean_locs)
+            built.virtual = clean_virtual
+            built.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
+            self._logic = built
+            self._fixed = self.fixed_items(
+                data,
+                self._logic,
+                unshuffled_ids=getattr(self, '_unshuffled_ids', None),
+                checks_meta=(self.metadata or {}).get('checks'),
+                options=opts,
+                active_ring_sk=active_ring_sk,
+            )
             self._earned = self.earned_items(data, self._fixed)
         except (OSError, ValueError, KeyError, ImportError) as error:
             self._logic_error = str(error)
@@ -950,10 +1488,35 @@ class TrackerSession:
         with self._lock:
             return list(self._keys)
 
+    def _dungeon_options(self):
+        return _extract_seed_options(getattr(self, 'manifest', None), getattr(self, 'metadata', None))
+
+    def _build_dungeon_items(self, snapshot, observed_checks=None):
+        from oot_rando.tracker.dungeon_items import dungeon_items
+        return dungeon_items((self.metadata or {}).get('keys'), snapshot, options=self._dungeon_options(), observed_checks=observed_checks)
+
+    def current_area(self):
+        """Return (area_label, raw_banc) for the player's current area, or ('', '')."""
+        with self._lock:
+            return (getattr(self, '_current_area', ''), getattr(self, '_current_banc', ''))
+
+    def dungeon_items(self):
+        with self._lock:
+            return [dict(row) for row in self._dungeon_items]
+
     def souls(self):
         """Souls of the seed by zone, with whether each one is owned (see :func:`soul_zones`)."""
         counts, _, _ = self.inventory()
         return soul_zones(self.metadata, counts)
+
+    def dream_trophies(self):
+        """Hall of Fallen Foes (Dream World) monster statue progress from the latest save/RAM read."""
+        from oot_rando.tracker.dream_trophies import evaluate_dream_trophies
+        with self._lock:
+            cached = getattr(self, '_dream_trophies', None)
+        if isinstance(cached, dict):
+            return dict(cached)
+        return evaluate_dream_trophies(None)
 
     @staticmethod
     def observed_inventory(snapshot, metadata):
@@ -978,28 +1541,52 @@ class TrackerSession:
     FIXED_LOCATIONS = ('Master Sword Pedestal',)
 
     @classmethod
-    def fixed_items(cls, data, logic, checks=None):
-        """{location: vanilla item} for those locations, leaving out every one that a check of
-        this seed stands for (a shuffled shop shelf, say): only items the seed did not move."""
-        virtual = logic.virtual or {}
-        shuffled = {split_age_member(name)[1] for names in virtual.values() for name in names}
-        shops_mapped = any('#shop#' in key for key in virtual)
+    def fixed_items(cls, data, logic, unshuffled_ids=None, checks_meta=None, options=None, active_ring_sk=None):
+        """{location: vanilla item} for those locations, leaving out every one that a shuffled check
+        of this seed stands for (including age-prefixed Child|/Adult| virtual members)."""
+        unshuffled_set = set(unshuffled_ids) if unshuffled_ids is not None else None
+        shuffled = set()
+        for vkey, names in (logic.virtual or {}).items():
+            if vkey.startswith('Remake|'):
+                gid = vkey[len('Remake|'):]
+                if unshuffled_set is not None and gid in unshuffled_set:
+                    continue
+                if isinstance(checks_meta, dict) and (checks_meta.get(gid) or {}).get('logic') == 'area':
+                    continue
+            for name in names:
+                if not str(name).startswith('Souls|'):
+                    shuffled.add(split_age_member(str(name))[1])
         fixed = {}
         for location in logic.location_names():
             if location in shuffled:
                 continue
-            kind = data.location_type(location)
-            if kind == 'Shop' and shops_mapped:
-                continue
-            if kind in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
+            if data.location_type(location) in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
                 item = data.vanilla_item(location)
                 if item:
                     fixed[location] = item
-        for gid, row in (checks or {}).items():
-            location, item = row.get('location'), row.get('item') or ''
-            if ('#shop#' in gid and location in virtual and item.startswith('Buy ')
-                    and not (row.get('actor') or '').startswith('Shop_Rando')):
-                fixed[location] = item
+        if unshuffled_set and isinstance(checks_meta, dict):
+            opts = options or {}
+            skip_castle = bool(opts.get('skip_child_zelda'))
+            castle_gifts = frozenset(('HC Malon Egg', 'HC Zeldas Letter', 'Song from Impa'))
+            ring_sk = set(active_ring_sk or ())
+            valid_locs = set(logic.location_names()) | set(logic.virtual or {})
+            for gid in unshuffled_set:
+                row = checks_meta.get(gid)
+                if not isinstance(row, dict):
+                    continue
+                uloc = cls.logic_location(gid, row)
+                if not uloc or uloc not in valid_locs or uloc in fixed:
+                    continue
+                if skip_castle:
+                    if uloc in castle_gifts:
+                        continue
+                    members = (logic.virtual or {}).get(uloc, ())
+                    if any(split_age_member(str(m))[1] in castle_gifts for m in members if not str(m).startswith('Souls|')):
+                        continue
+                item = (data.vanilla_item(uloc) or '') if gid.startswith('ap#') else str(row.get('item') or '')
+                if not item or item.startswith('Remake:') or item in ring_sk:
+                    continue
+                fixed[uloc] = item
         return fixed
 
     @staticmethod
@@ -1034,7 +1621,7 @@ class TrackerSession:
 
     @staticmethod
     def stand_ins(counts, known, referenced):
-        """Deku Nuts, Deku Sticks and the Deku Shield as the logic names them: bought in a shop
+        """Deku Nuts, Deku Sticks, Shields, and Bombchus as the logic names them: bought in a shop
         ("Buy Deku Nut (5)"…). With the shops' shelves shuffled the logic can never prove a
         purchase, so a check that only these open showed "logic unknown". The save's own flags
         say whether Link ever got them: got one, the logic has it; the flags read and none got,
@@ -1067,6 +1654,31 @@ class TrackerSession:
         if logic is None:
             return {}
         counts, known = self.observed_inventory(snapshot, metadata)
+        bools_map = snapshot.get("bool") if isinstance(snapshot, dict) else None
+        if isinstance(bools_map, dict) and bools_map:
+            for h_w2 in (0xB5031190, 0xAFA4BB52):
+                if h_w2 in bools_map:
+                    known.add("Progressive Wallet")
+                    if bools_map[h_w2] is True:
+                        counts["Progressive Wallet"] = max(int(counts.get("Progressive Wallet", 0)), 2)
+            for h_w1 in (0xD1360DE8, 0x2D2C874B):
+                if h_w1 in bools_map:
+                    known.add("Progressive Wallet")
+                    if bools_map[h_w1] is True:
+                        counts["Progressive Wallet"] = max(int(counts.get("Progressive Wallet", 0)), 1)
+            for h_gc in (0x0E6264C7, 0xFEB4D56B):
+                if h_gc in bools_map:
+                    known.add("Gerudo Membership Card")
+                    if bools_map[h_gc] is True:
+                        counts["Gerudo Membership Card"] = max(int(counts.get("Gerudo Membership Card", 0)), 1)
+            if 0x170B5DF2 in bools_map:
+                known.add("Rutos Letter")
+                if bools_map[0x170B5DF2] is True:
+                    counts["Rutos Letter"] = max(int(counts.get("Rutos Letter", 0)), 1)
+            if 0x5E86FB4D in bools_map:
+                known.add("Scarecrow Song")
+                if bools_map[0x5E86FB4D] is True:
+                    counts["Scarecrow Song"] = max(int(counts.get("Scarecrow Song", 0)), 1)
         # Observed, completed sources can confirm cumulative counts (e.g. keys already spent).
         # They must never add rewards from unchecked locations.
         observed_counts = Counter()
@@ -1094,7 +1706,7 @@ class TrackerSession:
         if total_hp > 0:
             counts['Piece of Heart'] = max(counts['Piece of Heart'], total_hp)
         self.saved_counts(snapshot, metadata, logic.referenced, counts, known)
-        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts)
+        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts, options=self._dungeon_options())
         apply_pouch_int_items(snapshot, counts, known)
         ints_map = snapshot.get("int") if isinstance(snapshot, dict) else None
         if isinstance(ints_map, dict):
@@ -1121,11 +1733,11 @@ class TrackerSession:
         self.stand_ins(counts, known, logic.referenced)
         placements = {location: None for location in logic.location_names()}
         placements.update({location: None for location in logic.virtual})
-        placements.update(self._fixed)
+        placements.update(getattr(self, '_fixed', None) or {})
         state, available, _ = logic.sweep(placements, logic.new_state(dict(counts)))
         # Missing counters/flags are uncertainty, not proof that a check is blocked.
         optimistic = dict(counts)
-        for item in logic.referenced - known - self._earned:
+        for item in logic.referenced - known - (getattr(self, '_earned', None) or frozenset()):
             optimistic[item] = max(99, optimistic.get(item, 0))
         best, possible, _ = logic.sweep(placements, logic.new_state(optimistic))
         result = {}
@@ -1136,9 +1748,9 @@ class TrackerSession:
                 result[gid] = 'unknown'
             elif location in available:
                 result[gid] = 'available'
-            elif row.get('logic') == 'area':
-                # An area-wide source is proven only when its whole area is. When
-                # part of the area is reachable now, the source may be: "partial".
+            elif row.get('logic') in ('area', 'group'):
+                # An area-wide or grouped source is proven only when its whole set is.
+                # When part of the set is reachable now, the source may be: "partial".
                 if self._partly_reachable(logic, state, location):
                     result[gid] = 'partial'
                 elif not self._partly_reachable(logic, best, location):
@@ -1150,6 +1762,87 @@ class TrackerSession:
             else:
                 result[gid] = 'unknown'
         self._soul_reasons = self._missing_souls(logic, placements, counts, known, metadata, result)
+        bools = (snapshot.get('bool') or {}) if isinstance(snapshot, dict) else {}
+        enums = (snapshot.get('enum') or {}) if isinstance(snapshot, dict) else {}
+        if enums or bools:
+            dc_cleared = (
+                enums.get(_STONE_OF_FIRE_QUEST_ENUM) == _STONE_OF_FIRE_COMPLETE_VAL
+                or bools.get(_STONE_OF_FIRE_EXP_BOOL) is True
+            )
+            if not dc_cleared and 'Market#shop#Shop_BombBundle_01#4' in result:
+                result['Market#shop#Shop_BombBundle_01#4'] = 'blocked'
+            if bools.get(_GOT_BLUE_FIRE_BOOL) is not True:
+                for bf_gid in (
+                    'Market#shop#Shop_Bottle_BlueFire#4',
+                    'KakarikoVillage#shop#Shop_Bottle_BlueFire#4',
+                ):
+                    if bf_gid in result:
+                        result[bf_gid] = 'blocked'
+        reachable_gids = {gid for gid, val in result.items() if val in ('available', 'partial')}
+        ages_by_gid = self._ages_in_state(logic, state, metadata, only_gids=reachable_gids)
+        self._latest_avail_ages = {gid: tuple(sorted(ages)) for gid, ages in ages_by_gid.items()}
+        self._available_ages = dict(self._latest_avail_ages)
+        return result
+
+    def _ages_in_state(self, logic, state, metadata, only_gids=None):
+        """Return {check id: {'child', 'adult'}} reachable in ``state`` with current items."""
+        from oot_rando.logic.rules import age_member, split_age_member
+        regions_map = getattr(logic, 'regions', None)
+        if not isinstance(regions_map, dict):
+            return {}
+        events = {}
+        for region_name, region in regions_map.items():
+            for event, rule in region['events']:
+                for age in ('child', 'adult'):
+                    if region_name in state.reached[age] and rule(state, state.counts, age):
+                        events.setdefault(event, set()).add(age)
+        mem_cache = {}
+
+        def member_ok(member, age):
+            key = (member, age)
+            if key not in mem_cache:
+                if member.startswith('Souls|'):
+                    mem_cache[key] = all(state.counts.get(item, 0) >= 1 for item in member.split('|')[1:])
+                else:
+                    only, loc_name = split_age_member(member)
+                    mem_cache[key] = (not only or only == age) and logic.accessible(state, age_member(age, loc_name))
+            return mem_cache[key]
+
+        result = {}
+        banc_only_map = getattr(self, '_banc_age_only', None) or {}
+        for gid, row in ((metadata or {}).get('checks') or {}).items():
+            if only_gids is not None and gid not in only_gids:
+                continue
+            location = self.logic_location(gid, row)
+            if not location:
+                continue
+            members = logic.virtual.get(location)
+            if members is None:
+                ages = {age for age in ('child', 'adult') if logic.accessible(state, age_member(age, location))}
+            else:
+                guards = [m for m in members if m.startswith('Souls|')]
+                others = [m for m in members if not m.startswith('Souls|')]
+                if not others:
+                    named = [m.split('|', 1)[1] for m in members if not m.startswith('Souls|Soul (')]
+                    soul_guards = [m for m in members if m.startswith('Souls|Soul (')]
+                    if not all(member_ok(g, 'child') for g in soul_guards):
+                        ages = set()
+                    elif not named:
+                        ages = {'child', 'adult'}
+                    else:
+                        ages = set.intersection(*(events.get(name, set()) for name in named))
+                elif not all(member_ok(g, 'child') for g in guards):
+                    ages = set()
+                elif row.get('logic') in ('area', 'group'):
+                    aged = [m for m in others if split_age_member(m)[0]] or others
+                    ages = {age for age in ('child', 'adult') if any(member_ok(m, age) for m in aged)}
+                else:
+                    ages = {age for age in ('child', 'adult') if all(member_ok(m, age) for m in others)}
+            banc_only = banc_only_map.get(gid)
+            if banc_only:
+                ages &= {banc_only}
+            if ages:
+                result[gid] = ages
         return result
 
     def _missing_souls(self, logic, placements, counts, known, metadata, access):
@@ -1221,6 +1914,123 @@ class TrackerSession:
             return snapshot['bool'].get(key)
         return None
 
+    def _minor_repeatable_map(self):
+        cached = getattr(self, '_minor_b64_map', None)
+        if cached is not None:
+            return cached
+        out = {}
+        checks_meta = ((getattr(self, 'metadata', None) or {}).get('checks') or {})
+        for gid, row in checks_meta.items():
+            if not isinstance(row, dict) or not _is_minor_repeatable_row(gid, row):
+                continue
+            col = row.get('collection')
+            ident = gid.rsplit('#', 1)[-1] if '#' in gid else ''
+            if isinstance(col, dict) and col.get('type') == 'bool' and col.get('hash') and ident.isdigit():
+                try:
+                    out[gid] = (int(ident), int(col['hash']))
+                except (TypeError, ValueError):
+                    pass
+        self._minor_b64_map = out
+        return out
+
+    def _minor_persist_path(self):
+        man = getattr(self, 'manual', None)
+        mpath = getattr(man, 'path', None)
+        if mpath is not None:
+            return Path(mpath).parent / 'minor_repeatables.json'
+        mdir = getattr(man, 'directory', None) or getattr(man, '_directory', None)
+        if mdir:
+            return Path(mdir) / 'minor_repeatables.json'
+        return None
+
+    def _minor_bucket_key(self):
+        seed = str(getattr(self, 'seed_id', '') or 'seed')
+        sp = str(getattr(self, 'save_path', '') or '').strip()
+        if sp:
+            p = Path(sp)
+            slot_key = p.parent.name if p.parent.name.startswith('slot_') else p.name
+        else:
+            slot_key = str(getattr(self, 'slot', 'live') or 'live')
+        return f'{seed}:{slot_key}'
+
+    def _load_persisted_minor(self, bucket_key):
+        cache = getattr(self, '_minor_persisted_cache', None)
+        if not isinstance(cache, dict):
+            cache = {}
+            self._minor_persisted_cache = cache
+        if bucket_key in cache:
+            return cache[bucket_key]
+        pf = self._minor_persist_path()
+        loaded = set()
+        if pf is not None and pf.is_file():
+            try:
+                raw = json.loads(pf.read_text(encoding='utf-8'))
+                if isinstance(raw, dict):
+                    vals = raw.get(bucket_key)
+                    if vals is None:
+                        vals = raw.get(str(getattr(self, 'seed_id', '') or ''))
+                    if isinstance(vals, list):
+                        loaded = {str(x) for x in vals if x}
+            except Exception:
+                loaded = set()
+        cache[bucket_key] = loaded
+        return loaded
+
+    def _save_persisted_minor(self, bucket_key, values):
+        pf = self._minor_persist_path()
+        if pf is None:
+            return
+        try:
+            pf.parent.mkdir(parents=True, exist_ok=True)
+            doc = {}
+            if pf.is_file():
+                raw = json.loads(pf.read_text(encoding='utf-8'))
+                if isinstance(raw, dict):
+                    doc = raw
+            doc[bucket_key] = sorted(values)
+            tmp = pf.with_suffix('.tmp')
+            tmp.write_text(json.dumps(doc, indent=2), encoding='utf-8')
+            tmp.replace(pf)
+        except Exception:
+            pass
+
+    def _promote_minor_repeatables(self, snapshot):
+        """Promote room-scoped bool64 hits for minor repeatable consumables into Rando.Check bools."""
+        if not isinstance(snapshot, dict) or not getattr(self, 'metadata', None):
+            return ''
+        minor_map = self._minor_repeatable_map()
+        if not minor_map:
+            return ''
+        bool_dict = snapshot.setdefault('bool', {})
+        b64_dict = snapshot.get('bool64') or {}
+        bucket_key = self._minor_bucket_key()
+        persisted = self._load_persisted_minor(bucket_key)
+        if persisted:
+            checks_meta = self.metadata.get('checks') or {}
+            any_native_done = any(
+                isinstance(r.get('collection'), dict)
+                and r['collection'].get('type') == 'bool'
+                and bool_dict.get(int(r['collection']['hash'])) is True
+                for r in checks_meta.values()
+                if isinstance(r, dict) and r.get('collection')
+            )
+            any_b64_now = any(b64_dict.get(b64_h) is True for b64_h, _ in minor_map.values())
+            if not any_native_done and not any_b64_now:
+                persisted.clear()
+                self._save_persisted_minor(bucket_key, persisted)
+        dirty = False
+        for gid, (b64_h, bool_h) in minor_map.items():
+            if bool_dict.get(bool_h) is True:
+                continue
+            if b64_dict.get(b64_h) is True or gid in persisted:
+                bool_dict[bool_h] = True
+                if gid not in persisted:
+                    persisted.add(gid)
+                    dirty = True
+        if dirty:
+            self._save_persisted_minor(bucket_key, persisted)
+        return f':m{len(persisted)}' if persisted else ''
+
     def tracked_items(self):
         return {r["item"] for r in (self.metadata or {}).get("inventory", []) if isinstance(r, dict) and r.get("item")}
 
@@ -1247,38 +2057,51 @@ class TrackerSession:
             "bool64_complete": self.live_bool64,
             "int": dict(live.get("int") or {}),
             "enum": dict(live.get("enum") or {}),
-            "strings": {},
+            "strings": dict(live.get("strings") or {}),
+            "vectors": dict(live.get("vectors") or {}),
             "sha256": live["sha256"],
             "mtime_ns": int(time.time() * 1e9),
         }
-        return snap, live["sha256"]
+        extra = self._promote_minor_repeatables(snap)
+        digest = live["sha256"]
+        if extra:
+            snap["sha256"] = f"{digest}{extra}"
+            digest = f"{digest}{extra}"
+        return snap, digest
 
     def _manual_checked_ids(self):
         manual_obj = getattr(self, "manual", None)
         if manual_obj is None:
             return set()
-        raw_manual = getattr(manual_obj, "checked", None)
-        if callable(raw_manual):
-            try:
-                raw_manual = raw_manual()
-            except Exception:
-                raw_manual = None
-        if isinstance(raw_manual, (set, frozenset, list, dict)):
-            return set(raw_manual)
+        for attr in ("completed", "checked"):
+            raw_manual = getattr(manual_obj, attr, None)
+            if callable(raw_manual):
+                try:
+                    raw_manual = raw_manual()
+                except Exception:
+                    raw_manual = None
+            if isinstance(raw_manual, (set, frozenset, list, dict)):
+                return set(raw_manual)
         return set()
 
     def party_card_summary(self):
         """Return a PartySaveCardWidget-compatible summary dict mirroring current tracker state."""
         from oot_rando.tracker.party_save_data import build_party_summary_from_counts
         tracked = self.tracked_items()
+        unshuffled = getattr(self, "_unshuffled_ids", frozenset()) or frozenset()
         with self._lock:
             counts, known = Counter(self._inventory[0]), set(self._inventory[1])
-            auto_done = set(self._automatic)
+            auto_done = set(self._automatic) - unshuffled
             slot_name = getattr(self, "_last_slot_name", "Live") or "Live"
             mtime_ns = int(getattr(self, "_last_mtime_ns", 0) or 0)
             observed = bool(self._observed)
-        manual_extra = {gid for gid in (self._manual_checked_ids() - auto_done) if gid in ((self.metadata or {}).get("checks") or {})}
-        total = len((self.metadata or {}).get("checks") or {})
+            dungeons = [dict(row) for row in self._dungeon_items]
+        checks_map = (self.metadata or {}).get("checks") or {}
+        manual_extra = {
+            gid for gid in (self._manual_checked_ids() - auto_done)
+            if gid in checks_map and gid not in unshuffled
+        }
+        total = sum(1 for gid in checks_map if gid not in unshuffled)
         return build_party_summary_from_counts(
             counts,
             known,
@@ -1290,6 +2113,7 @@ class TrackerSession:
             started=observed,
             base_save_mtime_ns=mtime_ns,
             live_active=bool(getattr(self, "live_connected", False)),
+            dungeon_items=dungeons,
         )
 
     def refresh(self):
@@ -1341,7 +2165,8 @@ class TrackerSession:
                     token = ("live-only", snapshot["sha256"], live_digest)
                 else:
                     resolved_path = str(Path(path).resolve())
-                    disk_sha = snapshot["sha256"]
+                    disk_extra = self._promote_minor_repeatables(snapshot)
+                    disk_sha = f"{snapshot['sha256']}{disk_extra}" if disk_extra else snapshot["sha256"]
                     if self.live is not None:
                         live_digest = self._merge_live(snapshot, int(marker))
                     if live_digest:
@@ -1356,6 +2181,19 @@ class TrackerSession:
                         else:
                             self._last_live_run = None
                             token = (resolved_path, disk_sha, None)
+            with self._lock:
+                prev_area = getattr(self, "_current_area", "")
+            area_label, raw_banc = resolve_current_area(
+                snapshot.get('strings') or {},
+                prev_area=prev_area,
+                vectors_map=snapshot.get('vectors'),
+            )
+            with self._lock:
+                self._current_banc = raw_banc
+                self._current_area = area_label
+                self.game_age = played_age(snapshot) or self.game_age
+                from oot_rando.tracker.dream_trophies import evaluate_dream_trophies
+                self._dream_trophies = evaluate_dream_trophies(snapshot)
             manual_ids = self._manual_checked_ids()
             full_token = (token, tuple(sorted(manual_ids)))
             if full_token == self._fingerprint:
@@ -1376,8 +2214,13 @@ class TrackerSession:
                 tracked_items=self.tracked_items(),
             )
             inventory = (inv_counts, inv_known)
-            from oot_rando.patching.key_adapter import dungeon_keys
             keys = dungeon_keys(self.metadata.get('keys'), snapshot)
+            obs_for_dungeons = Counter()
+            for gid in automatic:
+                row = (self.metadata.get('checks') or {}).get(gid) or {}
+                if isinstance(row, dict) and row.get('item'):
+                    obs_for_dungeons[row['item']] += 1
+            dungeons = self._build_dungeon_items(snapshot, obs_for_dungeons)
             mtime_val = int(snapshot.get('mtime_ns') or 0)
             stamp = datetime.fromtimestamp(mtime_val / 1e9).strftime('%H:%M:%S') if mtime_val > 0 else datetime.now().strftime('%H:%M:%S')
             status = 'Synced with end-of-run snapshot' if retained_end_of_run else 'Synced with the latest save'
@@ -1391,21 +2234,28 @@ class TrackerSession:
             elif not self.metadata.get('logic'):
                 status += ' · accessibility not available for this seed'
             slot_lbl = Path(path).parent.name if (path and Path(path).parent.name.startswith("slot_")) else "Live"
+            unshuffled = getattr(self, '_unshuffled_ids', frozenset()) or frozenset()
+            active_ids = [c['id'] for c in self.checks if c.get('id') not in unshuffled]
             with self._lock:
                 self._automatic, self._access = automatic, access
                 self._goal = self._goal or goal
                 self._inventory = inventory
                 self._keys = keys
+                self._dungeon_items = dungeons
                 self._last_slot_name = slot_lbl
                 self._last_mtime_ns = mtime_val
                 self.game_age = played_age(snapshot) or self.game_age
                 self.game_map = played_map(snapshot) or self.game_map
                 self._fingerprint, self._observed, self._source_path = full_token, True, path
                 self._link = 'linked'
-                self._summary = {'status': status, 'updated_at': stamp, 'automatic': len(automatic),
-                                 'available': sum(v == 'available' for v in access.values()),
-                                 'blocked': sum(v == 'blocked' for v in access.values()),
-                                 'unknown': sum(access.get(c['id'], 'unknown') == 'unknown' for c in self.checks)}
+                self._summary = {
+                    'status': status,
+                    'updated_at': stamp,
+                    'automatic': len(automatic - unshuffled) if unshuffled else len(automatic),
+                    'available': sum(v == 'available' for k, v in access.items() if k not in unshuffled),
+                    'blocked': sum(v == 'blocked' for k, v in access.items() if k not in unshuffled),
+                    'unknown': sum(access.get(cid, 'unknown') == 'unknown' for cid in active_ids),
+                }
                 self._good_summary = dict(self._summary)
                 return dict(self._summary)
         except (OSError, ValueError, KeyError) as error:
@@ -1423,6 +2273,7 @@ class TrackerSession:
         if live['bool'].get(marker) is not True:
             self.live_status = "the running game is not this seed" + chr(39) + "s"
             return None
+        self._promote_minor_repeatables(snapshot)
         snapshot['bool'] = {**snapshot['bool'], **live['bool']}
         self.live_bool64 = live.get('bool64_complete', False)
         if self.live_bool64:
@@ -1432,18 +2283,28 @@ class TrackerSession:
         if isinstance(live.get('enum'), dict):
             snapshot['enum'] = {**(snapshot.get('enum') or {}), **live['enum']}
         self.live_connected = True
-        return live['sha256']
+        if live.get('strings'):
+            snapshot.setdefault('strings', {}).update(live['strings'])
+        if isinstance(live.get('vectors'), dict):
+            snapshot['vectors'] = {**(snapshot.get('vectors') or {}), **live['vectors']}
+        extra = self._promote_minor_repeatables(snapshot)
+        digest = live['sha256']
+        return f"{digest}{extra}" if extra else digest
 
     def _failure(self, message, reset=False):
+        unshuffled = getattr(self, '_unshuffled_ids', frozenset()) or frozenset()
+        active_count = sum(1 for c in self.checks if c.get('id') not in unshuffled)
         with self._lock:
             if reset or (self._source_path and str(self.save_path).strip() != self._source_path):
                 self._automatic, self._access, self._soul_reasons = set(), {}, {}
+                self._available_ages = {}
+                self._dream_trophies = None
                 self._inventory = (Counter(), set())
                 self._goal = False
                 self._last_live_run = None
                 self._last_live_only = None
                 self._fingerprint, self._observed, self._source_path = None, False, ''
                 self._good_summary = None
-                self._summary.update(updated_at='', automatic=0, available=0, blocked=0, unknown=len(self.checks))
+                self._summary.update(updated_at='', automatic=0, available=0, blocked=0, unknown=active_count)
             self._summary['status'] = message + (' · last state kept' if self._observed else '')
             return dict(self._summary)

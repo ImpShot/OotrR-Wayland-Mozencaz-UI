@@ -15,23 +15,29 @@ from pathlib import Path
 from oot_rando.paths import resource, state_dir
 
 # (AP item, abbreviation, label, levels shown, colour when owned)
+# Rows:
+#   0..1: Base Equipment & Action Items (always shown)
+#   2:    Upgrades & Passes (toggleable via 'upgrades')
+#   3:    Great Fairy Rewards (toggleable via 'fairy_rewards')
+#   4:    Dungeon Rewards — Stones & Medallions (toggleable via 'rewards')
 EQUIPMENT, ITEMS, MAGIC = '#5f84b0', '#a9814a', '#8466b0'
 GRID = [
     [('Kokiri Sword', 'KS', 'Kokiri Sword', 1, EQUIPMENT), ('Biggoron Sword', 'BS', 'Biggoron\'s Sword', 1, EQUIPMENT),
      ('Deku Shield', 'DS', 'Deku Shield', 1, EQUIPMENT), ('Hylian Shield', 'HS', 'Hylian Shield', 1, EQUIPMENT),
      ('Mirror Shield', 'MS', 'Mirror Shield', 1, EQUIPMENT), ('Iron Boots', 'IB', 'Iron Boots', 1, EQUIPMENT),
-     ('Hover Boots', 'HB', 'Hover Boots', 1, EQUIPMENT), ('Progressive Strength Upgrade', 'St', 'Strength', 3, EQUIPMENT),
-     ('Progressive Scale', 'Sc', 'Scale', 2, EQUIPMENT)],
-    [('Slingshot', 'Sl', 'Slingshot', 3, ITEMS), ('Bow', 'Bow', 'Bow', 3, ITEMS),
+     ('Hover Boots', 'HB', 'Hover Boots', 1, EQUIPMENT), ('Slingshot', 'Sl', 'Slingshot', 3, ITEMS),
+     ('Boomerang', 'Bm', 'Boomerang', 1, ITEMS), ('Bottle', 'Bt', 'Bottle', 5, ITEMS)],
+    [('Bow', 'Bow', 'Bow', 3, ITEMS), ('Fire Arrows', 'FA', 'Fire Arrows', 1, MAGIC),
+     ('Ice Arrows', 'IA', 'Ice Arrows', 1, MAGIC), ('Light Arrows', 'LA', 'Light Arrows', 1, MAGIC),
      ('Bomb Bag', 'Bo', 'Bomb Bag', 3, ITEMS), ('Progressive Hookshot', 'Hk', 'Hookshot', 2, ITEMS),
-     ('Boomerang', 'Bm', 'Boomerang', 1, ITEMS), ('Megaton Hammer', 'MH', 'Megaton Hammer', 1, ITEMS),
-     ('Lens of Truth', 'LT', 'Lens of Truth', 1, ITEMS), ('Ocarina', 'Oc', 'Ocarina', 2, ITEMS),
-     ('Bottle', 'Bt', 'Bottle', 5, ITEMS)],
-    [('Magic Meter', 'Mg', 'Magic', 2, MAGIC), ('Dins Fire', 'Din', 'Din\'s Fire', 1, MAGIC),
-     ('Farores Wind', 'Far', 'Farore\'s Wind', 1, MAGIC), ('Nayrus Love', 'Nay', 'Nayru\'s Love', 1, MAGIC),
-     ('Fire Arrows', 'FA', 'Fire Arrows', 1, MAGIC), ('Ice Arrows', 'IA', 'Ice Arrows', 1, MAGIC),
-     ('Light Arrows', 'LA', 'Light Arrows', 1, MAGIC), ('Zeldas Letter', 'ZL', 'Zelda\'s Letter', 1, ITEMS),
-     ('Stone of Agony', 'SA', 'Echo Gem', 1, ITEMS)],
+     ('Megaton Hammer', 'MH', 'Megaton Hammer', 1, ITEMS), ('Lens of Truth', 'LT', 'Goggles of Truth', 1, MAGIC),
+     ('Ocarina', 'Oc', 'Ocarina', 2, ITEMS)],
+    [('Progressive Strength Upgrade', 'St', 'Strength', 3, EQUIPMENT), ('Progressive Scale', 'Sc', 'Scale', 2, EQUIPMENT),
+     ('Progressive Wallet', 'Wa', 'Wallet', 2, '#48c774'), ('Zeldas Letter', 'ZL', 'Zelda\'s Letter', 1, ITEMS),
+     ('Stone of Agony', 'SA', 'Echo Gem', 1, ITEMS), ('Gerudo Membership Card', 'GC', 'Gerudo Card', 1, '#de9331')],
+    [('Magic Meter', 'Mg', 'Magic', 2, MAGIC), ('Double Defense', 'DD', '2x Defense', 1, '#e35d6a'),
+     ('Dins Fire', 'Din', 'Din\'s Fire', 1, '#d45538'), ('Farores Wind', 'Far', 'Farore\'s Wind', 1, '#46b34f'),
+     ('Nayrus Love', 'Nay', 'Nayru\'s Love', 1, '#3b86e0')],
     [('Kokiri Emerald', 'KE', 'Kokiri Emerald', 1, '#3c9a5c'), ('Goron Ruby', 'GR', 'Goron Ruby', 1, '#b8463c'),
      ('Zora Sapphire', 'ZS', 'Zora Sapphire', 1, '#3c6fb8'), ('Forest Medallion', 'Fo', 'Forest Medallion', 1, '#3c8f4a'),
      ('Fire Medallion', 'Fi', 'Fire Medallion', 1, '#b8553a'), ('Water Medallion', 'Wa', 'Water Medallion', 1, '#3a74b8'),
@@ -48,22 +54,34 @@ ICONS = {
     'Hover Boots': ['Armor_Adult_HoverBoot'],
     'Progressive Strength Upgrade': ['Armor_Child_Gauntlet_Goron', 'Armor_Adult_Gauntlet_Silver', 'Armor_Adult_Gauntlet_Gold'],
     'Progressive Scale': ['Item_Scale_Silver', 'Item_Scale_Gold'],
+    'Progressive Wallet': ['Item_Wallet_Medium', 'Item_Wallet_Large'],
     'Slingshot': ['Weapon_Range_SlingShot', 'Item_BulletBag_Medium', 'Item_BulletBag_Large'],
     'Bow': ['Weapon_Range_Bow', 'Item_Quiver_Medium', 'Item_Quiver_Large'],
     'Bomb Bag': ['Item_BombBag_Small', 'Item_BombBag_Medium', 'Item_BombBag_Large'],
     'Progressive Hookshot': ['Item_Hookshot', 'Item_Longshot'], 'Boomerang': ['Item_Boomerang'],
     'Megaton Hammer': ['Item_Hammer'], 'Lens of Truth': ['Armor_GlassTruth'],
     'Ocarina': ['Item_Ocarina_Fairy', 'Item_Ocarina_Time'], 'Bottle': ['Item_Bottle'],
-    'Magic Meter': ['Item_FairyBless_MP', 'Item_FairyBless_MPDouble'], 'Dins Fire': ['Item_DinFire'],
+    'Magic Meter': ['Item_FairyBless_MP', 'Item_FairyBless_MPDouble'], 'Double Defense': ['Item_FairyBless_DefenseDouble'],
+    'Dins Fire': ['Item_DinFire'],
     'Farores Wind': ['Item_FaroreWind'], 'Nayrus Love': ['Item_NayruLove'], 'Fire Arrows': ['Item_Arrow_Fire'],
     'Ice Arrows': ['Item_Arrow_Ice'], 'Light Arrows': ['Item_Arrow_Light'], 'Zeldas Letter': ['Item_ZeldaLetter'],
+    'Rutos Letter': ['Item_Bottle_Letter'],
     'Stone of Agony': ['Item_AgonyStone'],
+    'Gerudo Membership Card': ['Item_Token_Gerudo'],
 }
 # Dungeon keys row: one cell per dungeon (tracker label -> abbreviation).
-KEY_ABBR = {'Forest Temple': 'FO', 'Fire Temple': 'FI', 'Water Temple': 'WA', 'Shadow Temple': 'SH',
-            'Spirit Temple': 'SP', 'Bottom of the Well': 'BW', 'Gerudo Training Ground': 'GTG',
-            "Ganon's Castle": 'GC'}
+KEY_ABBR = {
+    'Deku Tree': 'DT', 'Dodongos Cavern': 'DC', "Dodongo's Cavern": 'DC',
+    'Jabu Jabus Belly': 'JB', "Jabu-Jabu's Belly": 'JB',
+    'Forest Temple': 'FO', 'Fire Temple': 'FI', 'Water Temple': 'WA',
+    'Shadow Temple': 'SH', 'Spirit Temple': 'SP', 'Bottom of the Well': 'BW',
+    'Ice Cavern': 'IC', 'Gerudo Training Ground': 'GTG',
+    'Ganons Castle': 'GC', "Ganon's Castle": 'GC',
+}
+SMALL_KEY_ICON = 'Item_Dungeon_SmallKey'
 BOSS_KEY_ICON = 'Item_Dungeon_BossKey'
+MAP_ICON = 'Item_Dungeon_Map'
+COMPASS_ICON = 'Item_Dungeon_Compass'
 SONG_ROWS = [
     [('Zeldas Lullaby', 'ZL', 'Song_Lullaby', '#d8c448'),
      ('Eponas Song', 'Ep', 'Song_Epona', '#d67b38'),
@@ -77,6 +95,7 @@ SONG_ROWS = [
      ('Requiem of Spirit', 'Req', 'Song_Requiem', '#d99436'),
      ('Nocturne of Shadow', 'Noc', 'Song_Nocturne', '#8c56c4'),
      ('Prelude of Light', 'Pre', 'Song_Prelude', '#d8c448')],
+    [('Scarecrows Song', 'Sc', 'Song_Scarecrow', '#e3d8bf')],
 ]
 SHAPES = {'Kokiri Emerald': 'stone', 'Goron Ruby': 'stone', 'Zora Sapphire': 'stone'}   # others in row 4: medallions
 ICON_SIZE = 128   # cached PNG size; scaled down per cell
@@ -90,7 +109,7 @@ def icon_name(item, level):
 
 
 def all_icon_names():
-    return sorted({name for names in ICONS.values() for name in names} | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
+    return sorted({name for names in ICONS.values() for name in names} | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
 
 
 def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
@@ -106,25 +125,36 @@ def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
         line = []
         for item, abbr, label, levels, colour in row:
             level = int(inventory.get(item, 0))
+            eff_label = label
+            eff_icon = icon_name(item, level)
+            if item == 'Zeldas Letter' and int(inventory.get('Zeldas Letter', 0)) == 0 and int(inventory.get('Rutos Letter', 0)) > 0:
+                level = 1
+                eff_label = "Ruto's Letter"
+                eff_icon = icon_name('Rutos Letter', 1)
             if level:
                 state = 'owned'
             elif item in tracked and item in readable:
                 state = 'missing'
             else:
                 state = 'unknown'
-            line.append({'item': item, 'abbr': abbr, 'label': label, 'level': level,
+            line.append({'item': item, 'abbr': abbr, 'label': eff_label, 'level': level,
                          'levels': levels, 'colour': colour, 'state': state,
-                         'icon': icon_name(item, level),
+                         'icon': eff_icon,
                          'shape': SHAPES.get(item, 'medallion' if item.endswith('Medallion') else None)})
         cells.append(line)
     souls = sorted(item for item in tracked if item.startswith('Soul ('))
     soul_count = (sum(1 for item in souls if inventory.get(item)), len(souls)) if souls else None
-    done = sum(1 for check in checks if states.get(check['id'], {}).get('completed'))
+    active_checks = [c for c in (checks or ()) if not (isinstance(c, dict) and c.get('randomized') is False)]
+    done = sum(1 for check in active_checks if states.get(check['id'], {}).get('completed'))
     def _song_owned(name):
         if inventory.get(name, 0):
             return True
         alt = name.replace('s ', chr(39) + 's ')
-        return bool(inventory.get(alt, 0))
+        if inventory.get(alt, 0):
+            return True
+        if name in ('Scarecrows Song', 'Scarecrow Song'):
+            return bool(inventory.get('Scarecrow Song', 0) or inventory.get('Scarecrows Song', 0) or inventory.get("Scarecrow's Song", 0))
+        return False
 
     songs = [
         [{'item': item, 'abbr': abbr, 'icon': icon, 'colour': colour, 'owned': _song_owned(item)}
@@ -135,7 +165,7 @@ def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
                   'complete': (small is None or small[0] >= small[1]) and boss is not False}
                  for dungeon, small, boss in keys or ()]
     hearts_val = max(3, int(inventory.get('Hearts') or (3 + int(inventory.get('Heart Container', 0)) + int(inventory.get('Piece of Heart', 0)) // 4)))
-    return {'cells': cells, 'songs': songs, 'keys': key_cells, 'souls': soul_count, 'hearts': hearts_val, 'done': done, 'total': len(checks)}
+    return {'cells': cells, 'songs': songs, 'keys': key_cells, 'souls': soul_count, 'hearts': hearts_val, 'done': done, 'total': len(active_checks)}
 
 
 # ---------------------------------------------------------------- Windows window
@@ -598,7 +628,69 @@ if __name__ == '__main__':
     tk.Label(app, textvariable=tk.StringVar(value='Overlay demo: close this window to quit.')).pack(padx=20, pady=20)
     app.mainloop()
 
-def overlay_model(counts, readable, tracked, checks, states, keys=None):
+def _is_overlay_llr_check(chk) -> bool:
+    reg = str(chk.get("region") or chk.get("area") or "").strip().casefold()
+    if reg == "lon lon ranch":
+        return True
+    if reg != "hyrule field":
+        return False
+    name = str(chk.get("name") or chk.get("label") or "").strip().casefold()
+    cid = str(chk.get("id") or "").strip().casefold()
+    return name.startswith(("llr ", "llr_", "lon lon ")) or "lonlon" in cid
+
+
+def _is_overlay_lh_check(chk) -> bool:
+    reg = str(chk.get("region") or chk.get("area") or "").strip().casefold()
+    if reg == "lake hylia":
+        return True
+    if reg != "hyrule field":
+        return False
+    name = str(chk.get("name") or chk.get("label") or "").strip().casefold()
+    return name.startswith(("lh ", "lh_", "lake hylia"))
+
+
+def _check_matches_overlay_area(chk, low_area: str) -> bool:
+    if not low_area:
+        return False
+    if low_area == "lon lon ranch":
+        return _is_overlay_llr_check(chk)
+    if low_area == "lake hylia":
+        return _is_overlay_lh_check(chk)
+    reg = str(chk.get("region") or chk.get("area") or "").strip().casefold()
+    if low_area == "hyrule field":
+        return reg == "hyrule field" and not _is_overlay_llr_check(chk) and not _is_overlay_lh_check(chk)
+    return reg == low_area
+
+
+def check_matches_overlay_area(chk, area_name: str | None) -> bool:
+    """Return True iff ``chk`` belongs to ``area_name`` under the Current Area Checks HUD rules."""
+    low_area = str(area_name or "").strip().casefold()
+    return _check_matches_overlay_area(chk, low_area)
+
+
+def required_other_age(chk, st, current_age: str | None) -> str | None:
+    """Return 'adult' or 'child' when an uncompleted available/partial check requires swapping age, else None."""
+    age = str(current_age or "").strip().casefold()
+    if age not in ("child", "adult"):
+        return None
+    st_dict = st or {}
+    if st_dict.get("completed") or st_dict.get("access") not in ("available", "partial"):
+        return None
+    other = "adult" if age == "child" else "child"
+    lbl = str((chk or {}).get("label") or (chk or {}).get("name") or "").strip().casefold()
+    if lbl.endswith("(child)") and age != "child":
+        return "child"
+    if lbl.endswith("(adult)") and age != "adult":
+        return "adult"
+    avail_ages = st_dict.get("available_ages")
+    if avail_ages:
+        if age in avail_ages:
+            return None
+        return other
+    return None
+
+
+def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
         norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
@@ -616,6 +708,57 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None):
         else:
             hp_val = max(0, int((counts or {}).get("Piece of Heart", 0) or 0)) % 4
         model["heart_pieces"] = hp_val
+        hearts_n = max(3, int(model.get("hearts") or 3))
+        max_life = max(hearts_n * 4, int((counts or {}).get("MaxLife", 0) or 0))
+        if "CurrentLife" in (counts or {}):
+            cur_life = max(0, min(max_life, int((counts or {}).get("CurrentLife", 0) or 0)))
+        else:
+            cur_life = max_life
+        magic_lvl = max(0, min(2, int((counts or {}).get("Magic Meter", 0) or 0)))
+        max_mp = int((counts or {}).get("MaxMP", 0) or 0)
+        if max_mp <= 0:
+            max_mp = 96 if magic_lvl >= 2 else (48 if magic_lvl == 1 else 0)
+        if "CurrentMP" in (counts or {}):
+            cur_mp = max(0, min(max_mp, int((counts or {}).get("CurrentMP", 0) or 0))) if max_mp > 0 else 0
+        else:
+            cur_mp = max_mp
+        model["life"] = cur_life
+        model["max_life"] = max_life
+        model["magic"] = cur_mp
+        model["max_magic"] = max_mp
+        model["magic_level"] = magic_lvl
+        model["double_defense"] = bool((counts or {}).get("Double Defense", 0))
+        area_name = str(current_area or "").strip()
+        age_clean = str(current_age or "").strip().casefold()
+        if age_clean not in ("child", "adult"):
+            age_clean = ""
+        a_avail, a_now, a_done, a_total = 0, 0, 0, 0
+        if area_name and checks:
+            low_area = area_name.casefold()
+            for chk in checks:
+                if isinstance(chk, dict) and chk.get("randomized") is False:
+                    continue
+                if not _check_matches_overlay_area(chk, low_area):
+                    continue
+                a_total += 1
+                st = (states or {}).get(chk.get("id")) or {}
+                if st.get("completed"):
+                    a_done += 1
+                elif st.get("access") in ("available", "partial"):
+                    a_avail += 1
+                    if not age_clean or required_other_age(chk, st, age_clean) is None:
+                        a_now += 1
+        ac_payload = {
+            "area": area_name,
+            "available": a_avail,
+            "remaining": max(0, a_total - a_done),
+            "done": a_done,
+            "total": a_total,
+        }
+        if age_clean:
+            ac_payload["age"] = age_clean
+            ac_payload["available_now"] = a_now
+        model["area_checks"] = ac_payload
         bottle_icons = set(ICONS.get("Bottle", ("Item_Bottle",))) if "ICONS" in globals() else {"Item_Bottle"}
         for val in model.values():
             if not isinstance(val, list):
@@ -645,5 +788,32 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None):
                             cell["badge"] = str(b_cnt)
                         if "text" in cell and b_cnt > 0:
                             cell["text"] = str(b_cnt)
+    if isinstance(model, dict):
+        if dungeon_items is not None:
+            d_list = []
+            for entry in dungeon_items:
+                d = dict(entry)
+                d.setdefault("abbr", KEY_ABBR.get(d.get("dungeon", ""), str(d.get("dungeon", ""))[:2].upper()))
+                d_list.append(d)
+            model["dungeons"] = d_list
+        else:
+            model["dungeons"] = [
+                {
+                    "folder": "",
+                    "dungeon": k["dungeon"],
+                    "abbr": k["abbr"],
+                    "label": k["dungeon"],
+                    "era": "child" if k["abbr"] in ("DT", "DC", "JB", "BW") else "adult",
+                    "small": k["small"],
+                    "small_complete": (k["small"] is None) or (k["small"][0] >= k["small"][1]),
+                    "keyring_enabled": False,
+                    "keyring_collected": False,
+                    "boss": k["boss"],
+                    "map": None,
+                    "compass": None,
+                    "complete": bool(k.get("complete")),
+                }
+                for k in (model.get("keys") or ())
+            ]
     return model
 

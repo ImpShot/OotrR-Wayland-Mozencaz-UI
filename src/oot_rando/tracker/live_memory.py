@@ -62,6 +62,14 @@ ENUM_MGR_OFFSET = 0x248
 ENUM_ENTRY_SIZE = 56
 ENUM_VAL_OFFSET = 28
 ENUM_PROBE = 0xBC32CE24
+VECTOR3_MGR_OFFSET = 0x3C8
+VECTOR3_ENTRY_SIZE = 64
+VECTOR3_VAL_OFFSET = 36
+VECTOR3_PROBE = 0xDEBA7EAA  # unit forward vector (0, 0, 1)
+STRING64_MGR_OFFSET = 0x608
+STRING64_ENTRY_SIZE = 264
+STRING64_VAL_OFFSET = 116
+STRING64_PROBE = 0x1D6189DA  # Sequence_CurrentBanc
 from oot_rando.system import (  # noqa: F401  (moved to oot_rando.system, re-exported)
     EMULATOR_EXES,
     EXTRA_EMULATORS_KEY,
@@ -106,9 +114,36 @@ def parse_ints(table, entries, count):
     return parse_scalars(table, entries, count, INT_ENTRY_SIZE, INT_VAL_OFFSET, signed=True)
 
 
+def parse_strings(table, entries, count, entry_size=STRING64_ENTRY_SIZE, val_offset=STRING64_VAL_OFFSET, max_len=64):
+    """{hash: str} from a GameDataMgr open-addressing String table."""
+    result = {}
+    usable = len(table) - (len(table) % 8)
+    for offset in range(0, usable, 8):
+        key, index = struct.unpack_from('<II', table, offset)
+        if key != 0 and index < count:
+            start = index * entry_size + val_offset
+            chunk = entries[start : start + max_len]
+            raw = chunk.split(b'\x00', 1)[0]
+            result[key] = raw.decode('utf-8', 'replace')
+    return result
+
+
 def parse_enums(table, entries, count):
     """{hash: int} from GameDataMgr Enum table (56-byte entries, unsigned u32 at +28)."""
     return parse_scalars(table, entries, count, ENUM_ENTRY_SIZE, ENUM_VAL_OFFSET, signed=False)
+
+
+def parse_vectors(table, entries, count, entry_size=VECTOR3_ENTRY_SIZE, val_offset=VECTOR3_VAL_OFFSET):
+    """{hash: (x, y, z)} from GameDataMgr Vector3 table (64-byte entries, 3x float32 at +36)."""
+    result = {}
+    max_entries = (len(entries) // entry_size) if entry_size > 0 else 0
+    limit = min(count, max_entries)
+    usable = len(table) - (len(table) % 8)
+    for offset in range(0, usable, 8):
+        key, index = struct.unpack_from('<II', table, offset)
+        if key and index < limit:
+            result[key] = struct.unpack_from('<fff', entries, index * entry_size + val_offset)
+    return result
 
 
 def parse_bools(table, entries, count):
@@ -826,6 +861,19 @@ class LiveGameData:
             digest.update(raw_enums)
         except (LiveUnavailable, OverflowError) as error:
             snapshot['enum_status'] = str(error)
+        try:
+            snapshot['strings'], raw_strings = self._string_table(
+                manager, STRING64_MGR_OFFSET, STRING64_ENTRY_SIZE, STRING64_VAL_OFFSET, probe=STRING64_PROBE
+            )
+            digest.update(raw_strings)
+        except (LiveUnavailable, OverflowError) as error:
+            snapshot['strings_status'] = str(error)
+        try:
+            snapshot['vectors'] = self._vector_table(
+                manager, VECTOR3_MGR_OFFSET, VECTOR3_ENTRY_SIZE, VECTOR3_VAL_OFFSET, probe=VECTOR3_PROBE
+            )
+        except (LiveUnavailable, OverflowError) as error:
+            snapshot['vectors_status'] = str(error)
         snapshot['sha256'] = digest.hexdigest()
         return snapshot
 
@@ -844,6 +892,35 @@ class LiveGameData:
         pack_fmt = "<Ii" if signed else "<II"
         packed = b"".join(struct.pack(pack_fmt, k, values[k]) for k in sorted(values))
         return values, packed
+
+    def _string_table(self, manager, mgr_offset, entry_size, val_offset, *, max_len=64, probe=None):
+        count = self.u32(manager + mgr_offset + 0x08)
+        entries = self.u64(manager + mgr_offset + 0x10)
+        table = self.u64(manager + mgr_offset + 0x18)
+        size = self.u32(manager + mgr_offset + 0x24)
+        if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
+            raise LiveUnavailable('unexpected GameData string table')
+        raw_table = self.memory.read(table, size * 8)
+        raw_entries = self.memory.read(entries, count * entry_size)
+        values = parse_strings(raw_table, raw_entries, count, entry_size, val_offset, max_len=max_len)
+        if probe is not None and probe not in values:
+            raise LiveUnavailable('GameData string probe not found')
+        packed = b''.join(struct.pack('<I', k) + values[k].encode('utf-8') + b'\x00' for k in sorted(values))
+        return values, packed
+
+    def _vector_table(self, manager, mgr_offset, entry_size, val_offset, *, probe=None):
+        count = self.u32(manager + mgr_offset + 0x08)
+        entries = self.u64(manager + mgr_offset + 0x10)
+        table = self.u64(manager + mgr_offset + 0x18)
+        size = self.u32(manager + mgr_offset + 0x24)
+        if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
+            raise LiveUnavailable('unexpected GameData vector table')
+        raw_table = self.memory.read(table, size * 8)
+        raw_entries = self.memory.read(entries, count * entry_size)
+        values = parse_vectors(raw_table, raw_entries, count, entry_size, val_offset)
+        if probe is not None and probe not in values:
+            raise LiveUnavailable('GameData vector probe not found')
+        return values
 
     def _bool64(self, manager):
         """({key: True} of the set Bool64bitKey flags, raw records), or LiveUnavailable."""
