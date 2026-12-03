@@ -223,56 +223,106 @@ def _diff_edits(base_toks, side_toks):
     return edits
 
 
-def merge_msbt_text_three_way(base_raw, left_raw, right_raw):
-    """3-way merge two MSBT messages sharing ``base_raw``, preserving disjoint edits and control tags."""
+def _edits_overlap(a, b):
+    """True when two ``(start, end, replacement)`` base-token hunks touch the same base span."""
+    (s1, e1, _), (s2, e2, _) = a, b
+    if s1 == s2:
+        return True
+    return s1 < e2 and s2 < e1
+
+
+def merge_msbt_text_three_way_ex(base_raw, left_raw, right_raw):
+    """3-way merge two MSBT messages sharing ``base_raw``.
+
+    Every non-overlapping hunk from both sides is kept (control tags stay atomic). Where both sides
+    rewrote the same words, the right (higher-priority) side wins for that hunk only, so the rest of
+    the left side's changes in the message survive. Returns ``(merged_raw, dropped_left_hunks)``.
+    """
     if left_raw == base_raw or left_raw == right_raw:
-        return bytes(right_raw)
+        return bytes(right_raw), 0
     if right_raw == base_raw:
-        return bytes(left_raw)
+        return bytes(left_raw), 0
     b_toks = tokenize_msbt_message(base_raw)
     l_toks = tokenize_msbt_message(left_raw)
     r_toks = tokenize_msbt_message(right_raw)
     if b_toks is None or l_toks is None or r_toks is None:
-        return bytes(right_raw)
+        return bytes(right_raw), 1
 
-    l_edits = _diff_edits(b_toks, l_toks)
     r_edits = _diff_edits(b_toks, r_toks)
+    l_edits = _diff_edits(b_toks, l_toks)
+    kept_left = [le for le in l_edits if not any(_edits_overlap(le, re_) for re_ in r_edits)]
+    dropped = len(l_edits) - len(kept_left)
+    hunks = sorted(kept_left + r_edits, key=lambda h: (h[0], h[1]))
     out = []
     cur = 0
-    li = 0
-    ri = 0
-    while li < len(l_edits) or ri < len(r_edits):
-        if ri >= len(r_edits) or (li < len(l_edits) and l_edits[li][1] <= r_edits[ri][0] and (
-            l_edits[li][0] < r_edits[ri][0] or l_edits[li][1] < r_edits[ri][1]
-        )):
-            s, e, rep = l_edits[li]
-            out.extend(b_toks[cur:s])
-            out.extend(rep)
-            cur = e
-            li += 1
-        elif li >= len(l_edits) or (r_edits[ri][1] <= l_edits[li][0] and (
-            r_edits[ri][0] < l_edits[li][0] or r_edits[ri][1] < l_edits[li][1]
-        )):
-            s, e, rep = r_edits[ri]
-            out.extend(b_toks[cur:s])
-            out.extend(rep)
-            cur = e
-            ri += 1
-        else:
-            # Overlapping token span: if exact same base span, prefer right (higher-priority layer);
-            # otherwise fall back to right_raw as a whole to avoid malformed grammar/tags.
-            ls, le, _ = l_edits[li]
-            rs, re_, rrep = r_edits[ri]
-            if ls == rs and le == re_:
-                out.extend(b_toks[cur:rs])
-                out.extend(rrep)
-                cur = re_
-                li += 1
-                ri += 1
-            else:
-                return bytes(right_raw)
+    for s_idx, e_idx, rep in hunks:
+        if s_idx < cur:   # defensive: never emit overlapping hunks
+            dropped += 1
+            continue
+        out.extend(b_toks[cur:s_idx])
+        out.extend(rep)
+        cur = e_idx
     out.extend(b_toks[cur:])
-    return b''.join(out) + b'\0'
+    return b''.join(out) + b'\0', dropped
+
+
+def merge_msbt_text_three_way(base_raw, left_raw, right_raw):
+    """3-way merge two MSBT messages sharing ``base_raw``, preserving disjoint edits and control tags."""
+    return merge_msbt_text_three_way_ex(base_raw, left_raw, right_raw)[0]
+
+
+def _terminated(raw):
+    raw = bytes(raw)
+    return raw if raw.endswith(b'\0') else raw + b'\0'
+
+
+def _semantic(raw):
+    """Comparison key for a message: ignores a missing trailing NUL and CRLF vs LF line endings."""
+    if raw is None:
+        return None
+    return bytes(raw).rstrip(b'\0').replace(b'\r\n', b'\n')
+
+
+def read_messages(data):
+    """Leniently read ``{label: NUL-terminated raw text}`` from an MSBT, or ``None`` if unreadable.
+
+    Unlike :func:`load`, extra sections (ATR1, NLI1, TSY1...) and a mismatched size field are tolerated,
+    so dialogue from mods written by other tools can still be merged label by label.
+    """
+    if not data or len(data) < 0x20 or data[:8] != MAGIC:
+        return None
+    try:
+        if data[8:10] != b'\xff\xfe' or data[0x0c] != 0:
+            return None   # only the remake's UTF-8 little-endian layout carries compatible control tags
+        count = struct.unpack_from('<H', data, 0x0e)[0]
+        offset, body = 0x20, {}
+        for _ in range(count):
+            if offset + 0x10 > len(data):
+                break
+            magic = bytes(data[offset:offset + 4])
+            size = struct.unpack_from('<I', data, offset + 4)[0]
+            body.setdefault(magic, bytes(data[offset + 0x10:offset + 0x10 + size]))
+            offset = (offset + 0x10 + size + 15) & ~15
+        lbl, txt = body.get(b'LBL1'), body.get(b'TXT2')
+        if lbl is None or txt is None:
+            return None
+        number = struct.unpack_from('<I', txt, 0)[0]
+        offsets = list(struct.unpack_from(f'<{number}I', txt, 4)) + [len(txt)]
+        texts = [txt[offsets[i]:offsets[i + 1]] for i in range(number)]
+        buckets = struct.unpack_from('<I', lbl, 0)[0]
+        out = {}
+        for bucket in range(buckets):
+            n_lbl, position = struct.unpack_from('<II', lbl, 4 + 8 * bucket)
+            for _ in range(n_lbl):
+                length = lbl[position]
+                name = lbl[position + 1:position + 1 + length].decode('utf-8')
+                index = struct.unpack_from('<I', lbl, position + 1 + length)[0]
+                if 0 <= index < len(texts):
+                    out[name] = _terminated(texts[index])
+                position += 5 + length
+        return out
+    except Exception:
+        return None
 
 
 def normalize_msbt_terminators(data):
@@ -288,66 +338,74 @@ def normalize_msbt_terminators(data):
         return data
     if all(text.endswith(b'\0') for text in message.texts):
         return data
-    message.texts = [text if text.endswith(b'\0') else bytes(text) + b'\0' for text in message.texts]
+    message.texts = [_terminated(text) for text in message.texts]
     return dump(message)
 
 
-def merge_msbt_layers_with_bases(target_base_data, layers):
+def merge_msbt_layers_with_bases(target_base_data, layers, conflicts=None):
     """Merge ``[(layer_msbt_bytes, layer_base_msbt_bytes), ...]`` per-label onto ``target_base_data``.
 
-    Messages missing their trailing NUL (written by some mod tools) are normalized first, so a label
-    that only differs from vanilla by that terminator is not mistaken for an edit.
+    Dialogue-protection rules, applied to every layer in priority order (last layer wins conflicts):
+      * Only real edits count: a label equal to its own base or to the current vanilla text (ignoring a
+        missing trailing NUL or CRLF line endings) never overrides another layer's change.
+      * Labels a layer deleted are kept from vanilla; labels a layer added are kept.
+      * Two layers editing the same label are merged word by word; only the overlapping words fall back
+        to the higher-priority layer. Each such case is appended to ``conflicts`` (if a list is given).
+      * The output always starts from vanilla, so labels a mod built on an older game version lacks
+        are never lost, and every message is written NUL-terminated.
     Returns ``(merged_msbt_bytes, modified_label_count)``.
     """
+    layers = list(layers or ())
     target_base_data = normalize_msbt_terminators(target_base_data)
-    layers = [
-        (normalize_msbt_terminators(blob), normalize_msbt_terminators(own_base))
-        for blob, own_base in (layers or ())
-    ]
-    if not layers:
-        if target_base_data is None:
-            raise ValueError('No MSBT layers provided.')
-        return bytes(target_base_data), 0
-
-    if target_base_data is not None and all(l_base == target_base_data for _, l_base in layers):
-        effective = [bytes(blob) for blob, _ in layers if blob != target_base_data]
-        if not effective:
-            return bytes(target_base_data), 0
-        if len(effective) == 1:
-            base_m = load(target_base_data)
-            one_m = load(effective[0])
-            diff_cnt = sum(1 for lbl, idx in one_m.labels.items() if one_m.texts[idx] != base_m.get(lbl))
-            return effective[0], diff_cnt
-
-    working = load(target_base_data if target_base_data is not None else layers[0][0])
-    target_base_m = load(target_base_data) if target_base_data is not None else None
-    touched = set()
-    base_cache = {}
+    working = None
     if target_base_data is not None:
-        base_cache[bytes(target_base_data)] = target_base_m
+        try:
+            working = load(target_base_data)
+        except Exception:
+            working = None
+    target_msgs = read_messages(target_base_data) if target_base_data is not None else None
+    if working is None:
+        for blob, _ in layers:
+            try:
+                working = load(normalize_msbt_terminators(blob))
+                break
+            except Exception:
+                continue
+    if working is None:
+        raise ValueError('No readable MSBT layer to merge onto.')
+    working.texts = [_terminated(t) for t in working.texts]
+    if not layers:
+        return dump(working), 0
 
-    start_idx = 0 if target_base_data is not None else 1
-    for blob, own_base in layers[start_idx:]:
-        layer_m = load(blob)
-        own_base_m = None
-        if own_base is not None:
-            own_key = bytes(own_base)
-            own_base_m = base_cache.get(own_key)
-            if own_base_m is None:
-                own_base_m = load(own_key)
-                base_cache[own_key] = own_base_m
-
-        for lbl, idx in layer_m.labels.items():
-            l_raw = layer_m.texts[idx]
-            ref_base = own_base_m if own_base_m is not None else target_base_m
-            b_raw = ref_base.get(lbl) if ref_base is not None else working.get(lbl)
-            if l_raw == b_raw:
+    touched = set()
+    original = {lbl: working.get(lbl) for lbl in working.labels}
+    for layer_no, (blob, own_base) in enumerate(layers):
+        layer_msgs = read_messages(blob)
+        if layer_msgs is None:
+            if conflicts is not None:
+                conflicts.append(('<unreadable layer>', layer_no, 0))
+            continue
+        own_msgs = read_messages(own_base) if own_base is not None else None
+        ref_msgs = own_msgs if own_msgs is not None else target_msgs
+        for lbl, l_raw in layer_msgs.items():
+            l_key = _semantic(l_raw)
+            b_raw = ref_msgs.get(lbl) if ref_msgs is not None else original.get(lbl)
+            if b_raw is not None and l_key == _semantic(b_raw):
+                continue
+            vanilla_raw = target_msgs.get(lbl) if target_msgs is not None else original.get(lbl)
+            if vanilla_raw is not None and l_key == _semantic(vanilla_raw):
                 continue
             cur_raw = working.get(lbl)
-            if lbl in touched and cur_raw is not None and b_raw is not None and cur_raw != l_raw:
-                merged_raw = merge_msbt_text_three_way(b_raw, cur_raw, l_raw)
-                working.set_raw(lbl, merged_raw)
-            else:
+            if lbl in touched and cur_raw is not None and _semantic(cur_raw) != l_key:
+                merge_base = vanilla_raw if vanilla_raw is not None else b_raw
+                if merge_base is None:
+                    merged_raw, dropped = bytes(l_raw), 1
+                else:
+                    merged_raw, dropped = merge_msbt_text_three_way_ex(_terminated(merge_base), cur_raw, l_raw)
+                working.set_raw(lbl, _terminated(merged_raw))
+                if dropped and conflicts is not None:
+                    conflicts.append((lbl, layer_no, dropped))
+            elif lbl not in touched or cur_raw is None:
                 working.set_raw(lbl, l_raw)
             touched.add(lbl)
 
@@ -356,9 +414,9 @@ def merge_msbt_layers_with_bases(target_base_data, layers):
     return dump(working), len(touched)
 
 
-def merge_msbt_layers(base_data, layer_blobs):
+def merge_msbt_layers(base_data, layer_blobs, conflicts=None):
     """Merge 1+ MSBT byte buffers per-label against optional ``base_data``."""
-    return merge_msbt_layers_with_bases(base_data, [(b, base_data) for b in layer_blobs])
+    return merge_msbt_layers_with_bases(base_data, [(b, base_data) for b in layer_blobs], conflicts=conflicts)
 
 
 def _split_pouch_stem(label):

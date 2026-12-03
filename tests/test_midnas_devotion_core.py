@@ -599,6 +599,102 @@ class MergerAndPreflightTests(unittest.TestCase):
         self.assertTrue(all(t.endswith(b"\x00") for t in msbt.load(alone_b).texts))
         self.assertEqual(msbt.load(alone_b).get("Weapon_Sword_Kokiri_Name"), b"Fierce Deity Sword\x00")
 
+    def test_dialogue_protection_rules_across_many_mods(self):
+        base_b = _make_msbt(
+            {
+                "Greeting": b"Hello, young man!\x00",
+                "Two_Lines": b"Welcome to Kakariko.\nPlease enjoy your stay, young man.\x00",
+                "New_In_110": b"Text added by game update 1.1.0\x00",
+                "Shop_Name": b"Bazaar\x00",
+                "Bye": b"Farewell!\x00",
+            }
+        )
+        # Character mod: changes pronouns in two places of the same message.
+        zelda_b = _make_msbt(
+            {
+                "Greeting": b"Hello, young woman!\x00",
+                "Two_Lines": b"Welcome to Kakariko.\nPlease enjoy your stay, young woman.\x00",
+                "New_In_110": b"Text added by game update 1.1.0\x00",
+                "Shop_Name": b"Bazaar\x00",
+                "Bye": b"Farewell!\x00",
+            }
+        )
+        # Mod built on game 1.0.0 with a CRLF-writing tool: lacks the 1.1.0 label, deletes "Bye",
+        # only really edits Shop_Name.
+        old_tool_b = _make_msbt(
+            {
+                "Greeting": b"Hello, young man!\x00",
+                "Two_Lines": b"Welcome to Kakariko.\r\nPlease enjoy your stay, young man.\x00",
+                "Shop_Name": b"Grand Bazaar\x00",
+            }
+        )
+        # Randomizer: rewrites the town name (same message as the pronoun edit) and adds a label.
+        rando_b = _make_msbt(
+            {
+                "Greeting": b"Hello, young man!\x00",
+                "Two_Lines": b"Welcome to Randomizer Town.\nPlease enjoy your stay, young man.\x00",
+                "New_In_110": b"Text added by game update 1.1.0\x00",
+                "Shop_Name": b"Bazaar\x00",
+                "Bye": b"Farewell!\x00",
+                "Item_Rando_Name": b"Archipelago Item\x00",
+            }
+        )
+        conflicts: list = []
+        merged_b, _ = msbt.merge_msbt_layers(base_b, [zelda_b, old_tool_b, rando_b], conflicts=conflicts)
+        parsed = msbt.load(merged_b)
+        self.assertEqual(parsed.get("Greeting"), b"Hello, young woman!\x00")
+        # Zelda's pronoun and the randomizer's town name both survive in one message; CRLF copy ignored.
+        self.assertEqual(
+            parsed.get("Two_Lines"), b"Welcome to Randomizer Town.\nPlease enjoy your stay, young woman.\x00"
+        )
+        self.assertEqual(parsed.get("New_In_110"), b"Text added by game update 1.1.0\x00")
+        self.assertEqual(parsed.get("Bye"), b"Farewell!\x00")
+        self.assertEqual(parsed.get("Shop_Name"), b"Grand Bazaar\x00")
+        self.assertEqual(parsed.get("Item_Rando_Name"), b"Archipelago Item\x00")
+        self.assertEqual(conflicts, [])
+
+        # Single outdated mod: vanilla labels it lacks are still present.
+        alone_b, _ = msbt.merge_msbt_layers(base_b, [old_tool_b])
+        alone = msbt.load(alone_b)
+        self.assertEqual(alone.get("New_In_110"), b"Text added by game update 1.1.0\x00")
+        self.assertEqual(alone.get("Bye"), b"Farewell!\x00")
+        self.assertEqual(alone.get("Two_Lines"), b"Welcome to Kakariko.\nPlease enjoy your stay, young man.\x00")
+
+    def test_dialogue_overlap_keeps_non_overlapping_words_and_reports_conflict(self):
+        base = b"The Kokiri Sword rests in the forest, young man.\x00"
+        left = b"The Razor Sword rests in the forest, young woman.\x00"
+        right = b"The Fierce Deity Sword rests in the forest, young man.\x00"
+        merged, dropped = msbt.merge_msbt_text_three_way_ex(base, left, right)
+        self.assertEqual(merged, b"The Fierce Deity Sword rests in the forest, young woman.\x00")
+        self.assertEqual(dropped, 1)
+
+        base_b = _make_msbt({"Sword": base})
+        conflicts: list = []
+        merged_b, _ = msbt.merge_msbt_layers(base_b, [_make_msbt({"Sword": left}), _make_msbt({"Sword": right})],
+                                             conflicts=conflicts)
+        self.assertEqual(msbt.load(merged_b).get("Sword"), b"The Fierce Deity Sword rests in the forest, young woman.\x00")
+        self.assertEqual([c[0] for c in conflicts], ["Sword"])
+
+    def test_dialogue_merge_reads_mods_with_extra_msbt_sections(self):
+        base_b = _make_msbt({"Talk": b"Hi!\x00", "Other": b"Vanilla other\x00"})
+        mod_plain = _make_msbt({"Talk": b"Hey there!\x00", "Other": b"Vanilla other\x00"})
+        # Append an ATR1 section the way other LMS tools write it; strict load() rejects this file.
+        atr_body = struct.pack("<II", 2, 0)
+        extra = bytearray(b"ATR1" + struct.pack("<I", len(atr_body)) + bytes(8) + atr_body)
+        extra += b"\xab" * (-len(extra) % 16)
+        mod_atr = bytearray(mod_plain) + extra
+        struct.pack_into("<H", mod_atr, 0x0E, 3)
+        struct.pack_into("<I", mod_atr, 0x12, len(mod_atr))
+        with self.assertRaises(ValueError):
+            msbt.load(bytes(mod_atr))
+        self.assertEqual(msbt.read_messages(bytes(mod_atr))["Talk"], b"Hey there!\x00")
+
+        rando_b = _make_msbt({"Talk": b"Hi!\x00", "Other": b"Rando other\x00"})
+        merged_b, _ = msbt.merge_msbt_layers(base_b, [bytes(mod_atr), rando_b])
+        parsed = msbt.load(merged_b)
+        self.assertEqual(parsed.get("Talk"), b"Hey there!\x00")
+        self.assertEqual(parsed.get("Other"), b"Rando other\x00")
+
     def test_mals_sarc_merge_enforces_8byte_alignment_and_100_to_110_promotion(self):
         with tempfile.TemporaryDirectory() as td:
             romfs = os.path.join(td, "romfs")

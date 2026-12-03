@@ -426,14 +426,11 @@ def merge_actor_pack_layers(
                 and low_entry.endswith((".bgyml", ".byml"))
             ):
                 writer.files[entry.name] = _merge_bgyml_three_way(base_data, existing, data)
-            elif (
-                base_data is not None
-                and existing is not None
-                and existing != base_data
-                and low_entry.endswith(".msbt")
-            ):
+            elif base_data is not None and low_entry.endswith(".msbt"):
+                # Always merge dialogue label-by-label onto vanilla so one mod never wipes another's text.
                 try:
-                    merged_msbt, _ = msbt.merge_msbt_layers(base_data, [existing, data])
+                    prior = [existing] if (existing is not None and existing != base_data) else []
+                    merged_msbt, _ = msbt.merge_msbt_layers(base_data, prior + [data])
                     writer.files[entry.name] = merged_msbt
                 except Exception:
                     writer.files[entry.name] = data
@@ -1012,10 +1009,13 @@ def merge_mals_layers(
     *,
     synthesize_shop_captions: bool = False,
     actor_aliases: Optional[Mapping[str, str]] = None,
+    conflicts: Optional[List[str]] = None,
 ) -> Tuple[int, int, int]:
     """N-way label-level merge of ``Mals/*.sarc*`` archives with 8-byte SARC alignment.
 
     Each element of ``layer_entries`` is ``(layer_sarc_path, layer_own_base_sarc_path)``.
+    Dialogue labels both layers rewrote in the same words (higher-priority layer kept for those words)
+    are appended to ``conflicts`` as ``"<msbt>:<label>"`` strings when a list is given.
     Returns ``(uncompressed_sarc_size, multi_layer_msbt_count, synthesized_shop_caption_count)``.
     """
     valid_layers = [(lp, bp) for lp, bp in layer_entries if lp and os.path.isfile(lp)]
@@ -1078,14 +1078,18 @@ def merge_mals_layers(
                 continue
 
             if entry_name.lower().endswith(".msbt"):
+                label_conflicts: List[Tuple[str, int, int]] = []
                 try:
-                    merged_msbt, _ = msbt.merge_msbt_layers_with_bases(t_base_bytes, edits)
+                    merged_msbt, _ = msbt.merge_msbt_layers_with_bases(t_base_bytes, edits, conflicts=label_conflicts)
                     merged_files[entry_name] = merged_msbt
                     if len(edits) >= 2:
                         multi_merged_msbts += 1
+                    if conflicts is not None:
+                        conflicts.extend(f"{entry_name}:{lbl}" for lbl, _, _ in label_conflicts)
                     continue
                 except Exception:
-                    pass
+                    if conflicts is not None:
+                        conflicts.append(f"{entry_name}:<whole file, unreadable dialogue>")
             merged_files[entry_name] = edits[-1][0]
     else:
         # Fallback when vanilla base archive is unavailable on disk: start from first layer

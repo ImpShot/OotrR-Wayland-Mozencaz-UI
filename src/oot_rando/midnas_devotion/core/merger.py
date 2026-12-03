@@ -839,6 +839,7 @@ def run_build(
                             shutil.copy2(l_entries[0][0], o_mal)
                         return c_mal, len(raw_m) + 8192, 0, 0
 
+                job_conflicts: List[str] = []
                 sarc_sz, multi_cnt, shop_cnt = merge_mals_layers(
                     b_opt,
                     l_entries,
@@ -846,9 +847,13 @@ def run_build(
                     codecs,
                     synthesize_shop_captions=bool(rando_src),
                     actor_aliases=actor_aliases,
+                    conflicts=job_conflicts,
                 )
+                if job_conflicts:
+                    dialogue_conflicts[_mname] = job_conflicts
                 return c_mal, sarc_sz + 8192, multi_cnt, shop_cnt
 
+            dialogue_conflicts: Dict[str, List[str]] = {}
             total_multi_msbt = 0
             max_shop_caps = 0
             mal_workers = io_workers(len(mal_jobs), min_tasks=2)
@@ -869,6 +874,15 @@ def run_build(
                 f"5. Processed {len(merged_mals_sizes)} Mals dialogue archive(s) "
                 f"(label-merged {total_multi_msbt} overlapping MSBT(s)/locale, +{max_shop_caps} shop caption(s))"
             )
+            if dialogue_conflicts:
+                worst_mal, worst = max(dialogue_conflicts.items(), key=lambda kv: len(kv[1]))
+                log(
+                    f"   ! {len(worst)} dialogue line(s) rewritten by more than one layer in the same words "
+                    f"({worst_mal}); the later layer in load order kept those words: {worst[:6]}"
+                    + (" ..." if len(worst) > 6 else "")
+                )
+            else:
+                log("   Dialogue: every layer's edits merged with no overlapping word conflicts.")
             emit_progress(72)
 
             # 6. Merge RESTBL entries + headroom across character, all visual/model mods, and Mals/UI.
