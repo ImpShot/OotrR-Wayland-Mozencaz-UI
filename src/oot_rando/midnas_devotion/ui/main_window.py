@@ -59,18 +59,22 @@ from oot_rando.midnas_devotion.core.config import (
     CoreModEntry,
     SeedInfo,
     StandaloneMod,
+    _is_character_mod_dir,
     _norm_path_key,
     clean_subprocess_env,
     pretty_mod_name,
+    resolve_mod_folder_input,
 )
 from oot_rando.native_dialogs import open_in_file_manager
 from oot_rando.midnas_devotion.core.merger import BuildOptions, run_build
 from oot_rando.midnas_devotion.core.preflight import (
-    SUPPORTED_ARCHIVE_EXTS,
     ArchiveHandle,
     install_archive_to_dir,
+    is_character_archive_variant,
+    is_supported_archive_path,
     list_archive_variants,
     sanitize_mod_name,
+    strip_archive_ext,
 )
 from oot_rando.midnas_devotion.ui.midna_dance import MidnaDanceWidget
 from oot_rando.midnas_devotion.ui.mod_files_dialog import ModFilesDialog
@@ -153,7 +157,7 @@ def _extract_archive_paths(mime_data) -> List[str]:
     for url in mime_data.urls():
         if url.isLocalFile():
             p = url.toLocalFile()
-            if os.path.isfile(p) and os.path.splitext(p)[1].lower() in SUPPORTED_ARCHIVE_EXTS:
+            if is_supported_archive_path(p):
                 paths.append(p)
     return paths
 
@@ -1956,17 +1960,30 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         try:
+            resolved_folder = resolve_mod_folder_input(folder, kind_label="mod")
+            link_as_char = False
+            if _is_character_mod_dir(resolved_folder):
+                choice = QMessageBox.question(
+                    self,
+                    "Playable Character Mod Detected",
+                    f"'{pretty_mod_name(os.path.basename(resolved_folder))}' replaces Link's player model/actor files.\n\n"
+                    "Link it into Step 1 (Playable Character) instead of Step 3 (Extra Mods) "
+                    "so characters stay cleanly separated?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if choice == QMessageBox.StandardButton.Cancel:
+                    return
+                link_as_char = choice == QMessageBox.StandardButton.Yes
+
             from oot_rando.midnas_devotion.core.dedupe import (
-                ExistingModTarget,
                 check_mod_duplicates,
+                collect_existing_mod_targets,
                 fingerprint_mod_dir,
             )
             from oot_rando.midnas_devotion.ui.dedupe_dialog import prompt_duplicate_resolution
-            active_targets = [
-                ExistingModTarget(name=m.name, path=m.source_path, origin=m.origin)
-                for m in self.standalone_mods
-            ]
-            cand_fp = fingerprint_mod_dir(folder)
+            active_targets = collect_existing_mod_targets(self.cfg, self.standalone_mods)
+            cand_fp = fingerprint_mod_dir(resolved_folder)
             matches = check_mod_duplicates(cand_fp, active_targets)
             if matches:
                 action, _ = prompt_duplicate_resolution(
@@ -1979,7 +1996,14 @@ class MainWindow(QMainWindow):
                 )
                 if action == "cancel":
                     return
-            name = self.cfg.add_mod_folder_to_list(folder)
+            if link_as_char:
+                entry = self.cfg.link_custom_core_mod("character", resolved_folder)
+                self.refresh_all()
+                self._select_combo_by_path(self.char_combo, entry.path)
+                self._set_status_style("ok")
+                self.status_lbl.setText(f"✓  Linked character mod '{pretty_mod_name(entry.name)}' into Step 1.")
+                return
+            name = self.cfg.add_mod_folder_to_list(resolved_folder)
         except Exception as exc:
             QMessageBox.warning(self, "Invalid Mod Folder", str(exc))
             return
@@ -2047,7 +2071,7 @@ class MainWindow(QMainWindow):
                 suggested = (
                     os.path.basename(chosen_variant)
                     if chosen_variant
-                    else os.path.splitext(os.path.basename(path))[0]
+                    else strip_archive_ext(path)
                 )
                 mod_name, ok = self._prompt_text_input(
                     "Name Mod",
@@ -2064,6 +2088,22 @@ class MainWindow(QMainWindow):
                         f"'{safe_name}' is a reserved system mod name. Please pick a different name.",
                     )
                     return
+
+                if not select_in_char and is_character_archive_variant(arc, chosen_variant):
+                    choice = QMessageBox.question(
+                        self,
+                        "Playable Character Mod Detected",
+                        f"'{safe_name}' replaces Link's player model/actor files.\n\n"
+                        "Install it into Step 1 (Playable Character) instead of Step 3 (Extra Mods) "
+                        "so characters stay cleanly separated?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Yes,
+                    )
+                    if choice == QMessageBox.StandardButton.Cancel:
+                        return
+                    if choice == QMessageBox.StandardButton.Yes:
+                        select_in_char = True
+                        target_parent_dir = self.cfg.core_slot_dir("character")
 
                 from oot_rando.midnas_devotion.core.dedupe import (
                     check_mod_duplicates,
@@ -2979,7 +3019,7 @@ class MainWindow(QMainWindow):
             parts.append("Vanilla Playthrough (No Randomizer)")
 
         enabled = self._enabled_standalone_mods()
-        active_mods = [m for m in enabled if not self.cfg.is_malon_skeleton_conflict(char_path, m.source_path)]
+        active_mods = [m for m in enabled if not self.cfg.detect_skeleton_conflict(char_path, m.source_path)]
         merged_cnt = sum(1 for m in active_mods if self.cfg.mod_merge_kind(m) != "standalone")
         dropin_cnt = len(active_mods) - merged_cnt
 
@@ -2990,7 +3030,19 @@ class MainWindow(QMainWindow):
         if not active_mods:
             parts.append("0 Extra Mods")
 
-        self.summary_label.setText("Loadout:   " + "  +  ".join(parts))
+        summary_txt = "Loadout:   " + "  +  ".join(parts)
+        active_meta = self.cfg.read_active_merge_meta()
+        active_sig = str(active_meta.get("merge_signature") or "") if isinstance(active_meta, dict) else ""
+        if active_sig:
+            cur_sig = self.cfg.compute_merge_signature(
+                char_path=char_path,
+                rando_path=seed_path,
+                enabled_standalone=enabled,
+                prefer_rando_logo=self.cb_prefer_rando_logo.isChecked(),
+            )
+            if cur_sig != active_sig:
+                summary_txt += "   ·   (Unapplied changes — click Apply & Build)"
+        self.summary_label.setText(summary_txt)
 
     def _update_overlap_panel(self) -> None:
         char_path = self.char_combo.currentData()
@@ -3039,14 +3091,15 @@ class MainWindow(QMainWindow):
                     it.setForeground(QBrush(QColor("#6c766d" if plain else "#9e9e9e")))
                     it.setBackground(QBrush(QColor("#f2eee3") if plain else QColor(22, 26, 33, 95)))
                     it.setToolTip("Turned off — will not be loaded in-game.")
-                elif self.cfg.is_malon_skeleton_conflict(char_path, mod.source_path):
+                elif skel_reason := self.cfg.detect_skeleton_conflict(char_path, mod.source_path):
                     malon_skipped.append(disp)
-                    it.setText(f"⚠   {disp}   —   Auto-Skipped on Playable Malon")
+                    char_disp = pretty_mod_name(os.path.basename(char_path)) if char_path else "Playable Character"
+                    it.setText(f"⚠   {disp}   —   Auto-Skipped on {char_disp}")
                     it.setFont(bold_font)
                     it.setForeground(QBrush(QColor("#8a540b" if plain else "#ffcc80")))
                     it.setBackground(QBrush(QColor("#f8eecf") if plain else QColor(68, 42, 12, 135)))
                     it.setToolTip(
-                        "Automatically skipped while Playable Malon is selected in Step 1 to prevent Adult Malon skeleton glitches."
+                        f"Automatically skipped while {char_disp} is selected in Step 1: {skel_reason}."
                     )
                 elif name in internal_dupes:
                     dup_others = ", ".join(pretty_mod_name(o) for o in internal_dupes[name])
@@ -3114,7 +3167,8 @@ class MainWindow(QMainWindow):
             )
             self.overlap_title.setStyleSheet("border: none; color: #1f5439;" if plain else "border: none; color: #a5d6a7;")
             self.overlap_detail.setStyleSheet("border: none; color: #2f5e46;" if plain else "border: none; color: #cfe8d1;")
-            extra_note = f" ({', '.join(malon_skipped)} auto-skipped for Playable Malon.)" if malon_skipped else ""
+            char_disp = pretty_mod_name(os.path.basename(char_path)) if char_path else "Playable Character"
+            extra_note = f" ({', '.join(malon_skipped)} auto-skipped for {char_disp}.)" if malon_skipped else ""
             if auto_merged:
                 self.overlap_title.setText(f"✓  All Good — Auto-Merging Compatible Layers ({len(enabled)} checked)")
                 self.overlap_detail.setText(
@@ -3148,7 +3202,13 @@ class MainWindow(QMainWindow):
         dlg = PreflightDialog(self.cfg, self._enabled_standalone_mods(), self, initial_archive=initial_archive)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.refresh_all()
-            if dlg.installed_mod_name:
+            if getattr(dlg, "installed_as_character_path", None):
+                self._select_combo_by_path(self.char_combo, dlg.installed_as_character_path)
+                self._set_status_style("ok")
+                self.status_lbl.setText(
+                    f"✓  Imported character mod '{os.path.basename(dlg.installed_as_character_path)}' into Step 1."
+                )
+            elif dlg.installed_mod_name:
                 self._check_and_select_mods_in_list([dlg.installed_mod_name])
 
     def _open_target_dir(self) -> None:
@@ -3205,6 +3265,9 @@ class MainWindow(QMainWindow):
                 f"Could not start Longshot:\n{binary}\n\n{exc}",
             )
             return
+        host = self.window()
+        if host is not self and hasattr(host, "_maybe_auto_launch_overlay"):
+            host._maybe_auto_launch_overlay()
         if self.cfg.longshot_binary != binary:
             self.cfg.longshot_binary = binary
             try:
@@ -3218,6 +3281,8 @@ class MainWindow(QMainWindow):
     def _start_build(self) -> None:
         if self.worker and self.worker.isRunning():
             return
+        if hasattr(self.cfg, "ensure_base_romfs"):
+            self.cfg.ensure_base_romfs()
         ok, issues = self.cfg.validate_paths()
         if not ok:
             QMessageBox.warning(self, "Configure Folders First", "\n• ".join(issues))

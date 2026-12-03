@@ -22,10 +22,13 @@ from oot_rando.parallel import io_workers, parallel_copy_tree
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
+import byml
 import oead
 import restbl
 
 from oot_rando.midnas_devotion.core.config import (
+    MIDNA_MERGE_META_FILENAME,
+    MIDNA_MERGE_SCHEMA_VERSION,
     AppConfig,
     RSTB_REL,
     StandaloneMod,
@@ -38,6 +41,7 @@ from oot_rando.midnas_devotion.core.formats import (
     merge_bars_files,
     merge_blarc_layers,
     merge_bntx_layers,
+    merge_mals_layers,
     merge_restbl_from_mod,
     patch_npc_cloth,
     read_maybe_zstd,
@@ -247,7 +251,7 @@ def _auto_merge_shared_bars(
 
 
 def _discover_swapped_npc_packs(char_src: Optional[str]) -> List[str]:
-    """Return sorted ``Npc_*.pack.zs`` filenames bundled inside a playable character mod."""
+    """Return sorted ``Npc_*.pack*`` filenames bundled inside a playable character mod."""
     if not char_src:
         return []
     actor_dir = os.path.join(char_src, "romfs", "Pack", "Actor")
@@ -255,7 +259,7 @@ def _discover_swapped_npc_packs(char_src: Optional[str]) -> List[str]:
         return []
     return sorted(
         fn for fn in os.listdir(actor_dir)
-        if fn.startswith("Npc_") and fn.endswith(".pack.zs")
+        if fn.startswith("Npc_") and fn.lower().endswith((".pack.zs", ".pack"))
     )
 
 
@@ -290,13 +294,35 @@ def _discover_overlapping_actor_packs(
     return overlaps
 
 
+def _parse_mal_filename(fn: str) -> Optional[Tuple[str, str, str]]:
+    """Parse ``<lang>.Product.<ver>.sarc(.zs)`` into ``(lang, ver, suffix)``."""
+    low = fn.lower()
+    if low.endswith(".sarc.zs"):
+        suffix = fn[-len(".sarc.zs") :]
+        stem = fn[: -len(".sarc.zs")]
+    elif low.endswith(".sarc"):
+        suffix = fn[-len(".sarc") :]
+        stem = fn[: -len(".sarc")]
+    else:
+        return None
+    parts = stem.split(".Product.")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return parts[0], parts[1], suffix
+
+
 def _discover_mals_archives(
     char_src: Optional[str],
     core_merged_mods: List[StandaloneMod],
     rando_src: Optional[str],
+    romfs_dir: Optional[str] = None,
 ) -> List[str]:
-    """Discover all ``Mals/*.sarc*`` locale archives touched by any active core layer."""
-    names: set[str] = set()
+    """Discover target ``Mals/*.sarc*`` locale archives across active core layers.
+
+    Promotes ``.Product.100``-only mod archives to ``.Product.110`` when the base
+    game or randomizer uses ``110``, avoiding orphaned v1.0.0 dialogue archives.
+    """
+    raw_names: set[str] = set()
     roots = []
     if char_src:
         roots.append(char_src)
@@ -310,8 +336,164 @@ def _discover_mals_archives(
         for fn in os.listdir(mals_dir):
             low = fn.lower()
             if (low.endswith(".sarc.zs") or low.endswith(".sarc")) and os.path.isfile(os.path.join(mals_dir, fn)):
-                names.add(fn)
-    return sorted(names)
+                raw_names.add(fn)
+
+    has_110_langs = {
+        parsed[0].lower()
+        for fn in raw_names
+        for parsed in (_parse_mal_filename(fn),)
+        if parsed and parsed[1] == "110"
+    }
+    if romfs_dir and os.path.isdir(os.path.join(romfs_dir, "Mals")):
+        for fn in os.listdir(os.path.join(romfs_dir, "Mals")):
+            parsed = _parse_mal_filename(fn)
+            if parsed and parsed[1] == "110":
+                has_110_langs.add(parsed[0].lower())
+
+    resolved: set[str] = set()
+    for fn in raw_names:
+        parsed = _parse_mal_filename(fn)
+        if parsed and parsed[1] == "100" and parsed[0].lower() in has_110_langs:
+            resolved.add(f"{parsed[0]}.Product.110{parsed[2]}")
+        else:
+            resolved.add(fn)
+    return sorted(resolved)
+
+
+def _resolve_mod_mal_for_target(
+    mod_root: Optional[str],
+    target_mal_name: str,
+    romfs_dir: str,
+) -> Optional[Tuple[str, Optional[str]]]:
+    """Locate a mod's ``Mals`` archive for ``target_mal_name`` with ``.100`` and ``USen<->EUen`` fallbacks."""
+    if not mod_root:
+        return None
+    mals_dir = os.path.join(mod_root, "romfs", "Mals")
+    if not os.path.isdir(mals_dir):
+        return None
+
+    exact = os.path.join(mals_dir, target_mal_name)
+    target_base = os.path.join(romfs_dir, "Mals", target_mal_name) if romfs_dir else None
+    if os.path.isfile(exact):
+        return exact, (target_base if target_base and os.path.isfile(target_base) else None)
+
+    parsed = _parse_mal_filename(target_mal_name)
+    if not parsed:
+        return None
+    lang, ver, suffix = parsed
+
+    # Allow v1.0.0 (.Product.100) dialogue mods to merge cleanly onto v1.1.0 (.Product.110).
+    if ver == "110":
+        cand_100_name = f"{lang}.Product.100{suffix}"
+        cand_100 = os.path.join(mals_dir, cand_100_name)
+        if os.path.isfile(cand_100):
+            base_100 = os.path.join(romfs_dir, "Mals", cand_100_name) if romfs_dir else None
+            own_base = (
+                base_100
+                if (base_100 and os.path.isfile(base_100))
+                else (target_base if target_base and os.path.isfile(target_base) else None)
+            )
+            return cand_100, own_base
+
+    # If an English mod ships only USen or only EUen, carry its modified labels to the sibling English locale.
+    if lang in ("USen", "EUen"):
+        alt_lang = "USen" if lang == "EUen" else "EUen"
+        for alt_ver in ([ver, "100"] if ver == "110" else [ver]):
+            alt_name = f"{alt_lang}.Product.{alt_ver}{suffix}"
+            alt_cand = os.path.join(mals_dir, alt_name)
+            if os.path.isfile(alt_cand):
+                alt_base = os.path.join(romfs_dir, "Mals", alt_name) if romfs_dir else None
+                alt_base_110 = os.path.join(romfs_dir, "Mals", f"{alt_lang}.Product.110{suffix}") if romfs_dir else None
+                own_base = (
+                    alt_base
+                    if (alt_base and os.path.isfile(alt_base))
+                    else (
+                        alt_base_110
+                        if (alt_base_110 and os.path.isfile(alt_base_110))
+                        else (target_base if target_base and os.path.isfile(target_base) else None)
+                    )
+                )
+                return alt_cand, own_base
+    return None
+
+
+def _load_rando_actor_aliases(stage_dir: str, codecs: CodecBundle) -> Dict[str, str]:
+    """Extract ``{__RowId: ActorName}`` from staged ``RSDB/ActorInfo*.rstbl.byml.zs`` if present."""
+    rsdb_dir = os.path.join(stage_dir, "romfs", "RSDB")
+    if not os.path.isdir(rsdb_dir):
+        return {}
+    for fn in sorted(os.listdir(rsdb_dir)):
+        if fn.startswith("ActorInfo.") and fn.endswith((".byml.zs", ".byml")):
+            try:
+                raw, _ = read_maybe_zstd(os.path.join(rsdb_dir, fn), codecs)
+                rows = byml.Byml(raw).parse()
+                if isinstance(rows, list):
+                    return {
+                        str(r["__RowId"]): str(r.get("ActorName") or r["__RowId"])
+                        for r in rows
+                        if isinstance(r, dict)
+                        and r.get("__RowId")
+                        and not str(r["__RowId"]).startswith(("Obj_Rando", "Shop_Rando"))
+                    }
+            except Exception:
+                return {}
+    return {}
+
+
+def _read_seed_id(rando_src: Optional[str]) -> str:
+    if not rando_src:
+        return ""
+    mf_path = os.path.join(rando_src, "manifest.json")
+    if not os.path.isfile(mf_path):
+        return ""
+    try:
+        with open(mf_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if isinstance(data, dict):
+            return str(data.get("seed_id") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _collect_needed_romfs_rels(
+    char_src: Optional[str],
+    rando_src: Optional[str],
+    mods: List[StandaloneMod],
+) -> List[str]:
+    """Collect relative ``romfs/`` asset paths touched by active layers for on-demand NUP provisioning."""
+    needed: List[str] = []
+    seen: set[str] = set()
+
+    def _add(rel: str) -> None:
+        clean = rel.replace("\\", "/").lstrip("/")
+        if clean and clean not in seen:
+            seen.add(clean)
+            needed.append(clean)
+
+    for root in [p for p in (char_src, rando_src) if p] + [m.source_path for m in mods]:
+        rdir = os.path.join(root, "romfs")
+        if not os.path.isdir(rdir):
+            continue
+        for cur_root, _, files in os.walk(rdir):
+            for fn in files:
+                rel = os.path.relpath(os.path.join(cur_root, fn), rdir)
+                _add(rel)
+
+    has_mals = False
+    extra_mals: List[str] = []
+    for rel in list(needed):
+        if rel.startswith("Mals/"):
+            has_mals = True
+            parsed = _parse_mal_filename(os.path.basename(rel))
+            if parsed and parsed[1] == "100":
+                extra_mals.append(f"Mals/{parsed[0]}.Product.110{parsed[2]}")
+    if has_mals:
+        for en_mal in ("Mals/USen.Product.110.sarc.zs", "Mals/EUen.Product.110.sarc.zs", *extra_mals):
+            _add(en_mal)
+    if rando_src:
+        _add("RSDB/ActorInfo.Product.111.rstbl.byml.zs")
+    return needed
 
 
 def _swap_in_directory(stage_dir: str, final_dir: str) -> None:
@@ -345,6 +527,23 @@ def run_build(
         if progress:
             progress(pct)
 
+    char_src = opts.char_path
+    if char_src and not os.path.isdir(os.path.join(char_src, "romfs")):
+        raise RuntimeError(f"Selected character mod not found: {char_src}")
+
+    rando_src = opts.rando_path
+    if rando_src and not os.path.isdir(os.path.join(rando_src, "romfs")):
+        raise RuntimeError(f"Selected randomizer seed not found: {rando_src}")
+
+    # Resolve checked mods from the right-hand list in exact user priority order.
+    all_list_mods = cfg.find_standalone_mods()
+    by_name = {m.name: m for m in all_list_mods}
+    ordered_enabled = [by_name[n] for n in opts.enabled_standalone_names if n in by_name]
+
+    if hasattr(cfg, "ensure_base_romfs"):
+        needed_rels = _collect_needed_romfs_rels(char_src, rando_src, ordered_enabled)
+        cfg.ensure_base_romfs(extra_rel_paths=needed_rels)
+
     ok, issues = cfg.validate_paths()
     if not ok:
         raise RuntimeError("Invalid folder configuration:\n• " + "\n• ".join(issues))
@@ -362,31 +561,39 @@ def run_build(
     if (not cfg.sandbox_mode) and (not custom_target):
         cfg.restore_bars_originals(log=log)
 
-    char_src = opts.char_path
-    if char_src and not os.path.isdir(os.path.join(char_src, "romfs")):
-        raise RuntimeError(f"Selected character mod not found: {char_src}")
-
-    rando_src = opts.rando_path
-    if rando_src and not os.path.isdir(os.path.join(rando_src, "romfs")):
-        raise RuntimeError(f"Selected randomizer seed not found: {rando_src}")
-
-    # Resolve checked mods from the right-hand list in exact user priority order.
-    all_list_mods = cfg.find_standalone_mods()
-    by_name = {m.name: m for m in all_list_mods}
-    ordered_enabled = [by_name[n] for n in opts.enabled_standalone_names if n in by_name]
-
     core_merged_mods: List[StandaloneMod] = []
     pure_standalone_mods: List[StandaloneMod] = []
-    skipped_conflict_mods: List[str] = []
+    skipped_conflict_mods: List[Tuple[str, str]] = []
 
     for mod in ordered_enabled:
-        if cfg.is_malon_skeleton_conflict(char_src, mod.source_path):
-            skipped_conflict_mods.append(mod.name)
+        sk_reason = (
+            cfg.detect_skeleton_conflict(char_src, mod.source_path)
+            if hasattr(cfg, "detect_skeleton_conflict")
+            else ("incompatible with Playable Malon skeleton" if cfg.is_malon_skeleton_conflict(char_src, mod.source_path) else "")
+        )
+        if sk_reason:
+            skipped_conflict_mods.append((mod.name, sk_reason))
             continue
         if cfg.mod_merge_kind(mod) != "standalone":
             core_merged_mods.append(mod)
         else:
             pure_standalone_mods.append(mod)
+
+    active_enabled_names = [m.name for m in core_merged_mods] + [m.name for m in pure_standalone_mods]
+    seed_id = _read_seed_id(rando_src)
+    merge_sig = (
+        cfg.compute_merge_signature(
+            char_path=char_src,
+            rando_path=rando_src,
+            enabled_standalone_names=active_enabled_names,
+            vanilla_playthrough=(rando_src is None),
+            prefer_rando_logo=opts.prefer_rando_logo,
+            auto_merge_bars=opts.auto_merge_bars,
+            seed_id=seed_id,
+        )
+        if hasattr(cfg, "compute_merge_signature")
+        else ""
+    )
 
     char_name = os.path.basename(char_src) if char_src else "Vanilla Link"
     codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
@@ -404,7 +611,7 @@ def run_build(
         log(f"Randomizer   : {os.path.basename(rando_src) if rando_src else '(None)'}")
         log(f"Merged Visual: {[m.name for m in core_merged_mods] or '(None)'}")
         if skipped_conflict_mods:
-            log(f"Skipped NPC  : {skipped_conflict_mods} (incompatible with Playable Malon skeleton)")
+            log(f"Skipped NPC  : {[n for n, _ in skipped_conflict_mods]} ({skipped_conflict_mods[0][1]})")
 
         # Stage the entire core merge into a sibling directory so mid-build failures never wipe a working build.
         stage_dir = os.path.join(cfg.target_mods_dir, ".Merged_Zelda_Rando.building")
@@ -550,59 +757,90 @@ def run_build(
             log(f"4. Patched Havok Cloth on {len(patched_npcs)} character-swapped NPC(s): {patched_npcs}")
             emit_progress(60)
 
-            # 5. N-way Mals dialogue merge across all present locale archives.
+            # 5. N-way Mals dialogue merge across all present locale archives (per-label MSBT + 8B SARC alignment).
             merged_mals_sizes: Dict[str, int] = {}
-            for mal_name in _discover_mals_archives(char_src, core_merged_mods, rando_src):
+            target_mals = _discover_mals_archives(char_src, core_merged_mods, rando_src, romfs_dir=cfg.romfs_dir)
+            stage_mals_dir = os.path.join(stage_dir, "romfs", "Mals")
+            if os.path.isdir(stage_mals_dir):
+                target_mal_set = set(target_mals)
+                for fn in list(os.listdir(stage_mals_dir)):
+                    if fn not in target_mal_set and _parse_mal_filename(fn) is not None:
+                        _remove_path(os.path.join(stage_mals_dir, fn))
+
+            actor_aliases = _load_rando_actor_aliases(stage_dir, codecs) if rando_src else {}
+            mal_jobs: List[Tuple[str, str, Optional[str], List[Tuple[str, Optional[str]]], str]] = []
+            for mal_name in target_mals:
                 base_mal = os.path.join(cfg.romfs_dir, "Mals", mal_name)
-                char_mal = os.path.join(char_src, "romfs", "Mals", mal_name) if char_src else None
-                mod_mals = [
-                    os.path.join(m.source_path, "romfs", "Mals", mal_name)
-                    for m in core_merged_mods
-                    if os.path.exists(os.path.join(m.source_path, "romfs", "Mals", mal_name))
-                ]
-                rand_mal = os.path.join(rando_src, "romfs", "Mals", mal_name) if rando_src else None
-                out_mal = os.path.join(stage_dir, "romfs", "Mals", mal_name)
+                base_mal_opt = base_mal if os.path.isfile(base_mal) else None
+                layer_entries: List[Tuple[str, Optional[str]]] = []
 
-                active_mals = [p for p in ([char_mal] + mod_mals + [rand_mal]) if p and os.path.exists(p)]
-                if not active_mals:
+                char_entry = _resolve_mod_mal_for_target(char_src, mal_name, cfg.romfs_dir)
+                if char_entry is not None:
+                    layer_entries.append(char_entry)
+
+                for m in core_merged_mods:
+                    mod_entry = _resolve_mod_mal_for_target(m.source_path, mal_name, cfg.romfs_dir)
+                    if mod_entry is not None:
+                        layer_entries.append(mod_entry)
+
+                rand_entry = _resolve_mod_mal_for_target(rando_src, mal_name, cfg.romfs_dir)
+                if rand_entry is not None:
+                    layer_entries.append(rand_entry)
+
+                if not layer_entries:
                     continue
-
+                out_mal = os.path.join(stage_dir, "romfs", "Mals", mal_name)
                 canon_mal = f"Mals/{mal_name[:-3]}" if mal_name.lower().endswith(".zs") else f"Mals/{mal_name}"
-                os.makedirs(os.path.dirname(out_mal), exist_ok=True)
-                if len(active_mals) == 1 or not os.path.exists(base_mal):
-                    shutil.copy2(active_mals[-1], out_mal)
-                    raw_m, _ = read_maybe_zstd(out_mal, codecs)
-                    merged_mals_sizes[canon_mal] = len(raw_m) + 8192
-                else:
-                    base_raw, base_cctx = read_maybe_zstd(base_mal, codecs)
-                    s_base = oead.Sarc(base_raw)
-                    base_map = {f.name: bytes(f.data) for f in s_base.get_files()}
+                mal_jobs.append((mal_name, canon_mal, base_mal_opt, layer_entries, out_mal))
 
-                    if char_mal and os.path.exists(char_mal):
-                        char_raw, _ = read_maybe_zstd(char_mal, codecs)
-                        w_mal = oead.SarcWriter.from_sarc(oead.Sarc(char_raw))
-                    else:
-                        w_mal = oead.SarcWriter.from_sarc(s_base)
+            def _process_one_mal(job: Tuple[str, str, Optional[str], List[Tuple[str, Optional[str]]], str]):
+                _mname, c_mal, b_opt, l_entries, o_mal = job
+                os.makedirs(os.path.dirname(o_mal), exist_ok=True)
+                if len(l_entries) == 1 and l_entries[0][1] == b_opt and not rando_src:
+                    if os.path.abspath(l_entries[0][0]) != os.path.abspath(o_mal):
+                        shutil.copy2(l_entries[0][0], o_mal)
+                    raw_m, _ = read_maybe_zstd(o_mal, codecs)
+                    return c_mal, len(raw_m) + 8192, 0, 0
+                if len(l_entries) == 1 and l_entries[0][1] == b_opt and rando_src:
+                    # Fast path if single-layer seed archive already contains synthesized shop captions.
+                    raw_m, _ = read_maybe_zstd(l_entries[0][0], codecs)
+                    s_check = oead.Sarc(raw_m)
+                    p_entry = s_check.get_file("ActorMsg/PouchContent.msbt")
+                    if p_entry is not None and b"TBox_Rupee_Green_ShopCaption" in bytes(p_entry.data):
+                        if os.path.abspath(l_entries[0][0]) != os.path.abspath(o_mal):
+                            shutil.copy2(l_entries[0][0], o_mal)
+                        return c_mal, len(raw_m) + 8192, 0, 0
 
-                    for mod_mal in mod_mals:
-                        mod_raw, _ = read_maybe_zstd(mod_mal, codecs)
-                        s_mod = oead.Sarc(mod_raw)
-                        for entry in s_mod.get_files():
-                            if bytes(entry.data) != base_map.get(entry.name):
-                                w_mal.files[entry.name] = bytes(entry.data)
+                sarc_sz, multi_cnt, shop_cnt = merge_mals_layers(
+                    b_opt,
+                    l_entries,
+                    o_mal,
+                    codecs,
+                    synthesize_shop_captions=bool(rando_src),
+                    actor_aliases=actor_aliases,
+                )
+                return c_mal, sarc_sz + 8192, multi_cnt, shop_cnt
 
-                    if rand_mal and os.path.exists(rand_mal):
-                        rand_raw, _ = read_maybe_zstd(rand_mal, codecs)
-                        s_rand = oead.Sarc(rand_raw)
-                        for entry in s_rand.get_files():
-                            if bytes(entry.data) != base_map.get(entry.name):
-                                w_mal.files[entry.name] = bytes(entry.data)
+            total_multi_msbt = 0
+            max_shop_caps = 0
+            mal_workers = io_workers(len(mal_jobs), min_tasks=2)
+            if mal_workers > 1:
+                with ThreadPoolExecutor(max_workers=mal_workers) as pool:
+                    for c_mal, sz_headroom, m_cnt, s_cnt in pool.map(_process_one_mal, mal_jobs):
+                        merged_mals_sizes[c_mal] = sz_headroom
+                        total_multi_msbt = max(total_multi_msbt, m_cnt)
+                        max_shop_caps = max(max_shop_caps, s_cnt)
+            else:
+                for job in mal_jobs:
+                    c_mal, sz_headroom, m_cnt, s_cnt = _process_one_mal(job)
+                    merged_mals_sizes[c_mal] = sz_headroom
+                    total_multi_msbt = max(total_multi_msbt, m_cnt)
+                    max_shop_caps = max(max_shop_caps, s_cnt)
 
-                    _, mal_bytes = w_mal.write()
-                    write_maybe_zstd(out_mal, bytes(mal_bytes), base_cctx or codecs.cctx_zs, codecs)
-                    merged_mals_sizes[canon_mal] = len(mal_bytes) + 8192
-
-            log(f"5. Processed {len(merged_mals_sizes)} Mals dialogue archive(s)")
+            log(
+                f"5. Processed {len(merged_mals_sizes)} Mals dialogue archive(s) "
+                f"(label-merged {total_multi_msbt} overlapping MSBT(s)/locale, +{max_shop_caps} shop caption(s))"
+            )
             emit_progress(72)
 
             # 6. Merge RESTBL entries + headroom across character, all visual/model mods, and Mals/UI.
@@ -667,6 +905,19 @@ def run_build(
             out_rstb = os.path.join(stage_dir, RSTB_REL)
             write_maybe_zstd(out_rstb, t_merged.to_binary(), base_rstb_cctx, codecs)
 
+            meta_payload = {
+                "schema": MIDNA_MERGE_SCHEMA_VERSION,
+                "merge_signature": merge_sig,
+                "seed_id": seed_id,
+                "rando_path": os.path.abspath(rando_src) if rando_src else "",
+                "char_path": os.path.abspath(char_src) if char_src else "",
+                "enabled_standalone": list(active_enabled_names),
+                "prefer_rando_logo": bool(opts.prefer_rando_logo),
+                "auto_merge_bars": bool(opts.auto_merge_bars),
+            }
+            with open(os.path.join(stage_dir, MIDNA_MERGE_META_FILENAME), "w", encoding="utf-8") as mf_out:
+                json.dump(meta_payload, mf_out, indent=2)
+
             _swap_in_directory(stage_dir, merged_dir)
         except Exception:
             _remove_path(stage_dir)
@@ -702,6 +953,16 @@ def run_build(
         merged_bars = _auto_merge_shared_bars(cfg, merged_dir, standalone_names, codecs, log)
         if not merged_bars:
             log("   No shared .bars archives needed merging.")
+
+    if merge_sig and hasattr(cfg, "saved_state"):
+        state_updates = {
+            "last_merge_signature": merge_sig,
+            "last_merged_seed_id": seed_id,
+        }
+        try:
+            cfg.save_settings(state_updates)
+        except Exception:
+            cfg.saved_state.update(state_updates)
 
     emit_progress(100)
     log(f"Done! {mode_tag} build ready in: {cfg.target_mods_dir}")

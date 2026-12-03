@@ -17,12 +17,17 @@ def midna_stage_root(midna_window: Any = None) -> Path:
     """Return Midna staged_for_generation directory or a safe data_dir fallback."""
     if midna_window is not None:
         cfg = getattr(midna_window, "cfg", None)
-        staged = getattr(cfg, "staged_for_generation_dir", "") if cfg is not None else ""
+        staged = (
+            (getattr(cfg, "staged_for_generation_dir", "") or getattr(cfg, "staged_mods_dir", ""))
+            if cfg is not None
+            else ""
+        )
         if staged:
             return Path(staged)
     try:
         from oot_rando.midnas_devotion.core.config import AppConfig
-        staged = getattr(AppConfig(), "staged_for_generation_dir", "")
+        app_cfg = AppConfig()
+        staged = getattr(app_cfg, "staged_for_generation_dir", "") or getattr(app_cfg, "staged_mods_dir", "")
         if staged:
             return Path(staged)
     except Exception:
@@ -61,6 +66,14 @@ def archive_party_merged_mod(party_library: Any, party: dict, parked_merged_dir:
             "seed_id": party.get("seed_id") or "",
             "mod_name": party.get("mod_name") or "",
         }
+        midna_meta_path = dst_merged / ".midna_merge_meta.json"
+        if midna_meta_path.is_file():
+            try:
+                mdata = json.loads(midna_meta_path.read_text(encoding="utf-8"))
+                if isinstance(mdata, dict) and mdata.get("merge_signature"):
+                    meta["merge_signature"] = str(mdata["merge_signature"])
+            except Exception:
+                pass
         meta_tmp = archive_root / (".meta-" + uuid.uuid4().hex + ".tmp")
         meta_tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
         os.replace(str(meta_tmp), str(archive_root / "meta.json"))

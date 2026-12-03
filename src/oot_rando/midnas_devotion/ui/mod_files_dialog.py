@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from oot_rando.midnas_devotion.core.config import StandaloneMod, UI_MERGE_EXTS, clean_subprocess_env
+from oot_rando.midnas_devotion.core.config import ACTOR_PACK_EXTS, StandaloneMod, UI_MERGE_EXTS, clean_subprocess_env
 from oot_rando.midnas_devotion.core.formats import BARS_EXTS
 from oot_rando.native_dialogs import open_in_file_manager
 
@@ -44,6 +44,8 @@ def _auto_merge_label(rel_path: str) -> str:
         return "⇄ Auto-Merged Table"
     if low.startswith("mals/"):
         return "⇄ Auto-Merged Dialogue"
+    if low.startswith("pack/actor/") and low.endswith(ACTOR_PACK_EXTS):
+        return "⇄ Auto-Merged Actor Pack"
     if low.endswith(UI_MERGE_EXTS):
         return "⇄ Auto-Merged UI"
     return "⇄ Auto-Merged"

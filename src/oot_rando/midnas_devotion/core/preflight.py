@@ -24,9 +24,11 @@ import oead
 import restbl
 
 from oot_rando.midnas_devotion.core.config import (
+    ACTOR_PACK_EXTS,
     AppConfig,
     RSTB_REL,
     StandaloneMod,
+    UI_MERGE_EXTS,
     _is_within_dir,
     clean_subprocess_env,
 )
@@ -76,6 +78,15 @@ def detect_archive_ext(archive_path: str) -> str:
 
 def is_supported_archive_path(archive_path: str) -> bool:
     return bool(archive_path and os.path.isfile(archive_path) and detect_archive_ext(archive_path))
+
+
+def strip_archive_ext(archive_path: str) -> str:
+    """Return the filename stem of ``archive_path`` with compound ``.tar.*`` extensions stripped cleanly."""
+    base = os.path.basename(str(archive_path or "").strip())
+    ext = detect_archive_ext(base)
+    if ext and base.lower().endswith(ext):
+        return base[: -len(ext)]
+    return os.path.splitext(base)[0]
 
 
 def _remove_path(path: str) -> None:
@@ -370,6 +381,22 @@ def list_archive_variants(archive: ArchiveHandle) -> Tuple[List[str], List[str]]
     return sorted(variants), sorted(set(exefs_hits))
 
 
+def is_character_archive_variant(archive: ArchiveHandle, variant_prefix: str) -> bool:
+    """Return True when ``variant_prefix`` contains playable character actor/model replacement files."""
+    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
+    prefix_low = romfs_prefix.lower()
+    for norm in archive.list_files():
+        if not norm.lower().startswith(prefix_low):
+            continue
+        rel_low = norm[len(romfs_prefix) :].replace("\\", "/").lower()
+        base = os.path.basename(rel_low)
+        if (rel_low.startswith("pack/actor/") or rel_low.startswith("model/")) and (
+            "player" in rel_low or base.startswith("link")
+        ):
+            return True
+    return False
+
+
 def _load_active_restbl(cfg: AppConfig, codecs: CodecBundle):
     """Load the highest-priority active ``ResourceSizeTable`` (Merged -> Live Merged -> Vanilla)."""
     candidates = []
@@ -428,6 +455,15 @@ def inspect_archive(
         for hit in exefs_hits:
             report.rows.append(FileCheckRow("EXEFS", hit, 0, 0, None, []))
 
+    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
+    if hasattr(cfg, "ensure_base_romfs"):
+        arc_rels = [
+            norm[len(romfs_prefix) :]
+            for norm in archive.list_files()
+            if norm.lower().startswith(romfs_prefix.lower()) and norm[len(romfs_prefix) :]
+        ]
+        cfg.ensure_base_romfs(extra_rel_paths=arc_rels)
+
     if not cfg.is_configured:
         raise RuntimeError("Base game romfs/ folder is not configured yet. Click 'Configure Folders' first.")
     codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
@@ -467,7 +503,6 @@ def inspect_archive(
             existing_owners.setdefault(rel_norm, []).append(mod.name)
             existing_paths.setdefault(rel_norm, []).append((mod.name, cfg.resolve_mod_file_path(mod, rel_norm)))
 
-    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
     has_rstb_111 = False
     has_rstb_old = False
     has_overlap = False
@@ -522,8 +557,14 @@ def inspect_archive(
             flags: List[str] = []
             bars_auto_mergeable = False
             pack_auto_mergeable = False
+            mals_auto_mergeable = False
+            ui_auto_mergeable = False
             low_rel = rel.replace("\\", "/").lower()
-            if overlaps and (not decompress_err) and rel.endswith(BARS_EXTS) and os.path.isfile(van_p):
+            if overlaps and low_rel.startswith("mals/") and low_rel.endswith((".sarc.zs", ".sarc")):
+                mals_auto_mergeable = True
+            elif overlaps and low_rel.endswith(UI_MERGE_EXTS):
+                ui_auto_mergeable = True
+            elif overlaps and (not decompress_err) and rel.endswith(BARS_EXTS) and os.path.isfile(van_p):
                 try:
                     base_raw, _ = read_bars_raw(van_p, codecs)
                     cand_raw = dec_bytes if rel.endswith(".zs") else raw_bytes
@@ -540,7 +581,7 @@ def inspect_archive(
                 overlaps
                 and (not decompress_err)
                 and low_rel.startswith("pack/actor/")
-                and low_rel.endswith((".pack.zs", ".pack"))
+                and low_rel.endswith(ACTOR_PACK_EXTS)
                 and os.path.isfile(van_p)
             ):
                 try:
@@ -564,6 +605,10 @@ def inspect_archive(
                     flags.append("AUTO_MERGE_BARS")
                 elif pack_auto_mergeable:
                     flags.append("AUTO_MERGE_PACK")
+                elif mals_auto_mergeable:
+                    flags.append("AUTO_MERGE_MALS")
+                elif ui_auto_mergeable:
+                    flags.append("AUTO_MERGE_UI")
                 else:
                     flags.append("OVERLAP")
                     has_overlap = True
@@ -627,12 +672,20 @@ def run_advanced_checks(
     if report.advanced_ran:
         return report
 
+    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
+    if hasattr(cfg, "ensure_base_romfs"):
+        arc_rels = [
+            norm[len(romfs_prefix) :]
+            for norm in archive.list_files()
+            if norm.lower().startswith(romfs_prefix.lower()) and norm[len(romfs_prefix) :]
+        ]
+        cfg.ensure_base_romfs(extra_rel_paths=arc_rels)
+
     if not cfg.is_configured:
         raise RuntimeError("Base game romfs/ folder is not configured yet. Click 'Configure Folders' first.")
     codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
     t_active = _load_active_restbl(cfg, codecs)
     t_van = _load_vanilla_restbl(cfg, codecs)
-    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
 
     archive_rel_map: Dict[str, str] = {}
     bundled_rstb_entry: Optional[str] = None

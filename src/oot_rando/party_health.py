@@ -138,7 +138,26 @@ def check_party_health(library, ident, *, stage_root=None):
             live_merged = mods_dir / "Merged_Zelda_Rando"
             live_seed = mods_dir / party["mod_name"]
             if live_merged.is_dir():
-                add("ok", "live_merged", "Merged_Zelda_Rando is active in mods/.")
+                merge_meta_path = live_merged / ".midna_merge_meta.json"
+                merged_seed_id = ""
+                if merge_meta_path.is_file():
+                    try:
+                        mdata = json.loads(merge_meta_path.read_text(encoding="utf-8"))
+                        if isinstance(mdata, dict):
+                            merged_seed_id = str(mdata.get("seed_id") or "")
+                    except Exception:
+                        merged_seed_id = ""
+                expected_seed_id = str(party.get("seed_id") or "")
+                if merged_seed_id and expected_seed_id and merged_seed_id != expected_seed_id:
+                    add(
+                        "warn",
+                        "merge_stale_seed",
+                        "Merged_Zelda_Rando in mods/ was built for a different seed (" + merged_seed_id[:12] + ").",
+                    )
+                else:
+                    add("ok", "live_merged", "Merged_Zelda_Rando is active in mods/.")
+                if live_seed.is_dir():
+                    add("warn", "dual_seed_enabled", "Both Merged_Zelda_Rando and raw seed folder exist in mods/.")
             elif live_seed.is_dir():
                 add("ok", "live_seed", "Raw seed folder is active in mods/.")
             else:
@@ -237,6 +256,14 @@ _PLAIN_CHECK_EXPLANATIONS = {
     ),
     "mods_dir": ("Game mods folder is reachable and writable.", ""),
     "live_merged": ("Installed in game mods/ (merged with Midna's Devotion).", ""),
+    "merge_stale_seed": (
+        "Merged_Zelda_Rando in mods/ was built from an older or different seed.",
+        "Open Midna's Devotion and click Apply & Build to refresh Merged_Zelda_Rando for this adventure.",
+    ),
+    "dual_seed_enabled": (
+        "Both Merged_Zelda_Rando and a raw OoT_Randomizer_* seed folder are inside mods/ at the same time.",
+        "Open Midna's Devotion and click Apply & Build so only Merged_Zelda_Rando stays active in mods/.",
+    ),
     "live_seed": ("Installed in game mods/ and ready to launch.", ""),
     "live_missing": (
         "This adventure is marked Active, but its seed folder is not currently inside mods/.",
