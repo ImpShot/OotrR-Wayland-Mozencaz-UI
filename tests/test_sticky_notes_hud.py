@@ -121,6 +121,25 @@ class TestStickyNotesHud(unittest.TestCase):
             hud.canvas.lock_btn.setChecked(False)
             self.assertFalse(hud.canvas.editor.isReadOnly())
 
+    def test_non_default_theme_and_focus_gate_ignore_non_overlay_windows(self):
+        from PySide6.QtWidgets import QWidget
+        from oot_rando.gui_qt import game_overlay_qt as goq
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            st = self._make_state(tdp)
+            st.set_hud_theme("crimson")
+            hud = QtStickyNotesHud(st, FontsQt(), position_file=tdp / "sticky_crimson.json")
+            self.addCleanup(hud.close)
+            self.assertEqual(hud.canvas.theme_bg.name().lower(), "#1f1014")
+
+            non_overlay = QWidget()
+            self.addCleanup(non_overlay.close)
+            with mock.patch.object(QApplication, "activeWindow", return_value=non_overlay):
+                self.assertFalse(goq._is_game_or_overlay_focused())
+            with mock.patch.object(QApplication, "activeWindow", return_value=hud):
+                self.assertTrue(goq._is_game_or_overlay_focused())
+
 
 if __name__ == "__main__":
     unittest.main()

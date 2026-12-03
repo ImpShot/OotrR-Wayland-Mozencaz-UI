@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -237,6 +238,7 @@ class _FilterChip(QFrame):
         self._active = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 7, 12, 8)
@@ -449,6 +451,7 @@ class TrackerPageQt(QWidget):
 
         # 5 Filter counters + Show unshuffled toggle (visible in Locations view)
         self._filters_host = QWidget(card)
+        self._filters_host.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         f_row = QHBoxLayout(self._filters_host)
         f_row.setContentsMargins(0, 0, 0, 0)
         f_row.setSpacing(6)
@@ -484,7 +487,7 @@ class TrackerPageQt(QWidget):
         self.empty_lbl.setObjectName("MutedLabel")
         self.empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_lbl.setContentsMargins(20, 48, 20, 48)
-        c_lay.addWidget(self.empty_lbl)
+        c_lay.addWidget(self.empty_lbl, 1)
 
         # Views stack: Locations, Keys, Souls, Trophies
         self._views_stack = QStackedWidget(card)
@@ -1387,6 +1390,8 @@ class TrackerPageQt(QWidget):
                 self._sticky_hud.closed_hud.connect(lambda: self.state.set_hud_show_sticky_notes(False))
             self._bind_aux_hud_to_main(self._sticky_hud)
             self._sticky_hud.sync_save_context()
+            self._last_hud_sig = None
+            self._update_hud()
             if not self._sticky_hud.enabled:
                 self._sticky_hud.toggle()
             self._sticky_hud._ensure_within_screen_bounds()

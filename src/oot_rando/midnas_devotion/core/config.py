@@ -34,7 +34,18 @@ RSTB_REL = os.path.join(
 
 MANAGED_MOD_NAMES = {
     "Merged_Zelda_Rando",
+    "OoT_QoL",
+    "impshot_seed",
 }
+
+
+def _is_reserved_mod_entry(entry_name: str) -> bool:
+    low = str(entry_name or "").strip().lower()
+    if not low or low.startswith("."):
+        return True
+    if entry_name in MANAGED_MOD_NAMES or low in ("merged_zelda_rando", "oot_qol", "impshot_seed"):
+        return True
+    return low.startswith(("oot_randomizer_", "local~"))
 
 MIDNA_MERGE_META_FILENAME = ".midna_merge_meta.json"
 MIDNA_MERGE_SCHEMA_VERSION = 1
@@ -354,6 +365,40 @@ def _locate_mod_romfs_dir(mod_dir: str) -> Optional[str]:
     return None
 
 
+def _resolve_scanned_mod_dir(entry_dir: str) -> Optional[str]:
+    """Resolve an externally placed mod directory, normalizing ``RomFS/`` casing and unwrapping a single wrapper folder."""
+    if not entry_dir or not os.path.isdir(entry_dir):
+        return None
+
+    def _check_and_normalize(cand: str) -> bool:
+        exact = os.path.join(cand, "romfs")
+        if os.path.isdir(exact):
+            return True
+        found = _locate_mod_romfs_dir(cand)
+        if not found:
+            return False
+        if found != exact:
+            try:
+                os.rename(found, exact)
+            except OSError:
+                pass
+        return os.path.isdir(exact) or os.path.isdir(found)
+
+    if _check_and_normalize(entry_dir):
+        return os.path.abspath(entry_dir)
+    try:
+        subdirs = [
+            os.path.join(entry_dir, child)
+            for child in sorted(os.listdir(entry_dir))
+            if not child.startswith(".") and os.path.isdir(os.path.join(entry_dir, child))
+        ]
+    except OSError:
+        subdirs = []
+    if len(subdirs) == 1 and not _is_reserved_mod_entry(os.path.basename(subdirs[0])) and _check_and_normalize(subdirs[0]):
+        return os.path.abspath(subdirs[0])
+    return None
+
+
 def resolve_mod_folder_input(folder_path: str, *, kind_label: str = "mod") -> str:
     """Resolve a user-chosen mod/seed folder, unwrapping a single wrapper folder and normalizing ``RomFS/`` casing."""
     p = os.path.abspath(os.path.expanduser(folder_path))
@@ -576,34 +621,70 @@ class AppConfig:
             and self.workspace_dir
         )
 
-    def ensure_base_romfs(self, extra_rel_paths: Iterable[str] = ()) -> str:
+    def ensure_base_romfs(
+        self,
+        rel_paths: Iterable[str] = (),
+        log: Optional[object] = None,
+        *,
+        extra_rel_paths: Iterable[str] = (),
+    ) -> str:
         """Provision needed vanilla ``romfs/`` files on-demand into ``workspace_dir/base_romfs`` from ``nup_path``."""
         existing = str(self.romfs_dir or "").strip()
         cache_dir = os.path.abspath(os.path.expanduser(self.base_romfs_cache_dir)) if self.workspace_dir else ""
-        if existing:
-            ex_abs = os.path.abspath(os.path.expanduser(existing))
-            has_zsdic = os.path.isfile(os.path.join(ex_abs, "Pack", "ZsDic.pack.zs"))
-            if has_zsdic and (not cache_dir or _norm_path_key(ex_abs) != _norm_path_key(cache_dir)):
-                return existing
-            if has_zsdic and not extra_rel_paths:
-                return existing
 
-        nup_raw = str(self.nup_path or "").strip()
-        nup_abs = os.path.abspath(os.path.expanduser(nup_raw)) if nup_raw else ""
-        if not nup_abs or not os.path.isfile(nup_abs) or not cache_dir:
-            if cache_dir and os.path.isfile(os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")):
-                self.romfs_dir = cache_dir
-                return cache_dir
-            return existing
-
-        os.makedirs(cache_dir, exist_ok=True)
         wanted: List[str] = ["Pack/ZsDic.pack.zs"]
-        for rel in extra_rel_paths:
+        combined_rels = list(rel_paths) + list(extra_rel_paths)
+        for rel in combined_rels:
             clean = str(rel or "").replace("\\", "/").lstrip("/")
-            if clean.startswith("romfs/"):
+            if clean.lower().startswith("romfs/"):
                 clean = clean[len("romfs/") :]
             if clean and clean not in wanted:
                 wanted.append(clean)
+            if clean.startswith("Mals/") and ".Product.100" in clean:
+                alt_110 = clean.replace(".Product.100", ".Product.110", 1)
+                if alt_110 not in wanted:
+                    wanted.append(alt_110)
+
+        def _dir_has_all_wanted(root_p: str) -> bool:
+            if not root_p or not os.path.isfile(os.path.join(root_p, "Pack", "ZsDic.pack.zs")):
+                return False
+            r_dir = os.path.join(root_p, "System", "Resource")
+            has_rstb = os.path.isdir(r_dir) and any(
+                fn.startswith("ResourceSizeTable") and fn.endswith(".rsizetable.zs")
+                for fn in os.listdir(r_dir)
+            )
+            if not has_rstb:
+                return False
+            return all(os.path.isfile(os.path.join(root_p, *w.split("/"))) for w in wanted)
+
+        ex_abs = os.path.abspath(os.path.expanduser(existing)) if existing else ""
+        if ex_abs and _dir_has_all_wanted(ex_abs):
+            return existing
+
+        nup_raw = str(self.nup_path or "").strip()
+        if not nup_raw:
+            rstate = read_randomizer_state()
+            nup_raw = str(rstate.get("game_file") or rstate.get("nup") or "").strip()
+            if nup_raw and os.path.isfile(os.path.expanduser(nup_raw)):
+                self.nup_path = os.path.abspath(os.path.expanduser(nup_raw))
+        nup_abs = os.path.abspath(os.path.expanduser(nup_raw)) if nup_raw else ""
+        if not nup_abs or not os.path.isfile(nup_abs) or not cache_dir:
+            if cache_dir and os.path.isfile(os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")):
+                if not ex_abs or not os.path.isfile(os.path.join(ex_abs, "Pack", "ZsDic.pack.zs")):
+                    self.romfs_dir = cache_dir
+                    return cache_dir
+            return existing
+
+        os.makedirs(cache_dir, exist_ok=True)
+        # Seed ZsDic.pack.zs from existing sparse Longshot romfs/ if already present on disk
+        cache_zsdic = os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")
+        ex_zsdic = os.path.join(ex_abs, "Pack", "ZsDic.pack.zs") if ex_abs else ""
+        if not os.path.isfile(cache_zsdic) and ex_zsdic and os.path.isfile(ex_zsdic):
+            try:
+                os.makedirs(os.path.dirname(cache_zsdic), exist_ok=True)
+                shutil.copy2(ex_zsdic, cache_zsdic)
+            except OSError:
+                pass
 
         missing = [rel for rel in wanted if not os.path.isfile(os.path.join(cache_dir, *rel.split("/")))]
         rstb_dir = os.path.join(cache_dir, "System", "Resource")
@@ -726,6 +807,8 @@ class AppConfig:
             self.workspace_dir = ws if ws else default_workspace_dir()
             raw_theme = str(data.get("ui_theme", "") or "").strip().lower()
             self.ui_theme = raw_theme if raw_theme in ("mozencaz", "araragi") else ""
+            if "sandbox_mode" in data:
+                self.sandbox_mode = bool(data.get("sandbox_mode"))
             pend_mig = data.get("pending_migration_notices")
             if isinstance(pend_mig, list):
                 for item in pend_mig:
@@ -1196,6 +1279,7 @@ class AppConfig:
         self.saved_state["longshot_binary"] = self.longshot_binary
         self.saved_state["custom_out_dir"] = self.custom_out_dir
         self.saved_state["workspace_dir"] = self.workspace_dir
+        self.saved_state["sandbox_mode"] = bool(self.sandbox_mode)
         if self.migration_notices:
             self.saved_state["pending_migration_notices"] = list(self.migration_notices)
         if self.ui_theme in ("mozencaz", "araragi"):
@@ -1225,39 +1309,189 @@ class AppConfig:
         vals = raw.get("character", [])
         return {"character": [str(p) for p in vals if isinstance(p, str)] if isinstance(vals, list) else []}
 
+    def auto_unpack_external_archives(
+        self,
+        extra_dirs: Iterable[Tuple[str, str]] = (),
+    ) -> List[str]:
+        """Auto-extract single-variant mod archives dropped manually into library/mods folders."""
+        if getattr(self, "_unpacking_archives", False):
+            return []
+        if not (self.romfs_dir or self.live_mods_dir or extra_dirs):
+            return []
+        self._unpacking_archives = True
+        unpacked: List[str] = []
+        try:
+            from oot_rando.midnas_devotion.core.preflight import (
+                ArchiveHandle,
+                install_archive_to_dir,
+                is_character_archive_variant,
+                is_supported_archive_path,
+                list_archive_variants,
+                sanitize_mod_name,
+                strip_archive_ext,
+            )
+
+            raw_seen = self.saved_state.get("auto_unpacked_archives")
+            seen_sigs: Dict[str, str] = (
+                {str(k): str(v) for k, v in raw_seen.items() if isinstance(k, str) and isinstance(v, str)}
+                if isinstance(raw_seen, dict)
+                else {}
+            )
+            mem_seen: Dict[str, str] = getattr(self, "_mem_archive_sigs", {})
+            seen_sigs.update(mem_seen)
+
+            scan_targets: List[Tuple[str, str]] = []
+            seen_dirs: set[str] = set()
+            for raw_dir, kind in [
+                *list(extra_dirs),
+                (self.backup_dir, "library"),
+                (self.live_mods_dir, "live"),
+                (self.staged_mods_dir, "staged"),
+            ]:
+                if not raw_dir:
+                    continue
+                abs_dir = os.path.abspath(os.path.expanduser(raw_dir))
+                if not os.path.isdir(abs_dir):
+                    continue
+                dk = _norm_path_key(abs_dir)
+                if dk not in seen_dirs:
+                    seen_dirs.add(dk)
+                    scan_targets.append((abs_dir, kind))
+
+            dirty = False
+            for scan_dir, kind in scan_targets:
+                try:
+                    entries = sorted(os.listdir(scan_dir))
+                except OSError:
+                    continue
+                for entry in entries:
+                    if entry.startswith("."):
+                        continue
+                    full_p = os.path.join(scan_dir, entry)
+                    if not os.path.isfile(full_p) or not is_supported_archive_path(full_p):
+                        continue
+                    try:
+                        st = os.stat(full_p)
+                    except OSError:
+                        continue
+                    if st.st_size <= 0:
+                        continue
+                    norm_k = _norm_path_key(full_p)
+                    sig = f"{st.st_size}:{st.st_mtime_ns}"
+                    if seen_sigs.get(norm_k) == sig:
+                        continue
+
+                    try:
+                        with ArchiveHandle(full_p) as arc:
+                            variants, exefs_hits = list_archive_variants(arc)
+                            if exefs_hits or len(variants) != 1:
+                                seen_sigs[norm_k] = sig
+                                dirty = True
+                                continue
+                            v_prefix = variants[0]
+                            raw_label = v_prefix.split("/")[-1] if v_prefix else strip_archive_ext(entry)
+                            mod_name = sanitize_mod_name(raw_label)
+                            if kind == "character_dir":
+                                dest_parent = scan_dir
+                            elif kind == "library":
+                                dest_parent = scan_dir
+                            elif is_character_archive_variant(arc, v_prefix) and self.workspace_dir:
+                                dest_parent = self.core_slot_dir("character")
+                            else:
+                                dest_parent = scan_dir
+
+                            os.makedirs(dest_parent, exist_ok=True)
+                            dst_mod_dir = os.path.join(dest_parent, mod_name)
+                            if not os.path.exists(dst_mod_dir):
+                                install_archive_to_dir(arc, v_prefix, mod_name, dest_parent)
+                                unpacked.append(mod_name)
+                    except Exception:
+                        _LOG.debug("Skipping auto-unpack for %s", full_p, exc_info=True)
+                        continue
+
+                    if kind == "live" and self.backup_dir:
+                        bkp_abs = os.path.abspath(os.path.expanduser(self.backup_dir))
+                        if _norm_path_key(bkp_abs) != _norm_path_key(scan_dir):
+                            try:
+                                os.makedirs(bkp_abs, exist_ok=True)
+                                bkp_arc = os.path.join(bkp_abs, entry)
+                                if not os.path.exists(bkp_arc):
+                                    shutil.move(full_p, bkp_arc)
+                                    try:
+                                        bst = os.stat(bkp_arc)
+                                        seen_sigs[_norm_path_key(bkp_arc)] = f"{bst.st_size}:{bst.st_mtime_ns}"
+                                    except OSError:
+                                        pass
+                            except OSError:
+                                pass
+
+                    seen_sigs[norm_k] = sig
+                    dirty = True
+
+            self._mem_archive_sigs = dict(seen_sigs)
+            if dirty:
+                self.saved_state["auto_unpacked_archives"] = seen_sigs
+                if os.path.isfile(self.settings_path) or self.romfs_dir:
+                    try:
+                        self.save_settings({"auto_unpacked_archives": seen_sigs})
+                    except OSError:
+                        pass
+        finally:
+            self._unpacking_archives = False
+        return unpacked
+
     def find_core_mods(self, slot: str = "character") -> List[CoreModEntry]:
         """Lists all available Playable Character mods."""
+        self.auto_unpack_external_archives()
         entries: List[CoreModEntry] = []
         seen_paths: set[str] = set()
 
-        def add_entry(path: str, source_label: str) -> None:
-            abs_p = os.path.abspath(path)
-            norm_k = os.path.normcase(abs_p)
-            if norm_k in seen_paths or not os.path.isdir(os.path.join(abs_p, "romfs")):
+        def add_entry(path: str, source_label: str, display_name: Optional[str] = None) -> None:
+            resolved = _resolve_scanned_mod_dir(path)
+            if not resolved:
+                return
+            norm_k = os.path.normcase(resolved)
+            if norm_k in seen_paths:
                 return
             seen_paths.add(norm_k)
             entries.append(
-                CoreModEntry(name=os.path.basename(abs_p), path=abs_p, slot=slot, source_label=source_label)
+                CoreModEntry(
+                    name=display_name or os.path.basename(resolved),
+                    path=resolved,
+                    slot=slot,
+                    source_label=source_label,
+                )
             )
 
         if self.backup_dir and os.path.isdir(self.backup_dir):
             for entry in sorted(os.listdir(self.backup_dir)):
-                if entry == "Merged_Zelda_Rando" or entry.startswith("OoT_Randomizer_"):
+                if _is_reserved_mod_entry(entry):
                     continue
-                full = os.path.join(self.backup_dir, entry)
-                if os.path.isdir(os.path.join(full, "romfs")) and _is_character_mod_dir(full):
-                    add_entry(full, "Library")
+                resolved = _resolve_scanned_mod_dir(os.path.join(self.backup_dir, entry))
+                if resolved and _is_character_mod_dir(resolved):
+                    add_entry(resolved, "Library", display_name=entry)
 
         slot_dir = self.core_slot_dir(slot)
         if os.path.isdir(slot_dir):
             for entry in sorted(os.listdir(slot_dir)):
-                full = os.path.join(slot_dir, entry)
-                if os.path.isdir(os.path.join(full, "romfs")):
-                    add_entry(full, "Imported")
+                if _is_reserved_mod_entry(entry):
+                    continue
+                resolved = _resolve_scanned_mod_dir(os.path.join(slot_dir, entry))
+                if resolved:
+                    add_entry(resolved, "Imported", display_name=entry)
+
+        if self.live_mods_dir and os.path.isdir(self.live_mods_dir):
+            for entry in sorted(os.listdir(self.live_mods_dir)):
+                if _is_reserved_mod_entry(entry):
+                    continue
+                resolved = _resolve_scanned_mod_dir(os.path.join(self.live_mods_dir, entry))
+                if resolved and _is_character_mod_dir(resolved):
+                    add_entry(resolved, "Mods Folder", display_name=entry)
 
         for custom_p in self._custom_core_map().get(slot, []):
-            if os.path.isdir(os.path.join(custom_p, "romfs")):
-                add_entry(custom_p, "Custom")
+            resolved = _resolve_scanned_mod_dir(custom_p)
+            if resolved:
+                add_entry(resolved, "Custom")
 
         entries.sort(key=lambda e: e.display_label.lower())
         return entries
@@ -1293,18 +1527,19 @@ class AppConfig:
     # --- Step 2 Visual Mod Library Picker + Linked Mods for the Right-Hand List ---
     def find_library_visual_mods(self) -> List[CoreModEntry]:
         """List non-character visual/UI/model mods available in ``UserModLibrary``."""
+        self.auto_unpack_external_archives()
         entries: List[CoreModEntry] = []
         if not self.backup_dir or not os.path.isdir(self.backup_dir):
             return entries
         for entry in sorted(os.listdir(self.backup_dir)):
-            if entry in MANAGED_MOD_NAMES or entry.startswith("OoT_Randomizer_"):
+            if _is_reserved_mod_entry(entry):
                 continue
-            full = os.path.abspath(os.path.join(self.backup_dir, entry))
-            if not os.path.isdir(os.path.join(full, "romfs")):
+            resolved = _resolve_scanned_mod_dir(os.path.join(self.backup_dir, entry))
+            if not resolved:
                 continue
-            if _is_character_mod_dir(full):
+            if _is_character_mod_dir(resolved):
                 continue
-            entries.append(CoreModEntry(name=entry, path=full, slot="visual", source_label="Library"))
+            entries.append(CoreModEntry(name=entry, path=resolved, slot="visual", source_label="Library"))
         entries.sort(key=lambda e: e.name.lower())
         return entries
 
@@ -1595,7 +1830,7 @@ class AppConfig:
     @staticmethod
     def _walk_romfs_rel(mod_dir: str) -> List[str]:
         """Return sorted POSIX ``/``-delimited paths of all files under ``mod_dir/romfs``."""
-        romfs = os.path.join(mod_dir, "romfs")
+        romfs = _locate_mod_romfs_dir(mod_dir) or os.path.join(mod_dir, "romfs")
         rels: List[str] = []
         if not os.path.isdir(romfs):
             return rels
@@ -1655,26 +1890,31 @@ class AppConfig:
 
     def find_standalone_mods(self) -> List[StandaloneMod]:
         """Returns all mods managed in the unified right-hand list (live, staged, disabled, and linked visuals)."""
+        self.auto_unpack_external_archives()
         found: Dict[str, StandaloneMod] = {}
 
         # 1. Linked visual/UI/model mods added via Step 2 (e.g., Classic_UI, Malon_N64_Proportions, custom folders)
+        selected_char_norm = _norm_path_key(str(self.saved_state.get("selected_char_path") or "")) if self.saved_state.get("selected_char_path") else ""
+        seen_source_norms: set[str] = set()
         for linked_p in self._migrate_legacy_visual_mods():
-            abs_p = os.path.abspath(linked_p)
-            if not os.path.isdir(os.path.join(abs_p, "romfs")):
+            resolved = _resolve_scanned_mod_dir(linked_p)
+            if not resolved:
                 continue
-            name = os.path.basename(abs_p)
-            if name in MANAGED_MOD_NAMES or name.startswith("OoT_Randomizer_") or name in found:
+            name = os.path.basename(resolved)
+            norm_r = _norm_path_key(resolved)
+            if _is_reserved_mod_entry(name) or name in found or norm_r in seen_source_norms:
                 continue
-            rels = self._walk_romfs_rel(abs_p)
+            seen_source_norms.add(norm_r)
+            rels = self._walk_romfs_rel(resolved)
             found[name] = StandaloneMod(
                 name=name,
-                source_path=abs_p,
+                source_path=resolved,
                 origin="linked",
                 file_count=len(rels),
                 rel_files=rels,
             )
 
-        # 2. Live, staged, and disabled mods
+        # 2. Live, staged, and disabled mods (including manually extracted wrapper folders in mods/)
         scan_order = (
             (self.live_mods_dir, "live"),
             (self.staged_mods_dir, "staged"),
@@ -1684,17 +1924,19 @@ class AppConfig:
             if not directory or not os.path.isdir(directory):
                 continue
             for entry in sorted(os.listdir(directory)):
-                if entry in MANAGED_MOD_NAMES or entry.startswith("OoT_Randomizer_"):
+                if _is_reserved_mod_entry(entry) or entry in found:
                     continue
-                if entry in found:
+                resolved = _resolve_scanned_mod_dir(os.path.join(directory, entry))
+                if not resolved:
                     continue
-                full = os.path.join(directory, entry)
-                if not os.path.isdir(os.path.join(full, "romfs")):
+                norm_r = _norm_path_key(resolved)
+                if norm_r in seen_source_norms or (selected_char_norm and norm_r == selected_char_norm):
                     continue
-                rels = sorted(set(self._walk_romfs_rel(full) + self._walk_bars_backup_rel(entry)))
+                seen_source_norms.add(norm_r)
+                rels = sorted(set(self._walk_romfs_rel(resolved) + self._walk_bars_backup_rel(entry)))
                 found[entry] = StandaloneMod(
                     name=entry,
-                    source_path=full,
+                    source_path=resolved,
                     origin=origin,
                     file_count=len(rels),
                     rel_files=rels,
@@ -1774,7 +2016,7 @@ class AppConfig:
         codecs: Optional[CodecBundle] = None
         codecs_checked = False
 
-        if self.nup_path and (pack_sources_by_rel or bars_sources_by_rel):
+        if (self.romfs_dir or self.live_mods_dir) and self.nup_path and (pack_sources_by_rel or bars_sources_by_rel):
             overlap_rels = [
                 r for r in (*pack_sources_by_rel.keys(), *bars_sources_by_rel.keys())
                 if len(file_owners.get(r, ())) >= 2

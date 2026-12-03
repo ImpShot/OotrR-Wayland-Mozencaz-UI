@@ -401,7 +401,8 @@ class Segmented(QFrame):
         self._command = command
         self._buttons: dict[str, QPushButton] = {}
         self._current: Optional[str] = None
-        self.setStyleSheet("background: transparent; border: none;")
+        self.setObjectName("SegmentedBar")
+        self.setStyleSheet("QFrame#SegmentedBar { background: transparent; border: none; }")
 
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -483,7 +484,9 @@ def build_shell_stylesheet(fonts: FontsQt) -> str:
         "QComboBox::down-arrow { image: url(guiqt:chevron_down.svg); width: 14px; height: 14px; }",
         "QComboBox QAbstractItemView { background-color: " + c["surface"] + "; color: " + c["text"] + "; border: 1px solid " + c["line_strong"] + "; selection-background-color: " + c["green_soft"] + "; selection-color: " + c["text"] + "; }",
         "QCheckBox, QRadioButton { color: " + c["text"] + "; spacing: 9px; background: transparent; padding: 2px 0px; }",
+        "QCheckBox#RightCheckBox { spacing: 0px; padding: 2px 0px; margin: 0px; }",
         "QCheckBox::indicator { width: 18px; height: 18px; border-radius: 5px; background-color: " + c["field"] + "; border: 2px solid " + c["border_control"] + "; }",
+        "QCheckBox#RightCheckBox::indicator { width: 20px; height: 20px; border-radius: 5px; }",
         "QCheckBox::indicator:hover { background-color: " + c["field_hover"] + "; border: 2px solid " + c["green"] + "; }",
         "QCheckBox::indicator:checked { background-color: " + c["green"] + "; border: 2px solid " + c["green_dark"] + "; image: url(guiqt:check_mark.svg); }",
         "QCheckBox::indicator:checked:hover { background-color: " + c["green_dark"] + "; border: 2px solid " + c["sidebar"] + "; }",
@@ -495,6 +498,10 @@ def build_shell_stylesheet(fonts: FontsQt) -> str:
         "QScrollBar::handle:vertical { background: " + c["line_strong"] + "; border-radius: 5px; min-height: 28px; }",
         "QScrollBar::handle:vertical:hover { background: " + c["border_control"] + "; }",
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }",
+        "QScrollBar:horizontal { background: transparent; height: 10px; margin: 0px 2px; }",
+        "QScrollBar::handle:horizontal { background: " + c["line_strong"] + "; border-radius: 5px; min-width: 28px; }",
+        "QScrollBar::handle:horizontal:hover { background: " + c["border_control"] + "; }",
+        "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }",
         "QPushButton#GoldButton { background-color: " + c["gold"] + "; color: " + c["gold_text"] + "; font-family: " + strong + "; font-weight: 600; border: none; border-radius: 8px; padding: 8px 20px; }",
         "QPushButton#GoldButton:hover { background-color: " + c["gold_hover"] + "; }",
         "QPushButton#GoldButton:pressed { background-color: " + c["gold_pressed"] + "; }",

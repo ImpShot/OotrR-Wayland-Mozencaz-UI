@@ -512,13 +512,9 @@ class OverlayOptionsDialog(QDialog):
         self.flyout_scope_combo.addItem("All available checks (current area sorted first)", "all")
         self.flyout_scope_combo.addItem("Current area only (synced with Area Checks HUD)", "area")
         self.flyout_scope_combo.setCurrentIndex(1 if self._initial_flyout_area_only else 0)
-        self.flyout_scope_combo.setToolTip(
-            "Keep the Check Tracker flyout showing all available checks, or auto-update it to show only available checks in your current area"
-        )
         self.flyout_scope_combo.currentIndexChanged.connect(self._on_flyout_scope_changed)
         fs_lay.addWidget(self.flyout_scope_combo, 1)
-        grid.addWidget(self._flyout_scope_cell, row_i, 0, 1, 2)
-        row_i += 1
+        self._flyout_scope_cell.hide()
 
         self._sticky_notes_cell = QWidget(page)
         sn_lay = QHBoxLayout(self._sticky_notes_cell)
@@ -905,9 +901,7 @@ class OverlayOptionsDialog(QDialog):
         self._stats_orient_cell.setVisible(not q or "health" in q or "vital" in q or "horizontal" in q or "vertical" in q or "layout" in q)
         self._health_style_cell.setVisible(not q or "health" in q or "heart" in q or "bar" in q or "style" in q)
         self._area_checks_cell.setVisible(not q or "area" in q or "check" in q or "zone" in q or "window" in q)
-        self._flyout_scope_cell.setVisible(
-            not q or "flyout" in q or "drawer" in q or "area" in q or "check" in q or "scope" in q or "tracker" in q
-        )
+        self._flyout_scope_cell.hide()
         self._sticky_notes_cell.setVisible(not q or "sticky" in q or "note" in q or "save" in q or "window" in q)
         self._sync_opacity_cell.setVisible(not q or "opacity" in q or "sync" in q)
         self._indiv_opacity_cell.setVisible((not self.sync_opacity_cb.isChecked()) and (not q or "opacity" in q))

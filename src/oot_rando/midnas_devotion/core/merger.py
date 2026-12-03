@@ -37,6 +37,7 @@ from oot_rando.midnas_devotion.core.config import (
 from oot_rando.midnas_devotion.core.formats import (
     BARS_EXTS,
     CodecBundle,
+    ensure_mod_restbl_headroom,
     merge_actor_pack_layers,
     merge_bars_files,
     merge_blarc_layers,
@@ -711,8 +712,9 @@ def run_build(
             # 3b. 3-way merge overlapping Pack/Actor archives (e.g. Player_Child.pack.zs
             # modified by both playable character mods and randomizer ice traps) and size-bump single-layer packs.
             merged_pack_sizes: Dict[str, int] = {}
-            for mod in core_merged_mods:
-                mod_actor_dir = os.path.join(mod.source_path, "romfs", "Pack", "Actor")
+            actor_layer_roots = ([char_src] if char_src else []) + [m.source_path for m in core_merged_mods]
+            for layer_root in actor_layer_roots:
+                mod_actor_dir = os.path.join(layer_root, "romfs", "Pack", "Actor")
                 if not os.path.isdir(mod_actor_dir):
                     continue
                 for fn in os.listdir(mod_actor_dir):
@@ -721,7 +723,7 @@ def run_build(
                     if (low_fn.endswith(".pack.zs") or low_fn.endswith(".pack")) and os.path.isfile(full_fn):
                         raw_p, _ = read_maybe_zstd(full_fn, codecs)
                         canon_p = f"Pack/Actor/{fn[:-3]}" if low_fn.endswith(".zs") else f"Pack/Actor/{fn}"
-                        merged_pack_sizes[canon_p] = max(merged_pack_sizes.get(canon_p, 0), len(raw_p) + 8192)
+                        merged_pack_sizes[canon_p] = max(merged_pack_sizes.get(canon_p, 0), len(raw_p) + 16384)
             for pack_name, (pack_layers, pack_rando) in _discover_overlapping_actor_packs(
                 char_src, core_merged_mods, rando_src
             ).items():
@@ -734,8 +736,34 @@ def run_build(
                         if pack_name.lower().endswith(".zs")
                         else f"Pack/Actor/{pack_name}"
                     )
-                    merged_pack_sizes[canon_pack] = m_sz + 8192
+                    merged_pack_sizes[canon_pack] = m_sz + 16384
                     log(f"   + 3-way merged {pack_name} ({len(pack_layers)} layer(s), {applied} delta entry(ies))")
+                elif pack_layers:
+                    # Fallback if vanilla base_pack is unavailable: never let rando_src overwrite char_src's player pack!
+                    first_raw, first_cctx = read_maybe_zstd(pack_layers[0], codecs)
+                    fb_writer = oead.SarcWriter.from_sarc(oead.Sarc(first_raw))
+                    if hasattr(fb_writer, "set_min_alignment"):
+                        fb_writer.set_min_alignment(8)
+                    for extra_lp in pack_layers[1:]:
+                        ex_raw, _ = read_maybe_zstd(extra_lp, codecs)
+                        for ent in oead.Sarc(ex_raw).get_files():
+                            fb_writer.files[ent.name] = bytes(ent.data)
+                    if pack_rando and os.path.isfile(pack_rando):
+                        rn_raw, _ = read_maybe_zstd(pack_rando, codecs)
+                        for ent in oead.Sarc(rn_raw).get_files():
+                            if ent.name not in fb_writer.files:
+                                fb_writer.files[ent.name] = bytes(ent.data)
+                    _, fb_bytes = fb_writer.write()
+                    fb_raw = bytes(fb_bytes)
+                    os.makedirs(os.path.dirname(out_pack), exist_ok=True)
+                    write_maybe_zstd(out_pack, fb_raw, first_cctx or codecs.cctx_pack, codecs)
+                    canon_pack = (
+                        f"Pack/Actor/{pack_name[:-3]}"
+                        if pack_name.lower().endswith(".zs")
+                        else f"Pack/Actor/{pack_name}"
+                    )
+                    merged_pack_sizes[canon_pack] = len(fb_raw) + 16384
+                    log(f"   + Merged {pack_name} without vanilla base (preserved character/mod entries)")
 
             # 4. Patch Havok Cloth on swapped NPC packs from character mod.
             npc_packs = list(_discover_swapped_npc_packs(char_src))
@@ -844,14 +872,40 @@ def run_build(
             emit_progress(72)
 
             # 6. Merge RESTBL entries + headroom across character, all visual/model mods, and Mals/UI.
+            def _find_any_rstb_file(mod_root: Optional[str]) -> Optional[str]:
+                if not mod_root:
+                    return None
+                exact_111 = os.path.join(mod_root, RSTB_REL)
+                if os.path.isfile(exact_111):
+                    return exact_111
+                res_dir = os.path.join(mod_root, "romfs", "System", "Resource")
+                if not os.path.isdir(res_dir):
+                    return None
+                cands = sorted(
+                    (
+                        os.path.join(res_dir, fn)
+                        for fn in os.listdir(res_dir)
+                        if fn.startswith("ResourceSizeTable") and fn.endswith((".rsizetable.zs", ".rsizetable"))
+                    ),
+                    reverse=True,
+                )
+                return cands[0] if cands else None
+
             base_rstb_candidates = []
             if rando_src:
                 base_rstb_candidates.append(os.path.join(rando_src, RSTB_REL))
+            van_rstb_111 = os.path.join(cfg.romfs_dir, RSTB_REL[len("romfs") + 1 :])
+            base_rstb_candidates.append(van_rstb_111)
+            if os.path.isdir(os.path.join(cfg.romfs_dir, "System", "Resource")):
+                for fn in sorted(os.listdir(os.path.join(cfg.romfs_dir, "System", "Resource")), reverse=True):
+                    if fn.startswith("ResourceSizeTable") and fn.endswith((".rsizetable.zs", ".rsizetable")):
+                        base_rstb_candidates.append(os.path.join(cfg.romfs_dir, "System", "Resource", fn))
             if char_src:
-                base_rstb_candidates.append(os.path.join(char_src, RSTB_REL))
-            base_rstb_candidates.append(os.path.join(cfg.romfs_dir, RSTB_REL[len("romfs") + 1 :]))
+                any_char_rstb = _find_any_rstb_file(char_src)
+                if any_char_rstb:
+                    base_rstb_candidates.append(any_char_rstb)
 
-            base_rstb_path = next((p for p in base_rstb_candidates if os.path.exists(p)), None)
+            base_rstb_path = next((p for p in base_rstb_candidates if p and os.path.exists(p)), None)
             if not base_rstb_path:
                 raise RuntimeError("Could not locate any ResourceSizeTable to use as base")
 
@@ -860,35 +914,30 @@ def run_build(
 
             char_count = 0
             if char_src:
-                char_rstb_path = os.path.join(char_src, RSTB_REL)
-                if os.path.exists(char_rstb_path) and _norm_path_key(char_rstb_path) != _norm_path_key(base_rstb_path):
+                char_romfs = os.path.join(char_src, "romfs")
+                char_rstb_path = _find_any_rstb_file(char_src)
+                if char_rstb_path and os.path.exists(char_rstb_path) and _norm_path_key(char_rstb_path) != _norm_path_key(base_rstb_path):
                     char_rstb_raw, _ = read_maybe_zstd(char_rstb_path, codecs)
                     t_char = restbl.ResourceSizeTable.from_binary(char_rstb_raw)
-                    char_count = merge_restbl_from_mod(os.path.join(char_src, "romfs"), t_char, t_merged, codecs)
+                    char_count += merge_restbl_from_mod(char_romfs, t_char, t_merged, codecs)
+                char_count += ensure_mod_restbl_headroom(char_romfs, cfg.romfs_dir, t_merged, codecs)
 
             visual_rstb_count = 0
             for mod in core_merged_mods:
-                mod_rstb_path = os.path.join(mod.source_path, RSTB_REL)
+                mod_rstb_path = _find_any_rstb_file(mod.source_path)
                 mod_romfs = os.path.join(mod.source_path, "romfs")
-                if os.path.exists(mod_rstb_path):
+                if mod_rstb_path and os.path.exists(mod_rstb_path):
                     mod_rstb_raw, _ = read_maybe_zstd(mod_rstb_path, codecs)
                     t_mod = restbl.ResourceSizeTable.from_binary(mod_rstb_raw)
                     visual_rstb_count += merge_restbl_from_mod(mod_romfs, t_mod, t_merged, codecs)
+                visual_rstb_count += ensure_mod_restbl_headroom(mod_romfs, cfg.romfs_dir, t_merged, codecs)
 
-                # Apply generous +20 MB headroom for any .bfres.zs model larger than vanilla (prevents N64 Malon-style crashes).
-                for root, _, files in os.walk(mod_romfs):
-                    for filename in files:
-                        if filename.lower().endswith(".bfres.zs"):
-                            full_p = os.path.join(root, filename)
-                            rel_norm = os.path.relpath(full_p, mod_romfs).replace("\\", "/")
-                            van_p = os.path.join(cfg.romfs_dir, *rel_norm.split("/"))
-                            raw_b, _ = codecs.detect_zstd(full_p)
-                            van_sz = len(codecs.detect_zstd(van_p)[0]) if os.path.isfile(van_p) else 0
-                            if len(raw_b) > van_sz:
-                                cp = rel_norm[:-3]
-                                cur = t_merged.get_size(cp) or 0
-                                t_merged.set_size(cp, max(cur, len(raw_b) + 20 * 1024 * 1024))
-                                visual_rstb_count += 1
+            stage_res_dir = os.path.join(stage_dir, "romfs", "System", "Resource")
+            if os.path.isdir(stage_res_dir):
+                keep_rstb_name = os.path.basename(RSTB_REL)
+                for fn in list(os.listdir(stage_res_dir)):
+                    if fn.startswith("ResourceSizeTable") and fn != keep_rstb_name:
+                        _remove_path(os.path.join(stage_res_dir, fn))
 
             for canon_blarc, (m_sz, delta) in blarc_headroom.items():
                 cur = t_merged.get_size(canon_blarc) or 0
@@ -928,18 +977,25 @@ def run_build(
             f"Visual/Model mods: {visual_rstb_count}) + Mals/UI headroom"
         )
 
-        if (not cfg.sandbox_mode) and (not custom_target) and rando_src and cfg.live_mods_dir and cfg.backup_dir:
-            from oot_rando.randomizer.artifact import is_randomizer_seed
-            os.makedirs(cfg.backup_dir, exist_ok=True)
-            for entry_name in sorted(os.listdir(cfg.live_mods_dir)):
-                if entry_name == "Merged_Zelda_Rando" or entry_name.startswith("."):
-                    continue
-                cand_seed = os.path.join(cfg.live_mods_dir, entry_name)
-                if os.path.isdir(cand_seed) and is_randomizer_seed(Path(cand_seed)):
-                    archived_rando = os.path.join(cfg.backup_dir, entry_name)
-                    _remove_path(archived_rando)
-                    shutil.move(cand_seed, archived_rando)
-                    log(f"   Archived seed out of live mods/ -> {archived_rando}")
+    if (not cfg.sandbox_mode) and (not custom_target) and cfg.live_mods_dir and os.path.isdir(cfg.live_mods_dir):
+        from oot_rando.randomizer.artifact import is_randomizer_seed
+        seed_archive_root = (
+            cfg.uninstalled_seeds_dir
+            or cfg.backup_dir
+            or os.path.join(cfg.workspace_dir, "ArchivedSeeds")
+        )
+        os.makedirs(seed_archive_root, exist_ok=True)
+        for entry_name in sorted(os.listdir(cfg.live_mods_dir)):
+            if entry_name == "Merged_Zelda_Rando" or entry_name.startswith("."):
+                continue
+            cand_seed = os.path.join(cfg.live_mods_dir, entry_name)
+            if os.path.isdir(cand_seed) and (
+                is_randomizer_seed(Path(cand_seed)) or entry_name.startswith("OoT_Randomizer_")
+            ):
+                archived_rando = os.path.join(seed_archive_root, entry_name)
+                _remove_path(archived_rando)
+                shutil.move(cand_seed, archived_rando)
+                log(f"   Parked standalone randomizer seed out of live mods/ -> {archived_rando}")
 
     emit_progress(82)
     log("7. Syncing standalone drop-in mods...")

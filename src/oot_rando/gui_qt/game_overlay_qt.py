@@ -108,6 +108,27 @@ def _set_win32_noactivate(widget: Any, noactivate: bool) -> None:
         pass
 
 
+def _clean_host_env() -> dict:
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        orig = env.get("LD_LIBRARY_PATH_ORIG")
+        if orig is not None:
+            if orig:
+                env["LD_LIBRARY_PATH"] = orig
+            else:
+                env.pop("LD_LIBRARY_PATH", None)
+        else:
+            mei = getattr(sys, "_MEIPASS", "")
+            ld = env.get("LD_LIBRARY_PATH", "")
+            if mei and ld:
+                kept = [p for p in ld.split(":") if p and not p.startswith(mei)]
+                if kept:
+                    env["LD_LIBRARY_PATH"] = ":".join(kept)
+                else:
+                    env.pop("LD_LIBRARY_PATH", None)
+    return env
+
+
 def _kwin_scripting(*args: str, timeout: float = 0.6) -> Optional[subprocess.CompletedProcess]:
     qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
     if not qdbus:
@@ -118,6 +139,7 @@ def _kwin_scripting(*args: str, timeout: float = 0.6) -> Optional[subprocess.Com
             capture_output=True,
             text=True,
             timeout=timeout,
+            env=_clean_host_env(),
         )
     except Exception:
         return None
@@ -182,6 +204,8 @@ def _schedule_live_huds_clamp() -> None:
         _BOUNDS_SYNC_PENDING[0] = False
         for hud_inst in list(_LIVE_HUDS):
             try:
+                if getattr(hud_inst, "enabled", False):
+                    hud_inst._sync_visibility()
                 if hud_inst.isVisible():
                     hud_inst._fast_clamp_to_game_window()
             except Exception:
@@ -382,16 +406,19 @@ sendSnapshot();
             tf.close()
             self._js_path = tf.name
 
+            host_env = _clean_host_env()
             subprocess.run(
                 ["qdbus6", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", self._plugin_name],
                 capture_output=True,
                 timeout=0.5,
+                env=host_env,
             )
             sid = subprocess.check_output(
                 ["qdbus6", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", self._js_path, self._plugin_name],
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=0.8,
+                env=host_env,
             ).strip()
             ran = False
             for spath in (f"/Scripting/Script{sid}", f"/{sid}"):
@@ -399,6 +426,7 @@ sendSnapshot();
                     ["qdbus6", "org.kde.KWin", spath, "org.kde.kwin.Script.run"],
                     capture_output=True,
                     timeout=0.5,
+                    env=host_env,
                 )
                 if r.returncode == 0:
                     ran = True
@@ -421,6 +449,7 @@ sendSnapshot();
                 ["qdbus6", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", self._plugin_name],
                 capture_output=True,
                 timeout=0.4,
+                env=_clean_host_env(),
             )
         except Exception:
             pass
@@ -516,6 +545,7 @@ def _query_game_window_rect(ttl: float = 0.04):
                 rect = (info["x"], info["y"], info["w"], info["h"])
                 win_id = ("kwin", k, info["pid"])
         elif shutil.which("xdotool"):
+            host_env = _clean_host_env()
             wids = []
             for pid in sorted(game_pids):
                 try:
@@ -524,9 +554,10 @@ def _query_game_window_rect(ttl: float = 0.04):
                         text=True,
                         stderr=subprocess.DEVNULL,
                         timeout=0.25,
+                        env=host_env,
                     ).strip()
                     if out:
-                        wids.extend(x.strip() for x in out.splitlines() if x.strip())
+                        wids.extend((x.strip(), pid) for x in out.splitlines() if x.strip())
                 except Exception:
                     pass
             if not wids and game_pids:
@@ -537,19 +568,21 @@ def _query_game_window_rect(ttl: float = 0.04):
                             text=True,
                             stderr=subprocess.DEVNULL,
                             timeout=0.25,
+                            env=host_env,
                         ).strip()
                         if out:
-                            wids.extend(x.strip() for x in out.splitlines() if x.strip())
+                            wids.extend((x.strip(), 0) for x in out.splitlines() if x.strip())
                     except Exception:
                         pass
             best_area = 0
-            for wid in wids:
+            for wid, wid_pid in wids:
                 try:
                     geo = subprocess.check_output(
                         ["xdotool", "getwindowgeometry", "--shell", wid],
                         text=True,
                         stderr=subprocess.DEVNULL,
                         timeout=0.25,
+                        env=host_env,
                     )
                     vals = {}
                     for ln in geo.splitlines():
@@ -561,7 +594,7 @@ def _query_game_window_rect(ttl: float = 0.04):
                     if w >= 320 and h >= 240 and (w * h) > best_area:
                         best_area = w * h
                         rect = (vals["X"], vals["Y"], w, h)
-                        win_id = ("x11", wid, 0)
+                        win_id = ("x11", wid, wid_pid)
                 except Exception:
                     continue
     _GAME_RECT_CACHE[0] = now
@@ -570,16 +603,31 @@ def _query_game_window_rect(ttl: float = 0.04):
     return rect
 
 
+def _is_overlay_qt_widget(w: Any) -> bool:
+    if w is None:
+        return False
+    if isinstance(w, QtGameHud):
+        return True
+    cls_name = type(w).__name__
+    if cls_name in ("OverlayOptionsDialog", "_ImpShotOverlayOptionsDialog"):
+        return True
+    title = str(getattr(w, "windowTitle", lambda: "")() or "")
+    return title.startswith("Overlay Options")
+
+
 def _is_game_or_overlay_focused() -> bool:
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
-    if app is not None and app.activeWindow() is not None:
-        return True
+    if app is not None:
+        aw = app.activeWindow()
+        if aw is not None:
+            return _is_overlay_qt_widget(aw)
     _query_game_window_rect(ttl=0.04)
     win_id = _GAME_RECT_CACHE[2]
     if win_id is None:
         return False if _window_backend_available() else True
     kind = win_id[0]
+    own_pid = os.getpid()
     host_pid = int(os.environ.get("OOTR_HOST_PID") or 0)
     if kind == "win32":
         w32 = _get_win32()
@@ -590,10 +638,10 @@ def _is_game_or_overlay_focused() -> bool:
             if not fg:
                 return False
             _, hwnd, gpid = win_id
-            allowed = {gpid, os.getpid()}
-            if host_pid > 0:
+            allowed = {gpid} if gpid else set()
+            if host_pid > 0 and host_pid != own_pid:
                 allowed.add(host_pid)
-            return fg == hwnd or w32.pid(fg) in allowed
+            return fg == hwnd or (bool(allowed) and w32.pid(fg) in allowed)
         except Exception:
             return True
     if kind == "kwin":
@@ -601,8 +649,8 @@ def _is_game_or_overlay_focused() -> bool:
         if kwin is None:
             return True
         _, k, gpid = win_id
-        allowed = {gpid, os.getpid()}
-        if host_pid > 0:
+        allowed = {gpid} if gpid else set()
+        if host_pid > 0 and host_pid != own_pid:
             allowed.add(host_pid)
         apid = kwin.active_pid
         akey = kwin.active_key
@@ -615,28 +663,34 @@ def _is_game_or_overlay_focused() -> bool:
         return bool(akey and akey == k)
     if kind == "x11":
         if shutil.which("xdotool"):
+            host_env = _clean_host_env()
             try:
                 active = subprocess.check_output(
                     ["xdotool", "getactivewindow"],
                     text=True,
                     stderr=subprocess.DEVNULL,
                     timeout=0.20,
+                    env=host_env,
                 ).strip()
                 if not active:
                     return False
                 if active == str(win_id[1]):
                     return True
-                if host_pid > 0:
+                allowed = {win_id[2]} if win_id[2] else set()
+                if host_pid > 0 and host_pid != own_pid:
+                    allowed.add(host_pid)
+                if allowed:
                     apid = int(
                         subprocess.check_output(
                             ["xdotool", "getwindowpid", active],
                             text=True,
                             stderr=subprocess.DEVNULL,
                             timeout=0.20,
+                            env=host_env,
                         ).strip()
                         or "0"
                     )
-                    return apid in {win_id[2], os.getpid(), host_pid}
+                    return apid in allowed and apid != 0
                 return False
             except Exception:
                 return False
@@ -2470,10 +2524,19 @@ class QtGameHud(QWidget):
         self._master_hud: Optional["QtGameHud"] = None
         self._aux_huds: "weakref.WeakSet" = weakref.WeakSet()
         self._hover_controls = [self.live_dot, self.opacity_slider, self.opts_btn, self.mode_btn, self.mon_btn, self.layout_lock_btn, self.corner_btn, self.minus_btn, self.plus_btn, self.close_btn]
+        try:
+            from PySide6.QtGui import QGuiApplication as _QGuiApp
+            gapp = _QGuiApp.instance()
+            if gapp is not None and not getattr(gapp, "_ootr_hud_focus_hooked", False):
+                gapp._ootr_hud_focus_hooked = True
+                gapp.focusWindowChanged.connect(lambda _fw: _schedule_live_huds_clamp())
+        except Exception:
+            pass
         if self.state is not None and hasattr(self.state, "hud_sections_changed"):
             self.state.hud_sections_changed.connect(self._sync_sections_from_state)
-        self._sync_sections_from_state()
-        self._set_controls_hovered(False)
+        if type(self) is QtGameHud:
+            self._sync_sections_from_state()
+            self._set_controls_hovered(False)
 
     def raise_(self) -> None:
         if getattr(self, "_layer_win", None) or os.name == "nt":
@@ -3773,10 +3836,11 @@ class _StickyNotesCard(QFrame):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("StickyNotesCard")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.model: Dict[str, Any] = {}
         self.scale_factor: float = 1.0
         self.search_dirs: List[Path] = []
-        self.bg_opacity: int = 0
+        self.bg_opacity: int = 33
         self.theme_bg: QColor = QColor("#11161d")
         self.theme_border: QColor = QColor("#2b3748")
         self.theme_accent: QColor = QColor("#4fd1c5")
@@ -3869,24 +3933,33 @@ class _StickyNotesCard(QFrame):
         self.title_lbl.setStyleSheet(f"color: {self.theme_accent.name()}; font-weight: 700; font-size: {hdr_pt}pt;")
 
     def _apply_visual_style(self) -> None:
-        if self.bg_opacity > 0:
-            bg_alpha = int(round(self.bg_opacity * 2.55))
-            bd_alpha = min(160, int(round(self.bg_opacity * 1.8)))
-        elif self._focused:
-            bg_alpha = 155
-            bd_alpha = 135
-        else:
-            bg_alpha = 0
-            bd_alpha = 65
-        bd_c = self.theme_border if not self._locked else self.theme_accent
-        bd_color = f"rgba({bd_c.red()}, {bd_c.green()}, {bd_c.blue()}, {bd_alpha})"
         self.setStyleSheet(
-            f"QFrame#StickyNotesCard {{ background-color: rgba({self.theme_bg.red()}, {self.theme_bg.green()}, {self.theme_bg.blue()}, {bg_alpha}); "
-            f"border: 1px solid {bd_color}; border-radius: 8px; }}"
-            f"QPlainTextEdit {{ background: transparent; color: {self.theme_text.name()}; border: none; selection-background-color: rgba({self.theme_accent.red()}, {self.theme_accent.green()}, {self.theme_accent.blue()}, 120); }}"
+            "QFrame#StickyNotesCard { background: transparent; border: none; }"
+            f"QPlainTextEdit {{ background: transparent; color: {self.theme_text.name()}; border: none; "
+            f"selection-background-color: rgba({self.theme_accent.red()}, {self.theme_accent.green()}, {self.theme_accent.blue()}, 120); }}"
         )
         hdr_pt = max(5.0, round(8.5 * max(0.25, min(3.50, float(self.scale_factor or 1.0))), 1))
-        self.title_lbl.setStyleSheet(f"color: {self.theme_accent.name()}; font-weight: 700; font-size: {hdr_pt}pt;")
+        self.title_lbl.setStyleSheet(f"color: {self.theme_accent.name()}; font-weight: 700; font-size: {hdr_pt}pt; background: transparent;")
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self._focused:
+            bg_alpha = max(155, int(round(self.bg_opacity * 2.55)))
+            bd_alpha = max(150, int(round(self.bg_opacity * 1.85)))
+        elif self.bg_opacity > 0:
+            bg_alpha = int(round(self.bg_opacity * 2.55))
+            bd_alpha = min(175, max(95, int(round(self.bg_opacity * 1.85))))
+        else:
+            bg_alpha = 52
+            bd_alpha = 110
+        bd_c = self.theme_border if not self._locked else self.theme_accent
+        rad = max(4.0, 7.5 * float(self.scale_factor or 1.0))
+        p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
+        p.setPen(QPen(QColor(bd_c.red(), bd_c.green(), bd_c.blue(), bd_alpha), 1.1))
+        p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
+        p.end()
 
 
 class _StickyEditorFocusGate(QObject):
@@ -4066,7 +4139,10 @@ class QtStickyNotesHud(QtGameHud):
         tb, tbd, ta, tt = _resolve_theme_colors(self.state)
         if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
             self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
-            self.canvas._apply_visual_style()
+            if hasattr(self.canvas, "_apply_visual_style"):
+                self.canvas._apply_visual_style()
+            else:
+                self.canvas.update()
         if (
             not getattr(self, "_dirty", False)
             and self.state is not None

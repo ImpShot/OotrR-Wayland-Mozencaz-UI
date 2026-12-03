@@ -13,7 +13,7 @@ import subprocess
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QPoint, QSize, QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QPoint, QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -420,6 +420,16 @@ class MainWindow(QMainWindow):
         self._migration_notice_shown: bool = False
         self._initial_setup_prompted: bool = False
         self._relocation_prompted: bool = False
+        self._last_fs_sig: Optional[Tuple] = None
+        self._fs_watcher = QFileSystemWatcher(self)
+        self._fs_watcher.directoryChanged.connect(self._on_watched_dir_changed)
+        self._fs_refresh_timer = QTimer(self)
+        self._fs_refresh_timer.setSingleShot(True)
+        self._fs_refresh_timer.setInterval(350)
+        self._fs_refresh_timer.timeout.connect(self._on_external_fs_timer)
+        self._fs_poll_timer = QTimer(self)
+        self._fs_poll_timer.setInterval(2000)
+        self._fs_poll_timer.timeout.connect(self._check_external_mod_changes)
         self.refresh_all()
 
         if not getattr(self.cfg, "embedded_in_randomizer", False):
@@ -1840,7 +1850,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_add_seed"):
             self.btn_add_seed.setEnabled(not busy)
 
-    def _on_vanilla_playthrough_toggled(self, _checked: bool) -> None:
+    def _on_vanilla_playthrough_toggled(self, checked: bool) -> None:
+        val = bool(checked)
+        self.cfg.saved_state["vanilla_playthrough"] = val
+        try:
+            self.cfg.save_settings({"vanilla_playthrough": val})
+        except OSError:
+            pass
         self._sync_seed_controls_enabled()
         self._on_step1_changed()
 
@@ -2795,6 +2811,10 @@ class MainWindow(QMainWindow):
             self.cfg.sandbox_mode = False
         else:
             self.cfg.sandbox_mode = True
+        try:
+            self.cfg.save_settings()
+        except OSError:
+            pass
         self._update_mode_ui()
         self._update_overlap_panel()
 
@@ -2963,6 +2983,11 @@ class MainWindow(QMainWindow):
 
         self.standalone_mods = self.cfg.find_standalone_mods()
         saved_enabled = self.cfg.saved_state.get("enabled_standalone")
+        known_prev = (
+            set(self.cfg.saved_state.get("known_standalone") or [])
+            | set(saved_enabled or [])
+            | set(self.cfg.saved_state.get("mod_order") or [])
+        )
 
         self.mod_list.blockSignals(True)
         try:
@@ -2975,7 +3000,9 @@ class MainWindow(QMainWindow):
                 if mod.name in prev_checks:
                     checked = prev_checks[mod.name]
                 elif saved_enabled is not None:
-                    checked = mod.name in saved_enabled
+                    checked = (mod.name in saved_enabled) or (
+                        mod.origin in ("live", "staged") and mod.name not in known_prev
+                    )
                 else:
                     checked = mod.origin in ("live", "staged", "linked")
                 item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
@@ -2987,11 +3014,17 @@ class MainWindow(QMainWindow):
         finally:
             self.mod_list.blockSignals(False)
 
+        self.cfg.saved_state["known_standalone"] = sorted(
+            known_prev | {m.name for m in self.standalone_mods}
+        )
+
         self._refresh_visual_library_picker()
         # _on_step1_changed syncs the pinned character row, action buttons, overlap panel, and summary.
         self._on_step1_changed()
         self._update_mode_ui()
         self.launch_btn.setEnabled(bool(self.cfg.longshot_binary and os.path.isfile(self.cfg.longshot_binary)))
+        self._sync_fs_watcher()
+        self._last_fs_sig = self._compute_mod_dirs_signature()
         if hasattr(self, "midna_dancer") and getattr(self.midna_dancer, "state", "") == "scanning" and not (self.worker and self.worker.isRunning()):
             self.midna_dancer.set_state("idle")
 
@@ -3465,18 +3498,34 @@ class MainWindow(QMainWindow):
         return "Seed: " + sname
 
     def _activate_seed_mode(self) -> None:
-        if hasattr(self, "cb_vanilla_playthrough") and self.cb_vanilla_playthrough.isChecked():
+        was_vanilla = bool(self.cfg.saved_state.get("vanilla_playthrough", False))
+        cb_checked = bool(hasattr(self, "cb_vanilla_playthrough") and self.cb_vanilla_playthrough.isChecked())
+        if was_vanilla or cb_checked:
+            self.cfg.saved_state["vanilla_playthrough"] = False
+            try:
+                self.cfg.save_settings({"vanilla_playthrough": False})
+            except OSError:
+                pass
+        if cb_checked:
             self.cb_vanilla_playthrough.blockSignals(True)
             self.cb_vanilla_playthrough.setChecked(False)
             self.cb_vanilla_playthrough.blockSignals(False)
             self._sync_seed_controls_enabled()
             self._on_step1_changed()
 
-    def select_seed_for_artifact(self, artifact_path: Optional[str]) -> bool:
+    def select_seed_for_artifact(self, artifact_path: Optional[str], *, respect_vanilla: bool = False) -> bool:
         if not artifact_path or not hasattr(self, "seed_combo"):
             return False
+        keep_vanilla = bool(
+            respect_vanilla
+            and (
+                bool(self.cfg.saved_state.get("vanilla_playthrough", False))
+                or (hasattr(self, "cb_vanilla_playthrough") and self.cb_vanilla_playthrough.isChecked())
+            )
+        )
         if self._select_combo_by_path(self.seed_combo, artifact_path):
-            self._activate_seed_mode()
+            if not keep_vanilla:
+                self._activate_seed_mode()
             return True
         target_meta = self._read_seed_manifest_meta(str(artifact_path))
         target_sid = target_meta.get("seed_id") or ""
@@ -3492,6 +3541,110 @@ class MainWindow(QMainWindow):
             short_ok = bool(target_short and cmeta.get("short_id") == target_short)
             if sid_ok or short_ok:
                 self.seed_combo.setCurrentIndex(i)
-                self._activate_seed_mode()
+                if not keep_vanilla:
+                    self._activate_seed_mode()
                 return True
         return False
+
+    def _watched_mod_dirs(self) -> List[str]:
+        candidates = [
+            self.cfg.live_mods_dir,
+            self.cfg.backup_dir,
+            self.cfg.staged_mods_dir,
+            self.cfg.disabled_mods_dir,
+            self.cfg.core_slot_dir("character"),
+        ]
+        out: List[str] = []
+        seen: set[str] = set()
+        for raw in candidates:
+            if not raw:
+                continue
+            abs_p = os.path.abspath(os.path.expanduser(raw))
+            target = abs_p if os.path.isdir(abs_p) else os.path.dirname(abs_p)
+            if target and os.path.isdir(target):
+                norm_k = _norm_path_key(target)
+                if norm_k not in seen:
+                    seen.add(norm_k)
+                    out.append(target)
+        return out
+
+    def _compute_mod_dirs_signature(self) -> Tuple:
+        rows = []
+        for raw in (
+            self.cfg.live_mods_dir,
+            self.cfg.backup_dir,
+            self.cfg.staged_mods_dir,
+            self.cfg.disabled_mods_dir,
+            self.cfg.core_slot_dir("character"),
+        ):
+            if not raw:
+                rows.append((raw, False, ()))
+                continue
+            abs_p = os.path.abspath(os.path.expanduser(raw))
+            if not os.path.isdir(abs_p):
+                rows.append((abs_p, False, ()))
+                continue
+            try:
+                sig_items = []
+                for e in sorted(os.listdir(abs_p)):
+                    if e.startswith("."):
+                        continue
+                    try:
+                        st = os.stat(os.path.join(abs_p, e))
+                        sig_items.append((e, st.st_mtime_ns, st.st_size))
+                    except OSError:
+                        sig_items.append((e, 0, 0))
+                entries = tuple(sig_items)
+            except OSError:
+                entries = ()
+            rows.append((abs_p, True, entries))
+        return tuple(rows)
+
+    def _sync_fs_watcher(self) -> None:
+        if not hasattr(self, "_fs_watcher"):
+            return
+        wanted = self._watched_mod_dirs()
+        cur = set(self._fs_watcher.directories())
+        want_set = set(wanted)
+        to_rm = [d for d in cur if d not in want_set]
+        if to_rm:
+            self._fs_watcher.removePaths(to_rm)
+        to_add = [d for d in wanted if d not in cur]
+        if to_add:
+            self._fs_watcher.addPaths(to_add)
+
+    def _on_watched_dir_changed(self, _path: str) -> None:
+        if self.worker and self.worker.isRunning():
+            self._pending_refresh = True
+            return
+        if hasattr(self, "_fs_refresh_timer"):
+            self._fs_refresh_timer.start()
+
+    def _on_external_fs_timer(self) -> None:
+        if self.worker and self.worker.isRunning():
+            self._pending_refresh = True
+            return
+        self.refresh_all()
+
+    def _check_external_mod_changes(self) -> None:
+        if self.worker and self.worker.isRunning():
+            return
+        sig = self._compute_mod_dirs_signature()
+        if self._last_fs_sig is not None and sig != self._last_fs_sig:
+            self.refresh_all()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if hasattr(self, "_fs_poll_timer") and not self._fs_poll_timer.isActive():
+            self._fs_poll_timer.start()
+        self._check_external_mod_changes()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if hasattr(self, "_fs_poll_timer") and self._fs_poll_timer.isActive():
+            self._fs_poll_timer.stop()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._check_external_mod_changes()

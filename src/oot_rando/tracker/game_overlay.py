@@ -628,8 +628,36 @@ if __name__ == '__main__':
     tk.Label(app, textvariable=tk.StringVar(value='Overlay demo: close this window to quit.')).pack(padx=20, pady=20)
     app.mainloop()
 
+_OVERLAY_AREA_EQUIV = {
+    "evil desert colossus": "desert colossus",
+    "great deku tree": "deku tree",
+    "dodongo cavern": "dodongo's cavern",
+    "inside ganondorf's castle": "ganon's castle",
+    "gerudo proving grounds": "gerudo training ground",
+    "mirage desert": "haunted wasteland",
+    "hyrule castle town": "market",
+    "ganondorf's castle": "outside ganon's castle",
+    "sacred grove": "sacred forest meadow",
+}
+
+
+def _canonical_overlay_area(raw) -> str:
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    try:
+        from oot_rando.tracker.map_model import shown_region
+        mapped = shown_region(s)
+        if mapped:
+            s = str(mapped).strip()
+    except Exception:
+        pass
+    low = s.casefold()
+    return _OVERLAY_AREA_EQUIV.get(low, low)
+
+
 def _is_overlay_llr_check(chk) -> bool:
-    reg = str(chk.get("region") or chk.get("area") or "").strip().casefold()
+    reg = _canonical_overlay_area(chk.get("region") or chk.get("area"))
     if reg == "lon lon ranch":
         return True
     if reg != "hyrule field":
@@ -640,7 +668,7 @@ def _is_overlay_llr_check(chk) -> bool:
 
 
 def _is_overlay_lh_check(chk) -> bool:
-    reg = str(chk.get("region") or chk.get("area") or "").strip().casefold()
+    reg = _canonical_overlay_area(chk.get("region") or chk.get("area"))
     if reg == "lake hylia":
         return True
     if reg != "hyrule field":
@@ -650,22 +678,22 @@ def _is_overlay_lh_check(chk) -> bool:
 
 
 def _check_matches_overlay_area(chk, low_area: str) -> bool:
-    if not low_area:
+    canon_target = _canonical_overlay_area(low_area)
+    if not canon_target:
         return False
-    if low_area == "lon lon ranch":
+    if canon_target == "lon lon ranch":
         return _is_overlay_llr_check(chk)
-    if low_area == "lake hylia":
+    if canon_target == "lake hylia":
         return _is_overlay_lh_check(chk)
-    reg = str(chk.get("region") or chk.get("area") or "").strip().casefold()
-    if low_area == "hyrule field":
+    reg = _canonical_overlay_area(chk.get("region") or chk.get("area"))
+    if canon_target == "hyrule field":
         return reg == "hyrule field" and not _is_overlay_llr_check(chk) and not _is_overlay_lh_check(chk)
-    return reg == low_area
+    return reg == canon_target
 
 
 def check_matches_overlay_area(chk, area_name: str | None) -> bool:
     """Return True iff ``chk`` belongs to ``area_name`` under the Current Area Checks HUD rules."""
-    low_area = str(area_name or "").strip().casefold()
-    return _check_matches_overlay_area(chk, low_area)
+    return _check_matches_overlay_area(chk, _canonical_overlay_area(area_name))
 
 
 def required_other_age(chk, st, current_age: str | None) -> str | None:

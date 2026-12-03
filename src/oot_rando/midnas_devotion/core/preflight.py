@@ -15,6 +15,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
 import zstandard as zstd
 from dataclasses import dataclass, field
@@ -174,14 +175,25 @@ class ArchiveHandle:
 
     def _open(self) -> None:
         if self.ext == ".zip":
-            self._zf = zipfile.ZipFile(self.path, "r")
-            for info in self._zf.infolist():
-                if info.is_dir():
-                    continue
-                norm = info.filename.replace("\\", "/").lstrip("/")
-                if norm:
-                    self._zip_map[norm] = info.filename
-            return
+            try:
+                self._zf = zipfile.ZipFile(self.path, "r")
+                for info in self._zf.infolist():
+                    if info.is_dir():
+                        continue
+                    norm = info.filename.replace("\\", "/").lstrip("/")
+                    if norm:
+                        self._zip_map[norm] = info.filename
+                return
+            except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, EOFError):
+                if self._zf is not None:
+                    try:
+                        self._zf.close()
+                    except Exception:
+                        pass
+                    self._zf = None
+                self._zip_map.clear()
+                self._fallback_extract_to_disk()
+                return
 
         if self.ext in TAR_COMPOUND_EXTS or self.ext in TAR_SINGLE_EXTS:
             self._tmpdir = tempfile.mkdtemp(prefix="midna_tar_")
@@ -285,6 +297,20 @@ class ArchiveHandle:
                 exe = _find_extractor_tool(tool, clean_path)
                 if exe:
                     _push(tool, exe, [exe, "x", "-y", f"-o{dst_dir}", self.path])
+        elif self.ext == ".zip":
+            bsdtar = _find_extractor_tool("bsdtar", clean_path)
+            if bsdtar:
+                _push("bsdtar", bsdtar, [bsdtar, "-xf", self.path, "-C", dst_dir])
+            for tool in ("7z", "7zz"):
+                exe = _find_extractor_tool(tool, clean_path)
+                if exe:
+                    _push(tool, exe, [exe, "x", "-y", f"-o{dst_dir}", self.path])
+            unzip_exe = _find_extractor_tool("unzip", clean_path)
+            if unzip_exe:
+                _push("unzip", unzip_exe, [unzip_exe, "-oq", self.path, "-d", dst_dir])
+            unrar = _find_extractor_tool("unrar", clean_path)
+            if unrar:
+                _push("unrar", unrar, [unrar, "x", "-y", "-o+", self.path, dst_dir + os.sep])
 
         win_tar = _find_windows_system_tar()
         if win_tar:
@@ -306,6 +332,20 @@ class ArchiveHandle:
 
         raise RuntimeError(f"Failed to extract {os.path.basename(self.path)}:\n" + "\n".join(errors))
 
+    def _fallback_extract_to_disk(self) -> None:
+        self._tmpdir = tempfile.mkdtemp(prefix="midna_zipfb_")
+        try:
+            self._extract_external(self._tmpdir)
+        except Exception:
+            self.close()
+            raise
+        self._disk_map.clear()
+        for root, _, files in os.walk(self._tmpdir):
+            for fn in files:
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, self._tmpdir).replace(chr(92), "/")
+                self._disk_map[rel] = full
+
     def list_files(self) -> List[str]:
         """Return sorted POSIX ``/``-delimited file paths inside the archive."""
         if self._zf is not None:
@@ -315,9 +355,25 @@ class ArchiveHandle:
     def read_bytes(self, norm_path: str) -> bytes:
         """Read the raw bytes of a normalized entry path from the archive."""
         if self._zf is not None:
-            return self._zf.read(self._zip_map[norm_path])
-        with open(self._disk_map[norm_path], "rb") as f:
-            return f.read()
+            try:
+                return self._zf.read(self._zip_map[norm_path])
+            except (zlib.error, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError):
+                try:
+                    self._zf.close()
+                except Exception:
+                    pass
+                self._zf = None
+                self._zip_map.clear()
+                self._fallback_extract_to_disk()
+        if norm_path in self._disk_map:
+            with open(self._disk_map[norm_path], "rb") as f:
+                return f.read()
+        low = norm_path.lower()
+        for k, full in self._disk_map.items():
+            if k.lower() == low:
+                with open(full, "rb") as f:
+                    return f.read()
+        raise KeyError(norm_path)
 
     def close(self) -> None:
         """Close any open archive handle and remove temporary extraction directories."""

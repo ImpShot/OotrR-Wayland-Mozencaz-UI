@@ -1544,9 +1544,13 @@ class TrackerSession:
     def fixed_items(cls, data, logic, unshuffled_ids=None, checks_meta=None, options=None, active_ring_sk=None):
         """{location: vanilla item} for those locations, leaving out every one that a shuffled check
         of this seed stands for (including age-prefixed Child|/Adult| virtual members)."""
+        if isinstance(unshuffled_ids, dict) and checks_meta is None:
+            checks_meta = unshuffled_ids
+            unshuffled_ids = None
+        virtual = logic.virtual or {}
         unshuffled_set = set(unshuffled_ids) if unshuffled_ids is not None else None
         shuffled = set()
-        for vkey, names in (logic.virtual or {}).items():
+        for vkey, names in virtual.items():
             if vkey.startswith('Remake|'):
                 gid = vkey[len('Remake|'):]
                 if unshuffled_set is not None and gid in unshuffled_set:
@@ -1556,14 +1560,28 @@ class TrackerSession:
             for name in names:
                 if not str(name).startswith('Souls|'):
                     shuffled.add(split_age_member(str(name))[1])
+        shops_mapped = any(
+            '#shop#' in key and any(split_age_member(str(m))[1].startswith('Region|') for m in vals)
+            for key, vals in virtual.items()
+        )
         fixed = {}
         for location in logic.location_names():
             if location in shuffled:
                 continue
-            if data.location_type(location) in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
+            kind = data.location_type(location)
+            if kind == 'Shop' and shops_mapped:
+                continue
+            if kind in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
                 item = data.vanilla_item(location)
                 if item:
                     fixed[location] = item
+        for gid, row in (checks_meta or {}).items():
+            if not isinstance(row, dict):
+                continue
+            location, item = row.get('location'), row.get('item') or ''
+            if ('#shop#' in gid and location in virtual and item.startswith('Buy ')
+                    and not (row.get('actor') or '').startswith('Shop_Rando')):
+                fixed[location] = item
         if unshuffled_set and isinstance(checks_meta, dict):
             opts = options or {}
             skip_castle = bool(opts.get('skip_child_zelda'))

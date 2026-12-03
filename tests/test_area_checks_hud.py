@@ -396,6 +396,46 @@ class AreaChecksHudTests(unittest.TestCase):
                 finally:
                     dlg.close()
 
+    def test_remapped_2026_shown_regions_match_unmapped_current_area(self):
+        checks = [
+            {"id": "dc_poh", "region": "Evil Desert Colossus", "name": "Colossus Freestanding PoH"},
+            {"id": "dc_gs", "region": "Evil Desert Colossus", "name": "Colossus GS Adult"},
+            {"id": "mkt_shop", "region": "Hyrule Castle Town", "name": "Market Bazaar Item 1"},
+            {"id": "dt_compass", "region": "Great Deku Tree", "name": "Deku Tree Compass Chest"},
+        ]
+        states = {
+            "dc_poh": {"completed": False, "access": "available", "available_ages": ("adult",)},
+            "dc_gs": {"completed": True, "access": "available", "available_ages": ("adult", "child")},
+            "mkt_shop": {"completed": False, "access": "available", "available_ages": ("child", "adult")},
+            "dt_compass": {"completed": False, "access": "available", "available_ages": ("child",)},
+        }
+        m_dc = game_overlay.overlay_model(
+            {}, set(), set(), checks, states, current_area="Desert Colossus", current_age="adult"
+        )
+        self.assertEqual(
+            m_dc["area_checks"],
+            {
+                "area": "Desert Colossus",
+                "age": "adult",
+                "available_now": 1,
+                "available": 1,
+                "remaining": 1,
+                "done": 1,
+                "total": 2,
+            },
+        )
+        m_mkt = game_overlay.overlay_model(
+            {}, set(), set(), checks, states, current_area="Market", current_age="adult"
+        )
+        self.assertEqual(m_mkt["area_checks"]["available_now"], 1)
+        self.assertEqual(m_mkt["area_checks"]["total"], 1)
+        m_dt = game_overlay.overlay_model(
+            {}, set(), set(), checks, states, current_area="Deku Tree", current_age="adult"
+        )
+        self.assertEqual(m_dt["area_checks"]["available_now"], 0)
+        self.assertEqual(m_dt["area_checks"]["available"], 1)
+        self.assertEqual(m_dt["area_checks"]["total"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

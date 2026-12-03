@@ -781,6 +781,86 @@ def merge_bars_files(
     return len(merged_raw), len(base_raw), applied_tracks, conflicts
 
 
+def ensure_mod_restbl_headroom(mod_romfs: str, van_romfs: str, t_dst, codecs: CodecBundle) -> int:
+    """Ensure every loose asset and SARC subfile in ``mod_romfs`` has safe RESTBL allocation in ``t_dst``."""
+    bumped = 0
+    if not mod_romfs or not os.path.isdir(mod_romfs):
+        return 0
+    pool_exts = (".bgyml", ".byml", ".baev", ".bphcl", ".asb", ".ainb", ".belnk", ".bslnk")
+    for root, _, files in os.walk(mod_romfs):
+        for filename in files:
+            full_p = os.path.join(root, filename)
+            rel_norm = os.path.relpath(full_p, mod_romfs).replace("\\", "/")
+            low_norm = rel_norm.lower()
+            if "resourcesizetable" in low_norm or rel_norm.startswith("Mals/") or low_norm.endswith(".bwav"):
+                continue
+            canon = rel_norm[:-3] if low_norm.endswith(".zs") else rel_norm
+            canon_low = canon.lower()
+            try:
+                raw_b, _ = read_maybe_zstd(full_p, codecs)
+            except Exception:
+                continue
+            if canon_low.endswith(".bfres"):
+                van_p = os.path.join(van_romfs, *rel_norm.split("/")) if van_romfs else ""
+                van_sz = 0
+                if van_p and os.path.isfile(van_p):
+                    try:
+                        van_sz = len(read_maybe_zstd(van_p, codecs)[0])
+                    except Exception:
+                        van_sz = 0
+                if van_sz == 0 or len(raw_b) > van_sz or t_dst.get_size(canon) is None:
+                    cur = t_dst.get_size(canon) or 0
+                    needed = len(raw_b) + 20 * 1024 * 1024
+                    if needed > cur:
+                        t_dst.set_size(canon, needed)
+                        bumped += 1
+                continue
+
+            cur_top = t_dst.get_size(canon)
+            if cur_top is None:
+                needed_top = (len(raw_b) * 8 + 65536) if canon_low.endswith(pool_exts) else (len(raw_b) + 16384)
+                t_dst.set_size(canon, needed_top)
+                bumped += 1
+            else:
+                needed_top = len(raw_b) + 16384
+                if needed_top > cur_top:
+                    t_dst.set_size(canon, needed_top)
+                    bumped += 1
+
+            if low_norm.endswith((".pack.zs", ".sarc.zs", ".blarc.zs", ".pack", ".sarc", ".blarc")):
+                try:
+                    sarc_obj = oead.Sarc(raw_b)
+                except Exception:
+                    continue
+                for sub in sarc_obj.get_files():
+                    sub_name = sub.name[:-3] if sub.name.lower().endswith(".zs") else sub.name
+                    sub_low = sub_name.lower()
+                    if sub_low.endswith(".bwav"):
+                        continue
+                    sub_data = bytes(sub.data)
+                    if sub.name.lower().endswith(".zs"):
+                        try:
+                            sub_data, _ = codecs.decompress_bytes(sub_data)
+                        except Exception:
+                            pass
+                    cur_sub = t_dst.get_size(sub_name)
+                    if sub_low.endswith(".bfres"):
+                        needed_sub = len(sub_data) + 20 * 1024 * 1024
+                        if cur_sub is None or needed_sub > cur_sub:
+                            t_dst.set_size(sub_name, needed_sub)
+                            bumped += 1
+                    elif cur_sub is None:
+                        needed_sub = (len(sub_data) * 8 + 65536) if sub_low.endswith(pool_exts) else (len(sub_data) + 8192)
+                        t_dst.set_size(sub_name, needed_sub)
+                        bumped += 1
+                    else:
+                        needed_sub = len(sub_data) + 8192
+                        if needed_sub > cur_sub:
+                            t_dst.set_size(sub_name, needed_sub)
+                            bumped += 1
+    return bumped
+
+
 def merge_restbl_from_mod(mod_romfs: str, t_src, t_dst, codecs: CodecBundle) -> int:
     """Copy higher RESTBL allocation entries from ``t_src`` into ``t_dst`` for every asset shipped in ``mod_romfs``."""
     count = 0
