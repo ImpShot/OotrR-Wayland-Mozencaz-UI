@@ -21,7 +21,7 @@ Their behaviour is experimental until an in-game pilot confirms it.
 import copy
 from oot_rando.catalog.tokens import FAMILIES
 from oot_rando.catalog.tokens import token_family
-from oot_rando.catalog.traps import is_trap_actor
+from oot_rando.catalog.traps import actor_trap, is_trap_actor, model_actor, trap_event_ain, trap_event_member
 
 WORLD_PREFIX = 'Obj_Rando_'
 # The same pickups on a spot under water (``game/underwater.py``): they glow (see GLOW_ACTOR).
@@ -120,6 +120,8 @@ SAME_MODEL = {'Weapon_Range_SlingShot': 'Item_Range_SlingShot', 'Weapon_Range_Bo
 
 def model_of(canonical):
     """Game item whose model (and model box) ``canonical`` is drawn with."""
+    if is_trap_actor(canonical):
+        canonical = model_actor(actor_trap(canonical))
     family = token_family(canonical)
     if family is not None:
         model = FAMILIES[family][3]
@@ -127,7 +129,7 @@ def model_of(canonical):
     for prefix, model in MODEL_PREFIXES:
         if canonical.startswith(prefix):
             return model
-    return canonical
+    return SAME_MODEL.get(canonical, canonical)
 
 
 def ground_lift(before, after):
@@ -479,20 +481,23 @@ def build_pack(derived, read_pack, codec):
     components['PouchContentRef'] = '?' + pouch_path
     _merge_game_parameters(derived, source, source_components, files, components, codec,
                            resolve_components(template, template_name, codec))
-    if canonical.startswith('Item_Soul_'):
+    if canonical.startswith('Item_Soul_') or is_trap_actor(canonical):
         if kind != 'world':
-            raise ValueError('Soul in a shop not supported: ' + derived)
-        # The soul's get event writes its IsGet flag: the pickup runs that clone
+            raise ValueError('Soul or fake trap in a shop not supported: ' + derived)
+        # The soul/trap's get event writes its IsGet flag: the pickup runs that clone
         # instead of the template's native event (first-collection technique).
-        from oot_rando.catalog.souls import soul_event_ain, soul_event_member
-        member = soul_event_member(canonical)
+        if canonical.startswith('Item_Soul_'):
+            from oot_rando.catalog.souls import soul_event_ain, soul_event_member
+            member, event_ain = soul_event_member(canonical), soul_event_ain(canonical)
+        else:
+            member, event_ain = trap_event_member(canonical), trap_event_ain(canonical)
         if member not in source:
-            raise ValueError('Soul get event missing: ' + canonical)
+            raise ValueError('Custom get event missing: ' + canonical)
         files[member] = source[member]
         event_param = f'Component/EventPerformerParam/{derived}.engine__component__EventPerformerParam.bgyml'
         files[event_param] = codec.dump({'endian': '<', 'version': 7, 'root': {
             '$parent': 'Work/Component/EventPerformerParam/PouchContent_PickUpItem.engine__component__EventPerformerParam.gyml',
-            'AlwaysEventMember': True, 'UseEventUniqueAin': True, 'EventUniqueAin': soul_event_ain(canonical)}})
+            'AlwaysEventMember': True, 'UseEventUniqueAin': True, 'EventUniqueAin': event_ain}})
         components['EventPerformerRef'] = '?' + event_param
     if kind == 'shop':
         # Bought once: the world pickup setting (shared resource, not in the pack).

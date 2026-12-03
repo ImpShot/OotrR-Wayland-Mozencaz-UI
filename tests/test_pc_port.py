@@ -73,6 +73,13 @@ class PcPortTest(unittest.TestCase):
             self.assertTrue(is_port_process('longshot'))
             self.assertFalse(is_port_process('/usr/bin/python3.12'))
             self.assertFalse(is_port_process('/usr/bin/bash'))
+            for helper in ('longshot-launcher-linux', 'launcher-helper.exe', 'crashpad_handler',
+                           'port_crash_reporter.exe'):
+                with self.subTest(helper=helper):
+                    (root / 'bin' / helper).touch()
+                    self.assertFalse(is_port_process(str(root / 'bin' / helper)))
+                    (root / helper).touch()
+                    self.assertFalse(is_port_process(str(root / helper)))
 
 
 if __name__ == '__main__':
