@@ -1919,6 +1919,13 @@ class TrackerSession:
             return gid[3:]
         if row.get('logic') in ('exact', 'group', 'area'):
             return row.get('location')
+        if row.get('logic') == 'junk':
+            from oot_rando.game.extra_sources import KNOWN_SOURCE_LOCATIONS
+            mapped = KNOWN_SOURCE_LOCATIONS.get(gid)
+            if mapped:
+                return mapped
+            if gid.startswith('scrub#'):
+                return gid[6:]
         return None
 
     @staticmethod

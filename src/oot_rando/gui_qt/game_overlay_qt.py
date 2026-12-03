@@ -3738,6 +3738,7 @@ class _AreaChecksCanvas(QWidget):
         text_c = self.theme_text
         shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
         accent_c = self.theme_accent
+        avail_c = QColor("#4ade80")
         amber_c = QColor("#fcd34d")
         gold_c = QColor("#f2d06b")
         missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
@@ -3772,17 +3773,17 @@ class _AreaChecksCanvas(QWidget):
             now_str = f"{a_now}/{a_rem}" if area_name else "—"
             r_now = QRectF(pad, y, avail_w, line)
             _HudCanvas._draw_outlined_text(p, r_now, now_lbl, text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            _HudCanvas._draw_outlined_text(p, r_now, now_str, accent_c if a_now > 0 else missing_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            _HudCanvas._draw_outlined_text(p, r_now, now_str, avail_c if a_now > 0 else missing_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             y += line
             r_all = QRectF(pad, y, avail_w, line)
-            overall_c = amber_c if a_avail > a_now else (accent_c if a_avail > 0 else missing_c)
+            overall_c = amber_c if a_avail > a_now else (avail_c if a_avail > 0 else missing_c)
             _HudCanvas._draw_outlined_text(p, r_all, "Overall", text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             _HudCanvas._draw_outlined_text(p, r_all, avail_str, overall_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             y += line
         else:
             r1 = QRectF(pad, y, avail_w, line)
             _HudCanvas._draw_outlined_text(p, r1, "Available", text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            _HudCanvas._draw_outlined_text(p, r1, avail_str, accent_c if a_avail > 0 else missing_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            _HudCanvas._draw_outlined_text(p, r1, avail_str, avail_c if a_avail > 0 else missing_c, shadow_c, row_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             y += line
         r2 = QRectF(pad, y, avail_w, line)
         _HudCanvas._draw_outlined_text(p, r2, "Total", text_c, shadow_c, row_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
