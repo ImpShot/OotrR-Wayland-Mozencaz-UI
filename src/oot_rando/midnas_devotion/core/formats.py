@@ -1073,7 +1073,7 @@ def merge_mals_layers(
                     merged_files[entry_name] = t_base_bytes
                 continue
 
-            if len(edits) == 1 and edits[0][1] == t_base_bytes:
+            if len(edits) == 1 and edits[0][1] == t_base_bytes and not entry_name.lower().endswith(".msbt"):
                 merged_files[entry_name] = edits[0][0]
                 continue
 

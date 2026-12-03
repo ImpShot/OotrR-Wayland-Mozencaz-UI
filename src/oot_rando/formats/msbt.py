@@ -275,11 +275,35 @@ def merge_msbt_text_three_way(base_raw, left_raw, right_raw):
     return b''.join(out) + b'\0'
 
 
+def normalize_msbt_terminators(data):
+    """Return ``data`` with every message NUL-terminated (some mod tools drop the trailing NUL).
+
+    Unchanged bytes are returned when every message is already terminated or the MSBT cannot be parsed.
+    """
+    if data is None:
+        return None
+    try:
+        message = load(data)
+    except Exception:
+        return data
+    if all(text.endswith(b'\0') for text in message.texts):
+        return data
+    message.texts = [text if text.endswith(b'\0') else bytes(text) + b'\0' for text in message.texts]
+    return dump(message)
+
+
 def merge_msbt_layers_with_bases(target_base_data, layers):
     """Merge ``[(layer_msbt_bytes, layer_base_msbt_bytes), ...]`` per-label onto ``target_base_data``.
 
+    Messages missing their trailing NUL (written by some mod tools) are normalized first, so a label
+    that only differs from vanilla by that terminator is not mistaken for an edit.
     Returns ``(merged_msbt_bytes, modified_label_count)``.
     """
+    target_base_data = normalize_msbt_terminators(target_base_data)
+    layers = [
+        (normalize_msbt_terminators(blob), normalize_msbt_terminators(own_base))
+        for blob, own_base in (layers or ())
+    ]
     if not layers:
         if target_base_data is None:
             raise ValueError('No MSBT layers provided.')

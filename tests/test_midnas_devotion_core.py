@@ -548,6 +548,57 @@ class MergerAndPreflightTests(unittest.TestCase):
         self.assertEqual(parsed.get("TBox_Rupee_Blue_ShopCaption"), b"Worth five rupees!\x00")
         self.assertEqual(parsed.get("Obj_Rupee_Blue_ShopCaption"), b"Worth five rupees!\x00")
 
+    def test_msbt_merge_tolerates_mod_messages_missing_nul_terminator(self):
+        # Some mod tools (e.g. the Fierce Deity Sword dialogue) write messages without the trailing NUL.
+        # Those must not count as edits, crash the merge, or wipe a character mod's dialogue.
+        base_b = _make_msbt(
+            {
+                "Npc_Hylia_Zelda_Child": b"Princess of Hyrule\x00",
+                "Npc_Hylia_Impa": b"Princess Zelda's Attendant\x00",
+                "Weapon_Sword_Kokiri_Name": b"Kokiri Sword\x00",
+                "Talk_19": b"Please bring back 7 cuccos!\x00",
+            }
+        )
+        zelda_b = _make_msbt(
+            {
+                "Npc_Hylia_Zelda_Child": b"Prince of Hyrule\x00",
+                "Npc_Hylia_Impa": b"Prince Link's Attendant\x00",
+                "Weapon_Sword_Kokiri_Name": b"Kokiri Sword\x00",
+                "Talk_19": b"Please bring back 7 cuccos!\x00",
+            }
+        )
+        sword_m = msbt.load(_make_msbt(
+            {
+                "Npc_Hylia_Zelda_Child": b"Princess of Hyrule\x00",
+                "Npc_Hylia_Impa": b"Princess Zelda's Attendant\x00",
+                "Weapon_Sword_Kokiri_Name": b"Fierce Deity Sword\x00",
+                "Talk_19": b"Please bring back 7 cuccos!\x00",
+            }
+        ))
+        sword_m.texts = [t.rstrip(b"\x00") for t in sword_m.texts]
+        sword_b = msbt.dump(sword_m)
+        rando_b = _make_msbt(
+            {
+                "Npc_Hylia_Zelda_Child": b"Princess of Hyrule\x00",
+                "Npc_Hylia_Impa": b"Princess Zelda's Attendant\x00",
+                "Weapon_Sword_Kokiri_Name": b"Kokiri Sword\x00",
+                "Talk_19": b"Please bring back 3 cuccos!\x00",
+            }
+        )
+
+        merged_b, _ = msbt.merge_msbt_layers(base_b, [zelda_b, sword_b, rando_b])
+        parsed = msbt.load(merged_b)
+        self.assertEqual(parsed.get("Npc_Hylia_Zelda_Child"), b"Prince of Hyrule\x00")
+        self.assertEqual(parsed.get("Npc_Hylia_Impa"), b"Prince Link's Attendant\x00")
+        self.assertEqual(parsed.get("Weapon_Sword_Kokiri_Name"), b"Fierce Deity Sword\x00")
+        self.assertEqual(parsed.get("Talk_19"), b"Please bring back 3 cuccos!\x00")
+        self.assertTrue(all(t.endswith(b"\x00") for t in parsed.texts))
+
+        # A lone unterminated layer is normalized as well (no raw NUL-less text reaches the game).
+        alone_b, _ = msbt.merge_msbt_layers(base_b, [sword_b])
+        self.assertTrue(all(t.endswith(b"\x00") for t in msbt.load(alone_b).texts))
+        self.assertEqual(msbt.load(alone_b).get("Weapon_Sword_Kokiri_Name"), b"Fierce Deity Sword\x00")
+
     def test_mals_sarc_merge_enforces_8byte_alignment_and_100_to_110_promotion(self):
         with tempfile.TemporaryDirectory() as td:
             romfs = os.path.join(td, "romfs")
