@@ -32,6 +32,74 @@ class Units(unittest.TestCase):
         old = rando_options.validate({'big_poe_count': 3})        # a settings file from before
         self.assertEqual((old['big_poe_first_count'], old['big_poe_count']), (2, 3))
 
+    def test_v085_seed_artifact_with_low_big_poe_count_reloads_cleanly(self):
+        import hashlib
+        import json
+        import tempfile
+        from pathlib import Path
+        from oot_rando.patching.randomize_kokiri import BUILD, TITLE
+        from oot_rando.randomizer import settings_string
+        from oot_rando.randomizer.artifact import read_artifact, regeneration_settings
+        from oot_rando.randomizer.randomizer_core import Settings
+
+        for old_poe_count in (1, 3, 5):
+            with self.subTest(old_poe_count=old_poe_count), tempfile.TemporaryDirectory() as tmp:
+                sdir = Path(tmp) / 'OoT_Rando_v085'
+                (sdir / 'romfs' / 'Dummy').mkdir(parents=True)
+                dummy_bytes = b'test-resource'
+                (sdir / 'romfs' / 'Dummy' / 'file.bin').write_bytes(dummy_bytes)
+                raw_settings = {
+                    'avoid_vanilla': True,
+                    'categories': {k: False for k in Settings('-').to_dict()['categories']},
+                    'excluded_checks': [],
+                    'full': {'big_poe_count': old_poe_count},
+                    'open_forest': True,
+                    'pool': Settings('-').to_dict()['pool'],
+                    'randomize_chests': False,
+                    'seed': 'yoriichi-085',
+                    'skip_auto_dialogues': True,
+                    'skip_chest_cutscenes': True,
+                    'skip_locked_cutscenes': True,
+                }
+                seed_id = hashlib.sha256(
+                    json.dumps(
+                        {'generator': '0.12.23', 'adapter': 'ap-glitchless-v5', 'settings': raw_settings},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(',', ':'),
+                    ).encode('utf-8')
+                ).hexdigest()
+                manifest = {
+                    'schema_version': 1,
+                    'generator_version': '0.12.23',
+                    'adapter_version': 'ap-glitchless-v5',
+                    'app_version': '0.8.5',
+                    'seed_id': seed_id,
+                    'title_id': TITLE,
+                    'build_id': BUILD,
+                    'settings': raw_settings,
+                    'files': {
+                        'Dummy/file.bin': {
+                            'size': len(dummy_bytes),
+                            'sha256': hashlib.sha256(dummy_bytes).hexdigest(),
+                        }
+                    },
+                }
+                (sdir / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
+                (sdir / 'checks.json').write_text(
+                    json.dumps({'seed_id': seed_id, 'checks': [{'id': 'c1', 'name': 'Check 1', 'region': 'Kokiri Forest'}]}),
+                    encoding='utf-8',
+                )
+                loaded_manifest, loaded_checks = read_artifact(sdir)
+                self.assertEqual(loaded_manifest['seed_id'], seed_id)
+                self.assertEqual(len(loaded_checks['checks']), 1)
+                regen = regeneration_settings(loaded_manifest, current_version='0.8.8-beta.1')
+                self.assertIsNotNone(regen)
+                encoded = settings_string.encode(Settings.from_dict(loaded_manifest['settings']))
+                self.assertTrue(encoded.startswith('OOTR-'))
+                decoded, _ver = settings_string.decode(encoded)
+                self.assertEqual(decoded.seed, 'yoriichi-085')
+
     def test_random_counts_come_from_the_seed(self):
         from oot_rando.logic import rando_options
         fixed = rando_options.validate({'big_poe_first_count': 3, 'big_poe_count': 7})

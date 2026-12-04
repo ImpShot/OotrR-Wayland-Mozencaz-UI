@@ -222,6 +222,12 @@ class HomePage(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(cb)
             links_row.addWidget(btn)
+        self.copy_seed_btn = QPushButton("Copy seed string", body)
+        self.copy_seed_btn.setObjectName("LinkButton")
+        self.copy_seed_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_seed_btn.clicked.connect(self._copy_loaded_seed_string)
+        self.copy_seed_btn.hide()
+        links_row.addWidget(self.copy_seed_btn)
         links_row.addStretch(1)
         help_btn = QPushButton("Need help?  ›", body)
         help_btn.setObjectName("LinkButton")
@@ -317,6 +323,24 @@ class HomePage(QWidget):
         else:
             self._on_navigate("tracker")
 
+    def _copy_loaded_seed_string(self) -> None:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from oot_rando.randomizer import settings_string
+        from oot_rando.randomizer.randomizer_core import Settings
+
+        manifest = self.state.artifact_manifest or {}
+        raw_settings = manifest.get("settings")
+        if not isinstance(raw_settings, dict):
+            return
+        try:
+            text = settings_string.encode(Settings.from_dict(raw_settings))
+            QApplication.clipboard().setText(text)
+            self.state.status_changed.emit(
+                "Seed string copied (" + str(len(text)) + " characters)."
+            )
+        except Exception as exc:
+            QMessageBox.warning(self, "Copy seed string", str(exc))
+
     def _dismiss_regeneration(self) -> None:
         manifest = self.state.artifact_manifest or {}
         sid = manifest.get("seed_id")
@@ -388,6 +412,11 @@ class HomePage(QWidget):
             self.hash_lbl.show()
         else:
             self.hash_lbl.hide()
+
+        manifest = st.artifact_manifest if isinstance(st.artifact_manifest, dict) else {}
+        raw_settings = manifest.get("settings") if isinstance(manifest.get("settings"), dict) else None
+        can_copy_seed_str = bool(raw_settings and not raw_settings.get("archipelago"))
+        self.copy_seed_btn.setVisible(can_copy_seed_str)
 
         link = getattr(st.tracker, "link", None) if st.tracker else None
         other_save = bool(st.tracker) and link != "linked"

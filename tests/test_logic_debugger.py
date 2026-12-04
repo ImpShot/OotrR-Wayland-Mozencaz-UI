@@ -628,8 +628,13 @@ class LogicDebuggerTests(unittest.TestCase):
             eng_old = LogicDebuggerEngine(seed_dir=sdir, nup_path=None, log_dir=tmp_p / "logs_old")
             self.assertTrue(any(iss.code == "LEGACY_PATCH_REVISION" for iss in eng_old.index.static_issues))
 
-            mf["patch_revision"] = 4
-            mf["skips"] = {"bow_gated_arrows": {"gate": {"entry": "RandoBowGate"}}, "cows": [{"flag": "RandoCow.s1.LLR_Cow"}]}
+            from oot_rando.randomizer.randomizer_core import PATCH_REVISION
+            mf["patch_revision"] = PATCH_REVISION
+            mf["skips"] = {
+                "bow_gated_arrows": {"gate": {"entry": "RandoBowGate"}},
+                "cows": [{"flag": "RandoCow.s1.LLR_Cow"}],
+                "auto_skip_cutscenes": {"bypassed_timelines": ["Dm_Kokiri_0075", "Dm_Hylia_0040"]},
+            }
             (sdir / "manifest.json").write_text(json.dumps(mf), encoding="utf-8")
 
             eng = LogicDebuggerEngine(seed_dir=sdir, nup_path=None, log_dir=tmp_p / "logs_new")
@@ -640,6 +645,8 @@ class LogicDebuggerTests(unittest.TestCase):
                 "PouchData.Item_Held_Fire.StockNum",
                 "Forbid_MelodyGet_Epona",
                 "RandoCow.s1.LLR_Cow",
+                "HavePlayedEvent.Dm_Kokiri_0075",
+                "HavePlayedEvent.Dm_Hylia_0040",
             ):
                 self.assertEqual(eng.index.flag_names.get(murmur3(flag_str)), flag_str)
 

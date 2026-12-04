@@ -765,14 +765,18 @@ def verify(nup_path, seed_dir):
                 from oot_rando.patching import big_poes
                 if path in {f'Event/EventFlow/{big_poes.FLOW}.bfevfl.zs', f'Event/EventFlow/{big_poes.FLOW}.110.bfevfl.zs'}:
                     full_settings = (manifest.get('settings') or {}).get('full') or {}
-                    # Older seeds: the 2nd reward's count alone (the 1st left at 5).
-                    count, first = (skips['big_poes'] if isinstance(skips['big_poes'], list)
-                                    else (skips['big_poes'], big_poes.VANILLA_FIRST))
-                    from oot_rando.logic import rando_options
-                    drawn = rando_options.big_poe_counts(full_settings, manifest['seed_id'])
-                    if (first, count) != drawn:
-                        raise ValueError('Big Poe count differs from the settings.')
-                    original = big_poes.patch_flow(original, count, first)
+                    if isinstance(skips['big_poes'], list):
+                        count, first = skips['big_poes']
+                        from oot_rando.logic import rando_options
+                        drawn = rando_options.big_poe_counts(full_settings, manifest['seed_id'])
+                        if (first, count) != drawn:
+                            raise ValueError('Big Poe count differs from the settings.')
+                        original = big_poes.patch_flow(original, count, first)
+                    else:
+                        count = skips['big_poes']
+                        if count != full_settings.get('big_poe_count'):
+                            raise ValueError('Big Poe count differs from the settings.')
+                        original = big_poes.legacy_patch_flow(original, count)
                     report['big_poes'] = skips['big_poes']
             if skips.get('cuccos'):
                 if path in {f'Event/EventFlow/{cuccos.FLOW}.bfevfl.zs', f'Event/EventFlow/{cuccos.FLOW}.110.bfevfl.zs'}:

@@ -579,6 +579,11 @@ class WorldDebugIndex:
                     if isinstance(cow_rec, dict) and cow_rec.get("flag"):
                         cflag = str(cow_rec["flag"])
                         self.flag_names.setdefault(murmur3(cflag), cflag)
+                auto_skip_meta = (self.manifest.get("skips") or {}).get("auto_skip_cutscenes")
+                if isinstance(auto_skip_meta, dict):
+                    for dm_id in auto_skip_meta.get("bypassed_timelines") or ():
+                        hpe = f"HavePlayedEvent.{dm_id}"
+                        self.flag_names.setdefault(murmur3(hpe), hpe)
             except Exception:
                 self.manifest = {}
         if ch_p.is_file():
@@ -908,7 +913,8 @@ class WorldDebugIndex:
                             region="Global",
                             detail=(
                                 f"Seed was generated with patch_revision={seed_rev} (current is {_CUR_PATCH_REV}). "
-                                "Generate a fresh seed to enable newer RomFS patches such as Bow-gated Elemental Arrows."
+                                "Generate a fresh seed to enable newer RomFS patches such as Bow-gated Elemental Arrows "
+                                "and expanded Cutscene Skip / Auto-Skip patches."
                             ),
                         )
                     )

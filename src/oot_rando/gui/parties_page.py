@@ -30,8 +30,13 @@ class PartiesPage:
         self.party_search = tk.StringVar()
         self.party_library = None
         self.party_library_error = ''
-        # Opt-in: off unless the player turned it on in Setup (the menu entry appears then).
-        self.parties_enabled = tk.BooleanVar(value=self.app_state.get('parties_enabled') is True)
+        # Enabled by default unless explicitly turned off in Setup.
+        if 'parties_enabled' in self.app_state:
+            enabled_default = bool(self.app_state.get('parties_enabled'))
+        else:
+            enabled_default = True
+            self.write_app_state(parties_enabled=True)
+        self.parties_enabled = tk.BooleanVar(value=enabled_default)
         if self.parties_enabled.get():
             self.open_party_library()
 

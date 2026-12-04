@@ -23,6 +23,7 @@ hiddenimports = (
     + collect_submodules('oot_rando.game')
     + collect_submodules('oot_rando.catalog')
     + collect_submodules('oot_rando.patching')
+    + collect_submodules('oot_rando.randomizer')
     + ['oead', 'byml', 'evfl', 'zstandard']
 )
 
