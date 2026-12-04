@@ -88,15 +88,16 @@ OPTION_COPY = {
     'shuffle_bushes': ('Bushes and grass', 'Shuffles the first reward of supported sources, then restores their vanilla loot.'),
     'shuffle_rocks': ('Rocks and stones', 'The first reward is shuffled. Then the rock goes back to its vanilla behaviour, even if it gave no item.'),
     'shuffle_trees': ('Trees', 'Roll into a tree: the first reward is shuffled. Then the tree goes back to its vanilla loot.'),
+    'shuffle_cows': ('Cows', 'Playing Epona\'s Song to each cow grants a shuffled item the first time, then normal Lon Lon Milk refills afterward.'),
     'shuffle_enemy_spawns': ('Enemy souls', 'Find souls to make the matching enemies appear. A new game is required.'),
     'start_inventory_from_pool': ('Starting inventory', 'Items held from the start, separated by commas, '
                                   'with a count if needed: "Hover Boots, Progressive Hookshot x2, Heart Container x3". '
-                                  'Songs by name ("Sarias Song"). Tunics are not available yet.'),
+                                  'Tunics ("Goron Tunic", "Zora Tunic") and songs ("Sarias Song") are supported.'),
     'item_pool_value': ('Item pool', 'Plentiful: an extra copy of the major items. Scarce: at most 3 bottles '
                         'and half the hearts. Minimal: one bottle and no extra hearts.'),
     'fake_item_traps': ('Fake item traps', 'Fake copies of items hide in chests and on the ground. They look '
                         'real, but Link is frozen. Some: one per major item. Plentiful: two per major item, '
-                        'plus the medallions, spiritual stones and songs. Not tested in game yet.'),
+                        'plus the medallions, spiritual stones and songs.'),
     'logic_no_night_tokens_without_suns_song': ("Night skulltulas need Sun's Song",
                                                  'Waiting for the night is not expected by the logic.'),
 }
@@ -115,59 +116,53 @@ OPTION_TIPS = {
                    'are gone.',
     'open_kakariko': 'Closed: the guard opens the gate to Death Mountain once he has read Zelda\'s Letter, as in '
                      'the vanilla game. Open: the gate is open from the start and the Death Mountain part of the '
-                     'Fire Stone quest starts at once. Zelda\'s Letter has no use left: with the quest rewards '
-                     'shuffled, Zelda gives a shuffled item instead. To be confirmed in game.',
+                     'Fire Stone quest starts at once. With quest rewards shuffled, Zelda gives a shuffled item instead.',
     'open_door_of_time': 'The Door of Time is open from the start and the Master Sword can be pulled without the '
                          'Spiritual Stones or the Song of Time. Zelda\'s escape still gives the Ocarina of Time '
-                         'and the Song of Time. To be confirmed in game.',
+                         'and the Song of Time.',
     'starting_age': 'Child: the usual start in Kokiri Forest. Adult: a new game begins as adult Link in the '
-                    'Temple of Time, the Door of Time open (forced on) and time travel possible both ways at the '
-                    'pedestal. Link holds the Master Sword, needed to travel back, plus the starting inventory '
-                    'you choose below, nothing else. New save required. To be confirmed in game.',
+                    'Temple of Time, with the Door of Time open and time travel possible both ways at the '
+                    'pedestal. Link holds the Master Sword plus the starting inventory you choose below. '
+                    'New save required.',
     'door_of_time_requirement': 'Play the Song of Time with an ocarina at the door. Choose whether this also '
                                 'needs all three Spiritual Stones, only the Goron Ruby and Zora Sapphire, or '
                                 'no stones. Door of Time open overrides this choice. The stones for Zelda\'s '
-                                'escape are a separate setting. To be confirmed in game.',
+                                'escape are a separate setting.',
     'spiritual_stones': 'The stones Zelda\'s escape asks for to give the Ocarina of Time and the Song of Time. '
                         'Require all: Kokiri Emerald, Goron Ruby and Zora Sapphire. Vanilla: Goron Ruby and '
                         'Zora Sapphire only. Door of Time requirements are separate.',
     'zora_fountain': 'Ruto\'s Letter required: King Zora blocks the way to Zora\'s Fountain until he reads the '
                      'letter, as in the vanilla game. Always moved: he stands aside from the start and stays '
-                     'there; the letter can no longer be delivered, so it never becomes a bottle. '
-                     'To be confirmed in game.',
+                     'there; the letter is no longer delivered for a bottle.',
     'gerudo_fortress': 'Four carpenters: free the four carpenters to get the Gerudo Membership Card, as in the '
                        'vanilla game. One carpenter: the first one freed, in any cell, ends the fortress and '
-                       'gives the rescue reward, frees the remaining carpenters and opens all cells (the keys of '
-                       'the thieves not yet defeated lie in their cells). '
-                       'To be confirmed in game.',
-    'open_gerudo_valley_bridge': 'The broken bridge of Gerudo Valley is repaired from the start: the adult '
+                       'gives the rescue reward, freeing the remaining carpenters and opening all cells.',
+    'open_gerudo_valley_bridge': 'The broken bridge of Gerudo Valley is repaired from the start: adult Link '
                                  'crosses it on foot without Epona or the Longshot. The carpenters stay in their '
-                                 'cells; the last rescue still gives the Gerudo Membership Card. '
-                                 'To be confirmed in game.',
+                                 'cells and the rescue still gives the Gerudo Membership Card.',
     'shuffle_chests': 'On: every chest of the game (big and small, major items included) gets an item of the '
                       'shuffle. Off: chests keep their vanilla content.',
     'chest_matching': 'How chests are tied to the logic. Identified chests: only chests matched one to one with '
                       'the logic hold progression items (safest). Access by zone: more chests are used, each '
                       'with the most cautious access conditions of its zone.',
-    'shuffle_kokiri_sword': 'The Kokiri Sword leaves its chest and can be anywhere; its chest holds another item. '
-                            'Experimental: to be confirmed in game.',
+    'shuffle_kokiri_sword': 'The Kokiri Sword leaves its chest and can be anywhere; its chest holds another item.',
     'shuffle_remake_items': 'The remake adds a few items of its own (Deku seed and jar upgrades). On: they join '
                             'the shuffle as filler, never required to finish.',
     'tokensanity': 'Each gold skulltula gives a shuffled item instead of its token, and the tokens are placed '
                    'elsewhere. Dungeons / Overworld: only the skulltulas of that part of the world.',
     'shuffle_freestanding_items': 'Rupees, hearts and heart pieces lying on the ground give shuffled items. '
                                   'Dungeons / Overworld: only those of that part of the world.',
-    'shuffle_scrubs': 'Business scrubs that sell one item (stick and nut upgrades, two heart pieces) sell a '
-                      'shuffled item. The scrub still announces its vanilla item; you get the placed one. '
-                      'Low price: 10 rupees. Remake price: 40 and 100 rupees (100 needs the Adult\'s Wallet). '
-                      'Refill scrubs and Dream World scrubs are not included. To be confirmed in game.',
+    'shuffle_scrubs': 'Single-purchase Business Scrubs sell a shuffled item. Low price: 10 rupees. '
+                      'Remake price: 40 and 100 rupees. Random: 10 to 99 rupees.',
+    'shuffle_cows': 'Playing Epona\'s Song to each cow grants a shuffled item the first time without needing '
+                    'an empty bottle, then restores normal Lon Lon Milk refills afterward.',
     'shopsanity': 'Up to 8 slots of each shop sell shuffled items for 10 rupees (the Market bazaar, potion '
                   'shop and bombchu shop count as three shops). One copy of every purchase required by '
                   'the logic stays on sale, except with "Whole shops": every slot is shuffled and refills '
                   'come from the world. The mask shop is kept.',
     'shuffle_npc_gifts': 'Rewards given by characters and minigames (the supported ones) are shuffled.',
-    'shuffle_quest_rewards': 'The big story rewards are shuffled: ocarinas, Zelda\'s Letter (the child trade '
-                             'quest is shuffled with it), the Light Arrows, the Biggoron Sword and Ruto\'s Letter (the bottle in Lake Hylia).',
+    'shuffle_quest_rewards': 'The big story rewards are shuffled: ocarinas, Zelda\'s Letter, '
+                             'the Light Arrows, Fire Arrows, the Biggoron Sword and Ruto\'s Letter.',
     'shuffle_boss_rewards': 'Spiritual stones, medallions and boss heart containers are shuffled. The scenes '
                             'still play.',
     'shuffle_great_fairies': 'The great fairies give shuffled items instead of spells, magic and defense.',
@@ -181,8 +176,8 @@ OPTION_TIPS = {
                        'copy of the major items. Scarce: at most 3 bottles and half the hearts. Minimal: one '
                        'bottle and no extra hearts.',
     'start_inventory_from_pool': 'Items held from the start, separated by commas, with a count if needed: '
-                                 '"Hover Boots, Progressive Hookshot x2, Heart Container x3". Songs by name '
-                                 '("Sarias Song"). They are taken out of the shuffle. Tunics are not available yet.',
+                                 '"Hover Boots, Progressive Hookshot x2, Heart Container x3". Tunics ("Goron Tunic", '
+                                 '"Zora Tunic") and songs ("Sarias Song") are supported and taken out of the shuffle.',
     'key_rings_list': 'Only used when "Key rings" is "Chosen dungeons": the dungeons that get a key ring, '
                       'separated by commas (for example "Forest Temple, Fire Temple").',
     'shuffle_enemy_spawns': 'Enemies only appear once you have found their soul. Bosses only: one soul per boss. '
@@ -191,22 +186,18 @@ OPTION_TIPS = {
     'ganon_trials': 'Skip: every trial starts completed, the tower barrier is gone and you can climb to Ganon\'s '
                     'Boss Key chest at once. Set number: choose how many trials to complete below (6 is the '
                     'vanilla game); which ones is drawn at random. Random number: the generator draws how many '
-                    '(0 to 6), you find out at the castle. A trial is completed by reaching its end and shooting '
-                    'the dark magic with the Light Arrows. To be confirmed in game.',
+                    '(0 to 6), you find out at the castle.',
     'trials': 'Only used with "Set number": how many trials must be completed (0 to 6).',
     'medallion_locked_trials': 'Each trial door stays shut until you hold its medallion (Forest Medallion for '
                                'the Forest Trial...). You need to enter a trial to open its chests and to '
-                               'complete it. To be confirmed in game.',
-    'big_poe_first_count': 'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5). '
-                           'To be confirmed in game.',
-    'big_poe_count': 'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10). '
-                     'To be confirmed in game.',
+                               'complete it.',
+    'big_poe_first_count': 'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5).',
+    'big_poe_count': 'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10).',
     'chicken_count': 'The cucco lady in Kakariko gives her reward once this many of her cuccos are back in the '
-                     'pen (vanilla: 7). Her lines name the new number. To be confirmed in game.',
+                     'pen (vanilla: 7).',
     'skip_child_zelda': 'Start as if Malon, Talon, Zelda and Impa had been met: Zelda\'s Letter and Lullaby '
                         'are shuffled elsewhere. The child castle grounds become optional: their shuffled checks hold '
-                        'green rupees, except the Great Fairy. Later events keep their conditions (Kokiri '
-                        'Forest exit after the Deku Tree...). New save required. To be confirmed in game.',
+                        'green rupees, except the Great Fairy. New save required.',
 }
 # Settings page layout: (card title, card note, [option names]). "game:" names are the
 # general settings of the application (Settings fields), the others complete-mode options.
@@ -225,7 +216,7 @@ SETTING_GROUPS = (
     ('Shuffled locations', 'Where items can be found.',
      ['shuffle_chests', 'chest_matching', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
       'shuffle_quest_rewards', 'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_song_items',
-      'shopsanity', 'shuffle_scrubs']),
+      'shopsanity', 'shuffle_scrubs', 'shuffle_cows']),
     ('Pots, crates and scenery', 'The first item of each source is shuffled, then the vanilla loot.',
      ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees']),
     ('Dungeon contents', '',
@@ -253,12 +244,9 @@ def option_tip(option, label, help_text):
         if len(supported) > 1:
             lines = []
             for value, text in supported:
-                mark = ' (experimental)' if value in option.experimental else ''
                 default = ' (default)' if value == option.default else ''
-                lines.append(f'• {text}{default}{mark}')
+                lines.append(f'• {text}{default}')
             parts.append('Values:\n' + '\n'.join(lines))
-    elif option.experimental and not any(word in body.lower() for word in UNTESTED_WORDS):
-        parts.append('Experimental: to be confirmed in game.')
     return label + '\n' + '\n\n'.join(parts)
 
 
@@ -2335,9 +2323,9 @@ class Application(PartiesPage):
     def full_values(self):
         values = {option.name: self.full_value(option) for option in rando_options.OPTIONS
                   if option.name in self.full_vars}
-        if 'fast_chests' in values:
+        if 'fast_chests' in values and 'skip_chest_cutscenes' in self.options:
             values['fast_chests'] = self.options['skip_chest_cutscenes'].get()
-        if 'auto_skip_cutscenes' in values:
+        if 'auto_skip_cutscenes' in values and 'auto_skip_cutscenes' in self.options:
             values['auto_skip_cutscenes'] = self.options['auto_skip_cutscenes'].get()
         return values
 

@@ -59,8 +59,6 @@ class Option:
 
 
 NO_ADAPTER = 'No proven game adapter for this value.'
-PILOT = ('Adapter built and checked statically; in-game behaviour still to be confirmed by a pilot. '
-         'Every ticked category is shuffled together.')
 NO_EVENT = 'Event or NPC: reward adapter still to be written and proven in game.'
 GENERIC_KEYS = 'Remake keys are generic (credited to the current dungeon): impossible outside the dungeon.'
 # Items that can be held from the start (silent pouch add at the end of the opening).
@@ -105,55 +103,48 @@ OPTIONS = [
     Option('open_kakariko', 'World', 'Kakariko gate',
            (('closed', 'Closed (Zelda\'s Letter)', OK), ('zelda', 'Open after the letter', NO_ADAPTER),
             ('open', 'Open', OK)), 'closed',
-           'Open: the gate and the Death Mountain part of the Fire Stone quest start as after the '
-           'guard read Zelda\'s Letter. The castle visit and the Door of Time quest are unchanged. '
-           'The letter has no use left: with the quest rewards shuffled it leaves the item pool and '
-           'Zelda gives a shuffled item instead. To be confirmed in game.', experimental=('open',)),
+           'Choose whether the guard at the Kakariko gate to Death Mountain Trail requires Zelda\'s Letter '
+           'or leaves the gate open from the start. When open and quest rewards are shuffled, Zelda grants '
+           'a randomized item instead of Zelda\'s Letter.', experimental=('open',)),
     Option('open_door_of_time', 'World', 'Door of Time open',
            ((False, OK), (True, OK)), False,
-           'The Door of Time stands open and the sword can be pulled without the Spiritual Stones or '
-           'the Song of Time. Zelda\'s escape still gives the Ocarina of Time and the Song of Time. '
-           'To be confirmed in game.', kind='bool', experimental=(True,)),
+           'Opens the Door of Time from the start so the Master Sword can be pulled without the Spiritual '
+           'Stones or the Song of Time. Zelda\'s escape still grants the Ocarina of Time and Song of Time.',
+           kind='bool', experimental=(True,)),
     Option('door_of_time_requirement', 'World', 'Door of Time requirements',
            (('all', 'Ocarina + Song of Time + three stones', OK),
             ('vanilla', 'Ocarina + Song of Time + Ruby and Sapphire', OK),
             ('song', 'Ocarina + Song of Time', OK)), 'song',
-           'Play the Song of Time with an ocarina at the door. Three stones also requires the Kokiri '
-           'Emerald, Goron Ruby and Zora Sapphire; Ruby and Sapphire only requires the latter two. '
-           'Door of Time open overrides this requirement. Independent of the stones for Zelda\'s escape. '
-           'To be confirmed in game.', experimental=('all', 'vanilla', 'song')),
+           'Play the Song of Time with an ocarina at the Door of Time. Choose whether opening it also requires '
+           'all three Spiritual Stones, only the Goron Ruby and Zora Sapphire, or no stones. '
+           'Door of Time open overrides this choice. The stones for Zelda\'s escape are a separate setting.',
+           experimental=('all', 'vanilla', 'song')),
     Option('spiritual_stones', 'World', 'Require Spiritual Stones',
            (('door', 'Follow Door of Time requirements (legacy seed)', OK),
             ('all', 'Require all', OK), ('vanilla', 'Vanilla', OK)), 'all',
-           'Which stones Zelda\'s escape asks for to give the Ocarina of Time and the Song of Time. '
-           'Require all: the Kokiri Emerald, the Goron Ruby and the Zora Sapphire. Vanilla: the Goron Ruby '
-           'and the Zora Sapphire only, as in the original game. Door of Time requirements are separate.'),
+           'Which Spiritual Stones trigger Zelda\'s escape from Hyrule Castle to grant the Ocarina of Time and '
+           'Song of Time. Require all needs all three stones; Vanilla needs only the Goron Ruby and Zora Sapphire.'),
     Option('zora_fountain', 'World', 'King Zora',
            (('closed', 'Ruto\'s Letter required', OK), ('adult', 'Moved for adult', NO_ADAPTER),
             ('open', 'Always moved', OK)), 'closed',
-           'Always moved: King Zora starts aside, so Zora\'s Fountain needs no Ruto\'s Letter, and no '
-           'later scene moves him back. The letter can no longer be delivered, so it never turns into '
-           'a bottle. To be confirmed in game.',
+           'Always moved starts King Zora aside so Zora\'s Fountain can be entered without Ruto\'s Letter '
+           '(the letter is then no longer delivered for an empty bottle).',
            experimental=('open',)),
     Option('gerudo_fortress', 'World', 'Gerudo Fortress',
            (('normal', 'Four carpenters', OK), ('fast', 'One carpenter', OK),
             ('open', 'Open', 'The Gerudo Membership Card is handed over by the rescue of the last '
              'carpenter: with every carpenter free from the start its check would be lost.')), 'normal',
-           'One carpenter: the first carpenter freed, in any cell, ends the fortress and brings the '
-           'rescue reward, then frees the remaining carpenters and opens every cell; the keys of the '
-           'thieves not yet defeated lie in their cells. '
-           'To be confirmed in game.', experimental=('fast',)),
+           'One carpenter completes Gerudo Fortress as soon as the first carpenter in any cell is freed, '
+           'granting the rescue reward and unlocking the remaining cells.', experimental=('fast',)),
     Option('open_gerudo_valley_bridge', 'World', 'Gerudo Valley bridge repaired',
            ((False, OK), (True, OK)), False,
-           'The adult crosses the repaired Gerudo Valley bridge on foot from the start. '
-           'The carpenters stay in their cells and the last rescue still '
-           'brings the Gerudo Membership Card. To be confirmed in game.', kind='bool', experimental=(True,)),
+           'Repairs the Gerudo Valley bridge from the start so adult Link can cross on foot without Epona '
+           'or the Longshot. The carpenters remain in their cells for the Gerudo Membership Card rescue.',
+           kind='bool', experimental=(True,)),
     Option('starting_age', 'World', 'Starting age',
            (('child', 'Child', OK), ('adult', 'Adult', OK), ('random', 'Random', NO_ADAPTER)), 'child',
-           'Adult: a new game begins as adult Link in the Temple of Time, with the Door of Time open '
-           '(the "Door of Time open" option is forced on) and time travel possible both ways at the '
-           'pedestal. Link holds the Master Sword (needed to travel back) and the starting inventory '
-           'you choose, nothing else. New save required. To be confirmed in game.',
+           'Adult begins a new game as adult Link in the Temple of Time with the Door of Time open, the '
+           'Master Sword equipped, and two-way time travel unlocked at the pedestal (requires a new save).',
            experimental=('adult',)),
     # ------------------------------------------------------------------- Goal
     Option('bridge', 'Goal', 'Rainbow Bridge',
@@ -161,25 +152,20 @@ OPTIONS = [
             ('stones', 'Stones', NO_ADAPTER), ('medallions', 'All medallions', OK),
             ('dungeons', 'All medallions and stones', OK), ('tokens', 'Skulltulas', NO_ADAPTER),
             ('hearts', 'Hearts', NO_ADAPTER)), 'vanilla',
-           'What raises the bridge to Ganon\'s Castle. Vanilla: the Shadow and Spirit Medallions (Zelda\'s '
-           'revelation no longer needed). All medallions: the six medallions, Light included. All medallions '
-           'and stones: the six medallions and the three Spiritual Stones; Zelda\'s revelation does not raise '
-           'the bridge. The logic requires the same rewards. To be confirmed in game.',
+           'What raises the Rainbow Bridge to Ganon\'s Castle: Shadow and Spirit Medallions, all six '
+           'Medallions, or all six Medallions and all three Spiritual Stones.',
            experimental=('medallions', 'dungeons')),
     Option('ganon_trials', 'Goal', 'Ganon\'s Castle trials',
            (('set', 'Set number', OK), ('skip', 'Skip', OK), ('random', 'Random number', OK)), 'set',
-           'Skip: every trial starts completed and the tower barrier is gone from the start. Set number: '
-           'the trials to complete are drawn at random among the six (6: all of them, as in the vanilla '
-           'game). Random number: the generator also draws how many (0 to 6); you find out at the castle. '
-           'A trial is completed by reaching its end and shooting the dark magic with the Light Arrows. '
-           'The other trials start completed: their rooms and chests stay open. To be confirmed in game.',
+           'Skip dispels the Ganon\'s Tower barrier from the start. Set number picks that many trials at '
+           'random (6 requires all six); Random number draws 0 to 6 trials for the seed. Inactive trials '
+           'remain open for their chests.',
            experimental=('skip', 'random')),
     Option('trials', 'Goal', 'Number of trials', None, 6, kind='int',
            minimum=0, maximum=6, supported_ints=tuple(range(7)), experimental=tuple(range(6)),
-           help='Trials to complete with "Set number" (6: all of them). Which trials is drawn at random.'),
+           help='How many randomly chosen trials are required when Ganon\'s Castle trials is Set number (0 to 6).'),
     Option('medallion_locked_trials', 'Goal', 'Medallion locked trials', ((False, OK), (True, OK)), False,
-           'Each trial door stays shut until its medallion is held (Forest Medallion for the Forest '
-           'Trial...); entering a trial is needed for its chests and to complete it. To be confirmed in game.',
+           'Locks each Ganon\'s Castle trial door until you hold its matching Medallion.',
            kind='bool', experimental=(True,)),
     Option('shuffle_ganon_bosskey', 'Goal', 'Ganon\'s Boss Key',
            (('vanilla', 'Vanilla', OK), ('remove', 'Removed', NO_ADAPTER), ('dungeon', 'In the castle', NO_ADAPTER),
@@ -189,152 +175,135 @@ OPTIONS = [
     # ------------------------------------------------------------------ Items
     Option('blue_fire_arrows', 'Items', 'Ice arrows melt red ice',
            ((False, OK), (True, OK)), False,
-           'Usable ice arrows melt red ice like bottled blue fire. Requires the bow and magic. '
-           'To be confirmed in game.', kind='bool', experimental=(True,)),
+           'Allows Ice Arrows to melt red ice like bottled Blue Fire (requires Bow and Magic Meter).',
+           kind='bool', experimental=(True,)),
     Option('shuffle_chests', 'Items', 'Content of every chest (major items included)',
-           ((False, OK), (True, OK)), True, 'Drop__DropActor mechanism already validated in game on four chests.',
+           ((False, OK), (True, OK)), True, 'Shuffles items across dungeon, grotto, and overworld chests.',
            kind='bool', experimental=(True,)),
     Option('chest_matching', 'Items', 'Remake ↔ AP chest matching',
            (('strict', 'Strict (safe)', OK), ('scene', 'By zone (heuristic)', OK)), 'strict',
-           'Strict: progression only goes into identified chests. By zone: more chests, '
-           'with the strictest access rule of the zone.', experimental=('scene',)),
+           'Strict places progression items only in exact-matched chests. By zone includes additional chests '
+           'using the strictest access conditions of each area.', experimental=('scene',)),
     Option('shuffle_kokiri_sword', 'Items', 'Shuffle the Kokiri Sword', ((False, OK), (True, OK)), True,
+           'Shuffles the Kokiri Sword into the item pool and places another item in its Kokiri Forest chest.',
            kind='bool', experimental=(True,)),
     Option('shuffle_remake_items', 'Items', 'Shuffle remake-only Deku seeds and jars',
-           ((False, OK), (True, OK)), True, 'Items absent from the AP logic: moved as filler.', kind='bool'),
+           ((False, OK), (True, OK)), True, 'Includes remake-specific Deku Seed and jar upgrades as non-required filler.', kind='bool'),
     Option('progressive_order', 'Items', 'Progressive items in order (hookshot before longshot…)',
            ((False, OK), (True, OK)), True,
-           'Always the case: each copy found gives the level above the one held. No effect, kept for '
-           'older settings.', kind='bool'),
+           'Always active: each copy found grants the next upgrade tier in order.', kind='bool'),
     Option('progressive_strict', 'Items', 'Strict order: the higher level requires the previous one',
            ((False, OK), (True, OK)), False,
-           'Always the case: a level is only given above the previous one. No effect, kept for older '
-           'settings.', kind='bool'),
+           'Always active: higher upgrade tiers are granted after earlier tiers.', kind='bool'),
     Option('shuffle_song_items', 'Items', 'Songs',
            (('song', 'Vanilla', OK), ('shuffled', 'Shuffled among song locations', OK),
             ('dungeon', 'Song locations and dungeon rewards', OK),
             ('any', 'Anywhere a cutscene can give them', OK),
             ('everywhere', 'Anywhere, chests and pickups too', OK)), 'song',
-           'A song is given with its text only ("You learned …"), nothing in Link\'s hands; '
-           'the song cutscenes no longer teach their melody when they give another item. '
-           '"Anywhere a cutscene": song locations, dungeon rewards, great fairies and story rewards (the '
-           'matching options must be on). "Chests and pickups too": also chests, freestanding spots, '
-           'pots, crates and gold skulltulas when those are shuffled; there the song shows Sheik\'s '
-           'harp in its colour of the ocarina menu. Not validated in game.',
+           'Choose whether Ocarina songs stay at their vanilla teachers, shuffle among song checks and '
+           'dungeon or quest rewards, or appear in chests and freestanding pickups as well.',
            experimental=('shuffled', 'dungeon', 'any', 'everywhere')),
     Option('shopsanity', 'Items', 'Shops (items shuffled per shop)',
            (('off', 'Vanilla', OK), ('1', '1 item per shop', OK), ('2', '2 items', OK),
             ('3', '3 items', OK), ('4', '4 items', OK), ('5', '5 items', OK), ('6', '6 items', OK),
             ('7', '7 items', OK), ('8', '8 items', OK), ('all', 'Whole shops (refills too)', OK),
             ('random', '1 to 4 random items', OK)), 'off',
-           PILOT + ' Counted per shop (the Market bazaar, potion shop and bombchu shop are three shops). '
-           'Fixed price of 10 rupees; a shuffled slot is sold once. From 1 to 8 items, one copy of each purchase '
-           'the logic uses (shields, tunics, bottle refills, bombchus, nuts, sticks) stays on sale, so a shop may '
-           'keep a few vanilla items. "Whole shops" shuffles every slot: the logic then counts on the world for '
-           'refills (Blue Fire, bugs, fish, fairies, Deku Baba drops). Masks not included.',
+           'Shuffles shop slots per shop into one-time 10-rupee checks. From 1 to 8 items, one copy of '
+           'essential shop purchases stays on sale; Whole shops shuffles every slot and uses world refills.',
            experimental=('1', '2', '3', '4', '5', '6', '7', '8', 'all', 'random')),
     Option('tokensanity', 'Items', 'Gold Skulltulas',
            (('off', 'Vanilla', OK), ('dungeons', 'Dungeons', OK), ('overworld', 'Overworld', OK),
             ('all', 'All', OK)), 'off',
-           PILOT + ' The skulltula drops the placed item; tokens may come from other sources.',
+           'Gold Skulltulas drop randomized items instead of tokens, and their tokens join the item pool.',
            experimental=('dungeons', 'overworld', 'all')),
     Option('shuffle_scrubs', 'Items', 'Business Scrubs',
            (('off', 'Vanilla', OK), ('low', 'Low price (10 rupees)', OK), ('regular', 'Remake price', OK),
             ('random', 'Random prices (10 to 99 rupees)', OK)), 'off',
-           PILOT + ' All 4 single-sale remake scrubs: stick upgrade (Lost Woods bridge), nut upgrade '
-           '(Lost Woods), field heart piece, and DMC Deku Scrub. "Remake price": 40 and 100 rupees '
-           '(both fit in the 200-rupee starting wallet). The scrub still announces its vanilla item; the item given '
-           'is the placed one. Refill scrubs (3 items) and Dream World scrubs not included.',
+           'Single-purchase Business Scrubs sell randomized items at 10 rupees, vanilla prices (40 or 100 '
+           'rupees), or random prices from 10 to 99 rupees.',
            experimental=('low', 'regular', 'random')),
     Option('shuffle_cows', 'Items', 'Cows', ((False, OK), (True, OK)), False,
-           PILOT + ' All 8 physical remake cows (DMT/HF grottos, LLR stables left/right, '
-           'Kakariko Impa\'s house, Gerudo Valley, Link\'s house, Gerudo Fortress). '
-           'First Epona\'s Song gives the shuffled item with no empty bottle needed; '
-           'repeat plays restore normal Lon Lon Milk refills.',
+           'Playing Epona\'s Song to each cow grants a randomized item the first time (no empty bottle needed), '
+           'then normal Lon Lon Milk refills afterward.',
            kind='bool', experimental=(True,)),
     Option('shuffle_ocarinas', 'Items', 'Ocarinas', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('shuffle_child_trade', 'Items', 'Child trade quest',
            (('vanilla', 'Vanilla', OK), ('shuffle', 'Shuffled', NO_EVENT), ('skip_child_zelda', 'Skip Zelda', NO_EVENT)), 'vanilla'),
     Option('shuffle_master_sword', 'Items', 'Master Sword', ((False, OK), (True, OK)), False,
-           'Shuffle the Master Sword and the reward at its pedestal. Time travel remains available '
-           'at the pedestal. To be validated in game.', kind='bool', experimental=(True,)),
+           'Shuffles the Master Sword and places a randomized item at the Pedestal of Time while keeping '
+           'time travel available at the pedestal.', kind='bool', experimental=(True,)),
     Option('shuffle_gerudo_card', 'Items', 'Gerudo Membership Card', ((False, OK), (True, OK)), False,
-           'Shuffle the Gerudo Membership Card and the reward for rescuing the carpenters. '
-           'Rescuing the carpenters still completes their quest. The card grants membership, '
-           'including before the rescues, for the gate, the training ground '
-           'and horseback archery. To be validated in game.',
+           'Shuffles the Gerudo Membership Card and places a randomized reward on the carpenter rescue. '
+           'Holding the card grants Gerudo Fortress, Training Ground, and Horseback Archery access.',
            kind='bool', experimental=(True,)),
     Option('shuffle_beans', 'Items', 'Magic beans', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('shuffle_medigoron_carpet_salesman', 'Items', 'Medigoron and carpet salesman',
            ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('shuffle_freestanding_items', 'Items', 'Freestanding items (heart pieces, rupees, hearts)',
            (('off', 'Vanilla', OK), ('dungeons', 'Dungeons', OK), ('overworld', 'Overworld', OK),
-            ('all', 'All', OK)), 'off', PILOT, experimental=('dungeons', 'overworld', 'all')),
+            ('all', 'All', OK)), 'off',
+           'Shuffles freestanding Pieces of Heart, hearts, and rupees lying in dungeons or the overworld.',
+           experimental=('dungeons', 'overworld', 'all')),
     Option('shuffle_npc_gifts', 'Items', 'NPC gifts and minigames',
            ((False, OK), (True, OK)), False,
-           PILOT + ' Out of scope: trades up to the Biggoron Sword, songs, boss rewards, '
-           'child trade, cows, masks, great fairies.', kind='bool', experimental=(True,)),
+           'Shuffles item rewards given by NPCs and minigames.', kind='bool', experimental=(True,)),
     Option('shuffle_boss_rewards', 'Items', 'Bosses and dungeon rewards',
            ((False, OK), (True, OK)), False,
-           'Spiritual stones, medallions (Rauru\'s included) and boss heart containers. Vanilla cutscene kept, only the item given changes. To be validated in game. '
-           'The shuffled heart container is placed as soon as the boss room is entered.', kind='bool', experimental=(True,)),
+           'Shuffles Spiritual Stones, Medallions (including Light Medallion), and boss Heart Containers.',
+           kind='bool', experimental=(True,)),
     Option('shuffle_great_fairies', 'Items', 'Great Fairies',
            ((False, OK), (True, OK)), False,
-           'Spells (Din, Farore, Nayru), magic, double magic and double defense. Vanilla cutscene kept, only the item given changes. To be validated in game.',
+           'Shuffles Great Fairy spells (Din\'s Fire, Farore\'s Wind, Nayru\'s Love), Magic Meter upgrades, '
+           'and Double Defense.',
            kind='bool', experimental=(True,)),
     Option('shuffle_quest_rewards', 'Items', 'Quest rewards',
            ((False, OK), (True, OK)), False,
-           'Fairy Ocarina (Saria), Ocarina of Time, Zelda\'s Letter, Light Arrows, Fire Arrows (Lake Hylia sun), Biggoron Sword, Ruto\'s Letter. '
-           'Zelda\'s Letter stays Zelda\'s gift while the child trade quest is vanilla: it takes the '
-           'Weird Egg\'s slot, and Talon could no longer be woken. '
-           'Vanilla cutscene kept, only the item given changes. To be validated in game. Out of scope: trade items, songs.', kind='bool', experimental=(True,)),
+           'Shuffles major quest rewards: Fairy Ocarina, Ocarina of Time, Zelda\'s Letter (when open Kakariko '
+           'or skip child castle is active), Light Arrows, Fire Arrows, Biggoron Sword, and Ruto\'s Letter.',
+           kind='bool', experimental=(True,)),
     Option('shuffle_pots', 'Items', 'Pots (as checks)',
            (('off', 'Vanilla', OK), ('all', 'All', OK)), 'off',
-           PILOT + ' 314 non-reset pots (explicit drops and drop-table pots; boss-room supply refills and Dream World excluded). '
-           'A pot respawns as in the game; once its check is collected, it drops nothing more.',
+           'Pots grant a randomized item the first time they are broken.',
            experimental=('all',)),
     Option('shuffle_crates', 'Items', 'Crates (as checks)',
            (('off', 'Vanilla', OK), ('all', 'All', OK)), 'off',
-           PILOT + ' 26 crates (explicit drops and drop-table crates; supply refills excluded).',
+           'Wooden crates grant a randomized item the first time they are broken.',
            experimental=('all',)),
     Option('shuffle_beehives', 'Items', 'Beehives', ((False, OK), (True, OK)), False,
-           PILOT + ' All 14 remake beehives across overworld grottos and dungeons.', kind='bool',
-           experimental=(True,)),
+           'Beehives in grottos and dungeons drop a randomized item the first time they are knocked down.',
+           kind='bool', experimental=(True,)),
     Option('shuffle_bushes', 'Items', 'Bushes and grass (as checks)', ((False, OK), (True, OK)), False,
-           PILOT + ' 100 non-reset bushes and grass spots (explicit drops and drop-table bushes; regrowing/refill variants excluded).', kind='bool',
+           'Bushes and grass patches drop a randomized item the first time they are cut.', kind='bool',
            experimental=(True,)),
     Option('shuffle_rocks', 'Items', 'Rocks and stones (as checks)', ((False, OK), (True, OK)), False,
-           PILOT + ' 183 non-reset rocks and boulders (explicit drops and drop-table rocks; supply refills excluded).', kind='bool',
+           'Rocks and boulders drop a randomized item the first time they are lifted or blown up.', kind='bool',
            experimental=(True,)),
     Option('shuffle_trees', 'Items', 'Trees (as checks)', ((False, OK), (True, OK)), False,
-           PILOT + ' About 50 trees without a drop of their own (Hyrule Field, Kokiri Forest, castle, Kakariko): '
-           'the first reward falls when Link rolls into the tree.', kind='bool', experimental=(True,)),
+           'Rolling into eligible trees drops a randomized item the first time.', kind='bool',
+           experimental=(True,)),
     Option('shuffle_frog_song_rupees', 'Items', 'Frog song rupees', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('start_inventory_from_pool', 'Items', 'Starting inventory',
-           None, {}, 'Items held from the start (copies taken out of the item pool). Hearts: '
-           '"Heart Container" or "Piece of Heart"; tunics ("Goron Tunic", "Zora Tunic"); songs by name ("Sarias Song").', kind='items'),
+           None, {}, 'Items held from the start (removed from the item pool), such as equipment, '
+           '"Goron Tunic", "Zora Tunic", "Heart Container", "Piece of Heart", or songs ("Sarias Song").', kind='items'),
     Option('item_pool_value', 'Items', 'Item pool',
            (('balanced', 'Balanced', OK), ('plentiful', 'Plentiful (one extra copy of the major items)', OK),
             ('scarce', 'Scarce (fewer bottles and hearts)', OK),
             ('minimal', 'Minimal (one bottle, no extra hearts)', OK)), 'balanced',
-           'Applies to the shuffled locations only (their count never changes): extra copies '
-           'replace rupees and other filler, removed copies become rupees.'),
+           'Adjusts how many extra progression items, bottles, and hearts are placed in the item pool '
+           '(replaced with or drawn from filler rupees).'),
     Option('fake_item_traps', 'Items', 'Fake item traps',
            (('none', 'None', OK), ('some', 'Some (one per major item)', OK),
             ('plentiful', 'Plentiful (two per major item, plus dungeon rewards and songs)', OK)), 'none',
-           'Fake copies of items (hookshot, bow, boots…), in chests and on the ground (freestanding, '
-           'skulltulas, pots, rocks…), never NPC gifts or shops. Some: one per major item of the pool. '
-           'Plentiful: two per major item, plus one per medallion, spiritual stone and song. A trap looks '
-           'like the real item, but its text says it is a trap and Link is frozen. Replaces filler. '
-           'Not available for Archipelago. To be confirmed in game.',
+           'Replaces some filler items in chests and freestanding checks with disguised freeze traps '
+           '(standalone seeds only, never placed in shops or NPC gifts).',
            experimental=('some', 'plentiful')),
     # --------------------------------------------------------------- Dungeons
     Option('shuffle_mapcompass', 'Dungeons', 'Maps and compasses',
            (('vanilla', 'Vanilla', OK), ('dungeon', 'In their dungeon', OK), ('remove', 'Removed', OK),
             ('startwith', 'Start with', OK), ('any_dungeon', 'Any dungeon', OK),
             ('overworld', 'Overworld', OK), ('keysanity', 'Anywhere', OK)), 'dungeon',
-           '"Start with": every map and compass is held from the start; their chests hold other items. '
-           'Outside their dungeon, each map and compass becomes a dungeon-specific item ("Map: …").',
+           'Choose whether dungeon Maps and Compasses stay in their dungeon, start in your inventory, '
+           'are removed, or shuffle across dungeons and the overworld.',
            experimental=('startwith', 'any_dungeon', 'overworld', 'keysanity')),
     Option('shuffle_smallkeys', 'Dungeons', 'Small keys',
            (('vanilla', 'Vanilla', OK),
@@ -342,9 +311,8 @@ OPTIONS = [
             ('remove', 'Removed (all keys from the start)', OK),
             ('any_dungeon', 'Any dungeon (key rings)', OK), ('overworld', 'Overworld (key rings)', OK),
             ('keysanity', 'Anywhere (key rings)', OK)), 'vanilla',
-           'Except for "Vanilla", small keys become one key ring per dungeon (Key rings option '
-           '= All dungeons): remake keys are generic, only a dungeon-specific key ring '
-           'can be placed elsewhere. Small key chests receive other items.',
+           'Choose whether Small Keys stay in their vanilla chests, are granted from the start, or '
+           'shuffle as dungeon-specific Key Rings.',
            experimental=('dungeon', 'remove', 'any_dungeon', 'overworld', 'keysanity')),
     Option('shuffle_hideoutkeys', 'Dungeons', 'Gerudo hideout keys',
            (('vanilla', 'Guards', OK), ('overworld', 'Overworld', NO_EVENT), ('keysanity', 'Anywhere', NO_EVENT)), 'vanilla'),
@@ -352,41 +320,34 @@ OPTIONS = [
            (('vanilla', 'Vanilla', OK), ('dungeon', 'In their dungeon', OK),
             ('remove', 'Removed (boss keys from the start)', OK),
             ('any_dungeon', 'Any dungeon', OK), ('keysanity', 'Anywhere', OK)), 'vanilla',
-           'Outside their dungeon, each boss key becomes a dungeon-specific item ("Boss Key: …") '
-           'that opens the boss door of that dungeon wherever it is found. Ganon\'s key: option of the Goal tab.',
+           'Choose whether Boss Keys stay in their own dungeon, are granted from the start, or shuffle '
+           'across dungeons and the overworld.',
            experimental=('dungeon', 'remove', 'any_dungeon', 'keysanity')),
     Option('key_rings', 'Dungeons', 'Key rings',
            (('off', 'None', OK), ('all', 'All dungeons', OK), ('choose', 'Chosen dungeons', OK),
             ('random', 'Random dungeons', OK)), 'off',
-           'One key ring per dungeon (Forest, Fire, Water, Shadow, Spirit, Well, Gerudo Training Ground, Ganon\'s Castle): '
-           'all its small keys at once, wherever it is found. Required as soon as small '
-           'keys leave their place. With chosen or random dungeons, the other dungeons keep their '
-           'small keys in place (remake keys are generic).', experimental=('all', 'choose', 'random')),
+           'Bundles all Small Keys for a dungeon into a single Key Ring item when shuffled.',
+           experimental=('all', 'choose', 'random')),
     Option('key_rings_list', 'Dungeons', 'Key ring dungeons',
            tuple((d, d, OK) for d in KEY_RING_DUNGEONS), (),
-           'Dungeons with a key ring when "Key rings" is "Chosen dungeons".', kind='list'),
+           'Dungeons that receive a Key Ring when Key rings is set to Chosen dungeons.', kind='list'),
     Option('dungeon_shortcuts', 'Dungeons', 'Dungeon shortcuts', (('off', 'None', OK), ('all', 'All', NO_ADAPTER)), 'off'),
     # ------------------------------------------------------------------ Souls
     Option('shuffle_enemy_spawns', 'Souls', 'Enemy souls',
            (('off', 'Off', OK), ('bosses', 'Bosses only', OK), ('regional', 'One soul per region', OK),
             ('all', 'One soul per enemy type', OK)), 'off',
-           'An enemy only appears once its soul is obtained (OoTR Dev-Rob). Logic: each dungeon or boss '
-           'room requires the souls present there. A new save is required.',
+           'Enemies and bosses only spawn once their matching Soul item is obtained (requires a new save).',
            experimental=('bosses', 'regional', 'all')),
     # -------------------------------------------------------- Quality of life
     Option('skip_child_zelda', 'Quality of life', 'Skip child Hyrule Castle', ((False, OK), (True, OK)), False,
-           'A new game starts as if Malon, Talon, Zelda and Impa had already been met: Zelda\'s Letter '
-           'and Zelda\'s Lullaby are shuffled elsewhere (the lullaby anywhere a song can be given). '
-           'The castle grounds become optional: every '
-           'shuffled check there (pots, crates, skulltulas, Zelda, Impa) holds a green rupee, except the '
-           'Great Fairy. What comes after the castle keeps its own conditions (Kokiri Forest exit after '
-           'the Deku Tree, Kakariko gate with the letter...). New save required. To be validated in game.',
+           'Starts a new game with child Hyrule Castle already visited and shuffles Zelda\'s Letter and '
+           'Zelda\'s Lullaby into the item pool (requires a new save).',
            kind='bool', experimental=(True,)),
     Option('no_escape_sequence', 'Quality of life', 'Skip the castle escape', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('no_guard_stealth', 'Quality of life', 'Skip the castle stealth section', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('no_epona_race', 'Quality of life', 'Epona without the race', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('fast_chests', 'Quality of life', 'Fast chest opening', ((False, OK), (True, OK)), False,
-           'Same patch as "Chests without cutscene" in the setup: the lid opens and Link holds the item up.',
+           'Removes slow chest opening cutscenes so items are granted right away.',
            kind='bool'),
     Option('auto_skip_cutscenes', 'Quality of life', 'Auto-skip all cutscenes and story dialogues', ((False, OK), (True, OK)), False,
            'Automatically bypasses gameplay timeline movies and forced story/Navi dialogue sequences without pressing + or mashing A. '
@@ -394,15 +355,15 @@ OPTIONS = [
            kind='bool'),
     Option('free_scarecrow', 'Quality of life', 'Free scarecrow', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('big_poe_first_count', 'Quality of life', 'Big Poes to bring back: 1st reward', None, 5,
-           'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5). To be confirmed in game.',
+           'How many Big Poes the Poe Collector requires for his 1st reward (vanilla: 5).',
            kind='int', minimum=1, maximum=9, supported_ints=tuple(range(1, 10)) + ('random',),
            experimental=tuple(v for v in range(1, 10) if v != 5) + ('random',), random=True),
     Option('big_poe_count', 'Quality of life', 'Big Poes to bring back: 2nd reward', None, 10,
-           'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10). To be confirmed in game.',
+           'How many Big Poes the Poe Collector requires for his 2nd reward (vanilla: 10).',
            kind='int', minimum=2, maximum=10, supported_ints=tuple(range(2, 11)) + ('random',),
            experimental=tuple(range(2, 10)) + ('random',), random=True),
     Option('chicken_count', 'Quality of life', 'Cuccos to bring back', None, 7,
-           'The cucco lady in Kakariko gives her reward after this many cuccos. Not validated in game.',
+           'How many Cuccos Anju in Kakariko Village requires for her reward (vanilla: 7).',
            kind='int', minimum=0, maximum=7, supported_ints=tuple(range(1, 8)), experimental=tuple(range(1, 7))),
 ]
 BY_NAME = {option.name: option for option in OPTIONS}

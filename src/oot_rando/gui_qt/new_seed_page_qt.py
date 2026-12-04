@@ -69,7 +69,7 @@ SETTING_GROUPS = (
     ("Shuffled locations", "Where items can be found.",
      ["shuffle_chests", "chest_matching", "tokensanity", "shuffle_freestanding_items", "shuffle_npc_gifts",
       "shuffle_quest_rewards", "shuffle_boss_rewards", "shuffle_great_fairies", "shuffle_song_items",
-      "shopsanity", "shuffle_scrubs"]),
+      "shopsanity", "shuffle_scrubs", "shuffle_cows"]),
     ("Pots, crates and scenery", "The first item of each source is shuffled, then the vanilla loot.",
      ["shuffle_pots", "shuffle_crates", "shuffle_beehives", "shuffle_bushes", "shuffle_rocks", "shuffle_trees"]),
     ("Dungeon contents", "",
@@ -91,11 +91,36 @@ GAME_OPTION_TIPS = {
 }
 
 SKIP_OPTIONS = [
-    ("skip_locked_cutscenes", "Skippable cutscenes: intro, title screen demo and end credits"),
-    ("skip_auto_dialogues", "Automatic dialogues skippable with + (minigames, Navi: 12 sequences)"),
-    ("skip_chest_cutscenes", "Chests (big and small) without cutscene: the lid opens and the item is obtained"),
+    ("skip_locked_cutscenes", "Skippable cutscenes with + (story scenes, intro, and end credits)"),
+    ("skip_auto_dialogues", "Skippable automatic dialogues with + (owl, Navi, and minigames)"),
+    ("skip_chest_cutscenes", "Fast chest animations (items granted immediately)"),
     ("auto_skip_cutscenes", "Auto-skip all cutscenes and story dialogues (zero mashing)"),
 ]
+
+QT_OPTION_LABELS = {
+    "accessibility": "Accessibility goal",
+    "logic_no_night_tokens_without_suns_song": "Night Skulltulas require Sun's Song",
+    "shuffle_chests": "Shuffle chest contents",
+    "chest_matching": "Chest placement mode",
+    "shuffle_kokiri_sword": "Shuffle Kokiri Sword",
+    "shuffle_master_sword": "Shuffle Master Sword",
+    "shuffle_gerudo_card": "Shuffle Gerudo Membership Card",
+    "shuffle_remake_items": "Include remake-only items",
+    "shopsanity": "Shops",
+    "shuffle_freestanding_items": "Freestanding items",
+    "shuffle_npc_gifts": "NPC gifts and minigames",
+    "shuffle_boss_rewards": "Boss and dungeon rewards",
+    "shuffle_great_fairies": "Great Fairy rewards",
+    "shuffle_quest_rewards": "Main quest rewards",
+    "shuffle_pots": "Pots",
+    "shuffle_crates": "Crates",
+    "shuffle_bushes": "Bushes and grass",
+    "shuffle_rocks": "Rocks and boulders",
+    "shuffle_trees": "Trees",
+    "big_poe_first_count": "Big Poes for 1st reward",
+    "big_poe_count": "Big Poes for 2nd reward",
+    "chicken_count": "Cuccos to return in Kakariko",
+}
 
 
 class TriforceSpinnerWidget(QWidget):
@@ -1114,15 +1139,16 @@ class NewSeedPageQt(QWidget):
         rw_lay.setSpacing(5)
 
         changed_wrap = self._make_changed_controls(row_wrap, opt.name)
+        disp_label = QT_OPTION_LABELS.get(opt.name, opt.label)
         tip = str(getattr(opt, "help", "") or "").strip()
         info_btn, help_lbl = self._make_info_toggle(row_wrap, tip) if tip else (None, None)
 
         if opt.kind == "items":
             top = QHBoxLayout()
             top.setSpacing(8)
-            lbl = QLabel(opt.label, row_wrap)
+            lbl = QLabel(disp_label, row_wrap)
             lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-            if len(opt.label) > 34:
+            if len(disp_label) > 34:
                 lbl.setWordWrap(True)
                 lbl.setMinimumWidth(135)
             leader = _RowLeader(row_wrap)
@@ -1154,9 +1180,9 @@ class NewSeedPageQt(QWidget):
         elif opt.kind == "list":
             top = QHBoxLayout()
             top.setSpacing(8)
-            lbl = QLabel(opt.label, row_wrap)
+            lbl = QLabel(disp_label, row_wrap)
             lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-            if len(opt.label) > 34:
+            if len(disp_label) > 34:
                 lbl.setWordWrap(True)
                 lbl.setMinimumWidth(135)
             leader = _RowLeader(row_wrap)
@@ -1206,16 +1232,16 @@ class NewSeedPageQt(QWidget):
         elif opt.kind == "bool":
             top = QHBoxLayout()
             top.setSpacing(8)
-            lbl = QLabel(opt.label, row_wrap)
+            lbl = QLabel(disp_label, row_wrap)
             lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-            if len(opt.label) > 34:
+            if len(disp_label) > 34:
                 lbl.setWordWrap(True)
                 lbl.setMinimumWidth(135)
             leader = _RowLeader(row_wrap)
             row_wrap.add_leader(leader)
             cb = QCheckBox("", row_wrap)
             cb.setObjectName("RightCheckBox")
-            cb.setAccessibleName(opt.label)
+            cb.setAccessibleName(disp_label)
             cb.toggled.connect(lambda v, n=opt.name: self._on_option_changed(n, bool(v)))
             row_wrap.bind_checkbox(cb, lbl)
             top.addWidget(lbl)
@@ -1231,9 +1257,9 @@ class NewSeedPageQt(QWidget):
         else:
             top = QHBoxLayout()
             top.setSpacing(8)
-            lbl = QLabel(opt.label, row_wrap)
+            lbl = QLabel(disp_label, row_wrap)
             lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
-            if len(opt.label) > 34:
+            if len(disp_label) > 34:
                 lbl.setWordWrap(True)
                 lbl.setMinimumWidth(135)
             leader = _RowLeader(row_wrap)
