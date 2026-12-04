@@ -220,6 +220,9 @@ def build_tracking(seed_id, checks, full, read_raw):
             'Obj_Armor_Goron': ['Armor_Adult_Goron'], 'Obj_Armor_Zora': ['Armor_Adult_Zora'],
             # The save's flag is Armor_GlassTruth (found with tools/find_flags.py, 2026-11-29).
             'Item_GlassTruth': ['Armor_GlassTruth', 'Armor_Child_GlassTruth', 'Armor_Adult_GlassTruth'],
+            'Item_Arrow_Fire': ['Item_Held_Fire'],
+            'Item_Arrow_Ice': ['Item_Held_Ice'],
+            'Item_Arrow_Light': ['Item_Held_Light'],
         }
         level = PROGRESSIVE[item].index(actor) + 1 if actor in PROGRESSIVE.get(item, []) else 1
         own = [] if actor in ACTOR_ITEMS else [actor]     # TRADE_ACTORS: the flag bears its name
@@ -227,6 +230,15 @@ def build_tracking(seed_id, checks, full, read_raw):
             key = murmur3('IsGet.' + candidate)
             if key in keys.get('Bool', set()):
                 inventory.append({'item': item, 'hash': str(key), 'count': level})
+        for elem_actor, held_flag in (
+            ('Item_Arrow_Fire', 'RandoHeldArrow.Fire'),
+            ('Item_Arrow_Ice', 'RandoHeldArrow.Ice'),
+            ('Item_Arrow_Light', 'RandoHeldArrow.Light'),
+        ):
+            if actor == elem_actor:
+                hkey = murmur3(held_flag)
+                if hkey in keys.get('Bool', set()):
+                    inventory.append({'item': item, 'hash': str(hkey), 'count': 1})
     # Zones (map folders) where the enemies of each soul appear, for the tracker.
     families = (full or {}).get('souls', {}).get('families', {})
     souls = [{'item': soul_item(key), 'zones': list(folders)} for key, folders in sorted(families.items())]

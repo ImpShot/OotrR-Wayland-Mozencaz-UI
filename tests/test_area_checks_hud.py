@@ -436,6 +436,83 @@ class AreaChecksHudTests(unittest.TestCase):
         self.assertEqual(m_dt["area_checks"]["available"], 1)
         self.assertEqual(m_dt["area_checks"]["total"], 1)
 
+    def test_starting_tunics_and_logic_upgrader_fire_temple_and_group_caps(self):
+        from oot_rando.logic import rando_options
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer.full_randomizer import starting_actors
+        from oot_rando.randomizer.randomizer_core import starting_pouch_items
+        from oot_rando.tracker.logic_upgrader import upgrade_tracker_logic
+
+        self.assertIn("Goron Tunic", rando_options.STARTABLE_ITEMS)
+        self.assertIn("Zora Tunic", rando_options.STARTABLE_ITEMS)
+        validated = rando_options.validate({"start_inventory_from_pool": {"Goron Tunic": 1, "Zora Tunic": 1}})
+        self.assertEqual(validated["start_inventory_from_pool"], {"Goron Tunic": 1, "Zora Tunic": 1})
+        s_actors = starting_actors(["Goron Tunic", "Zora Tunic"])
+        pouch = starting_pouch_items(
+            {
+                "starting": [
+                    {"item": "Goron Tunic", "actor": s_actors[0]},
+                    {"item": "Zora Tunic", "actor": s_actors[1]},
+                ]
+            }
+        )
+        self.assertIn("Armor_Adult_Goron", pouch)
+        self.assertIn("Armor_Adult_Zora", pouch)
+
+        # Verify legacy 0.12.23 Fire Temple 'area' pots/hearts upgrade to room rules (NOT Near Boss Chest!)
+        w = World()
+        lg = Logic(w, rando_options.ap_settings(rando_options.defaults(), True))
+        lg.virtual = {
+            "Remake|FireTemple#pots#13720": ["Fire Temple Near Boss Chest", "Fire Temple Big Lava Room Pot 1"],
+            "Remake|FireTemple#free#10973": ["Fire Temple Near Boss Chest", "Fire Temple Megaton Hammer Chest"],
+            "Remake|FireTemple#gs#1": ["Fire Temple GS Song of Time Room", "Fire Temple GS Scarecrow Top"],
+            "Remake|FireTemple#gs#2": ["Fire Temple GS Song of Time Room", "Fire Temple GS Scarecrow Top"],
+        }
+        checks_list = [
+            {"id": "FireTemple#pots#13720", "name": "FiT Big Lava Room Pot 1", "region": "Fire Temple"},
+            {"id": "FireTemple#free#10973", "name": "FiT Fire Wall Chase Heart 1", "region": "Fire Temple"},
+            {"id": "DodongoCavern#11582649900854566065", "name": "DC Bomb Flower Platform Chest", "region": "Dodongo's Cavern"},
+            {"id": "FireTemple#gs#1", "name": "FiT GS Song of Time Room", "region": "Fire Temple"},
+            {"id": "FireTemple#gs#2", "name": "FiT GS Mystery Climb", "region": "Fire Temple"},
+        ]
+        meta = {
+            "checks": {
+                "FireTemple#pots#13720": {"logic": "area", "location": "Remake|FireTemple#pots#13720"},
+                "FireTemple#free#10973": {"logic": "area", "location": "Remake|FireTemple#free#10973"},
+                "DodongoCavern#11582649900854566065": {"logic": "junk", "location": "Remake|DodongoCavern#11582649900854566065"},
+                "FireTemple#gs#1": {"logic": "group", "location": "Remake|FireTemple#gs#1"},
+                "FireTemple#gs#2": {"logic": "group", "location": "Remake|FireTemple#gs#2"},
+            }
+        }
+        stats = upgrade_tracker_logic(checks_list, meta, lg)
+        self.assertEqual(stats["area_upgraded"], 2)
+        self.assertEqual(stats["junk_upgraded"], 1)
+        self.assertEqual(lg.virtual["Remake|FireTemple#pots#13720"], ["Fire Temple Big Lava Room Pot 1"])
+        self.assertEqual(lg.virtual["Remake|FireTemple#free#10973"], ["Region|Fire Temple Upper"])
+        self.assertEqual(
+            lg.virtual["Remake|DodongoCavern#11582649900854566065"],
+            ["Dodongos Cavern Bomb Flower Platform Chest"],
+        )
+        # Direct 1-to-1 pin + bijection elimination on sibling GS!
+        self.assertEqual(lg.virtual["Remake|FireTemple#gs#1"], ["Fire Temple GS Song of Time Room"])
+        self.assertEqual(lg.virtual["Remake|FireTemple#gs#2"], ["Fire Temple GS Scarecrow Top"])
+
+        # Verify group_cap prevents Area HUD overcounting partially-open bijection groups
+        g_checks = [
+            {"id": "g1", "region": "Bottom of the Well"},
+            {"id": "g2", "region": "Bottom of the Well"},
+            {"id": "g3", "region": "Bottom of the Well"},
+        ]
+        g_states = {
+            "g1": {"completed": False, "access": "partial", "group_key": "Well#grp1", "group_cap": 1},
+            "g2": {"completed": False, "access": "partial", "group_key": "Well#grp1", "group_cap": 1},
+            "g3": {"completed": False, "access": "partial", "group_key": "Well#grp1", "group_cap": 1},
+        }
+        m_well = game_overlay.overlay_model({}, set(), set(), g_checks, g_states, current_area="Bottom of the Well", current_age="child")
+        self.assertEqual(m_well["area_checks"]["available"], 1)
+        self.assertEqual(m_well["area_checks"]["available_now"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

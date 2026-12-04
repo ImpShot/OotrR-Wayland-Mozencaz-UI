@@ -11,30 +11,64 @@ import os
 import re
 from pathlib import Path
 
-KNOWN_EXES = ('hookshot.exe', 'longshot.exe', 'impshot.exe')
-KNOWN_NAMES = tuple(Path(exe).stem for exe in KNOWN_EXES)   # native Linux builds: no '.exe'
+KNOWN_EXES = ('longshot-game.exe', 'longshot.exe', 'hookshot.exe', 'impshot.exe')
+KNOWN_NAMES = (
+    'longshot-game',
+    'longshot',
+    'hookshot',
+    'longshot.x86_64',
+    'impshot',
+)   # native Linux builds (both original bin/longshot and split Longshot.x86_64 + builds/<id>/longshot-game)
 DEFAULT_OPTIONS = 'hookshot_options.ini'
 
 
 def is_port_folder(folder):
-    """True when ``folder`` holds a built port: ``image.bin`` and ``romfs/``."""
+    """True when ``folder`` holds a built port: ``image.bin`` + ``romfs/``, ``data/image.bin``, or Longshot's ``longshot_build.json`` / ``builds/`` layout."""
     if not folder:
         return False
     folder = Path(folder)
     try:
-        return (folder / 'image.bin').is_file() and (folder / 'romfs').is_dir()
+        if (folder / 'image.bin').is_file() and (folder / 'romfs').is_dir():
+            return True
+        if (folder / 'data' / 'image.bin').is_file():
+            return True
+        if (folder / 'longshot_build.json').is_file():
+            return True
+        if (folder / 'builds').is_dir() and any(
+            (folder / marker).is_file()
+            for marker in ('version.json', 'longshot_release.json', 'source.json')
+        ):
+            return True
+        return False
     except OSError:
         return False
 
 
-EXE_FOLDERS = ('.', 'bin')   # where a port keeps its exe, relative to the game folder
+# Check built game output locations (both legacy builds/<id>/bin/longshot and split builds/<id>/longshot-game,
+# then standalone bin/longshot) BEFORE '.' so a root supervisor (Longshot.exe / Longshot.x86_64) or shell
+# launcher script (./longshot) never shadows the actual game executable.
+EXE_FOLDERS = ('builds/default/bin', 'builds/default', 'bin', '.')
+
+
+def _exe_places(folder):
+    folder = Path(folder)
+    places = [folder / 'builds' / 'default' / 'bin', folder / 'builds' / 'default']
+    builds_dir = folder / 'builds'
+    try:
+        if builds_dir.is_dir():
+            for sub in sorted(p for p in builds_dir.iterdir() if p.is_dir() and p.name != 'default'):
+                places.append(sub / 'bin')
+                places.append(sub)
+    except OSError:
+        pass
+    places.extend((folder / 'bin', folder))
+    return places
 
 
 def port_exe(folder):
-    """The game exe of a port folder (or its ``bin/``): a known name first (Windows, then native
-    Linux), else the first other ``*.exe``."""
-    folder = Path(folder)
-    places = [folder / sub for sub in EXE_FOLDERS]
+    """The game exe of a port folder (its ``builds/<variant>/[bin/]``, ``bin/``, or root): a known
+    game binary first (Windows, then native Linux), else the first other ``*.exe``."""
+    places = _exe_places(folder)
     for place in places:
         for name in KNOWN_EXES + KNOWN_NAMES:
             if (place / name).is_file():
@@ -50,11 +84,18 @@ def port_exe(folder):
 
 
 def game_folder(image_path):
-    """The port folder of a running exe: its own folder, or the one above ``bin/``; else None."""
+    """The port folder of a running exe: its own folder, above ``bin/``, or above ``builds/<variant>/[bin/]``; else None."""
     if not image_path:
         return None
     parent = Path(image_path).parent
-    for folder in (parent, parent.parent if parent.name.lower() == 'bin' else None):
+    candidates = [parent]
+    if parent.name.lower() == 'bin':
+        candidates.append(parent.parent)
+        if parent.parent.parent.name.lower() == 'builds':
+            candidates.append(parent.parent.parent.parent)
+    if parent.parent.name.lower() == 'builds':
+        candidates.append(parent.parent.parent)
+    for folder in candidates:
         if folder is not None and folder != Path('.') and is_port_folder(folder):
             return folder
     return None
@@ -62,16 +103,16 @@ def game_folder(image_path):
 
 def is_port_process(image_path):
     """True when a process image (full path, or bare name) is a port's game exe: a Windows
-    ``.exe``, or a native Linux executable (no suffix)."""
+    ``.exe``, or a native Linux executable (no suffix or ``.x86_64``)."""
     if not image_path:
         return False
     path = Path(image_path)
-    if path.suffix.lower() not in ('.exe', ''):
+    if path.suffix.lower() not in ('.exe', '.x86_64', ''):
         return False
     if path.name.lower() in KNOWN_EXES + KNOWN_NAMES:
         return True
     stem = path.stem.lower()
-    if stem.startswith(('oot-randomizer', 'oot_rando', 'python', 'crash')) or 'launcher' in stem or 'crash' in stem:
+    if stem.startswith(('oot-randomizer', 'oot_rando', 'python', 'crash')) or 'launcher' in stem or 'builder' in stem or 'crash' in stem:
         return False
     return path.parent != Path('.') and game_folder(path) is not None
 

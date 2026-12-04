@@ -219,11 +219,14 @@ def verify(nup_path, seed_dir):
     for placement in full:
         gid, actor = placement['id'], placement['actor']
         if gid in groups:
-            if actor != placement['before']:
-                for variant in groups[gid]:
+            for variant in groups[gid]:
+                if actor != placement['before']:
                     map_edits[variant['resource']].setdefault(variant['index'], {})['Drop__DropActor'] = actor
                     if gid == TREASURE_GAME_REWARD:
                         map_edits[variant['resource']][variant['index']]['DropViewActor'] = actor
+                sub = (variant.get('dynamic') or {}).get('Drop__DropActor_Substitute')
+                if sub is not None and actor != sub:
+                    map_edits[variant['resource']].setdefault(variant['index'], {})['Drop__DropActor_Substitute'] = actor
             continue
         entry = extra.get(gid)
         if entry is None:
@@ -234,6 +237,8 @@ def verify(nup_path, seed_dir):
             for variant in entry['variants']:
                 if price != variant['price']:
                     event_edits[variant['resource']][(variant['event'], 'Price')] = price
+        if entry.get('source') == 'cow':
+            continue
         if actor == entry['before']:
             continue
         for variant in entry['variants']:
@@ -241,6 +246,8 @@ def verify(nup_path, seed_dir):
                 event_edits[variant['resource']][(variant['event'], variant['param'])] = actor
             else:
                 map_edits[variant['resource']].setdefault(variant['index'], {})[variant['field']] = actor
+                if variant.get('drop_table'):
+                    map_edits[variant['resource']][variant['index']]['Drop__DropTable'] = ''
     tracking = json.loads((seed_dir / 'tracking.json').read_text(encoding='utf-8')) if manifest.get('tracking') else {}
     repeat_first, repeat_fallback = defaultdict(dict), defaultdict(list)
     textured_sources = defaultdict(dict)
@@ -304,6 +311,28 @@ def verify(nup_path, seed_dir):
             map_edits[record['resource']].setdefault(record['index'], {})['NomralEvent'] = record['event']
         report['trial_doors'] = len(trial_records)
     trial_flows = ganon_trials.by_flow(trial_records)
+    cow_records = manifest.get('skips', {}).get('cows') or []
+    cow_flows = {}
+    if cow_records:
+        from oot_rando.patching import cow_adapter
+        orig_cow_rows = {row['__RowId']: row for row in Byml(decompress(nup.read(members[EVENT_SETTINGS_PATH]), d)).root}
+        orig_cow_map = lambda path: Byml(decompress(nup.read(members[path]), d)).root
+        expected_cows = cow_adapter.plan_records(full, extra, orig_cow_map, manifest['seed_id'], orig_cow_rows)
+        if expected_cows != cow_records:
+            raise ValueError('Shuffled cows differ from the spoiler.')
+        cow_settings_rows = {row['__RowId']: row for row in Byml(out(EVENT_SETTINGS_PATH)).root}
+        cow_analyzed_rows = {row['__RowId']: row for row in Byml(out(chest_flags.ANALYZED)).root}
+        for record in cow_records:
+            if cow_settings_rows.get(record['event'], {}).get('EntryPointName') != record['event']:
+                raise ValueError('Missing cow event row: ' + record['event'])
+            analyzed_subflows = set((cow_analyzed_rows.get(record['event']) or {}).get('SubFlowList') or [])
+            for req in ('ActionGuide', 'Dm_SY_Get', 'Dm_SY_GetInEvent', 'Dm_SY_Ocarina', 'GetPouchContent'):
+                if req not in analyzed_subflows:
+                    raise ValueError(f"Cow analyzed row {record['event']} missing sub-flow {req}")
+            for v in record['variants']:
+                map_edits[v['resource']].setdefault(v['index'], {})['Gyaml'] = record['actor']
+        cow_flows = cow_adapter.by_flow(cow_records)
+        report['cows'] = len(cow_records)
     mailbox =manifest.get('skips', {}).get('ap_mailbox')
     if mailbox is not None:
         # Archipelago reception: the global sequence's watcher and its event row.
@@ -321,6 +350,9 @@ def verify(nup_path, seed_dir):
         if watch:
             from oot_rando.patching import progressive
             main_update = progressive.patch_main_update(main_update, watch['tokens'])
+        if manifest.get('skips', {}).get('bow_gated_arrows'):
+            from oot_rando.patching import bow_gated_arrows
+            main_update = bow_gated_arrows.patch_main_update_bow_gate(main_update)
         if (seed_dir / 'romfs' / ap_mailbox.MAIN_UPDATE).read_bytes() != main_update:
             raise ValueError('Unexpected global sequence (Archipelago reception).')
         rows = {r['__RowId']: r for r in Byml(out(ap_mailbox.EVENT_SETTINGS)).root}
@@ -344,14 +376,30 @@ def verify(nup_path, seed_dir):
         if watch['tokens'] != all_tokens:
             raise ValueError('Progressive token watchers differ from the spoiler.')
         if mailbox is None:
-            if (seed_dir / 'romfs' / progressive.MAIN_UPDATE).read_bytes() != progressive.patch_main_update(
-                    nup.read(members[progressive.MAIN_UPDATE]), all_tokens):
+            expected_mu = progressive.patch_main_update(
+                nup.read(members[progressive.MAIN_UPDATE]), all_tokens)
+            if manifest.get('skips', {}).get('bow_gated_arrows'):
+                from oot_rando.patching import bow_gated_arrows
+                expected_mu = bow_gated_arrows.patch_main_update_bow_gate(expected_mu)
+            if (seed_dir / 'romfs' / progressive.MAIN_UPDATE).read_bytes() != expected_mu:
                 raise ValueError('Unexpected global sequence (progressive tokens).')
         row = {r['__RowId']: r for r in Byml(out(progressive.EVENT_SETTINGS)).root}.get(progressive.WATCH_EVENT)
         if not row or row.get('EntryPointName') != progressive.CONVERTER_ENTRY or not row.get(
                 'FlowchartFileName', '').endswith('/' + progressive.ACTION_GUIDE + '.evfc'):
             raise ValueError('Missing progressive converter event row.')
         report['progressive_watch'] = len(all_tokens)
+    if manifest.get('skips', {}).get('bow_gated_arrows'):
+        from oot_rando.patching import bow_gated_arrows
+        if mailbox is None and not watch:
+            expected_mu = bow_gated_arrows.patch_main_update_bow_gate(
+                nup.read(members[bow_gated_arrows.MAIN_UPDATE]))
+            if (seed_dir / 'romfs' / bow_gated_arrows.MAIN_UPDATE).read_bytes() != expected_mu:
+                raise ValueError('Unexpected global sequence (bow gated arrows).')
+        bg_row = {r['__RowId']: r for r in Byml(out(bow_gated_arrows.EVENT_SETTINGS)).root}.get(bow_gated_arrows.WATCH_EVENT)
+        if not bg_row or bg_row.get('EntryPointName') != bow_gated_arrows.GATE_ENTRY or not bg_row.get(
+                'FlowchartFileName', '').endswith('/' + bow_gated_arrows.ACTION_GUIDE + '.evfc'):
+            raise ValueError('Missing bow gate event row.')
+        report['bow_gated_arrows'] = True
     blue_arrows = bool((manifest['settings'].get('full') or {}).get('blue_fire_arrows', False))
     if bool(manifest.get('skips', {}).get('blue_fire_arrows')) != blue_arrows:
         raise ValueError('Blue-fire arrow patch differs from the settings.')
@@ -433,7 +481,7 @@ def verify(nup_path, seed_dir):
         if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.open_completed_cells(nup.read(members[path])):
             raise ValueError('Unexpected completed fortress cell locks.')
         path = gerudo_fortress.UNLOCK_FLOW
-        if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.skip_completed_unlocks(
+        if out(path) != gerudo_fortress.skip_completed_unlocks(
                 decompress(nup.read(members[path]), d))[0]:
             raise ValueError('Unexpected completed fortress cell unlocks.')
     for option, details in openings.items():
@@ -471,8 +519,8 @@ def verify(nup_path, seed_dir):
             raise ValueError('Unexpected scene conditions in the game data.')
         opened = bool(((manifest.get('settings') or {}).get('full') or {}).get('open_door_of_time'))
         for module, key, fix in story_fixes.scene_module_fixes():
-            # Earlier seeds did not patch these shop and child gate modules.
-            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn') and key not in manifest['skips']['story_fixes']:
+            # Earlier seeds did not patch these shop, child gate, and Epona corral modules.
+            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn', 'epona_song_corral') and key not in manifest['skips']['story_fixes']:
                 continue
             expected, _ = fix(nup.read(members[module]))
             if module == story_fixes.DOOR_MODULE and opened:
@@ -587,6 +635,9 @@ def verify(nup_path, seed_dir):
                     raise ValueError('Progressive tokens differ from the spoiler.')
                 original = add_converter(original, all_tokens)[0]
                 report['progressive_tokens'] = len(all_tokens)
+            if path == ACTION_GUIDE_FLOW and skips.get('bow_gated_arrows'):
+                from oot_rando.patching import bow_gated_arrows
+                original = bow_gated_arrows.add_bow_gate(original)[0]
             if path == ACTION_GUIDE_FLOW and 'zelda_escape_item_get' in (skips.get('story_fixes') or {}):
                 from oot_rando.patching.story_fixes import zelda_escape_on_item_get
                 original = zelda_escape_on_item_get(original, stones)[0]
@@ -610,6 +661,18 @@ def verify(nup_path, seed_dir):
                 if path == fixed_path and key in (skips.get('story_fixes') or {}):
                     original = fix(original)[0]
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
+            ocarina_guards = (skips.get('story_fixes') or {}).get('ocarina_guards') or {}
+            if path in ocarina_guards:
+                spec = ocarina_guards[path]
+                expected_oca = next(
+                    (default for p, ev, default in story_fixes.OCARINA_CUTSCENE_ADDS if p == path and ev == spec.get('event')),
+                    None,
+                )
+                placed_oca = event_edits.get(path, {}).get((spec.get('event'), 'Actor'), expected_oca)
+                if expected_oca is None or placed_oca != spec.get('actor') or placed_oca not in story_fixes.OCARINA_ACTORS:
+                    raise ValueError('Unexpected duplicate Ocarina guard: ' + path)
+                original = story_fixes.guard_duplicate_ocarina(original, spec['event'], placed_oca)[0]
+                report['story_fixes'] = report.get('story_fixes', 0) + 1
             if path in ((skips.get('story_fixes') or {}).get('child_castle') or {}):
                 from oot_rando.patching import child_castle_skip
                 from oot_rando.patching.quest_guard import CHALLENGES, challenge_steps
@@ -636,6 +699,8 @@ def verify(nup_path, seed_dir):
             from oot_rando.patching import quest_guard, world_openings
             if path == gerudo_fortress.SPIRIT_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
                 original = gerudo_fortress.free_remaining_carpenters(original)[0]
+            if path == gerudo_fortress.UNLOCK_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
+                original = gerudo_fortress.skip_completed_unlocks(original)[0]
             for option, quest, floor, flows in (
                     ('zora_fountain', world_openings.ZORA_QUEST, world_openings.ZORA_FLOOR,
                      world_openings.ZORA_FLOWS),
@@ -716,6 +781,9 @@ def verify(nup_path, seed_dir):
             if path in chest_flows:
                 from oot_rando.patching.chest_flags import add_entries
                 original = add_entries(original, chest_flows[path])
+            if path in cow_flows:
+                from oot_rando.patching import cow_adapter
+                original = cow_adapter.add_entries(original, cow_flows[path])
             before = _event_snapshot(original)
             after = _event_snapshot(out(path))
             for (name, param), actor in event_edits.get(path, {}).items():
@@ -991,8 +1059,12 @@ def verify(nup_path, seed_dir):
         soul_actors.add(native['token'])
         if is_derived(native['after']):
             derived.add(native['after'])
-    source_actors = {variant['textured_actor'] for variants in textured_sources.values()
-                     for variant in variants.values()}
+    if manifest.get('skips', {}).get('bow_gated_arrows'):
+        from oot_rando.patching import bow_gated_arrows
+        soul_actors.update(bow_gated_arrows.HELD_ACTORS.values())
+    source_actors = ({variant['textured_actor'] for variants in textured_sources.values()
+                      for variant in variants.values()}
+                     | {record['actor'] for record in cow_records})
     from oot_rando.catalog.traps import SENSOR_ACTOR, sprung_flag
     sensor_actors = {SENSOR_ACTOR} if placed_trap_items else set()
     generated = soul_actors | derived | master_actors | source_actors | sensor_actors
@@ -1019,6 +1091,9 @@ def verify(nup_path, seed_dir):
         for actor in sorted(a for a in soul_actors if is_token(a)):
             if murmur3(applied_flag(actor)) not in flags:
                 raise ValueError('Missing progressive token flag: ' + actor)
+        for record in cow_records:
+            if record['flag_hash'] not in flags:
+                raise ValueError('Missing cow save flag: ' + record['flag'])
         for actor in sorted(generated):
             pack_path = f'Pack/Actor/{actor}.pack.zs'
             pack = sarc(out(pack_path))

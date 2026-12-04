@@ -47,7 +47,11 @@ class WithGame(unittest.TestCase):
                 for key, case in original.data.cases.items():
                     if key != shop_bottles.BOTTLE_CATEGORY:
                         self.assertEqual(events[name].data.cases[key].v.name, case.v.name)
-        self.assertEqual(set(report), set(shop_bottles.BRANCHES))
+        for gate_name in shop_bottles.BOMB_STORY_GATES:
+            gate = events[gate_name]
+            self.assertEqual(gate.data.actor_query.v.v, 'EventQueryIsGameDataBool')
+            self.assertEqual(gate.data.params.data, {'GameDataName': shop_bottles.BOMB_BAG_FLAG, 'Index': -1})
+        self.assertEqual(set(report), set(shop_bottles.BRANCHES) | set(shop_bottles.BOMB_STORY_GATES))
 
     def test_applied_once(self):
         raw, _ = shop_bottles.patch_display_shop(self.raw)

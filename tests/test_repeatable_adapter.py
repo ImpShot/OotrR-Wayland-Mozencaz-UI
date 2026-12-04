@@ -154,18 +154,39 @@ class RepeatableSourceTests(unittest.TestCase):
         self.assertEqual(len(actors), 2)
 
     def test_shop_goods_of_shuffled_slots_are_sold_once(self):
-        def good(actor):
-            return {'Actor': f'Work/Actor/{actor}.engine__actor__ActorParam.gyml', 'StockNum': -1}
-        param = {'GoodsList': [good('Shop_Heart'), good('Shop_DekuStick'), good('Shop_DekuNutBundle_01')]}
+        def good(actor, **extra):
+            return {'Actor': f'Work/Actor/{actor}.engine__actor__ActorParam.gyml', 'StockNum': -1, **extra}
+        param = {'GoodsList': [
+            good('Shop_Heart'),
+            good('Shop_DekuStick'),
+            good('Shop_BombchuBundle_02'),
+            good('Shop_Weapon_Shield_Hylian',
+                 ConditionalPriceOffsetList=[{'GameDataFlag': 'Npc_Hylia_Soldier_003_GateOpen', 'PriceOffset': -20}]),
+            good('Shop_BombBundle_01',
+                 Release={'IsCheckSoldOutGameData': True, 'SoldOutGameData': 'Get_StoneOfFire_IsCompleted_Exp'}),
+        ]}
         pack = byml_codec.build_sarc({
             'Component/ShopParam/Npc.game__component__ShopParam.bgyml':
                 byml_codec.dump({'endian': '<', 'version': 7, 'root': param}),
             'Actor/Npc.engine__actor__ActorParam.bgyml': b'other'})
-        raw, changed = limit_shop_stock(pack, {1: 'Shop_DekuStick'})
-        self.assertEqual(changed, [1])
+        prices = {'Shop_Heart': 5, 'Shop_DekuStick': 10, 'Shop_BombchuBundle_02': 240,
+                  'Shop_Weapon_Shield_Hylian': 80, 'Shop_BombBundle_01': 35}
+        raw, changed = limit_shop_stock(
+            pack,
+            {1: 'Shop_DekuStick', 2: 'Shop_BombchuBundle_02', 3: 'Shop_Weapon_Shield_Hylian', 4: 'Shop_BombBundle_01'},
+            vanilla_prices=prices,
+        )
+        self.assertEqual(changed, [1, 2, 3, 4])
         files = sarc(raw)
         goods = byml_codec.load(files['Component/ShopParam/Npc.game__component__ShopParam.bgyml'])['root']['GoodsList']
-        self.assertEqual([g['StockNum'] for g in goods], [-1, 1, -1])
+        self.assertEqual([g['StockNum'] for g in goods], [-1, 1, 1, 1, 1])
+        self.assertEqual(goods[1]['PriceOffset'], 0)      # 10 + 0 = 10
+        self.assertEqual(goods[2]['PriceOffset'], -230)   # 240 - 230 = 10
+        self.assertEqual(goods[3]['PriceOffset'], -70)    # 80 - 70 = 10
+        self.assertEqual(goods[3]['ConditionalPriceOffsetList'], [])
+        self.assertEqual(goods[4]['PriceOffset'], -25)    # 35 - 25 = 10
+        self.assertFalse(goods[4]['Release']['IsCheckSoldOutGameData'])
+        self.assertEqual(goods[4]['Release']['SoldOutGameData'], '')
         self.assertEqual(files['Actor/Npc.engine__actor__ActorParam.bgyml'], b'other')
         with self.assertRaisesRegex(ValueError, 'not found'):
             limit_shop_stock(pack, {2: 'Shop_DekuStick'})   # another shelf in that slot

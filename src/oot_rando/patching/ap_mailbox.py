@@ -98,6 +98,9 @@ def given_actor(event):
     params = event.data.params.data if event.data.params else {}
     if getattr(event.data, 'entry_point_name', None) == GET_ENTRY:
         return params.get('ActorName'), event.data.nxt.v
+    if (getattr(event.data, 'entry_point_name', None) == DISPLAY_ENTRY
+            and event.data.res_flowchart_name == DISPLAY_FLOW):
+        return params.get('ActorName'), event.data.nxt.v
     show = event.data.nxt.v if getattr(event.data, 'nxt', None) is not None else None
     if (show is not None and getattr(show.data, 'entry_point_name', None) == DISPLAY_ENTRY
             and show.data.res_flowchart_name == DISPLAY_FLOW
@@ -162,9 +165,12 @@ def add_entries(raw, items, dispatch=False):
     if GET_ENTRY not in entries:
         raise ValueError('Item get entry point missing: ' + GET_ENTRY)
 
-    def give_events(name, actor):
+    def give_events(name, actor, already_held=False):
         """(first event, last event, sub-flow events) handing ``actor`` over."""
         if is_display_only(actor):
+            if already_held:
+                show = editor.subflow(name, DISPLAY_FLOW, DISPLAY_ENTRY, {'ActorName': actor})
+                return show, show, [show]
             add = editor.action(name, 'PouchSystemActor', 'EventTriggerAddOrRemovePouchContent', {
                 'Num': 1, 'IsEquipDIrect': False, 'IsSetMessageTargetActorName': True, 'Actor': actor,
                 'IsGetEvent': False})

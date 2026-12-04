@@ -41,13 +41,17 @@
    "rule": "is_child and at_night",
    "why": "The lost dog quest and Market dog/chase module are enabled from the first child visit (patching/lost_dog.py). Return Richard at night; the one-time reward reads its own saved receipt, independent of the Kakariko gate and quest progress."
   },
-  "Song from Malon": {
-   "rule": "is_child and (Zeldas_Letter or skip_child_zelda) and Ocarina and at_day",
-   "why": "Malon and Talon are back at Lon Lon Ranch once Talon was woken at the castle (Entry_LonLonRanch: Goto_HyruleCastle_IsAfter_Step04_Exp), the letter is the base world's stand-in for it. With the child castle skipped (patching/child_castle_skip.py) Talon is awake from the start and the letter is shuffled."
+  "Market Bombchu Bowling First Prize": {
+   "rule": "is_child",
+   "why": "The 2026 remake rents 10 Bombchus for 10 rupees (MiniGame_BombchuBowling: Event39/51/117) and story_fixes.open_bombchu_bowling opens the alley from the start (no Bomb Bag or Dodongo's Cavern required, unlike N64)."
   },
-  "LLR Talons Chickens": {
-   "rule": "is_child and at_day and (Zeldas_Letter or skip_child_zelda)",
-   "why": "Same as Song from Malon: Talon is at the ranch once woken at the castle, from the start with the child castle skipped."
+  "Market Bombchu Bowling Second Prize": {
+   "rule": "is_child",
+   "why": "The 2026 remake rents 10 Bombchus for 10 rupees (MiniGame_BombchuBowling: Event39/51/117) and story_fixes.open_bombchu_bowling opens the alley from the start (no Bomb Bag or Dodongo's Cavern required, unlike N64)."
+  },
+  "KF Shop Blue Rupee": {
+   "rule": "is_child",
+   "why": "The 2026 remake only places the Kokiri Shop Blue Rupee on KokiriForest_Child_Dynamic (absent from adult maps, unlike N64)."
   },
   "Song from Saria": {
    "rule": "is_child and 'Kakariko Village Gate Open' and at('GC Darunias Chamber', is_child)",
@@ -87,11 +91,11 @@
   },
   "Colossus Great Fairy Reward": {
    "rule": "can_play(Zeldas_Lullaby) and Progressive_Wallet",
-   "why": "Prudence: this Great Fairy's reward is held back until the first wallet upgrade, until her flow is checked in game."
+   "why": "Verified in Dm_FairyFountain_Nayru (Event17 EventQueryHasRuppe 300, Event23 Pay -300): exceeds the 200-rupee starting wallet and requires the Adult Wallet (500 rupees)."
   },
   "OGC Great Fairy Reward": {
    "rule": "can_play(Zeldas_Lullaby) and Progressive_Wallet",
-   "why": "Same as Colossus Great Fairy Reward."
+   "why": "Verified in Dm_FairyFountain_Courage (Event18 EventQueryHasRuppe 500, Event24 Pay -500): exceeds the 200-rupee starting wallet and requires the Adult Wallet (500 rupees)."
   },
   "Sheik at Temple": {
    "rule": "is_adult and Forest_Medallion",
@@ -308,6 +312,10 @@
     "rule": "can_blast_or_smash",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): big rocks break with bombs or the hammer."
    },
+   "HF Bushes Cuttable": {
+    "rule": "can_cut_shrubs",
+    "why": "Tier 1 guard: Hyrule Field bushes require a way to cut shrubs (e.g. when Kokiri Sword and Master Sword are shuffled)."
+   },
    "HF Northwest Storms Grotto": {
     "rule": "can_open_storm_grotto",
     "why": "A Song of Storms grotto of the remake's Hyrule Field (its crates, 30/11): the N64 field has none, so its rule is the one of every storms grotto."
@@ -420,6 +428,36 @@
     "rule": "can_use(Goron_Tunic)",
     "why": "DMC_chest_1 (9128916506605227251), a chest the remake adds in the Hammer Grotto of the lower crater (Ryan, 30/11): reached like the grotto's scrubs, through the rock only the Megaton Hammer breaks (AP: DMC Lower Nearby -> DMC Hammer Grotto). The team's check sheet (Token and Check naming) asks adult, Goron Tunic and hammer: the tunic is added."
    }
+  },
+  "Graveyard Dampes Grave": {
+   "Graveyard Dampe Race Chest": {
+    "rule": "is_adult",
+    "why": "The 2026 remake places four goal chests at the finish of Adult Dampe's Race (Hookshot, <1:00 Heart Piece, Red Rupee, Blue Rupee; MiniGame_DampeRace_OpenGoalTBox). Giving the 2nd/3rd/4th chests this rule stops them from merging with Graveyard Heart Piece Grave Chest or Royal Family's Tomb."
+   }
+  },
+  "Kak Open Grotto": {
+   "Kak Grotto Beehives Breakable": {
+    "rule": "can_break_upper_beehive",
+    "why": "Tier 1 guard: Kakariko grotto beehives hang ~4.5-5.8 m above the shallow water floor (y=87.5-89.0 vs floor y=83.2) and require Boomerang, Hookshot, or Bombchus (if in logic)."
+   }
+  },
+  "Root": {
+   "Can Break Crate": {
+    "rule": "can_break_crate",
+    "why": "Tier 1 guard: overworld crates require can_break_crate (bonk or blast/smash) so deadly_bonks/restricted bonk rules stay sound."
+   },
+   "Can Cut Shrubs": {
+    "rule": "can_cut_shrubs",
+    "why": "Tier 2 guard: every randomized bush requires can_cut_shrubs in addition to its exact region/grotto/room rule."
+   },
+   "Can Stun Deku": {
+    "rule": "can_stun_deku",
+    "why": "Tier 3.2 guard: Deku Tree scrub-drop freestanding pickups require stunning the room's Deku Scrub (shield/nuts/etc.)."
+   },
+   "Can Play Eponas Song": {
+    "rule": "can_play(Eponas_Song)",
+    "why": "Tier 4 guard: Gerudo Fortress cow (remake-only 8th cow) requires playing Epona's Song."
+   }
   }
  },
  "location_vanilla": {
@@ -437,6 +475,11 @@
    "from": "LW Near Shortcuts Grotto",
    "to": "Lost Woods",
    "why": "Same chest: on a ledge of the Lost Woods, not in the grotto."
+  },
+  "DMC Deku Scrub": {
+   "from": "DMC Ladder Area Nearby",
+   "to": "Death Mountain Summit",
+   "why": "Tier 2.4: Enemy_Scrub_Business on DeathMountainCrater_Child_Static [-23.0, 119.1, 33.0] is reached directly by Child Link climbing down the crater entrance ladder from Death Mountain Summit without reopening excluded child DMC map actors."
   }
  }
 }

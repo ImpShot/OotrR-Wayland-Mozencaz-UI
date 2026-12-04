@@ -75,7 +75,7 @@ class LogicTests(unittest.TestCase):
         from oot_rando.game.remake_world import CHEST_RULE_EVENTS, rule_members
         self.assertEqual(sorted(set(CHEST_RULE_EVENTS.values())),
                          ['DMC Lower Grotto Chest', 'GC Hammer Rock Chest', 'GC Lower Ledge Chests', 'GC Maze Rocks',
-                          'GC Silver Rock Chest',
+                          'GC Silver Rock Chest', 'Graveyard Dampe Race Chest',
                           'HF Fairy Memory Chest',
                           'Kak Impas House Heart Piece', 'Kak Windmill Heart Piece', 'LLR Ruins Hookshot Chest',
                           'Well Beamos Pitfall Room Chest'])
@@ -187,6 +187,28 @@ class LogicTests(unittest.TestCase):
         # placed there must never be reachable at the start.
         self.assertNotIn('Links Pocket', self.reachable({'Links Pocket': 'Ocarina'}))
         self.assertIn('Links Pocket', self.reachable({'Links Pocket': None}, {'Time Travel': 1}))
+
+    def test_bombchu_bowling_prizes_open_as_child_without_bomb_bag(self):
+        # 2026 remake rents 10 Bombchus for 10r and opens the alley from the start;
+        # only the repeatable Bombchu Drop (3rd prize) still needs a Bomb Bag.
+        places = {
+            'Market Bombchu Bowling First Prize': None,
+            'Market Bombchu Bowling Second Prize': None,
+            'Market Bombchu Bowling Bombchus': None,
+        }
+        got = self.reachable(places, {})
+        self.assertIn('Market Bombchu Bowling First Prize', got)
+        self.assertIn('Market Bombchu Bowling Second Prize', got)
+        self.assertNotIn('Market Bombchu Bowling Bombchus', got)
+        got_bag = self.reachable(places, {'Bomb Bag': 1})
+        self.assertIn('Market Bombchu Bowling Bombchus', got_bag)
+
+    def test_kf_shop_blue_rupee_is_child_only(self):
+        # Absent from KokiriForest_Adult_* in the 2026 remake.
+        adult_only = Logic(self.data, {'open_forest': 'open', 'starting_age': 'adult', 'open_door_of_time': True})
+        _, adult_got, _ = adult_only.sweep({'KF Shop Blue Rupee': None}, adult_only.new_state(Counter()))
+        self.assertNotIn('KF Shop Blue Rupee', adult_got)
+        self.assertIn('KF Shop Blue Rupee', self.reachable({'KF Shop Blue Rupee': None}, {}))
 
     def test_night_tokens_need_suns_song_when_asked(self):
         class Night:

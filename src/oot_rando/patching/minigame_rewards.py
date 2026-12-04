@@ -7,8 +7,11 @@ levels, and the saved progress is brought to the end so that later wins only pay
 the repeat reward (rupees) as after a full run:
 
 * **Bombchu Bowling** (``MiniGame_BombchuBowling/GetPrise``): first win Bombchus, second
-  the bomb bag, third the heart piece. The first win chains the three; the clear
-  count (``MiniGameClearCount``) sets the three "cleared" flags at once.
+  the bomb bag, third the heart piece. The first win chains First Prize (bomb bag) ->
+  Second Prize (heart piece) -> Bombchus (10), so a Bomb Bag granted in the same win
+  establishes bomb capacity first without triggering ``ActorFullOnlyIfIsGetWhenGetBag``
+  to refill Bombchus from 10 to 20/30/40; the clear count (``MiniGameClearCount``) sets
+  the three "cleared" flags at once.
 * **Ocarina memory game** (``Npc_SkullKid_Child_02``): three sessions (6, 8 and 10
   notes) paying a blue rupee, a red rupee and the heart piece. The first session chains
   the three and moves the next session to the last grade (8).
@@ -79,7 +82,12 @@ def _check(condition, message):
 
 
 def bowling_all_prizes(raw):
-    """``MiniGame_BombchuBowling``: Bombchus, bomb bag and heart piece on the first win.
+    """``MiniGame_BombchuBowling``: bomb bag, heart piece, and 10 Bombchus on the first win.
+
+    First Prize (``Event76``) and Second Prize (``Event143``) run *before* the 10-Bombchu
+    bundle (``Event309``) so any Bomb Bag awarded in the same win expands bomb capacity
+    before ``IsGet.Item_Bombchu`` becomes true, preventing the engine's
+    ``ActorFullOnlyIfIsGetWhenGetBag`` rule from refilling the 10 Bombchus to 20/30/40.
 
     Returns (bytes, report)."""
     from evfl.util import make_index
@@ -96,23 +104,28 @@ def bowling_all_prizes(raw):
     _check(first_check.data.cases[1].v is bundle and second_check.data.cases[1].v is choice
            and third_check.data.cases[1].v is heart
            and {choice.data.cases[0].v.name, choice.data.cases[1].v.name} == {b.name for b in bags}
+           and _name(bundle.data.nxt.v) == done.name
            and done.data.entry_point_name == 'MiniGameClearCount', 'Unexpected Bombchu Bowling prizes.')
     params = dict(flag.data.params.data)
     _check(params == {'GameDataName': BOWLING_FLAGS[0], 'Index': -1, 'Value': True}
            and flag.data.nxt.v is not None, 'Unexpected Bombchu Bowling clear count.')
-    _chain(flow, [([bundle], done, choice), (bags, done, heart)], 'Bombchu Bowling')
+    # Start the first-win chain at First Prize (Event76) -> Second Prize (Event143) -> Bombchus (Event309) -> Event93.
+    first_check.data.cases[1] = make_index(choice)
+    _chain(flow, [(bags, done, heart), ([heart], done, bundle)], 'Bombchu Bowling')
     # The three clears are counted at the first one: the next wins pay the repeat reward.
     final = flag.data.nxt.v
     third = flow.set_bool('RandoBowlingClearThird', BOWLING_FLAGS[2], True, final)
     second = flow.set_bool('RandoBowlingClearSecond', BOWLING_FLAGS[1], True, third)
     flag.data.nxt = make_index(second)
     result, events = flow.write()
-    _check(_name(events['Event89'].data.nxt.v) == 'RandoBowlingClearSecond'
+    _check(_name(events['Event73'].data.cases[1].v) == 'Event76'
+           and _name(events['Event89'].data.nxt.v) == 'RandoBowlingClearSecond'
            and _name(events['RandoBowlingClearSecond'].data.nxt.v) == 'RandoBowlingClearThird'
            and _name(events['RandoBowlingClearThird'].data.nxt.v) == final.name
-           and _name(_tail(events['Event309'], events['Event76'], 'Bombchu Bowling').data.nxt.v) == 'Event76',
+           and _name(_tail(events['Event143'], events['Event309'], 'Bombchu Bowling').data.nxt.v) == 'Event309'
+           and _name(events['Event309'].data.nxt.v) == 'Event93',
            'Bombchu Bowling prizes wrongly chained.')
-    return result, {'flow': BOWLING_FLOW, 'chain': ['Event309', 'Event76', 'Event143'],
+    return result, {'flow': BOWLING_FLOW, 'chain': ['Event76', 'Event143', 'Event309'],
                     'flags': list(BOWLING_FLAGS)}
 
 

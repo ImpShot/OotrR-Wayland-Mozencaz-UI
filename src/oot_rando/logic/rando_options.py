@@ -64,9 +64,10 @@ PILOT = ('Adapter built and checked statically; in-game behaviour still to be co
 NO_EVENT = 'Event or NPC: reward adapter still to be written and proven in game.'
 GENERIC_KEYS = 'Remake keys are generic (credited to the current dungeon): impossible outside the dungeon.'
 # Items that can be held from the start (silent pouch add at the end of the opening).
-# Tunics, trade items and dungeon items have no pouch actor of their own yet.
+# Trade items and dungeon items have no pouch actor of their own yet.
 STARTABLE_ITEMS = (
     'Kokiri Sword', 'Biggoron Sword', 'Deku Shield', 'Hylian Shield', 'Mirror Shield',
+    'Goron Tunic', 'Zora Tunic',
     'Slingshot', 'Bow', 'Boomerang', 'Progressive Hookshot', 'Megaton Hammer', 'Lens of Truth',
     'Bomb Bag', 'Bombchus (10)', 'Fire Arrows', 'Ice Arrows', 'Light Arrows', 'Dins Fire', 'Farores Wind', 'Nayrus Love',
     'Iron Boots', 'Hover Boots', 'Progressive Strength Upgrade', 'Progressive Scale', 'Progressive Wallet',
@@ -240,12 +241,17 @@ OPTIONS = [
     Option('shuffle_scrubs', 'Items', 'Business Scrubs',
            (('off', 'Vanilla', OK), ('low', 'Low price (10 rupees)', OK), ('regular', 'Remake price', OK),
             ('random', 'Random prices (10 to 99 rupees)', OK)), 'off',
-           PILOT + ' Single-sale remake scrubs: stick upgrade (Lost Woods bridge), nut upgrade '
-           '(Lost Woods), field and crater heart pieces. "Remake price": 40 and 100 rupees '
-           '(100 needs the Adult\'s Wallet). The scrub still announces its vanilla item; the item given '
+           PILOT + ' All 4 single-sale remake scrubs: stick upgrade (Lost Woods bridge), nut upgrade '
+           '(Lost Woods), field heart piece, and DMC Deku Scrub. "Remake price": 40 and 100 rupees '
+           '(both fit in the 200-rupee starting wallet). The scrub still announces its vanilla item; the item given '
            'is the placed one. Refill scrubs (3 items) and Dream World scrubs not included.',
            experimental=('low', 'regular', 'random')),
-    Option('shuffle_cows', 'Items', 'Cows', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
+    Option('shuffle_cows', 'Items', 'Cows', ((False, OK), (True, OK)), False,
+           PILOT + ' All 8 physical remake cows (DMT/HF grottos, LLR stables left/right, '
+           'Kakariko Impa\'s house, Gerudo Valley, Link\'s house, Gerudo Fortress). '
+           'First Epona\'s Song gives the shuffled item with no empty bottle needed; '
+           'repeat plays restore normal Lon Lon Milk refills.',
+           kind='bool', experimental=(True,)),
     Option('shuffle_ocarinas', 'Items', 'Ocarinas', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('shuffle_child_trade', 'Items', 'Child trade quest',
            (('vanilla', 'Vanilla', OK), ('shuffle', 'Shuffled', NO_EVENT), ('skip_child_zelda', 'Skip Zelda', NO_EVENT)), 'vanilla'),
@@ -284,24 +290,29 @@ OPTIONS = [
            'Vanilla cutscene kept, only the item given changes. To be validated in game. Out of scope: trade items, songs.', kind='bool', experimental=(True,)),
     Option('shuffle_pots', 'Items', 'Pots (as checks)',
            (('off', 'Vanilla', OK), ('all', 'All', OK)), 'off',
-           PILOT + ' Only pots with an explicit drop; a pot respawns as in the game; once its check is collected, it drops nothing more.',
+           PILOT + ' 314 non-reset pots (explicit drops and drop-table pots; boss-room supply refills and Dream World excluded). '
+           'A pot respawns as in the game; once its check is collected, it drops nothing more.',
            experimental=('all',)),
     Option('shuffle_crates', 'Items', 'Crates (as checks)',
-           (('off', 'Vanilla', OK), ('all', 'All', OK)), 'off', PILOT, experimental=('all',)),
-    Option('shuffle_beehives', 'Items', 'Beehives', ((False, OK), (True, OK)), False, PILOT, kind='bool',
+           (('off', 'Vanilla', OK), ('all', 'All', OK)), 'off',
+           PILOT + ' 26 crates (explicit drops and drop-table crates; supply refills excluded).',
+           experimental=('all',)),
+    Option('shuffle_beehives', 'Items', 'Beehives', ((False, OK), (True, OK)), False,
+           PILOT + ' All 14 remake beehives across overworld grottos and dungeons.', kind='bool',
            experimental=(True,)),
     Option('shuffle_bushes', 'Items', 'Bushes and grass (as checks)', ((False, OK), (True, OK)), False,
-           PILOT + ' Only grass with an explicit drop; regrowing variants excluded.', kind='bool',
+           PILOT + ' 100 non-reset bushes and grass spots (explicit drops and drop-table bushes; regrowing/refill variants excluded).', kind='bool',
            experimental=(True,)),
     Option('shuffle_rocks', 'Items', 'Rocks and stones (as checks)', ((False, OK), (True, OK)), False,
-           PILOT, kind='bool', experimental=(True,)),
+           PILOT + ' 183 non-reset rocks and boulders (explicit drops and drop-table rocks; supply refills excluded).', kind='bool',
+           experimental=(True,)),
     Option('shuffle_trees', 'Items', 'Trees (as checks)', ((False, OK), (True, OK)), False,
            PILOT + ' About 50 trees without a drop of their own (Hyrule Field, Kokiri Forest, castle, Kakariko): '
            'the first reward falls when Link rolls into the tree.', kind='bool', experimental=(True,)),
     Option('shuffle_frog_song_rupees', 'Items', 'Frog song rupees', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('start_inventory_from_pool', 'Items', 'Starting inventory',
            None, {}, 'Items held from the start (copies taken out of the item pool). Hearts: '
-           '"Heart Container" or "Piece of Heart"; songs by name ("Sarias Song"). Tunics are not available yet.', kind='items'),
+           '"Heart Container" or "Piece of Heart"; tunics ("Goron Tunic", "Zora Tunic"); songs by name ("Sarias Song").', kind='items'),
     Option('item_pool_value', 'Items', 'Item pool',
            (('balanced', 'Balanced', OK), ('plentiful', 'Plentiful (one extra copy of the major items)', OK),
             ('scarce', 'Scarce (fewer bottles and hearts)', OK),
@@ -516,7 +527,7 @@ PRESETS = {
         'shuffle_master_sword': True, 'shuffle_gerudo_card': True,
         'shuffle_song_items': 'everywhere', 'blue_fire_arrows': True,
         'shuffle_pots': 'all', 'shuffle_crates': 'all', 'shuffle_beehives': True, 'shuffle_bushes': True,
-        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_scrubs': 'low'}},
+        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_scrubs': 'low', 'shuffle_cows': True}},
     'prudent': {'label': 'Prudent (chests except keys, no souls)', 'values': {
         'shuffle_chests': True, 'shuffle_kokiri_sword': False, 'shuffle_mapcompass': 'vanilla',
         'shuffle_smallkeys': 'vanilla', 'shuffle_bosskeys': 'vanilla', 'shuffle_enemy_spawns': 'off'}},
@@ -643,6 +654,7 @@ CATEGORY_OPTIONS = {
     'loose_items': (('shuffle_freestanding_items', 'all', 'off'),),
     'dungeon_items': (('shuffle_mapcompass', 'dungeon', 'vanilla'), ('shuffle_bosskeys', 'dungeon', 'vanilla')),
     'scrubs': (('shuffle_scrubs', 'low', 'off'),),
+    'cows': (('shuffle_cows', True, False),),
 }
 
 

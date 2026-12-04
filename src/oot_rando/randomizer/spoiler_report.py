@@ -14,7 +14,8 @@ KIND_LABELS = {
     'chest': 'Chest', 'skulltula': 'Gold Skulltula', 'freestanding': 'Freestanding item', 'shop': 'Shop',
     'pots': 'Pot', 'crates': 'Crate', 'beehives': 'Beehive', 'bushes': 'Bush', 'rocks': 'Rock', 'trees': 'Tree',
     'npc': 'NPC', 'boss': 'Dungeon reward', 'bossheart': 'Boss heart container',
-    'fairy': 'Great fairy', 'quest': 'Quest reward', 'scrub': 'Business scrub',
+    'fairy': 'Great fairy', 'quest': 'Quest reward', 'scrub': 'Business scrub', 'cow': 'Cow', 'song': 'Song',
+    'gerudo_card': 'Gerudo Membership Card', 'master_sword': 'Master Sword',
 }
 
 
@@ -41,6 +42,7 @@ EXTRA_ORIGINALS = {
     'Item_Dungeon_BossKey': 'Boss Key', 'Shop_Heart': 'Recovery Heart', 'Shop_DekuStick': 'Deku Stick',
     'Shop_Bottle_Fish': 'Bottled Fish', 'Shop_Bottle_RedPotion': 'Red Potion',
     'Shop_Weapon_Shield_Hylian': 'Hylian Shield', 'Shop_Weapon_Shield_Deku': 'Deku Shield',
+    'Animal_Cow': 'Lon Lon Milk', 'Animal_Cow_LinkHouse': 'Lon Lon Milk',
 }
 SHOP_PREFIXES = {'Shop_BombBundle': 'Bombs', 'Shop_BombchuBundle': 'Bombchus',
                  'Shop_ArrowBundle': 'Arrows', 'Shop_DekuNutBundle': 'Deku Nuts',

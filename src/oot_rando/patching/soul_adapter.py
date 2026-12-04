@@ -209,6 +209,14 @@ def chest_requirements(plan, group, ap_locations):
             group['folder'] + '#' + str(variant.get('hash')), ()))
         if variant.get('dynamic', {}).get('SpawnType') == 1:
             required |= {soul_item(k) for k in plan['per_map'].get(variant['resource'], ())}
+        if variant.get('scrub_drop'):
+            if plan['mode'] != 'regional':
+                if 'DekuScrub' in plan['families']:
+                    required.add(soul_item('DekuScrub'))
+            else:
+                key = 'Region:' + group['folder']
+                if key in plan['families']:
+                    required.add(soul_item(key))
     if plan['mode'] != 'regional':
         for location in ap_locations:
             for word, family in LOCATION_KEYWORDS.items():

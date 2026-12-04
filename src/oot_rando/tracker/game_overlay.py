@@ -226,22 +226,41 @@ class _Win32:
             return None
         return origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top
 
+    def _title(self, hwnd):
+        try:
+            buf = ctypes.create_unicode_buffer(256)
+            length = self.user32.GetWindowTextW(self.wt.HWND(hwnd), buf, 256)
+            return buf.value[:length] if length > 0 else ''
+        except Exception:
+            return ''
+
     def find_game(self):
-        """The largest visible top-level window of a PC port process (Hookshot, Longshot...)."""
-        found, names = [], {}
+        """The largest visible top-level window of a PC port process (both legacy single-exe
+        ``bin/longshot.exe`` and split ``Longshot.exe`` supervisor + ``builds/<id>/longshot-game.exe``)."""
+        found, proc_info = [], {}
 
         def visit(hwnd, _):
             if self.user32.IsWindowVisible(hwnd):
                 pid = self.pid(hwnd)
-                if pid not in names:
-                    names[pid] = is_port_process(self.exe(pid))
-                if names[pid]:
+                if pid not in proc_info:
+                    image = self.exe(pid)
+                    exe_name = Path(image).name.lower() if image else ''
+                    tier = 2 if exe_name == 'longshot-game.exe' else (1 if is_port_process(image) else 0)
+                    proc_info[pid] = tier
+                tier = proc_info[pid]
+                if tier:
+                    title_low = self._title(hwnd).lower()
+                    if any(
+                        skip in title_low
+                        for skip in ('loading pipelines', 'preparing shaders', 'longshot builder', 'fullscreen tracker')
+                    ):
+                        return True
                     rect = self.client_rect(hwnd)
                     if rect and rect[2] > 0 and rect[3] > 0:
-                        found.append((rect[2] * rect[3], hwnd, pid))
+                        found.append((tier, rect[2] * rect[3], hwnd, pid))
             return True
         self.user32.EnumWindows(self.enum_proc(visit), 0)
-        return max(found)[1:] if found else (None, None)
+        return max(found)[2:] if found else (None, None)
 
 
 def decoder_pythons():
@@ -718,6 +737,53 @@ def required_other_age(chk, st, current_age: str | None) -> str | None:
     return None
 
 
+def compute_area_check_counts(checks, states, area_name: str | None, current_age: str | None = None) -> tuple[int, int, int, int]:
+    """Return ``(available_now, available_overall, done, total)`` capping grouped 'partial' checks."""
+    clean_area = str(area_name or "").strip()
+    age_clean = str(current_age or "").strip().casefold()
+    if age_clean not in ("child", "adult"):
+        age_clean = ""
+    if not clean_area or not checks:
+        return 0, 0, 0, 0
+    low_area = clean_area.casefold()
+    a_avail, a_now, a_done, a_total = 0, 0, 0, 0
+    grp_caps: dict[str, int] = {}
+    grp_avail: dict[str, int] = {}
+    grp_now: dict[str, int] = {}
+    for chk in checks:
+        if isinstance(chk, dict) and chk.get("randomized") is False:
+            continue
+        if not _check_matches_overlay_area(chk, low_area):
+            continue
+        a_total += 1
+        st = (states or {}).get(chk.get("id")) or {}
+        if st.get("completed"):
+            a_done += 1
+            continue
+        acc = st.get("access")
+        if acc == "available":
+            a_avail += 1
+            if not age_clean or required_other_age(chk, st, age_clean) is None:
+                a_now += 1
+        elif acc == "partial":
+            gkey = st.get("group_key")
+            gcap = st.get("group_cap")
+            is_now = not age_clean or required_other_age(chk, st, age_clean) is None
+            if gkey and isinstance(gcap, int):
+                grp_caps[str(gkey)] = gcap
+                grp_avail[str(gkey)] = grp_avail.get(str(gkey), 0) + 1
+                if is_now:
+                    grp_now[str(gkey)] = grp_now.get(str(gkey), 0) + 1
+            else:
+                a_avail += 1
+                if is_now:
+                    a_now += 1
+    for gkey, cap in grp_caps.items():
+        a_avail += min(grp_avail.get(gkey, 0), cap)
+        a_now += min(grp_now.get(gkey, 0), cap)
+    return a_now, a_avail, a_done, a_total
+
+
 def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
@@ -760,22 +826,7 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
         age_clean = str(current_age or "").strip().casefold()
         if age_clean not in ("child", "adult"):
             age_clean = ""
-        a_avail, a_now, a_done, a_total = 0, 0, 0, 0
-        if area_name and checks:
-            low_area = area_name.casefold()
-            for chk in checks:
-                if isinstance(chk, dict) and chk.get("randomized") is False:
-                    continue
-                if not _check_matches_overlay_area(chk, low_area):
-                    continue
-                a_total += 1
-                st = (states or {}).get(chk.get("id")) or {}
-                if st.get("completed"):
-                    a_done += 1
-                elif st.get("access") in ("available", "partial"):
-                    a_avail += 1
-                    if not age_clean or required_other_age(chk, st, age_clean) is None:
-                        a_now += 1
+        a_now, a_avail, a_done, a_total = compute_area_check_counts(checks, states, area_name, age_clean)
         ac_payload = {
             "area": area_name,
             "available": a_avail,

@@ -32,7 +32,7 @@ import uuid
 from oot_rando.catalog.traps import is_trap_actor
 from oot_rando.formats import byml_codec
 from oot_rando.formats.inspect_resources import sarc
-from oot_rando.game.item_forms import (WORLD_CANONICAL, DROP_PREFIX, SHOP_PREFIX, build_pack, canonical_of,
+from oot_rando.game.item_forms import (WORLD_CANONICAL, DROP_PREFIX, SHOP_PREFIX, SHOP_PRICE, build_pack, canonical_of,
                         is_derived, add_rsdb_rows, resolve_components, underwater_actor, copy_ref, pack_path)
 from oot_rando.patching.soul_adapter import FLAG_PREFIX as SOUL_FLAG_PREFIX, murmur3
 
@@ -595,6 +595,8 @@ def prepare_repeatables(plan, maps):
         for patch in ([] if shop else placement['patches']):
             if 'event' in patch or tuple(patch['path'][:1]) != ('Actors',):
                 raise ValueError('Repeatable source without a proven physical actor.')
+            if list(patch['path'])[-1:] == ['Drop__DropTable']:
+                continue
             resource, index = patch['resource'], patch['path'][1]
             original = maps[resource]['root']['Actors'][index]
             # Sources under a condition of their own stay vanilla, but for a native
@@ -866,11 +868,16 @@ def shop_stock_edits(records, maps):
     return edits
 
 
-def limit_shop_stock(pack_raw, slots):
-    """Shopkeeper pack whose ShopParam goods at ``slots`` are sold once (StockNum 1).
+def limit_shop_stock(pack_raw, slots, vanilla_prices=None):
+    """Shopkeeper pack whose ShopParam goods at ``slots`` are sold once at ``SHOP_PRICE``.
 
     ``slots`` maps ShopItemIndex -> vanilla shelf actor; a good is only changed
-    if its Actor is that shelf. Returns (new SARC bytes, changed slots).
+    if its Actor is that shelf. Shuffled shelves get ``StockNum = 1``, have any
+    vanilla ``Release`` / ``SoldOutGameData`` gate cleared, and when ``vanilla_prices``
+    provides the vanilla shelf actor's ``BuyingPrice``, get ``PriceOffset = SHOP_PRICE - price``
+    (with ``ConditionalPriceOffsetList`` cleared) so the 2026 remake shopkeeper actually
+    charges ``SHOP_PRICE`` (10 rupees) instead of the vanilla shelf price.
+    Returns (new SARC bytes, changed slots).
     """
     files = dict(sarc(pack_raw))
     changed = set()
@@ -883,7 +890,16 @@ def limit_shop_stock(pack_raw, slots):
         for slot, shelf in slots.items():
             if slot < len(goods) and goods[slot].get('Actor', '').endswith(
                     '/' + shelf + '.engine__actor__ActorParam.gyml'):
-                goods[slot]['StockNum'] = 1
+                good = goods[slot]
+                good['StockNum'] = 1
+                if vanilla_prices and shelf in vanilla_prices:
+                    good['PriceOffset'] = SHOP_PRICE - int(vanilla_prices[shelf])
+                    if 'ConditionalPriceOffsetList' in good:
+                        good['ConditionalPriceOffsetList'] = []
+                release = good.get('Release')
+                if isinstance(release, dict) and release.get('IsCheckSoldOutGameData'):
+                    release['IsCheckSoldOutGameData'] = False
+                    release['SoldOutGameData'] = ''
                 changed.add(slot)
                 touched = True
         if touched:

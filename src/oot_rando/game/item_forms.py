@@ -296,6 +296,15 @@ OCARINA_SITES = ('LW Gift from Saria', 'HF Ocarina of Time Item')
 BIG_CHEST_ONLY = ('Item_Dungeon_BossKey',)
 BIG_CHEST_ACTORS = ('Obj_TBox_A_02', 'Obj_TBox_A_03')
 
+# DisplayShop Event318 / Event303 refuses ammunition bundles when Link lacks the
+# matching bag (or is full), making a shuffled shop check unbuyable without bag logic.
+SHOP_GATED_AMMO = frozenset((
+    'Item_BombBundle_Small',
+    'TBox_ArrowBundle_Small', 'TBox_ArrowBundle_Medium', 'TBox_ArrowBundle_Large',
+    'TBox_DekuSeedBundle',
+    'Item_BombchuBundle_Small', 'Item_BombchuBundle_Medium', 'Item_BombchuBundle_Large',
+))
+
 
 def can_take(canonical, form, ap=(), actor=''):
     """Whether an item can be given by a location of ``form`` (statically).
@@ -304,6 +313,8 @@ def can_take(canonical, form, ap=(), actor=''):
     ``actor``: the chest actor (only needed for the dungeon items)."""
     if canonical in BIG_CHEST_ONLY:
         return form == 'chest' and str(actor).startswith(BIG_CHEST_ACTORS)
+    if form == 'shop' and canonical in SHOP_GATED_AMMO:
+        return False
     if canonical in OCARINAS:
         return form == 'world' or (form == 'event' and any(l in OCARINA_SITES for l in ap))
     if canonical.startswith('Shop_'):

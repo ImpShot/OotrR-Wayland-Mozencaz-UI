@@ -170,6 +170,7 @@ def enabled_sources(options):
                                 ('quest', 'shuffle_quest_rewards', False), ('scrub', 'shuffle_scrubs', 'off'),
                                 ('master_sword', 'shuffle_master_sword', False),
                                 ('gerudo_card', 'shuffle_gerudo_card', False),
+                                ('cow', 'shuffle_cows', False),
                                 ('song', 'shuffle_song_items', 'song')):
         value = options.get(option, off)
         if value != off:
@@ -357,12 +358,14 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             if entry['price_after'] > CHILD_WALLET:
                 for location in entry['ap']:
                     location_requirements.setdefault(location, set()).add('Progressive Wallet')
-    if options['shuffle_chests']:
-        # Upgrades given by NPCs (bullet bag, bomb bag, quiver…) need the base
-        # item in the remake: the logic must not treat them as the first copy.
+    if options['shuffle_chests'] and not options.get('shuffle_npc_gifts'):
+        # Unshuffled NPC upgrades outside STATIC_TIER_SOURCES (where progressive tokens
+        # already handle tier 1) need the base item in the remake.
         for family in BASE_REQUIRED:
             for location in sorted(probe.location_names()):
-                if data.vanilla_item(location) == family and data.location_type(location) != 'Chest':
+                if (data.vanilla_item(location) == family
+                        and data.location_type(location) != 'Chest'
+                        and location not in STATIC_TIER_SOURCES):
                     location_requirements.setdefault(location, set()).add(family)
     # A key ring may only land where its dungeon's doors cannot lock it in: the matching of
     # remake sources to AP locations never checked the remake's own chain locks, so every
@@ -1204,6 +1207,8 @@ def tracker_checks(data, matches, shuffled):
         if entry['kind'] == 'exact' and entry['ap']:
             from oot_rando.game.check_names import _LABEL_OVERRIDES
             name = _LABEL_OVERRIDES.get(entry['ap'][0], entry['ap'][0])
+        elif source == 'cow' and gid.startswith('cow#'):
+            name = gid.split('#', 1)[1]
         else:
             name = check_name(entry, gid, zone_label(zone))
             age = source_age(entry['variants'])
@@ -1250,11 +1255,13 @@ def _is_reward(item):
 SOURCE_LABELS = {'chest': 'chest', 'skulltula': 'skulltula', 'shop': 'shop', 'freestanding': 'freestanding',
                  'npc': 'NPC', 'boss': 'dungeon reward', 'bossheart': 'boss heart container',
                  'fairy': 'great fairy', 'quest': 'quest reward', 'scrub': 'business scrub', 'pots': 'pot', 'bushes': 'bush', 'rocks': 'rock', 'crates': 'crate',
-                 'beehives': 'beehive', 'song': 'song', 'trees': 'tree'}
+                 'beehives': 'beehive', 'song': 'song', 'trees': 'tree', 'cow': 'cow'}
 
 
 def _patches(entry):
     """Write targets of an entry: BYML map paths or event parameters."""
+    if entry.get('source') == 'cow':
+        return []
     result = []
     for variant in entry['variants']:
         if 'event' in variant:
@@ -1274,6 +1281,14 @@ def _patches(entry):
                 result.append({'resource': variant['resource'],
                                'path': ['Actors', variant['index'], 'Dynamic', 'DropViewActor'],
                                'before': variant['dynamic']['DropViewActor']})
+            if 'Drop__DropActor_Substitute' in (variant.get('dynamic') or {}):
+                result.append({'resource': variant['resource'],
+                               'path': ['Actors', variant['index'], 'Dynamic', 'Drop__DropActor_Substitute'],
+                               'before': variant['dynamic']['Drop__DropActor_Substitute']})
+            if variant.get('drop_table'):
+                result.append({'resource': variant['resource'],
+                               'path': ['Actors', variant['index'], 'Dynamic', 'Drop__DropTable'],
+                               'before': variant['drop_table'], 'after': ''})
     return result
 
 

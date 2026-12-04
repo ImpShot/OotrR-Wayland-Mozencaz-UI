@@ -462,9 +462,9 @@ sendSnapshot();
 
     def find_game_window(self, game_pids: set):
         own_pid = os.getpid()
-        host_pid = int(os.environ.get("OOTR_HOST_PID") or 0)
+        host_pid = int(os.environ.get("OOTR_HOST_PID") or os.environ.get("IMPSHOT_LAUNCHER_PID") or 0)
         best = None
-        best_area = 0
+        best_rank = (-1, 0)
         for k, info in list(self.windows.items()):
             pid = info["pid"]
             if pid == own_pid or (host_pid > 0 and pid == host_pid):
@@ -474,15 +474,27 @@ sendSnapshot();
                 continue
             cap_low = info["caption"].lower()
             cls_low = info["cls"].lower()
-            if "launcher" in cap_low or "launcher" in cls_low or "randomizer" in cap_low:
-                if pid not in game_pids:
-                    continue
-            matched = (pid in game_pids) or any(
+            if any(
+                skip in cap_low
+                for skip in ("fullscreen tracker", "loading pipelines", "preparing shaders", "longshot builder")
+            ) or "longshot-builder" in cls_low:
+                continue
+            is_known_game_pid = pid in game_pids
+            if (
+                "launcher" in cap_low
+                or "launcher" in cls_low
+                or "randomizer" in cap_low
+                or "oot_rando" in cls_low
+                or "builder" in cls_low
+            ) and not is_known_game_pid:
+                continue
+            matched = is_known_game_pid or any(
                 tok in cap_low or tok in cls_low
                 for tok in ("longshot", "hookshot", "ship of harkinian", "soh", "ocarina")
             )
-            if matched and (w * h) > best_area:
-                best_area = w * h
+            rank = (1 if is_known_game_pid else 0, w * h)
+            if matched and rank > best_rank:
+                best_rank = rank
                 best = (k, info)
         return best
 
@@ -628,7 +640,7 @@ def _is_game_or_overlay_focused() -> bool:
         return False if _window_backend_available() else True
     kind = win_id[0]
     own_pid = os.getpid()
-    host_pid = int(os.environ.get("OOTR_HOST_PID") or 0)
+    host_pid = int(os.environ.get("OOTR_HOST_PID") or os.environ.get("IMPSHOT_LAUNCHER_PID") or 0)
     if kind == "win32":
         w32 = _get_win32()
         if w32 is None:
@@ -650,14 +662,19 @@ def _is_game_or_overlay_focused() -> bool:
             return True
         _, k, gpid = win_id
         allowed = {gpid} if gpid else set()
-        if host_pid > 0 and host_pid != own_pid:
-            allowed.add(host_pid)
         apid = kwin.active_pid
         akey = kwin.active_key
         if apid == 0 and not akey:
             last_pid, last_key, last_ts = getattr(kwin, "_last_nonzero_active", (0, "", 0.0))
             if time.monotonic() - last_ts < 0.22:
                 apid, akey = last_pid, last_key
+        if host_pid > 0 and host_pid != own_pid and apid == host_pid:
+            act_info = kwin.windows.get(akey) if akey else None
+            act_cap = str(act_info.get("caption") or "").lower() if act_info else ""
+            # Allow ImpShot host focus when on Docked Game (sidebar Check Tracker / HUD controls),
+            # while immediately hiding when switched to non-game launcher tabs ("ImpShot").
+            if not act_info or "docked game" in act_cap:
+                allowed.add(host_pid)
         if apid in allowed and apid != 0:
             return True
         return bool(akey and akey == k)

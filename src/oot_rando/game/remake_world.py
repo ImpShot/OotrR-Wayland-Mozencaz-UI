@@ -550,8 +550,6 @@ def junk_reason(variants):
                        and dynamic.get('GetEventName') == TREASURE_GAME_EVENT)
         if dynamic.get('IsEnableRepeatOpen') and not first_prize:
             return 'repeatable'
-        if 'Drop__CheckActor' in dynamic or 'Drop__DropActor_Substitute' in dynamic:
-            return 'substitution_rule'
     return None
 
 
@@ -576,6 +574,58 @@ KNOWN_CHEST_GROUPS = {f'KokiriForest#{ident}': _MIDO_CHESTS for ident in
 KNOWN_CHEST_GROUPS.update({
     'FireTemple#5634724236470386190': ('Fire Temple Near Boss Chest',),
     'ForestTemple#1171460703078800858': ('Forest Temple First Room Chest',),
+    # Underground Heart Piece Grave chest (child + adult, [21.4, 85.8, 39.3]): pin it so it
+    # never merges with Adult Dampe's 2nd-4th Race chests or N64's absent Royal Family's Tomb chest.
+    'Graveyard#9622128545943056087': ('Graveyard Heart Piece Grave Chest',),
+    # Tier 1 precision pins: split verified multi-member chest groups by exact room & coordinates.
+    # Deku Tree (3):
+    'InsideTheDekuTree#11368028582977069031': ('Deku Tree Compass Room Side Chest',),
+    'InsideTheDekuTree#13027331340815880287': ('Deku Tree Slingshot Room Side Chest',),
+    'InsideTheDekuTree#12889104996486369065': ('Deku Tree Basement Chest',),
+    # Forest Temple small keys (4):
+    'ForestTemple#14776684749746592758': ('Forest Temple First Stalfos Chest',),
+    'ForestTemple#6449977980406424425': ('Forest Temple Well Chest',),
+    'ForestTemple#3433400840978782007': ('Forest Temple Red Poe Chest',),
+    'ForestTemple#7535137041266964235': ('Forest Temple Floormaster Chest',),
+    # Fire Temple small keys (5 verified rooms; Flame Maze room 10 + Highest Goron stay safely paired)
+    # and Flare Dancer chest separated from Scarecrow chests:
+    'FireTemple#3949488292768750868': ('Fire Temple Big Lava Room Lower Open Door Chest',),
+    'FireTemple#1705064956286753527': ('Fire Temple Big Lava Room Blocked Door Chest',),
+    'FireTemple#16785682308850448108': ('Fire Temple Boulder Maze Shortcut Chest',),
+    'FireTemple#12567412825200613393': ('Fire Temple Boulder Maze Side Room Chest',),
+    'FireTemple#9634924691849556346': ('Fire Temple Boulder Maze Upper Chest',),
+    'FireTemple#8757492004108970488': ('Fire Temple Flare Dancer Chest',),
+    # Shadow Temple small keys (4):
+    'ShadowTemple#1111717451118505545': ('Shadow Temple Early Silver Rupee Chest',),
+    'ShadowTemple#5781953901224064730': ('Shadow Temple Falling Spikes Switch Chest',),
+    'ShadowTemple#169081039115821925': ('Shadow Temple After Wind Hidden Chest',),
+    'ShadowTemple#17902550525792072472': ('Shadow Temple Invisible Floormaster Chest',),
+    # Spirit Temple small keys (5):
+    'SpiritTemple#5703423643219134246': ('Spirit Temple Child Early Torches Chest',),
+    'SpiritTemple#2203243501006528435': ('Spirit Temple Statue Room Hand Chest',),
+    'SpiritTemple#17407066694905911064': ('Spirit Temple Sun Block Room Chest',),
+    'SpiritTemple#4277978357934400600': ('Spirit Temple Early Adult Right Chest',),
+    'SpiritTemple#12042193296697281461': ('Spirit Temple Near Four Armos Chest',),
+    # Inside Ganon's Castle trials (9 non-key chests): separate each trial so Forest/Water/Shadow/Spirit/Light
+    # chests never inherit each other's trial rules, while leaving Light Hidden Chest (Small Key) to
+    # normal small-key handling so vanilla/unmatched Ganon's Castle key counts stay intact.
+    'InsideGanonCastle#16913531450403950487': ('Ganons Castle Forest Trial Chest',),
+    'InsideGanonCastle#14404733996390762670': ('Ganons Castle Water Trial Left Chest',),
+    'InsideGanonCastle#18277713685010400796': ('Ganons Castle Shadow Trial Front Chest',),
+    'InsideGanonCastle#7899179288432849355': ('Ganons Castle Spirit Trial Crystal Switch Chest',),
+})
+_GANON_LIGHT_CHESTS = (
+    'Ganons Castle Light Trial First Left Chest',
+    'Ganons Castle Light Trial First Right Chest',
+    'Ganons Castle Light Trial Second Left Chest',
+    'Ganons Castle Light Trial Second Right Chest',
+    'Ganons Castle Light Trial Third Left Chest',
+)
+KNOWN_CHEST_GROUPS.update({
+    f'InsideGanonCastle#{ident}': _GANON_LIGHT_CHESTS for ident in (
+        7461796063704896255, 14046623154429024571, 14962432460641118089, 1029712040059298120,
+        4733634471038136588,
+    )
 })
 
 
@@ -599,6 +649,10 @@ CHEST_RULE_EVENTS = {
     'HyruleField#17445672702269453589': 'LLR Ruins Hookshot Chest',  # LLR_chest_1 (-152, 162, 265)
     'DeathMountainCrater#9128916506605227251': 'DMC Lower Grotto Chest',  # DMC_chest_1, Hammer Grotto
     'BottomOfTheWell#874970148260328653': 'Well Beamos Pitfall Room Chest',   # no AP chest there
+    # Adult Dampe's Race 2nd/3rd/4th goal chests ([-6.0, 82.5, 77.6], MiniGame_DampeRace_OpenGoalTBox).
+    'Graveyard#5534919361313859554': 'Graveyard Dampe Race Chest',
+    'Graveyard#234006393181394602': 'Graveyard Dampe Race Chest',
+    'Graveyard#4322670163630771947': 'Graveyard Dampe Race Chest',
 }
 # Chests the item matching left filler-only though AP has them by name (team sheet, 01/12: clear
 # every "logic unknown" check). Their own AP location, when no other chest took it.
@@ -613,7 +667,10 @@ KNOWN_CHEST_LOCATIONS = {
 # Chests the remake adds where AP has no chest at all (no AP location to match): each is a
 # location of its own, its rule the remake event of the same name (CHEST_RULE_EVENTS).
 REMAKE_ONLY_CHESTS = ('DeathMountainCrater#9128916506605227251',   # DMC Hammer Grotto (blue rupee)
-                      'BottomOfTheWell#874970148260328653')       # Well Beamos Pitfall Room Chest
+                      'BottomOfTheWell#874970148260328653',        # Well Beamos Pitfall Room Chest
+                      'Graveyard#5534919361313859554',             # Graveyard Dampe 2nd Race Chest (<1:00 PoH)
+                      'Graveyard#234006393181394602',              # Graveyard Dampe 3rd Race Chest (Red Rupee)
+                      'Graveyard#4322670163630771947')             # Graveyard Dampe 4th Race Chest (Blue Rupee)
 
 # One chest placed in two maps. The Kokiri Forest map holds a copy of the Lost Woods
 # ledge around the bridge, chest included: KokiriForest#4349272251343787229 at

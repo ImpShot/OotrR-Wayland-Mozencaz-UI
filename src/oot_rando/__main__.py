@@ -80,6 +80,9 @@ def _run(argv=None):
     if command in ('mod-manager', 'mods', 'midnas-devotion'):
         from oot_rando.midnas_devotion.launcher import main as mod_manager
         return mod_manager(argv)
+    if command in ('logic-debugger', 'debugger'):
+        from oot_rando.debugger.gui_qt import main as logic_debugger
+        return logic_debugger(argv)
     print(__doc__)
     return 2
 

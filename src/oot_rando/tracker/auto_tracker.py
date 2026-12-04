@@ -391,9 +391,9 @@ POUCH_ITEM_INT_LEVELS = {
     "Dins Fire": ((0xB796C16D, 1),),
     "Farores Wind": ((0x47F2CA87, 1),),
     "Nayrus Love": ((0xF0828CD0, 1),),
-    "Fire Arrows": ((0x5E529AB9, 1), (0xE32AD20F, 1)),
-    "Ice Arrows": ((0x40735A8D, 1), (0x667C7BA3, 1)),
-    "Light Arrows": ((0xBFB285C8, 1), (0x28298287, 1)),
+    "Fire Arrows": ((0x5E529AB9, 1), (0xE32AD20F, 1), (0xD06607F4, 1)),
+    "Ice Arrows": ((0x40735A8D, 1), (0x667C7BA3, 1), (0x21C87A3E, 1)),
+    "Light Arrows": ((0xBFB285C8, 1), (0x28298287, 1), (0x5F7A81EB, 1)),
     "Zeldas Letter": ((0x6BE5C3B0, 1),),
     "Stone of Agony": ((0xF3B14CE2, 1),),
     "Gerudo Membership Card": ((0xFEB4D56B, 1),),
@@ -417,8 +417,27 @@ _BOTTLE_EQUIP_ENUM_LEVELS = {
 }
 
 
+def is_trap_check(item_name="", actor="", reward=""):
+    """True when a check/item/actor is an Ice Trap or Fake Item Trap (never a real inventory item)."""
+    for raw in (item_name, reward):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        low = s.lower()
+        if low.startswith("trap:") or low in ("ice trap", "trap", "fake item trap"):
+            return True
+    act = str(actor or "").strip()
+    if act:
+        base = act.removeprefix("Obj_Rando_").removeprefix("Obj_RandoWater_").removeprefix("Shop_Rando_")
+        if base.startswith(("Item_Trap_", "RandoTrap")) or base == "Obj_TBox_A_04" or "Item_Trap_" in act:
+            return True
+    return False
+
+
 def is_bottle_item_or_actor(item_name="", actor="", reward=""):
-    """True when an item/actor/reward represents an actual bottle container (excluding shop refills)."""
+    """True when an item/actor/reward represents an actual bottle container (excluding shop refills & traps)."""
+    if is_trap_check(item_name, actor, reward):
+        return False
     act = str(actor or "").strip()
     if act.startswith("Shop_Bottle_"):
         return False
@@ -543,8 +562,18 @@ def resolve_bottle_count(snapshot, counts, observed_counts=None, max_bottles=5, 
     string_min = 0
     strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
     if isinstance(strings_map, dict):
-        if any(str(v).startswith("Item_Bottle") for v in strings_map.values() if v):
-            string_min = 1
+        from oot_rando.tracker.party_save_data import TRANSIENT_STRING_HASHES
+        for h, v in strings_map.items():
+            if not v:
+                continue
+            try:
+                if int(h) in TRANSIENT_STRING_HASHES:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            if str(v).startswith("Item_Bottle"):
+                string_min = 1
+                break
     return min(max_bottles, max(pouch_slot_count, flag_count, acquired, enum_min, string_min))
 
 
@@ -669,12 +698,32 @@ def resolve_snapshot_inventory(
             if bools_map[0x5E86FB4D] is True:
                 counts["Scarecrow Song"] = max(int(counts.get("Scarecrow Song", 0)), 1)
                 counts["Scarecrows Song"] = max(int(counts.get("Scarecrows Song", 0)), 1)
+        if 0x69EC28BE in bools_map:
+            known.add("Bow")
+            if bools_map[0x69EC28BE] is True:
+                counts["Bow"] = max(int(counts.get("Bow", 0)), 1)
+        for arrow_item, arrow_hashes in (
+            ("Fire Arrows", (0x4DB7EAE0, 0x936068B2, 0xD9561910)),
+            ("Ice Arrows", (0x5C8F3099, 0x415BEBBE, 0xE0057EF6)),
+            ("Light Arrows", (0x8637BAB4, 0x5DC7055D, 0xC9FD4A75)),
+        ):
+            if any(h in bools_map for h in arrow_hashes):
+                known.add(arrow_item)
+                if any(bools_map.get(h) is True for h in arrow_hashes):
+                    counts[arrow_item] = max(int(counts.get(arrow_item, 0)), 1)
     apply_pouch_int_items(snapshot, counts, known)
-    from oot_rando.tracker.party_save_data import _apply_string_snapshot_items
+    from oot_rando.tracker.party_save_data import TRANSIENT_STRING_HASHES, _apply_string_snapshot_items
     _apply_string_snapshot_items(snapshot, counts)
     strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
     if isinstance(strings_map, dict):
-        for val in strings_map.values():
+        for h, val in strings_map.items():
+            if not val:
+                continue
+            try:
+                if int(h) in TRANSIENT_STRING_HASHES:
+                    continue
+            except (TypeError, ValueError):
+                pass
             sg = _SONG_STRING_TOKENS.get(str(val))
             if sg:
                 counts[sg] = max(int(counts.get(sg, 0)), 1)
@@ -693,8 +742,10 @@ def resolve_snapshot_inventory(
         row = checks_map.get(gid) or {}
         if not isinstance(row, dict):
             continue
+        if is_trap_check(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
+            continue
         raw_item = ITEM_ALIASES.get(row.get("item"), row.get("item"))
-        if raw_item:
+        if raw_item and not is_trap_check(raw_item):
             observed_checks[raw_item] += 1
         if is_bottle_item_or_actor(raw_item or "", row.get("actor", ""), row.get("reward", "")):
             bottle_checks += 1
@@ -704,12 +755,14 @@ def resolve_snapshot_inventory(
             row = checks_map.get(gid) or {}
             if isinstance(row, dict) and not row.get("collection"):
                 manual_extra.add(gid)
+                if is_trap_check(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
+                    continue
                 if is_bottle_item_or_actor(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
                     bottle_checks += 1
     tracked_set = set(tracked_items or ())
     start_hc, start_hp = count_starting_hearts(manifest)
     for item_name, amt in observed_checks.items():
-        if item_name in ("Heart Container", "Piece of Heart", "Piece of Heart (Treasure Chest Game)"):
+        if is_trap_check(item_name) or item_name in ("Heart Container", "Piece of Heart", "Piece of Heart (Treasure Chest Game)"):
             continue
         if item_name == "Gold Skulltula Token" or item_name.startswith(("Small Key (", "Small Key Ring (", "Boss Key (")):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
@@ -1348,11 +1401,16 @@ class TrackerSession:
             banc_only = (getattr(self, '_banc_age_only', None) or {}).get(ident)
             if banc_only and avail_ages:
                 avail_ages = tuple(a for a in avail_ages if a == banc_only)
-            return {'completed': completed, 'access': access,
-                    'available_ages': avail_ages,
-                    'reward': reward, 'source': 'save' if automatic else (
-                        'manual' if completed else ''), 'observed': automatic,
-                    'untracked': untracked, 'missing_souls': tuple(self._soul_reasons.get(ident, ()))}
+            out = {'completed': completed, 'access': access,
+                   'available_ages': avail_ages,
+                   'reward': reward, 'source': 'save' if automatic else (
+                       'manual' if completed else ''), 'observed': automatic,
+                   'untracked': untracked, 'missing_souls': tuple(self._soul_reasons.get(ident, ()))}
+            gcap = (getattr(self, '_group_caps', None) or {}).get(target_ident)
+            if gcap is not None:
+                out['group_key'] = gcap[0]
+                out['group_cap'] = gcap[1]
+            return out
 
     def add_collections(self, refs):
         """Save flags found after the seed was made ({check id: {'type', 'hash'}}), for checks
@@ -1394,6 +1452,8 @@ class TrackerSession:
             built = Logic(data, graph.get('settings'), exits, clean_locs)
             built.virtual = clean_virtual
             built.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
+            from oot_rando.tracker.logic_upgrader import upgrade_tracker_logic
+            upgrade_tracker_logic(getattr(self, 'checks', None), self.metadata, built)
             self._logic = built
             self._fixed = self.fixed_items(
                 data,
@@ -1697,6 +1757,19 @@ class TrackerSession:
                 known.add("Scarecrow Song")
                 if bools_map[0x5E86FB4D] is True:
                     counts["Scarecrow Song"] = max(int(counts.get("Scarecrow Song", 0)), 1)
+            if 0x69EC28BE in bools_map:
+                known.add("Bow")
+                if bools_map[0x69EC28BE] is True:
+                    counts["Bow"] = max(int(counts.get("Bow", 0)), 1)
+            for arrow_item, arrow_hashes in (
+                ("Fire Arrows", (0x4DB7EAE0, 0x936068B2, 0xD9561910)),
+                ("Ice Arrows", (0x5C8F3099, 0x415BEBBE, 0xE0057EF6)),
+                ("Light Arrows", (0x8637BAB4, 0x5DC7055D, 0xC9FD4A75)),
+            ):
+                if any(h in bools_map for h in arrow_hashes):
+                    known.add(arrow_item)
+                    if any(bools_map.get(h) is True for h in arrow_hashes):
+                        counts[arrow_item] = max(int(counts.get(arrow_item, 0)), 1)
         # Observed, completed sources can confirm cumulative counts (e.g. keys already spent).
         # They must never add rewards from unchecked locations.
         observed_counts = Counter()
@@ -1779,6 +1852,15 @@ class TrackerSession:
                 result[gid] = 'blocked'
             else:
                 result[gid] = 'unknown'
+        from oot_rando.tracker.logic_upgrader import compute_group_cardinality_caps
+        auto_done_ids = {
+            gid for gid, row in metadata['checks'].items()
+            if row.get('collection') and self._collected(row['collection'], snapshot, metadata) is True
+        }
+        manual_done_ids = set(getattr(getattr(self, 'manual', None), 'completed', ()) or ())
+        self._group_caps = compute_group_cardinality_caps(
+            logic, state, best, metadata, auto_done_ids | manual_done_ids, result
+        )
         self._soul_reasons = self._missing_souls(logic, placements, counts, known, metadata, result)
         bools = (snapshot.get('bool') or {}) if isinstance(snapshot, dict) else {}
         enums = (snapshot.get('enum') or {}) if isinstance(snapshot, dict) else {}
@@ -1921,9 +2003,12 @@ class TrackerSession:
             return row.get('location')
         if row.get('logic') == 'junk':
             from oot_rando.game.extra_sources import KNOWN_SOURCE_LOCATIONS
-            mapped = KNOWN_SOURCE_LOCATIONS.get(gid)
+            from oot_rando.game.remake_world import CHEST_RULE_EVENTS, KNOWN_CHEST_LOCATIONS, REMAKE_ONLY_CHESTS
+            mapped = KNOWN_SOURCE_LOCATIONS.get(gid) or KNOWN_CHEST_LOCATIONS.get(gid)
             if mapped:
                 return mapped
+            if gid in REMAKE_ONLY_CHESTS and gid in CHEST_RULE_EVENTS:
+                return row.get('location') or f'Remake|{gid}'
             if gid.startswith('scrub#'):
                 return gid[6:]
         return None

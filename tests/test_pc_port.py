@@ -81,6 +81,26 @@ class PcPortTest(unittest.TestCase):
                     (root / helper).touch()
                     self.assertFalse(is_port_process(str(root / helper)))
 
+    def test_longshot_aot_builds_subfolder_and_game_binary(self):
+        # Upstream Longshot >= nightly-1047 / main layout:
+        # versions/<id>/Longshot.x86_64 + versions/<id>/builds/default/longshot-game + longshot_build.json
+        with tempfile.TemporaryDirectory() as directory:
+            ver = Path(directory) / '267a40cb16055543'
+            build = ver / 'builds' / 'default'
+            build.mkdir(parents=True)
+            (ver / 'version.json').write_text('{}', encoding='utf-8')
+            (ver / 'Longshot.x86_64').touch()
+            (build / 'longshot_build.json').write_text('{}', encoding='utf-8')
+            (build / 'longshot-game').touch()
+            self.assertTrue(is_port_folder(ver))
+            self.assertTrue(is_port_folder(build))
+            self.assertTrue(is_port_process(str(build / 'longshot-game')))
+            self.assertTrue(is_port_process('longshot-game'))
+            self.assertTrue(is_port_process('longshot-game.exe'))
+            self.assertTrue(is_port_process(str(ver / 'Longshot.x86_64')))
+            self.assertEqual(game_folder(str(build / 'longshot-game')), build)
+            self.assertEqual(port_exe(ver), build / 'longshot-game')
+
 
 if __name__ == '__main__':
     unittest.main()

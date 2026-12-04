@@ -47,8 +47,119 @@ ENV_DROPS = FREESTANDING_JUNK
 # crates too (Discord 14/11: Kakariko's 30 Obj_Pot_A_08 and every Hyrule Castle pot
 # and crate were left out; Obj_Pot_A_01/A_08 and Obj_BrokenBox_A_01 expose
 # Drop__DropActor per instance). Pots/crates with a random drop table stay vanilla.
-EMPTY_SOURCES = ('rocks', 'pots', 'crates', 'trees')
+EMPTY_SOURCES = ('rocks', 'pots', 'crates', 'trees', 'bushes', 'beehives')
 EMPTY_VANILLA = 'Rupee (1)'
+# Tier 3.1: non-reset Drop__DropTable actors (strictly excluding SupplyItemResetSystemActor,
+# _Dream boss-rush actors, Respawn variants, Presence-gated actors, and 'None' drop tables).
+# Tier 4: physical cow spots in the 2026 remake (8 distinct cows across 14 banc instances).
+# Each entry: (cow_name, folder, (x, y, z), radius, ap_location_or_None, guards)
+COW_SPOTS = (
+    ('DMT Cow Grotto Cow', 'DeathMountainTrail', (-25.3, 63.7, -13.9), 4.0, 'DMT Cow Grotto Cow', ()),
+    ('HF Cow Grotto Cow', 'HyruleField', (-257.6, 120.3, 129.3), 4.0, 'HF Cow Grotto Cow', ()),
+    ('LLR Stables Left Cow', 'HyruleField', (-85.3, 150.7, 205.0), 1.6, 'LLR Stables Left Cow', ()),
+    ('LLR Stables Right Cow', 'HyruleField', (-86.0, 150.7, 208.2), 1.6, 'LLR Stables Right Cow', ()),
+    ('Kak Impas House Cow', 'KakarikoVillage', (-46.7, 104.6, 114.6), 4.0, 'Kak Impas House Cow', ()),
+    ('GV Cow', 'GerudoValley', (-7.9, 47.2, -15.2), 4.0, 'GV Cow', ()),
+    ('KF Links House Cow', 'KokiriForest', (-44.5, 118.4, 16.6), 4.0, 'KF Links House Cow', ()),
+    ('GF Cow', 'GerudoFortress', (58.2, 115.0, 56.3), 4.0, None,
+     ('Region|Gerudo Fortress', 'Souls|Can Play Eponas Song')),
+)
+
+
+def _match_cow_spot(folder, position):
+    if not isinstance(position, (list, tuple)) or len(position) != 3:
+        return None
+    for spec in COW_SPOTS:
+        name, s_folder, center, radius, ap_loc, guards = spec
+        if s_folder == folder and math.dist(position, center) <= radius:
+            return spec
+    return None
+
+
+TIER3_DROP_TABLE_SOURCES = ('pots', 'rocks', 'crates', 'bushes')
+# Tier 3.2: Deku Tree scrub-drop freestanding pickups (gated on room + can_stun_deku + DekuScrub soul).
+TIER3_SCRUB_DROP_PRESENCE = frozenset((
+    'Enemy_Scrub_Deku_ItemDrop_01',
+    'Enemy_Scrub_Deku_ItemDrop_02',
+    'Enemy_Scrub_Deku_ItemDrop_03',
+))
+TIER3_SCRUB_DROP_ROOMS = {
+    1: 'Region|Deku Tree Lobby',
+    5: 'Region|Deku Tree Basement',
+    9: 'Region|Deku Tree Before Boss',
+}
+# Tier 3 exact per-check guards for overworld sub-areas / Hideout / DMC / DMT / BotW side rooms.
+TIER3_EXACT_GUARDS = {
+    # Hyrule Field NW Storms Grotto crates (child & adult)
+    'HyruleField#crates#1921578605840057080': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
+    'HyruleField#crates#7249046631724680605': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
+    # Gerudo Fortress Hideout crates (adult)
+    'GerudoFortress#crates#11192137055889843513': ('Region|Gerudo Fortress', 'Souls|Can Break Crate'),
+    'GerudoFortress#crates#12014882968213567359': ('Region|Hideout 2 Torches Jail', 'Souls|Can Break Crate'),
+    'GerudoFortress#crates#12729353069388613701': ('Region|Hideout 1 Torch Jail', 'Souls|Can Break Crate'),
+    # Gerudo Fortress Hideout pots (adult)
+    'GerudoFortress#pots#10284629266025908616': ('Region|Gerudo Fortress',),
+    'GerudoFortress#pots#5950791967684866655': ('Region|Hideout 1 Torch Jail',),
+    'GerudoFortress#pots#940439159177345831': ('Hideout 2 Torch Jail Pot 1',),
+    'GerudoFortress#pots#17564413325240842430': ('Region|Hideout 3 Torches Jail',),
+    'GerudoFortress#pots#2056417943849283718': ('Hideout Kitchen Pot 1',),
+    'GerudoFortress#pots#7637566006997697590': ('Hideout Break Room Pot 1',),
+    # Goron City Darunia's Chamber pot (child)
+    'GoronCity#pots#10324626920382966851': ('Region|GC Darunias Chamber',),
+    # Death Mountain Crater pot & small lift rocks (adult)
+    'DeathMountainCrater#pots#16987791207545600180': ('DMC Near GC Pot 1',),
+    'DeathMountainCrater#rocks#14216626233574515210': ('Region|DMC Lower Local',),
+    'DeathMountainCrater#rocks#4256755263998205765': ('Region|DMC Upper Local',),
+    'DeathMountainCrater#rocks#9284120517102697436': ('Region|DMC Upper Local',),
+    'DeathMountainCrater#rocks#14936226666394533208': ('Region|DMC Upper Local',),
+    'DeathMountainCrater#rocks#12149948234252356692': ('Region|DMC Upper Local',),
+    # Death Mountain Trail small lift rocks (child & adult)
+    'DeathMountainTrail#rocks#13948143684682776614': ('Region|Death Mountain',),
+    'DeathMountainTrail#rocks#2851507096200394201': ('Region|Death Mountain',),
+    'DeathMountainTrail#rocks#15028130154350955098': ('Region|Death Mountain',),
+    'DeathMountainTrail#rocks#5670786033047026238': ('Region|Death Mountain Summit',),
+    'DeathMountainTrail#rocks#11840734680907699074': ('Region|Death Mountain Summit',),
+    'DeathMountainTrail#rocks#3834806024043284116': ('Region|Death Mountain Summit',),
+    'DeathMountainTrail#rocks#13787606981173272160': ('Region|Death Mountain Summit',),
+    # Zora's Fountain Hidden Cave pots (child & adult)
+    'ZoraFountain#pots#11141668837643914565': ('ZF Hidden Cave Pot 1',),
+    'ZoraFountain#pots#18012345028628492631': ('ZF Hidden Cave Pot 1',),
+    # Zora's River Storms Grotto pots (child & adult)
+    'ZoraRiver#pots#12253865241549498327': ('Region|ZR Storms Grotto',),
+    'ZoraRiver#pots#13505325356541728049': ('Region|ZR Storms Grotto',),
+    # Bottom of the Well left side room pot (adjacent to Well Center Left Room Pot)
+    'BottomOfTheWell#pots#9048011454024145970': ('Bottom of the Well Left Side Pot 1',),
+}
+# Tier 3 exact room-level rules for dungeon Drop__DropTable pots & bushes.
+TIER3_DUNGEON_ROOM_RULES = {
+    ('BottomOfTheWell', 'pots', 1): 'Region|Bottom of the Well Main Area',
+    ('BottomOfTheWell', 'pots', 6): 'Region|Bottom of the Well Behind Locked Doors',
+    ('BottomOfTheWell', 'pots', 9): 'Bottom of the Well Basement Pot 1',
+    ('DodongoCavern', 'pots', 5): 'Region|Dodongos Cavern Staircase Room',
+    ('DodongoCavern', 'pots', 13): 'Region|Dodongos Cavern Far Bridge',
+    ('DodongoCavern', 'pots', 14): 'Dodongos Cavern Single Eye Switch Room Pot 1',
+    ('DodongoCavern', 'pots', 16): 'Region|Dodongos Cavern Upper Lizalfos',
+    ('DodongoCavern', 'pots', 17): 'Region|Dodongos Cavern Upper Lizalfos',
+    ('DodongoCavern', 'pots', 19): 'Dodongos Cavern Last Block Pot 1',
+    ('FireTemple', 'pots', 6): 'Region|Fire Temple Upper',
+    ('FireTemple', 'pots', 10): 'Region|Fire Temple Flame Maze',
+    ('FireTemple', 'pots', 16): 'Region|Fire Temple Upper',
+    ('FireTemple', 'pots', 21): 'Region|Fire Temple Upper',
+    ('ForestTemple', 'pots', 4): 'Forest Temple First Stalfos Chest',
+    ('ForestTemple', 'pots', 15): 'Forest Temple Well Chest',
+    ('ForestTemple', 'pots', 17): 'Region|Forest Temple Bow Region',
+    ('IceCavern', 'pots', 5): 'Ice Cavern Near End Pot 1',
+    ('IceCavern', 'pots', 9): 'Region|Ice Cavern Behind Ice Walls',
+    ('IceCavern', 'pots', 11): 'Ice Cavern Iron Boots Chest',
+    ('InsideGanonCastle', 'pots', 1): 'Region|Ganons Castle Tower',
+    ('InsideGanonCastle', 'pots', 63): 'Region|Ganons Castle Tower Below Boss',
+    ('InsideJabuJabuBelly', 'pots', 13): 'Jabu Jabus Belly Basement 2 Octoroks Pot 1',
+    ('ShadowTemple', 'pots', 0): 'Region|Shadow Temple First Beamos',
+    ('ShadowTemple', 'pots', 14): 'Region|Shadow Temple Wind Tunnel',
+    ('SpiritTemple', 'pots', 22): 'Region|Child Spirit Temple Climb',
+    ('WaterTemple', 'pots', 2): 'Region|Water Temple Lowered Water Levels',
+    ('WaterTemple', 'pots', 25): 'Region|Water Temple Cracked Wall',
+}
 # The logic region a tree of each area stands in: rolling into it is all it asks. (The remake's
 # Lake Hylia and Lon Lon Ranch trees are in the Hyrule Field maps, reached whenever the field is.)
 TREE_REGIONS = {'KokiriForest': 'Kokiri Forest', 'HyruleField': 'Hyrule Field', 'LakeHylia': 'Lake Hylia',
@@ -66,7 +177,17 @@ BEYOND_THE_AREA = frozenset((
     'GerudoFortress#crates#2817669269036620933',                                           # above Link's jail
     'GerudoFortress#pots#12401477347800941236',                                            # storms grotto
     'GanonCastle#pots#13784984248963672668', 'GanonCastle#pots#15046736084248795685',       # crumbling castle
-    'GanonCastle#pots#7057323129962538362', 'GanonCastle#pots#1337254747199514230'))
+    'GanonCastle#pots#7057323129962538362', 'GanonCastle#pots#1337254747199514230',
+    # Tier 3 overworld sub-area/grotto/hideout pots & crates: must use TIER3_EXACT_GUARDS, never generic AREA_REGIONS.
+    'HyruleField#crates#1921578605840057080', 'HyruleField#crates#7249046631724680605',
+    'GerudoFortress#crates#11192137055889843513', 'GerudoFortress#crates#12014882968213567359',
+    'GerudoFortress#crates#12729353069388613701',
+    'GerudoFortress#pots#10284629266025908616', 'GerudoFortress#pots#5950791967684866655',
+    'GerudoFortress#pots#940439159177345831', 'GerudoFortress#pots#17564413325240842430',
+    'GerudoFortress#pots#2056417943849283718', 'GerudoFortress#pots#7637566006997697590',
+    'GoronCity#pots#10324626920382966851', 'DeathMountainCrater#pots#16987791207545600180',
+    'ZoraFountain#pots#11141668837643914565', 'ZoraFountain#pots#18012345028628492631',
+    'ZoraRiver#pots#12253865241549498327', 'ZoraRiver#pots#13505325356541728049'))
 # Of those, the ones the N64 logic has a pot or crate for (30/11): the remake's pot takes that
 # location's rule. (One AP pot may stand for the remake's child and adult copies.)
 N64_POTS = {
@@ -504,6 +625,18 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
             entry['reason'] = 'variant_mismatch'
         entry['variants'].append(variant)
 
+    # Pre-scan SupplyItemResetSystemActor links so Tier 3 permanently skips refill/reset duplicates.
+    reset_targets = set()
+    for path, mdata in maps.items():
+        for a in mdata['root'].get('Actors', []):
+            if a.get('Gyaml') == 'SupplyItemResetSystemActor':
+                for lnk in a.get('Links', []):
+                    if lnk.get('Dst') is not None:
+                        reset_targets.add((path, lnk['Dst']))
+            for lnk in a.get('Links', []):
+                if 'SupplyItemReset' in str(lnk.get('Name', '')):
+                    reset_targets.add((path, a.get('Hash')))
+
     for path in sorted(maps):
         folder = path.split('/')[1]
         if folder in SKIP_FOLDERS:
@@ -518,6 +651,19 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
             dynamic = actor.get('Dynamic') if isinstance(actor.get('Dynamic'), dict) else {}
             ident = str(ident)
             position = actor.get('Translate')
+            if name.startswith('Animal_Cow'):
+                spec = _match_cow_spot(folder, position)
+                if spec is None:
+                    continue
+                cow_name, _, _, _, ap_loc, cow_guards = spec
+                gid = f'cow#{cow_name}'
+                add('cow', 'event', gid, folder, 'Item_Bottle_Milk', 'Rupees (5)',
+                    {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}, ident)
+                if ap_loc:
+                    entries[gid].update(kind='exact', ap=[ap_loc], guards=list(cow_guards))
+                else:
+                    entries[gid].update(kind='group', ap=[], guards=list(cow_guards))
+                continue
             if name == 'Enemy_Skulltula_Gold':
                 before = dynamic.get('Drop__DropActor')
                 add('skulltula', 'world', f'{folder}#gs#{ident}', folder, 'Obj_Token_Gold', 'Gold Skulltula Token',
@@ -546,9 +692,20 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
                     entries[gid]['reason'] = 'conditional_presence'
             elif name == 'Obj_Heart_Piece' or (name in FREESTANDING_JUNK and not world_respawn(name)):
                 gid = f'{folder}#free#{ident}'
+                presence = actor.get('Presence')
+                scrub_drop = (
+                    folder == 'InsideTheDekuTree'
+                    and isinstance(presence, dict)
+                    and presence.get('FlagName') in TIER3_SCRUB_DROP_PRESENCE
+                    and not presence.get('IsNegation')
+                )
+                variant = {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}
+                if scrub_drop:
+                    variant['room'] = dynamic.get('DefaultDungeonRoomIndex')
+                    variant['scrub_drop'] = True
                 add('freestanding', 'world', gid, folder, name, actor_item(WORLD_CANONICAL.get(name, name), folder),
-                    {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}, ident)
-                if 'Presence' in actor:
+                    variant, ident)
+                if 'Presence' in actor and not scrub_drop:
                     entries[gid]['reason'] = 'conditional_presence'
             elif name.startswith('Shop_') and not name.startswith(SHOP_EXCLUDED_PREFIXES):
                 slot = dynamic.get('ShopItemIndex', 0)
@@ -558,13 +715,30 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
             else:
                 category = candidate_category(actor)
                 drop = dynamic.get('Drop__DropActor')
+                dt = dynamic.get('Drop__DropTable')
+                dtw = dynamic.get('Drop__DropTableOverWrite')
                 if category in EMPTY_SOURCES and not any(k.startswith('Drop__') for k in dynamic) \
-                        and 'Respawn' not in name and instance_param(name, 'Drop__DropActor'):
+                        and 'Respawn' not in name and '_Dream' not in name and 'Presence' not in actor \
+                        and instance_param(name, 'Drop__DropActor'):
                     # Empty object whose pack exposes Drop__DropActor per instance:
                     # the field is added (like gold skulltulas), filler by default.
                     gid = f'{folder}#{category}#{ident}'
                     add(category, 'world', gid, folder, None, EMPTY_VANILLA,
-                        {'resource': path, 'index': index, 'field': 'Drop__DropActor', 'before': None}, ident)
+                        {'resource': path, 'index': index, 'field': 'Drop__DropActor', 'before': None,
+                         'room': dynamic.get('DefaultDungeonRoomIndex')}, ident)
+                    continue
+                if category in TIER3_DROP_TABLE_SOURCES and dt and dt != 'None' and not dtw \
+                        and drop in (None, *ENV_DROPS) \
+                        and (path, int(ident)) not in reset_targets \
+                        and 'Respawn' not in name and '_Dream' not in name and 'Presence' not in actor \
+                        and not any(k in dynamic for k in ('Drop__CheckActor', 'Drop__DropActor_Substitute', 'GetEventName')) \
+                        and instance_param(name, 'Drop__DropActor') and instance_param(name, 'Drop__DropTable'):
+                    # Tier 3.1: non-reset Drop__DropTable actor (clear Drop__DropTable='' + write Drop__DropActor).
+                    gid = f'{folder}#{category}#{ident}'
+                    vanilla_item = actor_item(WORLD_CANONICAL[drop], folder) if drop in ENV_DROPS else EMPTY_VANILLA
+                    add(category, 'world', gid, folder, drop, vanilla_item,
+                        {'resource': path, 'index': index, 'field': 'Drop__DropActor', 'before': drop,
+                         'drop_table': dt, 'room': dynamic.get('DefaultDungeonRoomIndex')}, ident)
                     continue
                 if category not in ENVIRONMENT or drop not in ENV_DROPS:
                     continue
@@ -753,7 +927,7 @@ LABEL_RULES = (
     (r'^LH Outside Water Temple Rupee \d$', 'Lake Hylia', 'LH Underwater Rupees Reach'),
     (r'^HF East Pond Rupee \d$', 'Hyrule Field', None),
     (r'^HF East Pond Grotto Rupee \d$', 'HF Southeast Grotto', None),          # guess
-    (r'^HF Bush Near ', 'Hyrule Field', None),
+    (r'^HF Bush Near ', 'Hyrule Field', 'HF Bushes Cuttable'),
     (r'^HF Big Rock Near GV \d$', 'Hyrule Field', 'HF Big Rocks Breakable'),
     (r'^LH Outside ZD Rupee \d$', 'Lake Hylia', None),
     (r'^LH Scarecrow by Warp Pad Rupee$', 'Lake Hylia', 'LH Scarecrow Rupee Reach'),
@@ -770,7 +944,7 @@ LABEL_RULES = (
     (r'^ZR Big Rock Entrance \d$', 'ZR Front', 'ZR Big Rocks Breakable'),
     (r'^ZD Grotto Rupee \d$', 'ZD Storms Grotto', None),
     (r'^ZF Scarecrow Chest$', 'Zoras Fountain', 'ZF Scarecrow Chest Reach'),
-    (r'^KaK Skullhouse Grotto Hive \d$', 'Kak Open Grotto', None),               # guess
+    (r'^KaK Skullhouse Grotto Hive \d$', 'Kak Open Grotto', 'Kak Grotto Beehives Breakable'),
     (r'^Colossus Silver Boulder Chest$', 'Desert Colossus', 'Colossus Silver Boulder Chest Reach'),
     (r'^Fortress Grotto Chest$', 'GF Storms Grotto', None),
     (r'^SFM Bomb Grotto Chest$', 'SFM Wolfos Grotto', None),                     # guess
@@ -800,6 +974,83 @@ KNOWN_SOURCE_LOCATIONS = {
     # Graveyard_heart_piece_1, on the crate ledge: the N64 location's own rule (01/12: it was
     # matched to the whole Graveyard and showed "logic unknown").
     'Graveyard#free#2157466067026784951': 'Graveyard Freestanding PoH',
+    # Tier 1 precision pins: 58 verified 1-to-1 Gold Skulltulas across 16 areas where the
+    # 2026 remake placements match the exact AP rules (areas with relocated remake GS such as
+    # HyruleField, WaterTemple, SpiritTemple, ShadowTemple, ZoraRiver, DesertColossus stay grouped).
+    # Kokiri Forest (3)
+    'KokiriForest#gs#9623998892552467148': 'KF GS Bean Patch',
+    'KokiriForest#gs#17067594426901953848': 'KF GS Know It All House',
+    'KokiriForest#gs#7116603238806634901': 'KF GS House of Twins',
+    # Lost Woods (3)
+    'LostWood#gs#9333354743976439033': 'LW GS Bean Patch Near Bridge',
+    'LostWood#gs#17796658857969527112': 'LW GS Bean Patch Near Theater',
+    'LostWood#gs#4335656213162247230': 'LW GS Above Theater',
+    # Hyrule Castle (2)
+    'HyruleCastle#gs#2504273934093629549': 'HC GS Tree',
+    'HyruleCastle#gs#9162653017526462607': 'HC GS Storms Grotto',
+    # Kakariko Village (6)
+    'KakarikoVillage#gs#11629189455828560791': 'Kak GS Near Gate Guard',
+    'KakarikoVillage#gs#14107117960174262321': 'Kak GS House Under Construction',
+    'KakarikoVillage#gs#15314554401574296838': 'Kak GS Skulltula House',
+    'KakarikoVillage#gs#15118290503807073158': 'Kak GS Watchtower',
+    'KakarikoVillage#gs#7677963516305772491': 'Kak GS Tree',
+    'KakarikoVillage#gs#3310819903461047792': 'Kak GS Above Impas House',
+    # Goron City (2)
+    'GoronCity#gs#569390966671955163': 'GC GS Boulder Maze',
+    'GoronCity#gs#18139423190738716302': 'GC GS Center Platform',
+    # Death Mountain Trail (4)
+    'DeathMountainTrail#gs#17425319789138387506': 'DMT GS Bean Patch',
+    'DeathMountainTrail#gs#351345377871782696': 'DMT GS Near Kak',
+    'DeathMountainTrail#gs#17669199296215821346': 'DMT GS Above Dodongos Cavern',
+    'DeathMountainTrail#gs#832677387023638406': 'DMT GS Falling Rocks Path',
+    # Gerudo Valley (4)
+    'GerudoValley#gs#8326970197618554626': 'GV GS Bean Patch',
+    'GerudoValley#gs#15265071047503310220': 'GV GS Small Bridge',
+    'GerudoValley#gs#11535915511003753934': 'GV GS Pillar',
+    'GerudoValley#gs#13584527502619061465': 'GV GS Behind Tent',
+    # Gerudo Fortress (2)
+    'GerudoFortress#gs#13037049463363052038': 'GF GS Archery Range',
+    'GerudoFortress#gs#9362225887419425752': 'GF GS Top Floor',
+    # Zora's Fountain (3)
+    'ZoraFountain#gs#17355397719442343054': 'ZF GS Tree',
+    'ZoraFountain#gs#7152962033963346563': 'ZF GS Above the Log',
+    'ZoraFountain#gs#9537398183107003742': 'ZF GS Hidden Cave',
+    # Inside the Deku Tree (4)
+    'InsideTheDekuTree#gs#13609975487234437568': 'Deku Tree GS Compass Room',
+    'InsideTheDekuTree#gs#16101480770659370603': 'Deku Tree GS Basement Gate',
+    'InsideTheDekuTree#gs#18075358844331090388': 'Deku Tree GS Basement Vines',
+    'InsideTheDekuTree#gs#17501688996789643983': 'Deku Tree GS Basement Back Room',
+    # Dodongo's Cavern (5)
+    'DodongoCavern#gs#1171854281537584829': 'Dodongos Cavern GS Side Room Near Lower Lizalfos',
+    'DodongoCavern#gs#960362013021648957': 'Dodongos Cavern GS Scarecrow',
+    'DodongoCavern#gs#8470399761714006011': 'Dodongos Cavern GS Vines Above Stairs',
+    'DodongoCavern#gs#4565265801822094851': 'Dodongos Cavern GS Alcove Above Stairs',
+    'DodongoCavern#gs#13690401647626643497': 'Dodongos Cavern GS Back Room',
+    # Inside Jabu-Jabu's Belly (4)
+    'InsideJabuJabuBelly#gs#13852835165271311030': 'Jabu Jabus Belly GS Lobby Basement Lower',
+    'InsideJabuJabuBelly#gs#11283202900158580106': 'Jabu Jabus Belly GS Lobby Basement Upper',
+    'InsideJabuJabuBelly#gs#11513774157335944149': 'Jabu Jabus Belly GS Water Switch Room',
+    'InsideJabuJabuBelly#gs#15983944335296207002': 'Jabu Jabus Belly GS Near Boss',
+    # Forest Temple (5)
+    'ForestTemple#gs#11081821111317815057': 'Forest Temple GS First Room',
+    'ForestTemple#gs#17612196129225973969': 'Forest Temple GS Lobby',
+    'ForestTemple#gs#10970805784153267902': 'Forest Temple GS Level Island Courtyard',
+    'ForestTemple#gs#2014780391754316762': 'Forest Temple GS Raised Island Courtyard',
+    'ForestTemple#gs#3072474196008424241': 'Forest Temple GS Basement',
+    # Fire Temple (5)
+    'FireTemple#gs#6789992996625105554': 'Fire Temple GS Song of Time Room',
+    'FireTemple#gs#14706322686481615109': 'Fire Temple GS Boss Key Loop',
+    'FireTemple#gs#12751796212121957464': 'Fire Temple GS Boulder Maze',
+    'FireTemple#gs#5556173334779815044': 'Fire Temple GS Scarecrow Climb',
+    'FireTemple#gs#9172014785497046138': 'Fire Temple GS Scarecrow Top',
+    # Ice Cavern (3)
+    'IceCavern#gs#7165255787572043804': 'Ice Cavern GS Spinning Scythe Room',
+    'IceCavern#gs#1612219105489330028': 'Ice Cavern GS Heart Piece Room',
+    'IceCavern#gs#14822647495538506998': 'Ice Cavern GS Push Block Room',
+    # Bottom of the Well (3)
+    'BottomOfTheWell#gs#12165938013608963606': 'Bottom of the Well GS East Inner Room',
+    'BottomOfTheWell#gs#7460556442932201772': 'Bottom of the Well GS West Inner Room',
+    'BottomOfTheWell#gs#3889761319471426870': 'Bottom of the Well GS Like Like Cage',
 }
 
 
@@ -842,7 +1093,7 @@ def match_sources(entries, data, logic, used=()):
             continue
         by_type[data.location_type(location)].append((location, data.vanilla_item(location), areas))
     for entry in entries.values():
-        if entry['source'] in EVENT_SOURCES:
+        if entry['source'] in EVENT_SOURCES or entry['source'] == 'cow':
             used.update(entry['ap'])
 
     def candidates(types, folder, item=None):
@@ -857,7 +1108,7 @@ def match_sources(entries, data, logic, used=()):
             entry.update(kind='exact', ap=[location])
             used.add(location)
     for entry in entries.values():
-        if entry['source'] in EVENT_SOURCES or entry['reason']:
+        if entry['source'] in EVENT_SOURCES or entry['source'] == 'cow' or entry['reason']:
             continue
         if entry['id'] in KNOWN_SOURCE_LOCATIONS and entry['kind'] == 'exact':
             continue
@@ -928,7 +1179,8 @@ def match_sources(entries, data, logic, used=()):
         if region and entry['kind'] == 'area' and not entry.get('spot'):
             # A pot of a room the AP world has as a region of its own: its pots ask nothing
             # but being there (AP: "Market Guard House Child Pot n": is_child).
-            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + ['Region|' + region])
+            extra_guards = ['Region|' + region] + (['Souls|Can Break Crate'] if entry['source'] == 'crates' else [])
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + extra_guards)
     for entry in entries.values():                     # the N64 rules of pots reaching the area does not give
         if entry['kind'] != 'area' or entry.get('spot'):
             continue
@@ -949,7 +1201,8 @@ def match_sources(entries, data, logic, used=()):
             # Ryan, 30/11: a pot or crate of an overworld area is in logic once the area is
             # reached (lifting or rolling into it is all it asks), not once every check of the
             # area is. Dungeons keep the whole-dungeon rule: their pots sit behind its puzzles.
-            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + ['Region|' + region])
+            extra_guards = ['Region|' + region] + (['Souls|Can Break Crate'] if entry['source'] == 'crates' else [])
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + extra_guards)
     from oot_rando.game.check_names import entry_label
     apply_label_rules(entries, logic, used)
     for entry in entries.values():
@@ -972,6 +1225,63 @@ def match_sources(entries, data, logic, used=()):
             # A tree only asks to be rolled into: reaching its area is enough (Ryan, 30/11),
             # not every check of the area.
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + ['Region|' + region])
+    # Tier 2.1, 2.2, 3.1 & 3.2: exact region/grotto/room + tool guards for empty/DropTable actors & DT scrub drops.
+    for entry in entries.values():
+        if entry['source'] == 'bushes' and entry.get('spot') and 'Souls|Can Cut Shrubs' not in entry.get('guards', ()):
+            entry['guards'] = list(entry.get('guards', ())) + ['Souls|Can Cut Shrubs']
+        if entry['kind'] != 'area' or entry.get('spot'):
+            continue
+        folder = entry['folder']
+        v0 = entry['variants'][0]
+        pos = v0.get('position') or (0.0, 0.0, 0.0)
+        room = v0.get('room')
+        if entry['id'] in TIER3_EXACT_GUARDS:
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + list(TIER3_EXACT_GUARDS[entry['id']]))
+            continue
+        if v0.get('scrub_drop') and room in TIER3_SCRUB_DROP_ROOMS:
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
+                         + [TIER3_SCRUB_DROP_ROOMS[room], 'Souls|Can Stun Deku'])
+            continue
+        if (folder, entry['source'], room) in TIER3_DUNGEON_ROOM_RULES:
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
+                         + [TIER3_DUNGEON_ROOM_RULES[(folder, entry['source'], room)]])
+            continue
+        if entry['source'] == 'beehives' and folder == 'KakarikoVillage':
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
+                         + ['Region|Kak Open Grotto', 'Souls|Kak Grotto Beehives Breakable'])
+        elif entry['source'] == 'bushes':
+            bush_rule = None
+            if folder == 'HyruleField':
+                if pos[1] < 125.0:
+                    bush_rule = 'Region|HF Cow Grotto'
+                elif pos[2] > 500.0:
+                    bush_rule = 'Region|Lake Hylia'
+                else:
+                    bush_rule = 'Region|Hyrule Field'
+            elif folder == 'KokiriForest':
+                bush_rule = 'Region|Kokiri Forest'
+            elif folder == 'KakarikoVillage':
+                bush_rule = 'Region|Kakariko Village'
+            elif folder == 'SacredForestMeadow':
+                bush_rule = 'Region|Sacred Forest Meadow' if pos[2] < 25.0 else 'Region|SFM Entryway'
+            elif folder == 'DeathMountainTrail':
+                bush_rule = 'Region|DMT Cow Grotto' if pos[1] < 80.0 else 'Region|Death Mountain'
+            elif folder == 'ZoraRiver':
+                bush_rule = 'Region|ZR Open Grotto' if pos[1] < 85.0 else 'Region|Zora River'
+            elif folder == 'InsideTheDekuTree':
+                if room in (0, 3):
+                    bush_rule = 'Region|Deku Tree Lobby'
+                elif room == 2:
+                    bush_rule = 'Region|Deku Tree Slingshot Room'
+                elif room in (4, 7):
+                    bush_rule = 'Region|Deku Tree Basement'
+                elif room in (5, 8):
+                    bush_rule = 'Region|Deku Tree Basement Back Room'
+            elif folder == 'BottomOfTheWell' and room == 9:
+                bush_rule = 'Bottom of the Well Basement Pot 1'
+            if bush_rule:
+                entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
+                             + [bush_rule, 'Souls|Can Cut Shrubs'])
     for entry in entries.values():
         if entry['kind'] == 'junk' and not entry['reason']:
             entry['reason'] = 'no_reliable_ap_match'

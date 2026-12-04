@@ -79,7 +79,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.28'  # Fake item trap world/drop/song fixes and Treasure Chest Game vanilla reward guard
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 2
+PATCH_REVISION = 4
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -152,6 +152,10 @@ def starting_pouch_items(full):
             if adult_start.enabled(options) and not (options or {}).get('shuffle_master_sword') else ())
     non_heart_actors = []
     piece_actors = []
+    direct_pouch_armor = {
+        'Obj_Armor_Goron': 'Armor_Adult_Goron',
+        'Obj_Armor_Zora': 'Armor_Adult_Zora',
+    }
     for s in starting:
         actor = s['actor']
         item = s.get('item', '')
@@ -160,6 +164,12 @@ def starting_pouch_items(full):
         if actor in HEART_PIECE_ACTORS or item in ('Piece of Heart', 'Piece of Heart (Treasure Chest Game)'):
             piece_actors.append('Obj_Heart_Piece')
             continue
+        if item == 'Goron Tunic':
+            actor = 'Armor_Adult_Goron'
+        elif item == 'Zora Tunic':
+            actor = 'Armor_Adult_Zora'
+        else:
+            actor = direct_pouch_armor.get(actor, actor)
         non_heart_actors.append(actor)
     rem_pieces = piece_actors[:len(piece_actors) % 4]
     return list(STARTING_ITEMS) + list(held) + non_heart_actors + rem_pieces
@@ -636,6 +646,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 from oot_rando.patching.progressive import add_converter
                 extra_raw[ACTION_GUIDE_FLOW], progressive_converter = add_converter(
                     extra_raw[ACTION_GUIDE_FLOW], full['progressive']['actors'])
+            # Elemental arrows found before the Fairy Bow stay in Key Items until Bow is owned.
+            from oot_rando.patching import bow_gated_arrows
+            extra_raw[ACTION_GUIDE_FLOW], bow_gate_report = bow_gated_arrows.add_bow_gate(
+                extra_raw.get(ACTION_GUIDE_FLOW) or decompress(read(ACTION_GUIDE_FLOW), d))
             # The Kokiri Sword chest no longer hands over (and equips) the sword
             # through its cutscene whatever it contains.
             extra_raw[SWORD_CHEST_FLOW], sword_chest = skip_kokiri_sword_cutscene(
@@ -666,6 +680,17 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
+            # Never re-add a duplicate/lower-tier Ocarina to PouchMgr in RAM when Link already holds one.
+            ocarina_guards = {}
+            for path, event_name, _ in story_fixes.OCARINA_CUTSCENE_ADDS:
+                current_oca = extra_raw.get(path) or decompress(read(path), d)
+                oca_actor = story_fixes.ocarina_add_actor(current_oca, event_name)
+                if oca_actor is not None:
+                    extra_raw[path], ocarina_guards[path] = story_fixes.guard_duplicate_ocarina(
+                        current_oca, event_name, oca_actor
+                    )
+            if ocarina_guards:
+                story['ocarina_guards'] = ocarina_guards
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -966,6 +991,17 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             main_update = plain_raw.get(progressive.MAIN_UPDATE) or read(progressive.MAIN_UPDATE)
             plain_raw[progressive.MAIN_UPDATE] = progressive.patch_main_update(main_update, full['progressive']['actors'])
             skips['progressive_watch'] = {'tokens': list(full['progressive']['actors']), 'row': watch_row}
+        if full is not None:
+            from oot_rando.patching import bow_gated_arrows
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as bg_info_path, flow_path as bg_flow_path
+            bg_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            bg_flows = lambda name: (bg_raw(bg_flow_path(name)) if bg_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = bow_gated_arrows.watch_bow_gate_event_row(bg_raw(EVENT_SETTINGS))
+            extra_raw[bg_info_path], bg_watch_row = bow_gated_arrows.watch_bow_gate_analyzed_row(
+                bg_raw(bg_info_path), bg_flows)
+            bg_main = plain_raw.get(bow_gated_arrows.MAIN_UPDATE) or read(bow_gated_arrows.MAIN_UPDATE)
+            plain_raw[bow_gated_arrows.MAIN_UPDATE] = bow_gated_arrows.patch_main_update_bow_gate(bg_main)
+            skips['bow_gated_arrows'] = {'gate': bow_gate_report, 'row': bg_watch_row}
         from oot_rando.patching import ganon_trials
         if full is not None and list(full['required_trials']) != list(ganon_trials.TRIALS):
             skips['ganon_trials'] = {'required': list(full['required_trials'])}
@@ -1013,6 +1049,20 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for record in records:
                 full['matches'][record['id']]['tracking_flag'] = record['flag']
             skips['chest_flags'] = {'records': records, 'skipped': skipped, 'analyzed_rows': analyzed}
+            if full.get('cows'):
+                from oot_rando.patching import cow_adapter
+                from oot_rando.patching.event_info import flow_path as cow_flow_path
+                cow_records = full['cows']
+                for path, flow_records in sorted(cow_adapter.by_flow(cow_records).items()):
+                    extra_raw[path] = cow_adapter.add_entries(current_raw(path), flow_records)
+                cow_flows = lambda name: (current_raw(cow_flow_path(name)) if cow_flow_path(name) in members else None)
+                extra_raw[chest_flags.EVENT_SETTINGS] = chest_flags.add_rows(
+                    current_raw(chest_flags.EVENT_SETTINGS), cow_records)
+                extra_raw[chest_flags.ANALYZED], _ = cow_adapter.add_analyzed_rows(
+                    current_raw(chest_flags.ANALYZED), cow_records, cow_flows)
+                extra_raw[GAMEDATA] = add_saved_flags(
+                    extra_raw[GAMEDATA], {r['flag']: False for r in cow_records})
+                skips['cows'] = cow_records
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
@@ -1211,10 +1261,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     for placement in plan['placements'] + natives:
         unchanged = placement['after'] == placement['before']
         for patch in placement['patches']:
-            if 'after' in patch:      # own value (scrub price), whatever the item
-                event_changes[patch['resource']].append(
-                    (patch['event'], patch['param'], patch['before'], patch['after']))
-            elif unchanged:
+            if 'after' in patch:      # own value (scrub price or Tier 3 Drop__DropTable clear)
+                if 'event' in patch:
+                    event_changes[patch['resource']].append(
+                        (patch['event'], patch['param'], patch['before'], patch['after']))
+                elif not unchanged:
+                    changes[patch['resource']].append({'path': tuple(patch['path']), 'before': patch['before'],
+                                                       'after': patch['after']})
+            elif unchanged and (list(patch.get('path', ()))[-1:] != ['Drop__DropActor_Substitute']
+                                or patch.get('before') == placement['after']):
                 continue
             elif 'event' in patch:
                 event_changes[patch['resource']].append(
@@ -1361,6 +1416,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         token_modified, token_new = build_token_files(token_read, tokens, messages)
         modified.update(token_modified)
         new.update(token_new)
+    from oot_rando.patching import bow_gated_arrows
+    bg_messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+    def bow_gate_read(path):
+        return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+    bg_modified, bg_new = bow_gated_arrows.build_held_arrow_files(bow_gate_read, bg_messages)
+    modified.update(bg_modified)
+    new.update(bg_new)
     for resource, edits in sorted(event_changes.items()):
         report('Event: ' + resource.split('/')[-1])
         modified[resource] = patch_event_params(decompress(read(resource), dictionaries_), edits)
@@ -1458,14 +1522,45 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         if raw is None:
             raw = decompress(read(GAMEDATA), dictionaries_)
         modified[GAMEDATA] = add_saved_flags(raw, saved_flags)
-    # Shuffled shelves are sold once by the shop itself: the slot stays selectable.
-    for seller, slots in sorted(shop_stock_edits(repeatables, maps).items()):
-        path = 'Pack/Actor/' + seller + '.pack.zs'
-        if path in modified or path in new:
-            raise ValueError('Shopkeeper pack already modified: ' + seller)
-        modified[path], _ = limit_shop_stock(decompress(read(path), dictionaries_), slots)
+    # Shuffled shelves are sold once at SHOP_PRICE (10r) with vanilla sold-out gates cleared.
+    shop_edits = shop_stock_edits(repeatables, maps)
+    if shop_edits:
+        pouch_path = RSDB_FILES['PouchActorInfo']
+        pouch_raw = modified[pouch_path] if pouch_path in modified else decompress(read(pouch_path), dictionaries_)
+        shop_prices = {
+            row['__RowId']: int(row['BuyingPrice'])
+            for row in byml_codec.load(pouch_raw)['root']
+            if isinstance(row, dict) and str(row.get('__RowId', '')).startswith('Shop_') and 'BuyingPrice' in row
+        }
+        for seller, slots in sorted(shop_edits.items()):
+            path = 'Pack/Actor/' + seller + '.pack.zs'
+            if path in modified or path in new:
+                raise ValueError('Shopkeeper pack already modified: ' + seller)
+            modified[path], _ = limit_shop_stock(
+                decompress(read(path), dictionaries_), slots, vanilla_prices=shop_prices
+            )
+    # Tier 4: Cow shuffle adapter (per-cow cloned actor packs, ReplaceEventParam & banc Gyaml swaps;
+    # EventSetting/EventFlow/GameAnalyzedEventInfo/flags are finalized right after complete_event_info).
+    from oot_rando.patching import cow_adapter
+    from oot_rando.patching import chest_flags as _cow_rows
+    cow_settings_raw = (modified[_cow_rows.EVENT_SETTINGS] if _cow_rows.EVENT_SETTINGS in modified
+                        else decompress(read(_cow_rows.EVENT_SETTINGS), dictionaries_))
+    cow_settings_rows = {row['__RowId']: row for row in Byml(cow_settings_raw).root}
+    cow_records = cow_adapter.plan_records(
+        plan['placements'], extra, lambda p: maps[p]['root'], settings_identity(settings), cow_settings_rows
+    )
+    if cow_records:
+        report(f'Building {len(cow_records)} shuffled cows…')
+        for resource, edits in sorted(cow_adapter.map_edits(cow_records).items()):
+            if resource not in raw_maps:
+                sources[resource] = sha256(maps[resource]['compressed'])
+            raw_maps[resource] = patch_strings(raw_maps.get(resource, maps[resource]['raw']), edits)
+        for r in cow_records:
+            plan['matches'][r['id']]['tracking_flag'] = r['flag']
+        plan['cows'] = cow_records
+
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
-    if derived or repeatables:
+    if derived or repeatables or cow_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1495,6 +1590,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         from oot_rando.patching.source_textures import build_files as build_source_texture_files
         report('Building unchecked source textures…')
         new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        if cow_records:
+            new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
     if repeatables:
