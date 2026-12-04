@@ -403,6 +403,12 @@ def verify(nup_path, seed_dir):
     blue_arrows = bool((manifest['settings'].get('full') or {}).get('blue_fire_arrows', False))
     if bool(manifest.get('skips', {}).get('blue_fire_arrows')) != blue_arrows:
         raise ValueError('Blue-fire arrow patch differs from the settings.')
+    auto_skip_enabled = bool(
+        manifest['settings'].get('auto_skip_cutscenes', False)
+        or (manifest['settings'].get('full') or {}).get('auto_skip_cutscenes', False)
+    )
+    if bool(manifest.get('skips', {}).get('auto_skip_cutscenes')) != auto_skip_enabled:
+        raise ValueError('Auto-skip cutscenes patch differs from the settings.')
     for path, fix in blue_fire_arrows.resource_fixes():
         source = decompress(nup.read(nup.latest('romfs/' + path)), d)
         destination = seed_dir / 'romfs' / path
@@ -563,6 +569,7 @@ def verify(nup_path, seed_dir):
     if set(manifest.get('skips', {}).get('master_sword_flows', {})) != set(master_flows):
         raise ValueError('Master Sword flow reports differ from the settings.')
     window_context = [None, None]
+    auto_skip_context = [None, None]
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
@@ -596,8 +603,13 @@ def verify(nup_path, seed_dir):
                              if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')}
                     window_context[:] = skip_window_context(lambda p: decompress(nup.read(members[p]), d), names)
                 name = path[len('Event/EventFlow/'):-len('.bfevfl.zs')]
-                original, windows = add_skip_windows_with_replay(original, window_context[0],
-                                                                 window_context[1].get(name, ()))
+                base_win_name = name[:-4] if name.endswith('.110') else name
+                original, windows = add_skip_windows_with_replay(
+                    original,
+                    window_context[0],
+                    window_context[1].get(base_win_name, ()),
+                    allow_dialogue=base_win_name.startswith('Dm_'),
+                )
                 if windows != skips['cutscene_windows'][name]:
                     raise ValueError('Different skip windows: ' + path)
                 report['comfort_flows'] = report.get('comfort_flows', 0) + 1
@@ -776,6 +788,22 @@ def verify(nup_path, seed_dir):
                 check_song_ops({path: song_flows[path]}, event_edits)
                 original = patch_song_flow(original, song_flows[path])
                 report['song_flows'] = report.get('song_flows', 0) + 1
+            if auto_skip_enabled:
+                from oot_rando.patching import auto_skip_cutscenes
+                if auto_skip_context[0] is None:
+                    ev_set_raw = decompress(nup.read(members[EVENT_SETTINGS_PATH]), d)
+                    auto_skip_context[0] = frozenset(auto_skip_cutscenes.timeline_cutscene_ids(ev_set_raw))
+                    auto_skip_context[1] = auto_skip_cutscenes.mixed_quest_entry_map(ev_set_raw)
+                fname = auto_skip_cutscenes.flow_name_from_path(path)
+                if fname:
+                    original, auto_rep = auto_skip_cutscenes.patch_flow(
+                        fname, original, auto_skip_context[0], auto_skip_context[1]
+                    )
+                    expected_auto_rep = (skips.get('auto_skip_cutscenes') or {}).get(fname)
+                    if auto_rep != expected_auto_rep:
+                        raise ValueError('Unexpected auto-skip cutscene flow: ' + path)
+                    if auto_rep is not None:
+                        report['auto_skip_flows'] = report.get('auto_skip_flows', 0) + 1
             if path in trial_flows:
                 original = ganon_trials.add_entries(original, trial_flows[path])
             if path in chest_flows:

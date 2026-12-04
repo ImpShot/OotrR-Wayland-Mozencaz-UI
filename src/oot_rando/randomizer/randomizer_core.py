@@ -76,10 +76,10 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.28'  # Fake item trap world/drop/song fixes and Treasure Chest Game vanilla reward guard
+GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 4
+PATCH_REVISION = 5
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -189,7 +189,7 @@ CHECKS = [{'id': str(ident), 'region': 'Kokiri Forest',
 PRUDENT_POOL = [name for name in POOL if name.startswith('TBox_Rupee_')]
 SKIP_OPTIONS = ('skip_locked_cutscenes', 'skip_auto_dialogues', 'skip_chest_cutscenes')
 # Omitted from ``to_dict`` while False (earlier seeds keep their identity).
-OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present',)
+OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present', 'auto_skip_cutscenes')
 # Removed options (≤ 0.7): their patches are part of the broader skips.
 LEGACY_SKIPS = {'skip_intro': 'skip_locked_cutscenes'}
 # Removed without replacement: NPC dialogue skips crashed in game (turbo A instead).
@@ -210,6 +210,8 @@ class Settings:
     skip_auto_dialogues: bool = False
     # Big chests: lid animation, Link holds the item up, no chest performance.
     skip_chest_cutscenes: bool = False
+    # Automatically bypass gameplay timeline movies and forced story/Navi dialogues.
+    auto_skip_cutscenes: bool = False
     # Night-only gold skulltulas present day and night (the logic stays unchanged).
     skulltulas_always_present: bool = False
     categories: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, False))
@@ -341,6 +343,7 @@ def settings_from_patch(patch, skulltulas_always_present=False):
     return Settings(seed=seed, randomize_chests=False, open_forest=bool(patch['open_forest']),
                     categories=dict.fromkeys(CATEGORIES, False), full=options,
                     archipelago=patch, skulltulas_always_present=bool(skulltulas_always_present),
+                    auto_skip_cutscenes=bool(options.get('auto_skip_cutscenes', False)),
                     **dict.fromkeys(SKIP_OPTIONS, True)).validate()
 
 
@@ -935,6 +938,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             report('Chests without cutscene…')
             extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
             extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(current_flow(SMALL_CHEST_FLOW))
+        auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        if auto_skip:
+            report('Auto-skipping cutscenes and story dialogues…')
+            from oot_rando.patching.auto_skip_cutscenes import auto_skip_files
+            all_flow_paths = [p for p in members if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')]
+            auto_flows, skips['auto_skip_cutscenes'] = auto_skip_files(
+                current_flow, all_flow_paths, decompress(read(EVENT_SETTINGS), d))
+            extra_raw.update(auto_flows)
         if settings.skip_locked_cutscenes:
             # Flow-driven cutscenes: native skip windows up to each
             # event, with idempotent state writes replayed when skipped. Analysed on
@@ -944,8 +955,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             flow_names = {p[len('Event/EventFlow/'):-len('.bfevfl.zs')] for p in members
                           if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')}
             original_flow = lambda path: decompress(nup.read(members[path]), d)
-            candidates = [n for n in skip_window_candidates(decompress(read(EVENT_SETTINGS), d))
-                          if 'Event/EventFlow/' + n + '.bfevfl.zs' not in extra_raw]
+            base_candidates = skip_window_candidates(decompress(read(EVENT_SETTINGS), d))
+            candidates = []
+            for n in base_candidates:
+                if 'Event/EventFlow/' + n + '.bfevfl.zs' not in extra_raw:
+                    candidates.append(n)
+                if n + '.110' in flow_names and 'Event/EventFlow/' + n + '.110.bfevfl.zs' not in extra_raw:
+                    candidates.append(n + '.110')
             flows, skips['cutscene_windows'] = cutscene_window_files(original_flow, flow_names, candidates)
             extra_raw.update(flows)
         report('Analyzing event flow dependencies…')
@@ -954,7 +970,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # area presentation rows always pause like the fountains (their skip windows).
         report('Dialogues and area presentations skippable with + …')
         extra_raw[EVENT_SETTINGS], skips['dialogues'] = patch_dialogues(
-            decompress(read(EVENT_SETTINGS), d), settings.skip_auto_dialogues, True)
+            decompress(read(EVENT_SETTINGS), d),
+            settings.skip_auto_dialogues,
+            True,
+            tuple(skips.get('cutscene_windows', ())),
+        )
         plain_raw = {}
         mailbox_items = ap_records(settings)
         if mailbox_items:
@@ -1107,7 +1127,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             # A copy of a resource (model, texture) needs at least the original's allocation.
             new_sizes[path] = max((len(raw) + 0x1000 + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
-        if settings.skip_locked_cutscenes:
+        if settings.skip_locked_cutscenes or auto_skip:
             report('Skippable cutscenes…')
             cutscenes, skips['cutscenes'] = cutscene_files(read)
             files.update(cutscenes)

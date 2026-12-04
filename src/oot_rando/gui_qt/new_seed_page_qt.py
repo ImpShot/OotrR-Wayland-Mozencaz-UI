@@ -78,7 +78,7 @@ SETTING_GROUPS = (
     ("Minigames", "", ["big_poe_first_count", "big_poe_count", "chicken_count"]),
 )
 
-HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests")
+HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests", "auto_skip_cutscenes")
 
 GAME_OPTION_COPY = {
     "open_forest": "Open the way from Kokiri Forest to Hyrule Field",
@@ -94,6 +94,7 @@ SKIP_OPTIONS = [
     ("skip_locked_cutscenes", "Skippable cutscenes: intro, title screen demo and end credits"),
     ("skip_auto_dialogues", "Automatic dialogues skippable with + (minigames, Navi: 12 sequences)"),
     ("skip_chest_cutscenes", "Chests (big and small) without cutscene: the lid opens and the item is obtained"),
+    ("auto_skip_cutscenes", "Auto-skip all cutscenes and story dialogues (zero mashing)"),
 ]
 
 
@@ -1010,7 +1011,7 @@ class NewSeedPageQt(QWidget):
             cb = QCheckBox("", q_row)
             cb.setObjectName("RightCheckBox")
             cb.setAccessibleName(label)
-            cb.setChecked(True)
+            cb.setChecked(key != "auto_skip_cutscenes")
             self._skip_cbs[key] = cb
             q_row.bind_checkbox(cb, q_lbl)
             qr_lay.addWidget(q_lbl)
@@ -1551,7 +1552,11 @@ class NewSeedPageQt(QWidget):
             return
         matched = None
         for key, _title, _desc in PRESET_CARDS:
-            p_vals = dict(rando_options.validate(rando_options.preset(key)), fast_chests=current_vals["fast_chests"])
+            p_vals = dict(
+                rando_options.validate(rando_options.preset(key)),
+                fast_chests=current_vals["fast_chests"],
+                auto_skip_cutscenes=current_vals["auto_skip_cutscenes"],
+            )
             if p_vals == current_vals:
                 matched = key
                 break
@@ -1564,7 +1569,7 @@ class NewSeedPageQt(QWidget):
         counts: Dict[str, int] = {}
         for name, rec in self._setting_rows.items():
             cw = rec.get("changed_wrap")
-            if cw is None or name not in base or name == "fast_chests":
+            if cw is None or name not in base or name in ("fast_chests", "auto_skip_cutscenes"):
                 continue
             changed = current_vals.get(name) != base.get(name)
             cw.setVisible(changed)
@@ -1597,6 +1602,8 @@ class NewSeedPageQt(QWidget):
         seed_text = self.seed_edit.text().strip() or secrets.token_hex(8)
         self.seed_edit.setText(seed_text)
         full = dict(rando_options.validate(self._full_values))
+        auto_skip_cb = self._skip_cbs["auto_skip_cutscenes"].isChecked() if "auto_skip_cutscenes" in self._skip_cbs else False
+        full["auto_skip_cutscenes"] = bool(auto_skip_cb)
         return Settings(
             seed=seed_text,
             randomize_chests=False,
@@ -1605,6 +1612,7 @@ class NewSeedPageQt(QWidget):
             skip_locked_cutscenes=self._skip_cbs["skip_locked_cutscenes"].isChecked(),
             skip_auto_dialogues=self._skip_cbs["skip_auto_dialogues"].isChecked(),
             skip_chest_cutscenes=self._skip_cbs["skip_chest_cutscenes"].isChecked(),
+            auto_skip_cutscenes=bool(auto_skip_cb),
             skulltulas_always_present=self._game_cbs["skulltulas_always_present"].isChecked() if "skulltulas_always_present" in self._game_cbs else False,
             full=full,
         )
@@ -1731,6 +1739,7 @@ class NewSeedPageQt(QWidget):
             "skip_locked_cutscenes": self._skip_cbs["skip_locked_cutscenes"].isChecked(),
             "skip_auto_dialogues": self._skip_cbs["skip_auto_dialogues"].isChecked(),
             "skip_chest_cutscenes": self._skip_cbs["skip_chest_cutscenes"].isChecked(),
+            "auto_skip_cutscenes": self._skip_cbs["auto_skip_cutscenes"].isChecked() if "auto_skip_cutscenes" in self._skip_cbs else False,
             "full_values": coerced,
         }
 
@@ -1780,9 +1789,9 @@ class NewSeedPageQt(QWidget):
             self._game_cbs["open_forest"].setChecked(bool(payload["open_forest"]))
         if "skulltulas_always_present" in self._game_cbs:
             self._game_cbs["skulltulas_always_present"].setChecked(bool(payload["skulltulas_always_present"]))
-        for k in ("skip_locked_cutscenes", "skip_auto_dialogues", "skip_chest_cutscenes"):
+        for k in ("skip_locked_cutscenes", "skip_auto_dialogues", "skip_chest_cutscenes", "auto_skip_cutscenes"):
             if k in self._skip_cbs:
-                self._skip_cbs[k].setChecked(bool(payload[k]))
+                self._skip_cbs[k].setChecked(bool(payload.get(k, k != "auto_skip_cutscenes")))
         self._apply_full_dict(payload["full"])
 
         paired_mod = str(payload.get("linked_mod_loadout") or "").strip()
@@ -1909,6 +1918,8 @@ class NewSeedPageQt(QWidget):
                 if of_val is not None and "open_forest" in self._game_cbs:
                     self._game_cbs["open_forest"].setChecked(of_val)
                 coerced, c_notes = coerce_full_options(vals)
+                if "auto_skip_cutscenes" in vals and "auto_skip_cutscenes" in self._skip_cbs:
+                    self._skip_cbs["auto_skip_cutscenes"].setChecked(bool(coerced.get("auto_skip_cutscenes")))
                 self._active_seed_loadout = ""
                 self._apply_full_dict(coerced)
                 self._refresh_seed_loadout_pills()
@@ -1983,6 +1994,10 @@ class NewSeedPageQt(QWidget):
             self._game_cbs["skulltulas_always_present"].setChecked(bool(settings.skulltulas_always_present))
         for key, cb in self._skip_cbs.items():
             cb.setChecked(bool(getattr(settings, key, False)))
+        if "auto_skip_cutscenes" in self._skip_cbs:
+            self._skip_cbs["auto_skip_cutscenes"].setChecked(
+                bool(settings.auto_skip_cutscenes or (settings.full or {}).get("auto_skip_cutscenes"))
+            )
         if settings.full is not None:
             self._apply_full_dict(settings.full)
 

@@ -388,6 +388,10 @@ OPTIONS = [
     Option('fast_chests', 'Quality of life', 'Fast chest opening', ((False, OK), (True, OK)), False,
            'Same patch as "Chests without cutscene" in the setup: the lid opens and Link holds the item up.',
            kind='bool'),
+    Option('auto_skip_cutscenes', 'Quality of life', 'Auto-skip all cutscenes and story dialogues', ((False, OK), (True, OK)), False,
+           'Automatically bypasses gameplay timeline movies and forced story/Navi dialogue sequences without pressing + or mashing A. '
+           'Keeps all item grants, quest flags, shops, minigames, signs, gossip stones, and ending credits intact.',
+           kind='bool'),
     Option('free_scarecrow', 'Quality of life', 'Free scarecrow', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('big_poe_first_count', 'Quality of life', 'Big Poes to bring back: 1st reward', None, 5,
            'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5). To be confirmed in game.',
@@ -411,7 +415,8 @@ OUT_OF_SCOPE = ('Entrance shuffle, Master Quest, multiworld and gossip stone hin
 # without the option mean it, and seeds made before the option keep their identity.
 UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'blue_fire_arrows': False,
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
-              'ganon_trials': 'set', 'medallion_locked_trials': False}
+              'ganon_trials': 'set', 'medallion_locked_trials': False,
+              'auto_skip_cutscenes': False}
 
 
 def recorded(values):

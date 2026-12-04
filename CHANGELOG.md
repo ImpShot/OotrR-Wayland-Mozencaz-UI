@@ -1,13 +1,13 @@
 # Mozencaz OoT Remake Randomizer — Backport Changelog
 
-**Date:** 2026-12-03  
+**Date:** 2026-12-04  
 **Repository:** `/run/media/araragi/Storage 2/OotrR-Wayland-Mozencaz-UI`  
-**Generator / Patch Revision:** `GENERATOR_VERSION = 0.12.28`, `PATCH_REVISION = 4`  
+**Generator / Patch Revision:** `GENERATOR_VERSION = 0.12.29`, `PATCH_REVISION = 5`  
 **Upstream Immediate PR:** `https://github.com/Mozencaz/OotrR/pull/131` (`fix/epona-song-softlock` -> `Mozencaz/OotrR:main`)
 
 ---
 
-## 1. Gameplay Bug Fixes & RomFS Patches (`PATCH_REVISION = 4`)
+## 1. Gameplay Bug Fixes & RomFS Patches (`PATCH_REVISION = 5`)
 
 ### 1.1 Vanilla v1.1.1 Epona's Song / `Get_Epona` Softlock Fix (Submitted to Upstream `main` in PR #131)
 - **Corral Sensor Gate (`LonLonRanch_Child_NoTerrain_Prefab_5286`):** Added saved `BoolExp` `RandoEponaSong_Ready` (`Goto_HyruleCastle_IsAfter_Step03_02_Exp AND NOT HavePlayedEvent.Dm_MelodyGet_Epona`) and rewired Node 4 to `HoldGameDataGetBoolExpSimple` Output 0 so Child Malon's daytime corral sensor (`Area_9a63`) spawns reliably even if Adult Malon was spoken to first or Epona was won early ([story_fixes.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/story_fixes.py), [verify.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/randomizer/verify.py)).
@@ -25,6 +25,12 @@
 ### 1.4 Starting Hearts, Tunics & Shop Stock Handling
 - **Starting Heart Containers & Heart Pieces:** Wrote full starting hearts directly to `PlayerStatus.MaxLife` and `PlayerStatus.Life` (`starting_heart_values` in [randomizer_core.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/randomizer/randomizer_core.py)) while pushing only `pieces % 4` `Obj_Heart_Piece` actors to the pouch, and mapped starting Goron/Zora Tunics to `Armor_Adult_Goron` / `Armor_Adult_Zora`.
 - **Once-Sold Shuffled Shop Shelves & Minigame Rewards:** Preserved vanilla shop prices on unshuffled slots while pricing shuffled one-time shelves at `SHOP_PRICE` with sold-out gates cleared ([repeatable_adapter.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/repeatable_adapter.py), [shop_bottles.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/shop_bottles.py), [minigame_rewards.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/minigame_rewards.py), [song_models.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/song_models.py)).
+
+### 1.5 Auto-Skip All Cutscenes (`auto_skip_cutscenes`) & Upgraded `+`-Button Dialogue Skip Windows
+- **Auto-Skip All Cutscenes & Story Dialogues (`auto_skip_cutscenes`):** Added [auto_skip_cutscenes.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/auto_skip_cutscenes.py) (`196` patched `EventFlow`s across `OOT_NUP`):
+  - Bypasses all `85` non-ending gameplay `Dm_*` `TimelineEvent` movies (`96` `EventTransition` callsites) in place with `HavePlayedEvent.<id> = True`, routes all `15` downstream `EventQueryIsEventSkipedMostRecent` switches directly to `case 0` (`BossAppearSkip_*`, boss BGM setup, `OpeningEvent::Event25` Navi warp, camera resets), and emits 1-frame `EventEventFadeIn` calls when `FadeInTypeEventEnd != 0` while leaving `Dm_Ending_*`, `Dm_StaffCredit_*`, and `Dm_Title_*` intact.
+  - Neutralizes `1,288` forced story/Navi `DIALOGUE_ACTIONS` in place, auto-resolves the `6` pure story fake-choice prompts (`Dm_DesertColossus_0025`, `Dm_Gerudo_0025`, `Dm_HrlCastle_0035`, `Dm_HrlCastle_0050`, `Dm_MelodyGet_Saria`, `Dm_Zora_0010`), and fast-forwards `4,373` cosmetic waits/cameras/poses while keeping 100% of item grants, `Rando*` hooks, `EventRequestActor` world mechanisms, shops, minigames, signs, gossip stones, Biggoron trade, and boss exit prompts intact.
+- **Upgraded Manual `+`-Button Skip Windows for Dialogue `Dm_*` Cutscenes:** Upgraded `add_skip_windows_with_replay` and `patch_dialogues` in [qol_patches.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/patching/qol_patches.py) (`138` total skip-windowed cutscene flows, up from `65`) so when `auto_skip_cutscenes` is off and `skip_locked_cutscenes` is on, non-choice dialogue `Dm_*` cutscenes (such as `Dm_Kokiri_0060` Saria ladder and `Dm_Kokiri_0075` Deku Tree intro) safely support `+` skipping (`IsNotOpenIfSkipedMostRecent = True`, `GameSystemActor.EventCloseMessageDialog`, `UISystemActor.EventEventFadeIn`, state-write replay, and `FlowchartEvent` pause promotion) with full [verify.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/src/oot_rando/randomizer/verify.py) reconstruction ([test_auto_skip_cutscenes.py](file:///run/media/araragi/Storage%202/OotrR-Wayland-Mozencaz-UI/tests/test_auto_skip_cutscenes.py)).
 
 ---
 

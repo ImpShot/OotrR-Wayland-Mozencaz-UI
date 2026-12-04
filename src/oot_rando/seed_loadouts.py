@@ -293,6 +293,7 @@ class SeedLoadoutStore:
         skip_auto_dialogues: bool,
         skip_chest_cutscenes: bool,
         full_values: Dict[str, Any],
+        auto_skip_cutscenes: bool = False,
         linked_mod_loadout: Optional[str] = None,
     ) -> Dict[str, Any]:
         key = _clean_name(name)
@@ -309,6 +310,7 @@ class SeedLoadoutStore:
             "skip_locked_cutscenes": bool(skip_locked_cutscenes),
             "skip_auto_dialogues": bool(skip_auto_dialogues),
             "skip_chest_cutscenes": bool(skip_chest_cutscenes),
+            "auto_skip_cutscenes": bool(auto_skip_cutscenes),
             "full": serialize_full_for_json(full_values),
             "linked_mod_loadout": mod_link,
             "updated": datetime.now(timezone.utc).isoformat(),
@@ -375,6 +377,10 @@ class SeedLoadoutStore:
             "skip_locked_cutscenes": raw.get("skip_locked_cutscenes", True) is not False,
             "skip_auto_dialogues": raw.get("skip_auto_dialogues", True) is not False,
             "skip_chest_cutscenes": raw.get("skip_chest_cutscenes", True) is not False,
+            "auto_skip_cutscenes": bool(
+                raw.get("auto_skip_cutscenes") is True
+                or coerced_full.get("auto_skip_cutscenes") is True
+            ),
             "full": coerced_full,
             "linked_mod_loadout": str(raw.get("linked_mod_loadout") or "").strip(),
         }
