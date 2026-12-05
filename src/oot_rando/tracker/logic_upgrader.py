@@ -119,7 +119,7 @@ def upgrade_tracker_logic(
     for cid, row in checks_meta.items():
         if not isinstance(row, dict):
             continue
-        if cid.startswith("DreamWorld#") or cid in AFTER_GANONDORF:
+        if cid.startswith("DreamWorld#") or (cid in AFTER_GANONDORF and cid.startswith("GanonCastle#")):
             continue
         lmode = row.get("logic")
         if lmode not in ("area", "junk"):
@@ -203,7 +203,13 @@ def upgrade_tracker_logic(
         if (
             not new_members
             and lmode == "junk"
-            and cid == "HountedWasteland#crates#17072091790119450948"
+            and cid in (
+                "HountedWasteland#crates#17072091790119450948",
+                "HountedWasteland#pots#7610536230682784975",
+                "HountedWasteland#pots#4476280516446896621",
+                "HountedWasteland#pots#2769366735314972197",
+                "HountedWasteland#pots#15199213860662802000",
+            )
             and "Haunted Wasteland" in regions
         ):
             new_members = ["Child|Region|Haunted Wasteland"]
