@@ -574,6 +574,9 @@ KNOWN_CHEST_GROUPS = {f'KokiriForest#{ident}': _MIDO_CHESTS for ident in
 KNOWN_CHEST_GROUPS.update({
     'FireTemple#5634724236470386190': ('Fire Temple Near Boss Chest',),
     'ForestTemple#1171460703078800858': ('Forest Temple First Room Chest',),
+    # Water Temple 1F East timed-torch -> 3-Spike room (room 18, [43.8, 100.0, -4.5]):
+    # reached before any locked door so dungeon-restricted key rings work with vanilla Map/Compass.
+    'WaterTemple#18099019250896853049': ('Water Temple Torches Chest',),
     # Underground Heart Piece Grave chest (child + adult, [21.4, 85.8, 39.3]): pin it so it
     # never merges with Adult Dampe's 2nd-4th Race chests or N64's absent Royal Family's Tomb chest.
     'Graveyard#9622128545943056087': ('Graveyard Heart Piece Grave Chest',),

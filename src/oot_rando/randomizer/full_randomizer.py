@@ -12,7 +12,7 @@ from oot_rando.logic.rules import TRIALS, Logic, age_member, shop_needs_wallet, 
 from oot_rando.logic import rando_options
 from oot_rando.logic.rando_options import ap_settings  # noqa: F401  (moved to logic, re-exported)
 from oot_rando.game.remake_world import (PROGRESSIVE, BASE_REQUIRED, STATIC_TIER_SOURCES, static_tier_gid, item_actor,
-                          match_locations, coverage_summary, FOLDER_DUNGEON,
+                          match_locations, coverage_summary, FOLDER_DUNGEON, CHEST_RULE_EVENTS,
                           ZONE_LABELS, TRACKED_TYPES, location_zone, source_age, zone_label,
                           TREASURE_GAME_REWARD)
 from oot_rando.game.item_forms import can_take, form_actor, underwater_actor
@@ -272,8 +272,48 @@ def vname(group_id):
     return 'Remake|' + group_id
 
 
-# Ring-dungeon spots checked in game as reachable without any key (remake_world.KNOWN_CHEST_GROUPS).
-KEY_FREE_SPOTS = frozenset({'Fire Temple Near Boss Chest', 'Forest Temple First Room Chest'})
+# Ring-dungeon spots verified in the remake maps (Banc/<Dungeon>/*_Static/Dynamic) as
+# reachable from the dungeon entrance without opening any small-key chain lock.
+KEY_FREE_SPOTS = frozenset({
+    # Forest Temple (chain lock at room 0 -> 1 [0.0, 103.0, 44.6]):
+    'Forest Temple First Room Chest',
+    # Fire Temple (chain locks on right room 0 -> 1 and room 15 loop):
+    'Fire Temple Near Boss Chest',
+    # Water Temple (chain locks on West 2F/3F, Central Pillar 1F, North 1F):
+    'Water Temple Map Chest',
+    'Water Temple Compass Chest',
+    'Water Temple Torches Chest',
+    # Shadow Temple (first chain lock is down the pit in room 8 [96.0, 86.4, 1.4]):
+    'Shadow Temple Map Chest',
+    'Shadow Temple Hover Boots Chest',
+    'Shadow Temple Compass Chest',
+    'Shadow Temple Early Silver Rupee Chest',
+    # Spirit Temple (first chain locks are child room 5 and adult room 17):
+    'Spirit Temple Child Bridge Chest',
+    'Spirit Temple Child Early Torches Chest',
+    'Spirit Temple Compass Chest',
+    'Spirit Temple Early Adult Right Chest',
+    # Bottom of the Well (chain locks only on small side cells rooms 4 and 5):
+    'Bottom of the Well Compass Chest',
+    'Bottom of the Well Map Chest',
+    'Bottom of the Well Lens of Truth Chest',
+    # Gerudo Training Ground (chain locks only inside central maze room 8; right-side entry is unlocked):
+    'Gerudo Training Ground Lobby Left Chest',
+    'Gerudo Training Ground Heavy Block Second Chest',
+    'Gerudo Training Ground Maze Right Side Chest',
+    'Gerudo Training Ground Maze Right Central Chest',
+    # Ganon's Castle (only small-key chain lock is Light Trial back room 14 [-56.5, 99.7, -21.0]):
+    'Ganons Castle Forest Trial Chest',
+    'Ganons Castle Water Trial Left Chest',
+    'Ganons Castle Shadow Trial Front Chest',
+    'Ganons Castle Shadow Trial Golden Gauntlets Chest',
+    'Ganons Castle Spirit Trial Crystal Switch Chest',
+    'Ganons Castle Light Trial First Left Chest',
+    'Ganons Castle Light Trial First Right Chest',
+    'Ganons Castle Light Trial Second Left Chest',
+    'Ganons Castle Light Trial Second Right Chest',
+    'Ganons Castle Light Trial Third Left Chest',
+})
 
 
 class FillError(ValueError):
@@ -388,6 +428,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     def is_mapcompass(item):
         return item.startswith(('Map (', 'Compass ('))
 
+    ring_dungeon_keys = {small_key_item(folder) for folder in RING_DUNGEONS}
     # --- which dungeons can shuffle their keys inside themselves -----------
     key_dungeons = set()
     for kind_prefix, option in (('Small Key (', 'shuffle_smallkeys'), ('Boss Key (', 'shuffle_bosskeys')):
@@ -395,7 +436,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             continue
         by_dungeon = defaultdict(list)
         for entry in matches.values():
-            if entry['vanilla'].startswith(kind_prefix):
+            if entry['vanilla'].startswith(kind_prefix) and entry['vanilla'] not in ring_dungeon_keys:
                 by_dungeon[entry['vanilla']].append(entry)
         for item, entries in by_dungeon.items():
             ap_sources = [l for l in logic.location_names() if data.vanilla_item(l) == item]
@@ -411,7 +452,6 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     # A ring counts as every small key of its dungeon (logic.bundles).
     logic.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
     relevant |= set(ring_keys.values())
-    ring_dungeon_keys = {small_key_item(folder) for folder in RING_DUNGEONS}
     # "Removed" keys: every key is held from the start (start_dungeon_values), the
     # key chests hold filler instead.
     removed_keys = start_logic_items(options)
@@ -508,7 +548,11 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 base[location] = None
         members = (shop_virtual_members(entry, shuffled, data, logic)
                    if entry['source'] == 'shop' else rule_members(entry))
-        logic.virtual[vname(entry['id'])] = members + list(entry.get('guards', []))
+        ring_guard = ([] if (entry['folder'] not in ring_folders
+                             or (entry['ap'] and entry['id'] not in CHEST_RULE_EVENTS
+                                 and all(loc in KEY_FREE_SPOTS for loc in entry['ap'])))
+                      else ['Souls|' + _small_key(entry['folder'])])
+        logic.virtual[vname(entry['id'])] = members + list(entry.get('guards', [])) + ring_guard
         if entry['id'] not in shuffled:
             base[vname(entry['id'])] = entry['vanilla']
     for location in unmatched_ap:
