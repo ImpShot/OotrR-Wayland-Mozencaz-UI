@@ -35,7 +35,8 @@ from collections import Counter, defaultdict
 from oot_rando.game.item_forms import WORLD_CANONICAL
 from oot_rando.game.randomizer_categories import candidate_category
 from oot_rando.game.remake_world import (FOLDER_AREAS, FOLDER_DUNGEON, actor_item, map_age,
-                                        inaccessible_child_actor)
+                                        inaccessible_child_actor, source_age)
+from oot_rando.logic.rules import split_age_member
 
 GIVE_PARAMS = ('ActorName', 'ReveiveItem', 'ReceiveItem', 'TakenRewardActor', 'Actor')
 ENVIRONMENT = ('pots', 'bushes', 'rocks', 'crates', 'beehives', 'trees')
@@ -90,58 +91,149 @@ TIER3_SCRUB_DROP_ROOMS = {
 }
 # Tier 3 exact per-check guards for overworld sub-areas / Hideout / DMC / DMT / BotW side rooms.
 TIER3_EXACT_GUARDS = {
-    # DMT child rock near Dodongo's Cavern (not a Megaton Hammer rock; child Link cannot use Hammer)
+    # Death Mountain Trail rocks (child, adult & shared):
+    'DeathMountainTrail#rocks#12245920151873026789': ('Adult|Region|Death Mountain',),
     'DeathMountainTrail#rocks#14939062091580693841': ('Child|Region|Death Mountain',),
-    # Dodongo's Cavern Room 13 (Bomb Flower Platform / Climb) pots
-    'DodongoCavern#pots#10636680471375736003': ('Region|Dodongos Cavern Climb',),
-    'DodongoCavern#pots#3941834049759865192': ('Region|Dodongos Cavern Climb',),
-    # Dodongo's Cavern Room 5 tall platforms (only reachable after Eye Switch / Fire Ring -> Far Bridge)
-    'DodongoCavern#pots#10493525405478862270': ('Region|Dodongos Cavern Far Bridge',),
-    'DodongoCavern#pots#2045413023280716382': ('Region|Dodongos Cavern Far Bridge',),
-    # Hyrule Field NW Storms Grotto crates (child & adult)
-    'HyruleField#crates#1921578605840057080': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
-    'HyruleField#crates#7249046631724680605': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
-    # Gerudo Fortress Hideout crates (adult)
-    'GerudoFortress#crates#11192137055889843513': ('Region|Gerudo Fortress', 'Souls|Can Break Crate'),
-    'GerudoFortress#crates#12014882968213567359': ('Region|Hideout 2 Torches Jail', 'Souls|Can Break Crate'),
-    'GerudoFortress#crates#12729353069388613701': ('Region|Hideout 1 Torch Jail', 'Souls|Can Break Crate'),
-    # Gerudo Fortress Hideout pots (adult)
-    'GerudoFortress#pots#10284629266025908616': ('Region|Gerudo Fortress',),
-    'GerudoFortress#pots#5950791967684866655': ('Region|Hideout 1 Torch Jail',),
-    'GerudoFortress#pots#940439159177345831': ('Hideout 2 Torch Jail Pot 1',),
-    'GerudoFortress#pots#17564413325240842430': ('Region|Hideout 3 Torches Jail',),
-    'GerudoFortress#pots#2056417943849283718': ('Hideout Kitchen Pot 1',),
-    'GerudoFortress#pots#7637566006997697590': ('Hideout Break Room Pot 1',),
-    # Goron City Darunia's Chamber pot (child)
-    # Goron City Darunia's Chamber pots & Boulder Maze rocks
+    'DeathMountainTrail#rocks#15028130154350955098': ('Adult|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#8950244213799048861': ('Adult|Region|Death Mountain', 'Souls|DMT Megaton Rocks Breakable'),
+    'DeathMountainTrail#rocks#5670786033047026238': ('Adult|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#11840734680907699074': ('Child|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#9449864367576682354': ('Adult|Region|Death Mountain', 'Souls|DMT Megaton Rocks Breakable'),
+    'DeathMountainTrail#rocks#3834806024043284116': ('Adult|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#14984065111564053892': ('Region|Death Mountain', 'Souls|DMT Big Rocks Breakable'),
+    'DeathMountainTrail#rocks#18073597818631342065': ('Child|Region|Death Mountain Summit',),
+    'DeathMountainTrail#rocks#13595148908038154752': ('Child|Region|Death Mountain Summit',),
+    'DeathMountainTrail#rocks#18346525865052973000': ('Child|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#327492638871129940': ('Adult|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#399653387701256048': ('Region|Death Mountain', 'Souls|DMT Big Rocks Breakable'),
+    'DeathMountainTrail#rocks#9677582272997323629': ('Adult|Region|Death Mountain', 'Souls|DMT Megaton Rocks Breakable'),
+    'DeathMountainTrail#rocks#3405298614843554622': ('Region|Death Mountain', 'Souls|DMT Big Rocks Breakable'),
+    'DeathMountainTrail#rocks#11138816988756551783': ('Child|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#3302088556978088009': ('Child|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#13948143684682776614': ('Adult|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#2851507096200394201': ('Child|Region|Death Mountain',),
+    'DeathMountainTrail#rocks#13787606981173272160': ('Child|Region|Death Mountain Summit',),
+    # Death Mountain Crater pot & rocks (adult):
+    'DeathMountainCrater#pots#16987791207545600180': ('DMC Near GC Pot 1',),
+    'DeathMountainCrater#rocks#5461607116687866226': ('Adult|Region|DMC Central Local',),
+    'DeathMountainCrater#rocks#6987338395680713863': ('Adult|Region|DMC Central Local',),
+    'DeathMountainCrater#rocks#14216626233574515210': ('Adult|Region|DMC Central Local',),
+    'DeathMountainCrater#rocks#2109842002649137583': ('Adult|Region|DMC Upper Local', 'Souls|DMC Big Rocks Breakable'),
+    'DeathMountainCrater#rocks#8572656032555563605': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#11298927640547352220': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#12189550029126530073': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#1926142912245196445': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#4256755263998205765': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#9284120517102697436': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#14936226666394533208': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#12149948234252356692': ('Adult|Region|DMC Upper Nearby',),
+    'DeathMountainCrater#rocks#8039316352414536735': ('Adult|Region|DMC Upper Grotto',),
+    'DeathMountainCrater#rocks#163222268581924143': ('Adult|Region|DMC Upper Grotto',),
+    'DeathMountainCrater#rocks#3943721227043271732': ('Adult|Region|DMC Upper Grotto',),
+    'DeathMountainCrater#rocks#10254537967204215143': ('Adult|Region|DMC Upper Grotto',),
+    'DeathMountainCrater#rocks#10520267131921302353': ('Adult|Region|DMC Upper Grotto',),
+    'DeathMountainCrater#rocks#8740412976381850469': ('Adult|Region|DMC Ladder Area Nearby',),
+    'DeathMountainCrater#rocks#10291266372915035962': ('Adult|Region|DMC Ladder Area Nearby', 'Souls|DMC Ladder Big Rocks Breakable'),
+    # Goron City Darunia's Chamber pots & Boulder Maze rocks:
     'GoronCity#pots#10324626920382966851': ('Region|GC Darunias Chamber',),
-    'GoronCity#pots#15844472277169991248': ('Region|GC Darunias Chamber',),
-    'GoronCity#pots#5321285816867041493': ('Region|GC Darunias Chamber',),
+    'GoronCity#pots#15844472277169991248': ('Child|Region|GC Darunias Chamber',),
+    'GoronCity#pots#5321285816867041493': ('Child|Region|GC Darunias Chamber',),
     'GoronCity#rocks#1632991845137831542': ('Child|GC Maze Right Chest',),
     'GoronCity#rocks#12582170880756375404': ('Adult|GC Maze Right Chest',),
-    # Death Mountain Crater pot & small lift rocks (adult)
-    'DeathMountainCrater#pots#16987791207545600180': ('DMC Near GC Pot 1',),
-    'DeathMountainCrater#rocks#14216626233574515210': ('Region|DMC Lower Local',),
-    'DeathMountainCrater#rocks#4256755263998205765': ('Region|DMC Upper Local',),
-    'DeathMountainCrater#rocks#9284120517102697436': ('Region|DMC Upper Local',),
-    'DeathMountainCrater#rocks#14936226666394533208': ('Region|DMC Upper Local',),
-    'DeathMountainCrater#rocks#12149948234252356692': ('Region|DMC Upper Local',),
-    # Death Mountain Trail small lift rocks (child & adult)
-    'DeathMountainTrail#rocks#13948143684682776614': ('Region|Death Mountain',),
-    'DeathMountainTrail#rocks#2851507096200394201': ('Region|Death Mountain',),
-    'DeathMountainTrail#rocks#15028130154350955098': ('Region|Death Mountain',),
-    'DeathMountainTrail#rocks#5670786033047026238': ('Region|Death Mountain Summit',),
-    'DeathMountainTrail#rocks#11840734680907699074': ('Region|Death Mountain Summit',),
-    'DeathMountainTrail#rocks#3834806024043284116': ('Region|Death Mountain Summit',),
-    'DeathMountainTrail#rocks#13787606981173272160': ('Region|Death Mountain Summit',),
-    # Zora's Fountain Hidden Cave pots (child & adult)
-    'ZoraFountain#pots#11141668837643914565': ('ZF Hidden Cave Pot 1',),
-    'ZoraFountain#pots#18012345028628492631': ('ZF Hidden Cave Pot 1',),
-    # Zora's River Storms Grotto pots (child & adult)
+    # Hyrule Field & Lake Hylia pots, bushes, crates & trees:
+    'HyruleField#crates#1921578605840057080': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
+    'HyruleField#crates#7249046631724680605': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
+    'HyruleField#crates#4115284299259285529': ('Child|Region|Hyrule Field', 'Souls|Child Can Break Crate'),
+    'HyruleField#crates#4706627579492125828': ('Souls|HF Northwest Storms Grotto', 'Souls|Adult Can Break Crate'),
+    'HyruleField#crates#14654205574115276454': ('Adult|Region|HF Southeast Grotto', 'Souls|Adult Can Break Crate'),
+    'HyruleField#crates#4947448008209653397': ('Adult|Region|Hyrule Field', 'Souls|Adult Can Break Crate'),
+    'HyruleField#pots#16400245230574378269': ('Child|Region|Lake Hylia',),
+    'HyruleField#pots#8977808724731648233': ('Child|Region|Lake Hylia',),
+    'HyruleField#bushes#9816312395494594323': ('Adult|Region|HF Cow Grotto', 'Souls|Adult Can Cut Shrubs'),
+    'HyruleField#bushes#2570611913323957485': ('Child|Region|HF Cow Grotto', 'Souls|Child Can Cut Shrubs'),
+    'HyruleField#trees#10134077160590695461': ('Region|Lake Hylia',),
+    'HyruleField#trees#11761573055595605469': ('Region|Lake Hylia',),
+    'HyruleField#trees#12172729864173602555': ('Region|Lake Hylia',),
+    'HyruleField#trees#15860179658845916455': ('Region|Lake Hylia',),
+    'HyruleField#trees#1896783295569823736': ('Region|Lake Hylia',),
+    'HyruleField#trees#2533587784369545866': ('Region|Lake Hylia',),
+    'HyruleField#trees#2682599170878566033': ('Region|Lake Hylia',),
+    'HyruleField#trees#3506101641471264018': ('Region|Lake Hylia',),
+    'HyruleField#trees#4470210118987272753': ('Region|Lake Hylia',),
+    'HyruleField#trees#7859894763599850819': ('Region|Lake Hylia',),
+    # Market, Zora's River, Zora's Domain & Zora's Fountain:
+    'Market#crates#4016405848881617652': ('Child|Market Guard House Child Crate', 'Souls|Child Can Break Crate'),
     'ZoraRiver#pots#12253865241549498327': ('Region|ZR Storms Grotto',),
     'ZoraRiver#pots#13505325356541728049': ('Region|ZR Storms Grotto',),
-    # Bottom of the Well left side room pot (adjacent to Well Center Left Room Pot)
-    'BottomOfTheWell#pots#9048011454024145970': ('Bottom of the Well Left Side Pot 1',),
+    'ZoraRiver#pots#5095784848033030406': ('Child|Region|ZR Storms Grotto',),
+    'ZoraRiver#pots#8953658065056150046': ('Adult|Region|ZR Storms Grotto',),
+    'ZoraDomain#pots#17898665685256629105': ('Adult|ZD King Zora Thawed',),
+    'ZoraDomain#pots#11485316373740385896': ('Adult|ZD King Zora Thawed',),
+    'ZoraDomain#pots#9958385985924819249': ('Adult|ZD King Zora Thawed',),
+    'ZoraFountain#pots#11141668837643914565': ('ZF Hidden Cave Pot 1',),
+    # Gerudo Valley, Gerudo Fortress, Haunted Wasteland & Desert Colossus:
+    'GerudoValley#rocks#4664881360046400269': ('Adult|Region|GV Fortress Side',),
+    'GerudoValley#rocks#10113245881984180973': ('Adult|Region|GV Fortress Side',),
+    'GerudoValley#rocks#12925874919748100001': ('Adult|Region|GV Fortress Side',),
+    'GerudoValley#rocks#13616202327675692596': ('Adult|Region|GV Fortress Side',),
+    'GerudoFortress#crates#11192137055889843513': ('Adult|Region|Gerudo Fortress', 'Souls|Adult Can Break Crate'),
+    'GerudoFortress#crates#12014882968213567359': ('Adult|Hideout 2 Torch Jail Crate 1', 'Souls|Adult Can Break Crate'),
+    'GerudoFortress#crates#12729353069388613701': ('Adult|Region|Hideout 1 Torch Jail', 'Souls|Adult Can Break Crate'),
+    'GerudoFortress#crates#8713486340033920524': ('Adult|Hideout Break Room Crate 1', 'Souls|Adult Can Break Crate'),
+    'GerudoFortress#crates#2651615114908793933': ('Adult|Hideout Near Kitchen Crate 2', 'Souls|Adult Can Break Crate'),
+    'GerudoFortress#pots#5950791967684866655': ('Adult|Region|Hideout 1 Torch Jail',),
+    'GerudoFortress#pots#940439159177345831': ('Adult|Hideout 2 Torch Jail Pot 1',),
+    'GerudoFortress#pots#14446042898084265136': ('Adult|Region|Hideout 3 Torches Jail',),
+    'GerudoFortress#pots#17564413325240842430': ('Adult|Region|Hideout 3 Torches Jail',),
+    'GerudoFortress#pots#10284629266025908616': ('Adult|Region|Hideout 3 Torches Jail', 'Souls|Hideout 3 Cell Open'),
+    'GerudoFortress#pots#14149922038181651872': ('Adult|Region|Hideout 1 Torch Jail', 'Souls|Hideout 1 Cell Open'),
+    'GerudoFortress#pots#6163979871466990965': ('Adult|Region|Hideout 2 Torches Jail', 'Souls|Hideout 2 Cell Open'),
+    'GerudoFortress#pots#2601738864413660498': ('Adult|Region|Hideout 4 Torches Jail', 'Souls|Hideout 4 Cell Open'),
+    'GerudoFortress#pots#7637566006997697590': ('Adult|Hideout Break Room Pot 1',),
+    'GerudoFortress#pots#16326193461159913374': ('Adult|Hideout Break Room Pot 2',),
+    'GerudoFortress#pots#18403153827746969167': ('Adult|Hideout Kitchen Pot 2',),
+    'GerudoFortress#pots#2056417943849283718': ('Adult|Hideout Kitchen Pot 1',),
+    'HountedWasteland#crates#12727181966767362695': ('Adult|Wasteland Crate Near Colossus', 'Souls|Adult Can Break Crate'),
+    'HountedWasteland#crates#17072091790119450948': ('Child|Wasteland Crate Near Colossus', 'Souls|Child Can Break Crate'),
+    'DesertColossus#rocks#9203224707045543681': ('Adult|Colossus Freestanding PoH',),
+    'DesertColossus#rocks#4108432179731449070': ('Adult|Colossus Freestanding PoH',),
+    'DesertColossus#rocks#17813319975073074839': ('Adult|Colossus Freestanding PoH',),
+    'DesertColossus#rocks#14514022023330510682': ('Adult|Colossus Freestanding PoH',),
+    'DesertColossus#rocks#3068749159060442969': ('Adult|Colossus Freestanding PoH',),
+    'DesertColossus#rocks#2046759311695128505': ('Adult|Colossus Freestanding PoH',),
+    'DesertColossus#rocks#6141646481426607938': ('Adult|Colossus Freestanding PoH',),
+    # Dungeons (Dodongo's Cavern, Bottom of the Well, Ice Cavern, Water Temple, Spirit Temple):
+    'DodongoCavern#pots#10636680471375736003': ('Region|Dodongos Cavern Climb',),
+    'DodongoCavern#pots#3941834049759865192': ('Region|Dodongos Cavern Climb',),
+    'DodongoCavern#pots#10493525405478862270': ('Region|Dodongos Cavern Upper Lizalfos',),
+    'DodongoCavern#pots#2045413023280716382': ('Region|Dodongos Cavern Upper Lizalfos',),
+    'BottomOfTheWell#pots#9048011454024145970': ('Region|Bottom of the Well Behind Fake Walls',),
+    'BottomOfTheWell#pots#13474828754365101442': ('Bottom of the Well Underwater Left Chest',),
+    'BottomOfTheWell#pots#8241360954609403613': ('Bottom of the Well Near Entrance Pot 1',),
+    'BottomOfTheWell#pots#13514633590582184597': ('Bottom of the Well Near Entrance Pot 2',),
+    'BottomOfTheWell#pots#9098987026005330221': ('Bottom of the Well Underwater Pot',),
+    'BottomOfTheWell#pots#11422150025867601433': ('Bottom of the Well Underwater Front Chest',),
+    'BottomOfTheWell#pots#2443543311722520559': ('Region|Bottom of the Well Behind Locked Doors',),
+    'BottomOfTheWell#pots#2092886772595448761': ('Region|Bottom of the Well Behind Locked Doors',),
+    'BottomOfTheWell#pots#8604373745978042051': ('Bottom of the Well Underwater Left Chest',),
+    'BottomOfTheWell#pots#5918144893760685177': ('Bottom of the Well Underwater Left Chest',),
+    'IceCavern#pots#3105481948394149361': ('Ice Cavern Frozen Pot',),
+    'IceCavern#pots#15995328541699816119': ('Region|Ice Cavern Map Room',),
+    'IceCavern#pots#9643663083142689369': ('Region|Ice Cavern Map Room',),
+    'IceCavern#pots#7618173156337128046': ('Region|Ice Cavern Map Room',),
+    'IceCavern#pots#17314383705983097019': ('Region|Ice Cavern Behind Ice Walls',),
+    'IceCavern#pots#15011057361189787608': ('Region|Ice Cavern Behind Ice Walls',),
+    'WaterTemple#pots#116284582719887989': ('Souls|WT Lower Central Pillar Chest',),
+    'WaterTemple#pots#5604234566446979847': ('Souls|WT Lower Central Pillar Chest',),
+    'WaterTemple#pots#16356631288008319500': ('Souls|WT Lower Central Pillar Chest',),
+    'WaterTemple#pots#2730270174636576878': ('Souls|WT Lower Central Pillar Chest',),
+    'WaterTemple#pots#1279554567131519582': ('Water Temple Cracked Wall Chest',),
+    'WaterTemple#pots#4025608826386451139': ('Water Temple Cracked Wall Chest',),
+    'WaterTemple#pots#12534845042709325315': ('Water Temple Cracked Wall Chest',),
+    'WaterTemple#pots#3591228656871093720': ('Water Temple Cracked Wall Chest',),
+    'SpiritTemple#pots#2307858130780472122': ('Region|Spirit Temple Beyond Anubis Room',),
+    'SpiritTemple#pots#679707632344397059': ('Region|Spirit Temple Beyond Anubis Room',),
+    'SpiritTemple#pots#7796220661333936673': ('Region|Spirit Temple Beyond Anubis Room',),
 }
 # Tier 3 exact room-level rules for dungeon Drop__DropTable pots & bushes.
 TIER3_DUNGEON_ROOM_RULES = {
@@ -161,7 +253,7 @@ TIER3_DUNGEON_ROOM_RULES = {
     ('ForestTemple', 'pots', 4): 'Forest Temple First Stalfos Chest',
     ('ForestTemple', 'pots', 15): 'Forest Temple Well Chest',
     ('ForestTemple', 'pots', 17): 'Region|Forest Temple Bow Region',
-    ('IceCavern', 'pots', 5): 'Ice Cavern Near End Pot 1',
+    ('IceCavern', 'pots', 5): 'Region|Ice Cavern Map Room',
     ('IceCavern', 'pots', 9): 'Region|Ice Cavern Behind Ice Walls',
     ('IceCavern', 'pots', 11): 'Ice Cavern Iron Boots Chest',
     ('InsideGanonCastle', 'pots', 1): 'Region|Ganons Castle Tower',
@@ -169,9 +261,9 @@ TIER3_DUNGEON_ROOM_RULES = {
     ('InsideJabuJabuBelly', 'pots', 13): 'Jabu Jabus Belly Basement 2 Octoroks Pot 1',
     ('ShadowTemple', 'pots', 0): 'Region|Shadow Temple First Beamos',
     ('ShadowTemple', 'pots', 14): 'Region|Shadow Temple Wind Tunnel',
-    ('SpiritTemple', 'pots', 22): 'Region|Child Spirit Temple Climb',
-    ('WaterTemple', 'pots', 2): 'Region|Water Temple Lowered Water Levels',
-    ('WaterTemple', 'pots', 25): 'Region|Water Temple Cracked Wall',
+    ('SpiritTemple', 'pots', 22): 'Region|Spirit Temple Beyond Anubis Room',
+    ('WaterTemple', 'pots', 2): 'Souls|WT Lower Central Pillar Chest',
+    ('WaterTemple', 'pots', 25): 'Water Temple Cracked Wall Chest',
 }
 # The logic region a tree of each area stands in: rolling into it is all it asks. (The remake's
 # Lake Hylia and Lon Lon Ranch trees are in the Hyrule Field maps, reached whenever the field is.)
@@ -201,7 +293,7 @@ BEYOND_THE_AREA = frozenset((
     'GoronCity#pots#10324626920382966851', 'GoronCity#pots#15844472277169991248',
     'GoronCity#pots#5321285816867041493', 'DeathMountainCrater#pots#16987791207545600180',
     'ZoraFountain#pots#11141668837643914565', 'ZoraFountain#pots#18012345028628492631',
-    'ZoraRiver#pots#12253865241549498327', 'ZoraRiver#pots#13505325356541728049'))
+    'ZoraRiver#pots#12253865241549498327', 'ZoraRiver#pots#13505325356541728049')) | frozenset(TIER3_EXACT_GUARDS)
 # Of those, the ones the N64 logic has a pot or crate for (30/11): the remake's pot takes that
 # location's rule. (One AP pot may stand for the remake's child and adult copies.)
 N64_POTS = {
@@ -274,7 +366,7 @@ N64_POT_NAMES = (
     (r'^FiT Fire Maze Right Pot', 'Fire Temple Flame Maze Right Side Pot 1'),
     (r'^FiT (East Central Room|Fire Pillar Room) Pot', 'Region|Fire Temple Upper'),
     # Water Temple
-    (r'^WT 2F Lobby Cracked Wall Pot', 'Region|Water Temple Cracked Wall'),
+    (r'^WT 2F Lobby Cracked Wall Pot', 'Water Temple Cracked Wall Chest'),
     (r'^WT Compass Chest Pot', 'Water Temple Near Compass Pot 1'),
     (r'^WT River Pot', 'Water Temple River Pot 1'),
     # Shadow Temple
@@ -292,7 +384,7 @@ N64_POT_NAMES = (
     # Spirit Temple
     (r'^SpT Lobby (Left|Right) Pot 1', 'Spirit Temple Lobby Pot 1'),
     (r'^SpT Lobby (Left|Right) Pot 2', 'Spirit Temple Lobby Pot 2'),
-    (r'^SpT Armos Switch Room Pot', 'Region|Child Spirit Temple Climb'),
+    (r'^SpT Armos Switch Room Pot', 'Region|Spirit Temple Beyond Anubis Room'),
     (r'^SpT Before Child Climb Pot', 'Spirit Temple Before Child Climb Small Wooden Crate 1'),
     (r'^SpT Big Statue Room Pot 1', 'Spirit Temple Central Chamber Flying Pot 1'),
     (r'^SpT Big Statue Room Pot 2', 'Spirit Temple Central Chamber Flying Pot 2'),
@@ -758,7 +850,8 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
                     continue
                 gid = f'{folder}#{category}#{ident}'
                 add(category, 'world', gid, folder, drop, actor_item(WORLD_CANONICAL[drop], folder),
-                    {'resource': path, 'index': index, 'field': 'Drop__DropActor', 'before': drop}, ident)
+                    {'resource': path, 'index': index, 'field': 'Drop__DropActor', 'before': drop,
+                     'room': dynamic.get('DefaultDungeonRoomIndex')}, ident)
                 if 'Respawn' in name or any(dynamic.get(k) for k in ('Drop__DropTable', 'Drop__DropTableOverWrite')):
                     entries[gid]['reason'] = 'drop_table_or_respawn_variant'
                 elif any(k in dynamic for k in ('Drop__CheckActor', 'Drop__DropActor_Substitute', 'GetEventName')):
@@ -961,18 +1054,13 @@ LABEL_RULES = (
     (r'^KaK Skullhouse Grotto Hive \d$', 'Kak Open Grotto', 'Kak Grotto Beehives Breakable'),
     (r'^Colossus Silver Boulder Chest$', 'Desert Colossus', 'Colossus Silver Boulder Chest Reach'),
     (r'^Fortress Grotto Chest$', 'GF Storms Grotto', None),
-    (r'^SFM Bomb Grotto Chest$', 'SFM Wolfos Grotto', None),                     # guess
+    (r'^SFM Bomb Grotto Chest$', 'SFM Storms Grotto', 'SFM Storms Grotto Chest'),
     (r'^Well Basement Big Rock \d$', 'Bottom of the Well Main Area', 'Well Big Rocks Breakable'),
     (r'^DT Top Floor Recovery Heart \d$', 'Deku Tree Lobby', None),
     (r'^Jabu B1 Southeast Room Chest$', 'Jabu Jabus Belly Main', None),
     (r'^IC Block Puzzle SoT Chest$', 'Ice Cavern Spinning Blades', 'IC Block Puzzle SoT Chest Reach'),
     (r'^FiT Fire Wall Chase Heart \d$', 'Fire Temple Upper', None),
     (r'^FiT .*Megaton Rock', 'Fire Temple Upper', 'FiT Megaton Rocks Breakable'),
-    (r'^WT 2F East Room Chest$', 'Water Temple Dive', None),                     # guess
-    (r'^WT East 1st Floor Chest$', 'Water Temple Dive', None),                   # guess
-    (r'^WT 2F North Chest$', 'Water Temple River', None),                        # guess
-    (r'^WT Dragon Chest$', 'Water Temple Dragon Statue', None),                  # guess
-    (r'^WT Lower Central Pillar Chest$', 'Water Temple Lowered Water Levels', None),   # guess
 )
 
 
@@ -1068,6 +1156,57 @@ KNOWN_SOURCE_LOCATIONS = {
 }
 
 
+_AGED_EVENTS = {
+    'Can Cut Shrubs': ('Child Can Cut Shrubs', 'Adult Can Cut Shrubs'),
+    'Can Break Crate': ('Child Can Break Crate', 'Adult Can Break Crate'),
+    'Can Stun Deku': ('Child Can Stun Deku', 'Adult Can Stun Deku'),
+    'HF Bushes Cuttable': ('Child HF Bushes Cuttable', 'Adult HF Bushes Cuttable'),
+    'Kak Grotto Beehives Breakable': ('Child Kak Grotto Beehives Breakable', 'Adult Kak Grotto Beehives Breakable'),
+}
+
+
+def _effective_age(entry):
+    age = source_age(entry.get('variants') or ())
+    if age in ('child', 'adult'):
+        return age
+    folder = entry.get('folder')
+    if folder in ('InsideTheDekuTree', 'BottomOfTheWell', 'InsideJabuJabuBelly'):
+        return 'child'
+    if folder in ('GerudoTrainingGround', 'InsideGanonCastle'):
+        return 'adult'
+    return None
+
+
+def _aged_event(entry, event):
+    if not event or event not in _AGED_EVENTS:
+        return event
+    age = _effective_age(entry)
+    if age == 'child':
+        return _AGED_EVENTS[event][0]
+    if age == 'adult':
+        return _AGED_EVENTS[event][1]
+    return event
+
+
+def _aged_guard(entry, event):
+    return 'Souls|' + _aged_event(entry, event)
+
+
+def _normalize_exact_guards(entry, guards):
+    s_age = source_age(entry.get('variants') or ())
+    out = []
+    for g in guards:
+        if g.startswith('Souls|'):
+            ev = g.split('|', 1)[1]
+            out.append(_aged_guard(entry, ev) if ev in _AGED_EVENTS else g)
+            continue
+        only, inner = split_age_member(g)
+        # Strip explicit age prefix when source_age matches so full_randomizer.prepare
+        # validates the member and re-attaches the age prefix cleanly.
+        out.append(inner if (only and only == s_age) else g)
+    return out
+
+
 def apply_label_rules(entries, logic, used=(), unmatched=False):
     """Checks the whole-area rule leaves "logic unknown", by label (LABEL_LOCATIONS, LABEL_RULES):
     map-based sources here, chests too (full_randomizer.prepare). ``area`` entries change, and with
@@ -1091,9 +1230,10 @@ def apply_label_rules(entries, logic, used=(), unmatched=False):
         else:
             for pattern, region, event in LABEL_RULES:
                 if re.match(pattern, label):
+                    chosen_event = _aged_event(entry, event) if event else None
                     entry.update(kind='group', ap=[], reason=None,
                                  guards=list(entry.get('guards', ())) + ['Region|' + region]
-                                 + (['Souls|' + event] if event else []))
+                                 + (['Souls|' + chosen_event] if chosen_event else []))
                     break
 
 
@@ -1188,12 +1328,18 @@ def match_sources(entries, data, logic, used=()):
         else:
             for entry in members:
                 entry.update(kind='area', ap=[])  # resolved by the planner: every check of the area
+    # Exact per-check guards take highest precedence before room/area/label heuristics.
+    for entry in entries.values():
+        if entry['kind'] == 'area' and not entry.get('spot') and entry['id'] in TIER3_EXACT_GUARDS:
+            entry.update(kind='group', ap=[],
+                         guards=list(entry.get('guards', ()))
+                         + _normalize_exact_guards(entry, TIER3_EXACT_GUARDS[entry['id']]))
     for entry in entries.values():
         region = room_region(entry)
         if region and entry['kind'] == 'area' and not entry.get('spot'):
             # A pot of a room the AP world has as a region of its own: its pots ask nothing
             # but being there (AP: "Market Guard House Child Pot n": is_child).
-            extra_guards = ['Region|' + region] + (['Souls|Can Break Crate'] if entry['source'] == 'crates' else [])
+            extra_guards = ['Region|' + region] + ([_aged_guard(entry, 'Can Break Crate')] if entry['source'] == 'crates' else [])
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + extra_guards)
     for entry in entries.values():                     # the N64 rules of pots reaching the area does not give
         if entry['kind'] != 'area' or entry.get('spot'):
@@ -1203,11 +1349,17 @@ def match_sources(entries, data, logic, used=()):
         elif entry['id'] in N64_POTS and all(l in logic.location_region for l in N64_POTS[entry['id']]):
             entry.update(kind='group', ap=list(N64_POTS[entry['id']]))
         elif entry['id'] in N64_POT_REGIONS:
-            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + ['Region|' + N64_POT_REGIONS[entry['id']]])
+            extra_guards = ['Region|' + N64_POT_REGIONS[entry['id']]]
+            if entry['source'] == 'crates':
+                extra_guards.append(_aged_guard(entry, 'Can Break Crate'))
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + extra_guards)
         else:
             member = n64_pot_member(entry, logic)
             if member:
-                entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + [member])
+                extra_guards = [member]
+                if entry['source'] == 'crates' and member.startswith(('Region|', 'Souls|')):
+                    extra_guards.append(_aged_guard(entry, 'Can Break Crate'))
+                entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + extra_guards)
     for entry in entries.values():
         region = AREA_REGIONS.get(entry['folder'])
         if (entry['source'] in ('pots', 'crates') and entry['kind'] == 'area' and not entry.get('spot') and region
@@ -1215,7 +1367,7 @@ def match_sources(entries, data, logic, used=()):
             # Ryan, 30/11: a pot or crate of an overworld area is in logic once the area is
             # reached (lifting or rolling into it is all it asks), not once every check of the
             # area is. Dungeons keep the whole-dungeon rule: their pots sit behind its puzzles.
-            extra_guards = ['Region|' + region] + (['Souls|Can Break Crate'] if entry['source'] == 'crates' else [])
+            extra_guards = ['Region|' + region] + ([_aged_guard(entry, 'Can Break Crate')] if entry['source'] == 'crates' else [])
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + extra_guards)
     from oot_rando.game.check_names import entry_label
     apply_label_rules(entries, logic, used)
@@ -1241,20 +1393,19 @@ def match_sources(entries, data, logic, used=()):
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + ['Region|' + region])
     # Tier 2.1, 2.2, 3.1 & 3.2: exact region/grotto/room + tool guards for empty/DropTable actors & DT scrub drops.
     for entry in entries.values():
-        if entry['source'] == 'bushes' and entry.get('spot') and 'Souls|Can Cut Shrubs' not in entry.get('guards', ()):
-            entry['guards'] = list(entry.get('guards', ())) + ['Souls|Can Cut Shrubs']
+        if entry['source'] == 'bushes' and entry.get('spot'):
+            shrub_guard = _aged_guard(entry, 'Can Cut Shrubs')
+            if shrub_guard not in entry.get('guards', ()):
+                entry['guards'] = [g for g in entry.get('guards', ()) if g != 'Souls|Can Cut Shrubs'] + [shrub_guard]
         if entry['kind'] != 'area' or entry.get('spot'):
             continue
         folder = entry['folder']
         v0 = entry['variants'][0]
         pos = v0.get('position') or (0.0, 0.0, 0.0)
         room = v0.get('room')
-        if entry['id'] in TIER3_EXACT_GUARDS:
-            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + list(TIER3_EXACT_GUARDS[entry['id']]))
-            continue
         if v0.get('scrub_drop') and room in TIER3_SCRUB_DROP_ROOMS:
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
-                         + [TIER3_SCRUB_DROP_ROOMS[room], 'Souls|Can Stun Deku'])
+                         + [TIER3_SCRUB_DROP_ROOMS[room], _aged_guard(entry, 'Can Stun Deku')])
             continue
         if (folder, entry['source'], room) in TIER3_DUNGEON_ROOM_RULES:
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
@@ -1262,7 +1413,7 @@ def match_sources(entries, data, logic, used=()):
             continue
         if entry['source'] == 'beehives' and folder == 'KakarikoVillage':
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
-                         + ['Region|Kak Open Grotto', 'Souls|Kak Grotto Beehives Breakable'])
+                         + ['Region|Kak Open Grotto', _aged_guard(entry, 'Kak Grotto Beehives Breakable')])
         elif entry['source'] == 'bushes':
             bush_rule = None
             if folder == 'HyruleField':
@@ -1295,7 +1446,7 @@ def match_sources(entries, data, logic, used=()):
                 bush_rule = 'Bottom of the Well Basement Pot 1'
             if bush_rule:
                 entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
-                             + [bush_rule, 'Souls|Can Cut Shrubs'])
+                             + [bush_rule, _aged_guard(entry, 'Can Cut Shrubs')])
     for entry in entries.values():
         if entry['kind'] == 'junk' and not entry['reason']:
             entry['reason'] = 'no_reliable_ap_match'

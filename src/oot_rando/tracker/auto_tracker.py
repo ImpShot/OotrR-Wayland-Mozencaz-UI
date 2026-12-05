@@ -1338,51 +1338,47 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                 elif base_loc in known_locations or base_loc in valid_tokens or (base_loc.startswith('Soul (') and base_loc.endswith(')')):
                     kept_m.append(ms)
             if kept_m or not members:
-                if str(vkey) == 'Remake|InsideTheDekuTree#8579518566955184384':
-                    kept_m = [
-                        m for m in kept_m
-                        if m != 'Souls|Soul (Skulltula)|Soul (Skullwalltula)'
-                        and m != 'Souls|Soul (Region:InsideTheDekuTree)'
-                    ]
-                elif str(vkey) == 'Remake|KakarikoVillage#12902291359202819102':
-                    kept_m = ['Kak Open Grotto Chest']
-                elif str(vkey) == 'Remake|DeathMountainTrail#rocks#14939062091580693841':
-                    kept_m = [m for m in kept_m if m != 'Souls|DMT Megaton Rocks Breakable']
-                elif str(vkey) == 'Remake|DodongoCavern#11582649900854566065':
-                    kept_m = ['Dodongos Cavern Bomb Flower Platform Chest']
-                elif str(vkey) == 'Remake|DodongoCavern#8607798771661947511':
-                    kept_m = ['Region|Dodongos Cavern Lobby']
-                elif str(vkey) in (
-                    'Remake|DodongoCavern#pots#10636680471375736003',
-                    'Remake|DodongoCavern#pots#3941834049759865192',
-                ):
-                    kept_m = ['Region|Dodongos Cavern Climb']
-                elif str(vkey) in (
-                    'Remake|DodongoCavern#pots#10493525405478862270',
-                    'Remake|DodongoCavern#pots#2045413023280716382',
-                ):
-                    kept_m = ['Region|Dodongos Cavern Far Bridge']
-                elif str(vkey) in (
-                    'Remake|GoronCity#pots#15844472277169991248',
-                    'Remake|GoronCity#pots#5321285816867041493',
-                ):
-                    kept_m = ['Child|Region|GC Darunias Chamber']
-                elif str(vkey) == 'Remake|GoronCity#rocks#1632991845137831542':
-                    kept_m = ['Child|GC Maze Right Chest']
-                elif str(vkey) == 'Remake|GoronCity#rocks#12582170880756375404':
-                    kept_m = ['Adult|GC Maze Right Chest']
-                if str(vkey).startswith(('Remake|DodongoCavern#', 'Remake|DeathMountainTrail#')):
-                    cleaned_dc = []
-                    for m in kept_m:
-                        if m.startswith('Souls|'):
-                            parts = [p for p in m.split('|')[1:] if p != 'Soul (Dodongo)']
-                            if parts:
-                                cleaned_dc.append('Souls|' + '|'.join(parts))
-                        else:
-                            cleaned_dc.append(m)
-                    kept_m = cleaned_dc
                 clean_virtual[str(vkey)] = kept_m
     return exits, clean_locs, clean_virtual
+
+
+_BANC_ADULT_ZONES = frozenset({'GerudoTrainingGround', 'InsideGanonCastle'})
+_BANC_CHILD_ZONES = frozenset({'InsideTheDekuTree', 'DekuTree', 'InsideJabuJabuBelly', 'JabuJabu', 'BottomOfTheWell'})
+
+
+def infer_banc_age_only(chk=None, meta_row=None, cid=''):
+    """Infer strict single-age physical Banc placement ('child' or 'adult'), else None."""
+    chk_d = chk if isinstance(chk, dict) else {}
+    row_d = meta_row if isinstance(meta_row, dict) else {}
+    ident = str(cid or chk_d.get('id') or '').strip()
+    nm = str(chk_d.get('name') or chk_d.get('label') or row_d.get('name') or '').strip().lower()
+    if nm.endswith('(child)'):
+        return 'child'
+    if nm.endswith('(adult)'):
+        return 'adult'
+    for places in (chk_d.get('places'), row_d.get('places')):
+        if isinstance(places, list) and places:
+            ages = set()
+            all_aged = True
+            for p in places:
+                if not isinstance(p, dict):
+                    all_aged = False
+                    break
+                age = str(p.get('age') or '').strip().lower()
+                if age in ('child', 'adult'):
+                    ages.add(age)
+                else:
+                    all_aged = False
+                    break
+            if all_aged and len(ages) == 1:
+                return next(iter(ages))
+    folder = ident.split('#', 1)[0] if '#' in ident else ''
+    for zone in (folder, str(chk_d.get('zone') or ''), str(row_d.get('zone') or '')):
+        if zone in _BANC_ADULT_ZONES:
+            return 'adult'
+        if zone in _BANC_CHILD_ZONES:
+            return 'child'
+    return None
 
 
 def _is_minor_repeatable_row(gid, row):
@@ -1426,14 +1422,21 @@ class TrackerSession:
         self._minor_b64_map = None
         self._minor_persisted_cache = {}
         self._banc_age_only = {}
+        _meta_checks = (self.metadata or {}).get('checks') if isinstance(self.metadata, dict) else None
+        _meta_checks = _meta_checks if isinstance(_meta_checks, dict) else {}
+        _by_chk_id = {}
         for _chk in self.checks:
-            _cid = _chk.get('id')
-            _nm = str(_chk.get('name') or '').strip().lower()
-            if _cid:
-                if _nm.endswith('(child)'):
-                    self._banc_age_only[_cid] = 'child'
-                elif _nm.endswith('(adult)'):
-                    self._banc_age_only[_cid] = 'adult'
+            if isinstance(_chk, dict) and _chk.get('id'):
+                _cid = str(_chk['id'])
+                _by_chk_id[_cid] = _chk
+                _inferred = infer_banc_age_only(_chk, _meta_checks.get(_cid), _cid)
+                if _inferred:
+                    self._banc_age_only[_cid] = _inferred
+        for _cid, _mrow in _meta_checks.items():
+            if _cid not in self._banc_age_only:
+                _inferred = infer_banc_age_only(_by_chk_id.get(_cid), _mrow, _cid)
+                if _inferred:
+                    self._banc_age_only[_cid] = _inferred
         self._soul_reasons = {}
         self.twins = {}                  # remake check id -> its logic row's id (tracker/check_twins)
         self.game_age = None             # 'child' or 'adult' in the latest save read, None until known
@@ -1610,12 +1613,19 @@ class TrackerSession:
                     if region_name in state.reached[age] and rule(state, state.counts, age):
                         events.setdefault(event, set()).add(age)
 
+        all_event_names = {
+            event
+            for region in logic.regions.values()
+            for event, _ in region.get('events', ())
+        }
+
         def member_ok(member, age):
             if member.startswith('Souls|'):
                 return True
             only, location = split_age_member(member)
             return (not only or only == age) and logic.accessible(state, age_member(age, location))
         result = {}
+        banc_only_map = getattr(self, '_banc_age_only', None) or {}
         for gid, row in (self.metadata or {}).get('checks', {}).items():
             location = self.logic_location(gid, row)
             if not location:
@@ -1626,15 +1636,26 @@ class TrackerSession:
             else:
                 others = [m for m in members if not m.startswith('Souls|')]
                 if not others:                       # a remake event: its own rule's ages
-                    named = [m.split('|', 1)[1] for m in members if not m.startswith('Souls|Soul (')]
+                    raw_tokens = [
+                        tok
+                        for m in members
+                        if m.startswith('Souls|')
+                        for tok in m.split('|')[1:]
+                        if tok
+                    ]
+                    named = [ev for ev in raw_tokens if ev in all_event_names]
                     if not named:
-                        continue
-                    ages = set.intersection(*(events.get(name, set()) for name in named))
+                        ages = {'child', 'adult'}
+                    else:
+                        ages = set.intersection(*(events.get(name, set()) for name in named))
                 elif row.get('logic') in ('area', 'group'):
                     aged = [m for m in others if split_age_member(m)[0]] or others
                     ages = {age for age in ('child', 'adult') if any(member_ok(m, age) for m in aged)}
                 else:
                     ages = {age for age in ('child', 'adult') if all(member_ok(m, age) for m in others)}
+            banc_only = banc_only_map.get(gid)
+            if banc_only:
+                ages &= {banc_only}
             if ages:
                 result[gid] = ages
         return result
@@ -1961,6 +1982,27 @@ class TrackerSession:
                 result[gid] = 'blocked'
             else:
                 result[gid] = 'unknown'
+        has_real_regions = isinstance(getattr(logic, 'regions', None), dict)
+        ages_by_gid = {}
+        if has_real_regions:
+            reachable_gids = {gid for gid, val in result.items() if val in ('available', 'partial')}
+            ages_by_gid = self._ages_in_state(logic, state, metadata, only_gids=reachable_gids)
+            banc_only_map = getattr(self, '_banc_age_only', None) or {}
+            suspect_banc_gids = {
+                gid for gid, banc_only in banc_only_map.items()
+                if banc_only
+                and gid in result
+                and self.logic_location(gid, metadata['checks'][gid]) in known_locations
+                and (
+                    (result[gid] in ('available', 'partial') and banc_only not in ages_by_gid.get(gid, ()))
+                    or result[gid] == 'unknown'
+                )
+            }
+            if suspect_banc_gids:
+                ages_best_by_gid = self._ages_in_state(logic, best, metadata, only_gids=suspect_banc_gids)
+                for gid in suspect_banc_gids:
+                    banc_only = banc_only_map[gid]
+                    result[gid] = 'unknown' if banc_only in ages_best_by_gid.get(gid, ()) else 'blocked'
         from oot_rando.tracker.logic_upgrader import compute_group_cardinality_caps
         auto_done_ids = {
             gid for gid, row in metadata['checks'].items()
@@ -1987,9 +2029,11 @@ class TrackerSession:
                 ):
                     if bf_gid in result:
                         result[bf_gid] = 'blocked'
-        reachable_gids = {gid for gid, val in result.items() if val in ('available', 'partial')}
-        ages_by_gid = self._ages_in_state(logic, state, metadata, only_gids=reachable_gids)
-        self._latest_avail_ages = {gid: tuple(sorted(ages)) for gid, ages in ages_by_gid.items()}
+        self._latest_avail_ages = {
+            gid: tuple(sorted(ages))
+            for gid, ages in ages_by_gid.items()
+            if result.get(gid) in ('available', 'partial')
+        }
         self._available_ages = dict(self._latest_avail_ages)
         return result
 
@@ -1999,6 +2043,11 @@ class TrackerSession:
         regions_map = getattr(logic, 'regions', None)
         if not isinstance(regions_map, dict):
             return {}
+        all_event_names = {
+            event
+            for region in regions_map.values()
+            for event, _ in region.get('events', ())
+        }
         events = {}
         for region_name, region in regions_map.items():
             for event, rule in region['events']:
@@ -2032,14 +2081,15 @@ class TrackerSession:
                 guards = [m for m in members if m.startswith('Souls|')]
                 others = [m for m in members if not m.startswith('Souls|')]
                 if not others:
-                    named = [m.split('|', 1)[1] for m in members if not m.startswith('Souls|Soul (')]
-                    soul_guards = [m for m in members if m.startswith('Souls|Soul (')]
-                    if not all(member_ok(g, 'child') for g in soul_guards):
+                    if not all(member_ok(g, 'child') for g in guards):
                         ages = set()
-                    elif not named:
-                        ages = {'child', 'adult'}
                     else:
-                        ages = set.intersection(*(events.get(name, set()) for name in named))
+                        raw_tokens = [tok for m in guards for tok in m.split('|')[1:] if tok]
+                        named = [ev for ev in raw_tokens if ev in all_event_names]
+                        if not named:
+                            ages = {'child', 'adult'}
+                        else:
+                            ages = set.intersection(*(events.get(name, set()) for name in named))
                 elif not all(member_ok(g, 'child') for g in guards):
                     ages = set()
                 elif row.get('logic') in ('area', 'group'):
@@ -2363,18 +2413,20 @@ class TrackerSession:
                 resolved_path = ""
             else:
                 missing_disk_save = False
+                disk_save_error = None
                 try:
                     snapshot = load_snapshot(path)
-                except FileNotFoundError:
+                except (FileNotFoundError, OSError, ValueError) as exc:
                     if self.live is None:
                         raise
                     snapshot = {'bool': {}}
                     missing_disk_save = True
+                    disk_save_error = exc
                 if not marker or snapshot['bool'].get(int(marker)) is not True:
                     live_snap, live_digest = self._live_only_snapshot(marker)
                     if live_snap is None:
                         if missing_disk_save:
-                            raise FileNotFoundError(path)
+                            raise disk_save_error
                         with self._lock:
                             self._link = 'other'
                         return self._failure('This save is not linked to this seed. Start a new game with this seed.', reset=True)

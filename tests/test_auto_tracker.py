@@ -179,5 +179,134 @@ class AutoTrackerTests(unittest.TestCase):
             # Not "partial": the adult part of the area may be reachable, the save cannot tell.
             self.assertEqual(session.check_state('adult_area')['access'], 'unknown')
 
+    def test_live_ram_fallback_survives_corrupt_or_incomplete_disk_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            session = self.make_session(Path(directory))
+            session.live = object()
+            live_snap = self.snapshot(flags=(10,), fingerprint='live-ram-1')
+            with patch('oot_rando.tracker.auto_tracker.load_snapshot', side_effect=ValueError('Incomplete save tables.')), \
+                 patch.object(session, '_live_only_snapshot', return_value=(live_snap, 'digest-1')):
+                res = session.refresh()
+            self.assertEqual(res['automatic'], 1)
+            self.assertIn('chest', session.completed)
+            self.assertEqual(session.check_state('chest')['reward'], 'Hookshot')
+
+    def test_infer_banc_age_only_and_required_other_age_fallback(self):
+        from oot_rando.tracker.auto_tracker import infer_banc_age_only
+        from oot_rando.tracker.game_overlay import required_other_age
+
+        self.assertEqual(infer_banc_age_only({'name': 'Kokiri Pot (child)'}), 'child')
+        self.assertEqual(infer_banc_age_only({'name': 'Crate'}, {'places': [{'age': 'adult'}, {'age': 'adult'}]}), 'adult')
+        self.assertIsNone(infer_banc_age_only({'name': 'Shared Crate'}, {'places': [{'age': 'child'}, {'age': 'adult'}]}))
+        self.assertEqual(infer_banc_age_only({'id': 'GerudoTrainingGround#123', 'name': 'GTG Chest'}), 'adult')
+        self.assertEqual(infer_banc_age_only({'id': 'BottomOfTheWell#123', 'name': 'Well Chest'}), 'child')
+        self.assertIsNone(infer_banc_age_only({'id': 'DodongoCavern#123', 'name': 'DC Scarecrow'}))
+
+        st = {'completed': False, 'access': 'available', 'available_ages': ()}
+        self.assertEqual(
+            required_other_age({'id': 'GerudoTrainingGround#123', 'name': 'GTG Chest'}, st, 'child'),
+            'adult',
+        )
+        self.assertIsNone(
+            required_other_age({'id': 'GerudoTrainingGround#123', 'name': 'GTG Chest'}, st, 'adult'),
+        )
+        self.assertEqual(
+            required_other_age({'id': 'HyruleField#1', 'name': 'Tree'}, st, 'adult', {'places': [{'age': 'child'}]}),
+            'child',
+        )
+
+    def test_ages_in_state_ignores_item_souls_tokens_and_demotes_opposite_age_banc_check(self):
+        from collections import Counter
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+
+        lg = Logic(World())
+        lg.virtual['Remake|well_pitfall'] = [
+            'Souls|Well Beamos Pitfall Room Chest',
+            'Souls|Small Key (Bottom of the Well)',
+        ]
+        lg.virtual['Remake|zf_child_pot'] = ['Adult|ZF Hidden Cave Pot 1']
+        lg.virtual['Remake|tot_child_only'] = ['Adult|Region|Temple of Time']
+
+        with tempfile.TemporaryDirectory() as directory:
+            session = self.make_session(Path(directory))
+            session.checks.extend([
+                {'id': 'BottomOfTheWell#pitfall', 'name': 'Well Pitfall Chest'},
+                {'id': 'ZoraFountain#child_pot', 'name': 'ZF Pot (child)'},
+                {'id': 'TempleOfTime#child_only', 'name': 'ToT Pot (child)'},
+            ])
+            session._banc_age_only['BottomOfTheWell#pitfall'] = 'child'
+            session._banc_age_only['ZoraFountain#child_pot'] = 'child'
+            session._banc_age_only['TempleOfTime#child_only'] = 'child'
+            session.metadata['checks'].update({
+                'BottomOfTheWell#pitfall': {'collection': None, 'logic': 'group', 'location': 'Remake|well_pitfall'},
+                'ZoraFountain#child_pot': {'collection': None, 'logic': 'exact', 'location': 'Remake|zf_child_pot'},
+                'TempleOfTime#child_only': {'collection': None, 'logic': 'exact', 'location': 'Remake|tot_child_only'},
+            })
+            session._logic = lg
+            counts = Counter({
+                'Open Forest': 1,
+                'Kokiri Sword': 1,
+                'Deku Shield': 1,
+                'Slingshot': 1,
+                'Song of Storms': 1,
+                'Zeldas Lullaby': 1,
+                'Ocarina': 1,
+                'Bomb Bag': 1,
+                'Small Key (Bottom of the Well)': 3,
+                'Time Travel': 1,
+                'Progressive Scale': 2,
+                'Iron Boots': 1,
+            })
+            def fake_saved_counts(_snap, _meta, _ref, cnts, kn):
+                cnts.update(counts)
+                kn.update(counts)
+
+            with patch('oot_rando.tracker.auto_tracker.load_snapshot', return_value=self.snapshot()), \
+                 patch.object(session, 'saved_counts', side_effect=fake_saved_counts):
+                session.refresh()
+            pitfall_state = session.check_state('BottomOfTheWell#pitfall')
+            self.assertEqual(pitfall_state['access'], 'available')
+            self.assertEqual(pitfall_state['available_ages'], ('child',))
+            # Adult-only virtual members on child-only Banc checks are demoted to blocked (both state-reachable & optimistic).
+            self.assertEqual(session.check_state('ZoraFountain#child_pot')['access'], 'blocked')
+            self.assertEqual(session.check_state('TempleOfTime#child_only')['access'], 'blocked')
+
+    def test_group_cardinality_caps_across_all_cluster_gids_and_upgrader_souls_preservation(self):
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+        from oot_rando.tracker.logic_upgrader import compute_group_cardinality_caps, upgrade_tracker_logic
+
+        lg = Logic(World())
+        lg.virtual['Remake|g1'] = ['Child|GC Maze Right Chest', 'Adult|GC Maze Left Chest']
+        lg.virtual['Remake|g2'] = ['Adult|GC Maze Right Chest', 'Adult|GC Maze Left Chest']
+        meta = {
+            'checks': {
+                'GoronCity#1': {'logic': 'group', 'location': 'Remake|g1'},
+                'GoronCity#2': {'logic': 'group', 'location': 'Remake|g2'},
+            }
+        }
+        # Child with Bomb Bag reaches Child|GC Maze Right Chest on g1 even if Adult has no Hammer/Time Travel on g2.
+        st_now, _, _ = lg.sweep({}, lg.new_state({'Bomb Bag': 1}))
+        st_best, _, _ = lg.sweep({}, lg.new_state({'Bomb Bag': 1, 'Time Travel': 1, 'Megaton Hammer': 1}))
+        result = {'GoronCity#1': 'partial', 'GoronCity#2': 'partial'}
+        caps = compute_group_cardinality_caps(lg, st_now, st_best, meta, set(), result)
+        self.assertEqual(caps['GoronCity#1'][1], 1)
+        self.assertEqual(caps['GoronCity#2'][1], 1)
+
+        # Once 1 of the 2 checks is completed, remaining open count drops to 0 -> unknown (since best reaches 2).
+        result2 = {'GoronCity#1': 'available', 'GoronCity#2': 'partial'}
+        compute_group_cardinality_caps(lg, st_now, st_best, meta, {'GoronCity#1'}, result2)
+        self.assertEqual(result2['GoronCity#2'], 'unknown')
+
+        # Verify upgrade_tracker_logic preserves Souls| guards on area checks and upgrades single-age crate events.
+        lg2 = Logic(World())
+        lg2.virtual['Remake|HyruleCastle#crates#1'] = ['Region|Market', 'Souls|Can Break Crate']
+        up_checks = [{'id': 'HyruleCastle#crates#1', 'name': 'Castle Crate (child)', 'places': [{'age': 'child'}]}]
+        up_meta = {'checks': {'HyruleCastle#crates#1': {'logic': 'area', 'location': 'Remake|HyruleCastle#crates#1'}}}
+        upgrade_tracker_logic(up_checks, up_meta, lg2)
+        self.assertIn('Souls|Child Can Break Crate', lg2.virtual['Remake|HyruleCastle#crates#1'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,10 +1,9 @@
-"""Runtime logic rule upgrader & group cardinality deduplicator for TrackerSession & overlays.
+"""Runtime logic rule pin/cardinality helpers for TrackerSession & overlays.
 
-Upgrades pre-0.12.28 whole-dungeon ``logic == 'area'`` checks, maps ``logic == 'junk'``
-playable checks whose vanilla ``Drop__CheckActor`` left ``KNOWN_CHEST_LOCATIONS`` skipped,
-pins multi-member ``logic == 'group'`` rules 1-to-1 (both directly by check label and via
-bijection elimination), and computes cardinality-capped group bounds so partially open
-groups never inflate ``Now`` / ``Overall`` area check counts.
+Pins multi-member ``logic == 'group'`` rules 1-to-1 (both directly by check label and via
+bijection elimination), upgrades ``area``/``junk`` checks from current source tables, and
+computes cardinality-capped group bounds so partially open groups never inflate
+``Now`` / ``Overall`` area check counts.
 """
 from __future__ import annotations
 
@@ -60,7 +59,21 @@ EXACT_GROUP_LABEL_ALIASES: dict[str, str] = {
     "spt gs child side metal fence": "Spirit Temple GS Metal Fence",
     "spt gs hall after child sun block room": "Spirit Temple GS Hall After Sun Block Room",
     "spt child sun block room chest": "Spirit Temple Sun Block Room Chest",
+    "lh gs lab bean patch": "LH GS Bean Patch",
+    "spt child lizalfos room chest": "Spirit Temple Child Climb East Chest",
+    "spt first mirror chest": "Spirit Temple First Mirror Left Chest",
+    "spt after armos switch hidden chest 1": "Spirit Temple Hallway Left Invisible Chest",
+    "spt after armos switch hidden chest 2": "Spirit Temple Hallway Right Invisible Chest",
+    "spt topmost sun chest": "Spirit Temple Topmost Chest",
 }
+
+_AGE_SCOPABLE_EVENTS: frozenset[str] = frozenset({
+    "Can Cut Shrubs",
+    "Can Break Crate",
+    "Can Stun Deku",
+    "Kak Grotto Beehives Breakable",
+    "HF Bushes Cuttable",
+})
 
 
 def _norm_label(text: str) -> str:
@@ -74,7 +87,6 @@ def _candidate_norm_labels(cname: str) -> set[str]:
     if not nl:
         return set()
     cands = {nl}
-    # Strip trailing replica index when multiple remake chests map to one AP room name (e.g. 'FiT Scarecrow Chest 1..3')
     stripped_num = re.sub(r"\s+\d+$", "", nl)
     if stripped_num and stripped_num != nl:
         cands.add(stripped_num)
@@ -90,6 +102,34 @@ def _candidate_norm_labels(cname: str) -> set[str]:
     return cands
 
 
+def _upgrade_age_scoped_event_guards(
+    members: list[str],
+    single_age: str | None,
+    known_events: set[str],
+) -> list[str]:
+    if single_age not in ("child", "adult") or not members:
+        return members
+    age_title = "Child" if single_age == "child" else "Adult"
+    upgraded: list[str] = []
+    for mem in members:
+        ms = str(mem)
+        if not ms.startswith("Souls|"):
+            upgraded.append(ms)
+            continue
+        new_toks: list[str] = []
+        for tok in ms.split("|")[1:]:
+            if tok in _AGE_SCOPABLE_EVENTS:
+                cand = f"{age_title} {tok}"
+                new_toks.append(cand if cand in known_events else tok)
+            else:
+                new_toks.append(tok)
+        if new_toks:
+            cand_m = "Souls|" + "|".join(new_toks)
+            if cand_m not in upgraded:
+                upgraded.append(cand_m)
+    return upgraded
+
+
 def upgrade_tracker_logic(
     checks_list: list[dict[str, Any]] | None,
     metadata: dict[str, Any] | None,
@@ -103,6 +143,8 @@ def upgrade_tracker_logic(
     if not isinstance(raw_checks, dict) or not raw_checks:
         return stats
 
+    from oot_rando.tracker.auto_tracker import infer_banc_age_only
+
     by_id: dict[str, dict[str, Any]] = {}
     for c in checks_list or ():
         if isinstance(c, dict) and c.get("id"):
@@ -114,8 +156,14 @@ def upgrade_tracker_logic(
     }
     loc_regions = getattr(logic, "location_region", None) or {}
     regions = getattr(logic, "regions", None) or {}
+    known_events: set[str] = {
+        ev
+        for r in regions.values()
+        if isinstance(r, dict)
+        for ev, _ in (r.get("events") or ())
+    }
 
-    # Pass 1: Upgrade legacy 'area' checks and unmapped playable 'junk' checks
+    # Pass 1: Upgrade 'area' checks and unmapped playable 'junk' checks using current source tables
     for cid, row in checks_meta.items():
         if not isinstance(row, dict):
             continue
@@ -127,15 +175,20 @@ def upgrade_tracker_logic(
 
         chk = by_id.get(cid) or {}
         cname = str(chk.get("name") or chk.get("label") or "")
-        age_sfx = ""
+        inferred_age = infer_banc_age_only(chk, row, cid)
+        # Only emit explicit Child|/Adult| prefix when explicitly single-age by name or places
         low_cname = cname.rstrip().lower()
-        if low_cname.endswith("(child)"):
-            age_sfx = "Child|"
-        elif low_cname.endswith("(adult)"):
-            age_sfx = "Adult|"
+        has_explicit_age = low_cname.endswith(("(child)", "(adult)")) or bool(chk.get("places") or row.get("places"))
+        age_sfx = (
+            "Child|"
+            if (has_explicit_age and inferred_age == "child")
+            else ("Adult|" if (has_explicit_age and inferred_age == "adult") else "")
+        )
         clean_lbl = re.sub(r"\s*\((?:child|adult)\)\s*$", "", cname, flags=re.IGNORECASE).strip()
         folder = cid.split("#", 1)[0] if "#" in cid else ""
         vkey = str(row.get("location") or f"Remake|{cid}")
+        cur_v = list(virt.get(vkey) or [])
+        existing_soul_guards = [str(m) for m in cur_v if str(m).startswith("Souls|")]
 
         new_members: list[str] | None = None
         new_mode = "exact"
@@ -149,13 +202,23 @@ def upgrade_tracker_logic(
             new_members = [KNOWN_SOURCE_LOCATIONS[cid]]
         elif cid in TIER3_EXACT_GUARDS:
             t3_mems = [
-                (age_sfx + m if (age_sfx and not m.startswith("Souls|")) else m)
+                (age_sfx + m if (age_sfx and not m.startswith("Souls|") and not split_age_member(m)[0]) else m)
                 for m in TIER3_EXACT_GUARDS[cid]
-                if m.startswith(("Souls|", "Region|")) or m in loc_regions
+                if m.startswith(("Souls|", "Region|"))
+                or split_age_member(m)[1].startswith("Region|")
+                or split_age_member(m)[1] in loc_regions
             ]
             if t3_mems:
                 new_members = t3_mems
-                new_mode = "exact" if (len(t3_mems) == 1 and not t3_mems[0].startswith(("Souls|", "Region|"))) else "group"
+                new_mode = (
+                    "exact"
+                    if (
+                        len(t3_mems) == 1
+                        and not t3_mems[0].startswith(("Souls|", "Region|"))
+                        and not split_age_member(t3_mems[0])[1].startswith("Region|")
+                    )
+                    else "group"
+                )
         elif cid.startswith("cow#"):
             cow_name = cid.split("#", 1)[1]
             for s_name, _s_folder, _center, _rad, ap_loc, cow_guards in COW_SPOTS:
@@ -200,27 +263,23 @@ def upgrade_tracker_logic(
                     new_mode = "group"
                     break
 
-        if (
-            not new_members
-            and lmode == "junk"
-            and cid in (
-                "HountedWasteland#crates#17072091790119450948",
-                "HountedWasteland#pots#7610536230682784975",
-                "HountedWasteland#pots#4476280516446896621",
-                "HountedWasteland#pots#2769366735314972197",
-                "HountedWasteland#pots#15199213860662802000",
-            )
-            and "Haunted Wasteland" in regions
-        ):
-            new_members = ["Child|Region|Haunted Wasteland"]
-            new_mode = "group"
-
         if not new_members and lmode == "area" and folder in AREA_REGIONS and AREA_REGIONS[folder] in regions:
             reg = AREA_REGIONS[folder]
             new_members = [(age_sfx + "Region|" + reg) if age_sfx else ("Region|" + reg)]
             new_mode = "group"
 
         if new_members:
+            if lmode == "area" and existing_soul_guards:
+                for sg in existing_soul_guards:
+                    if sg not in new_members:
+                        new_members.append(sg)
+                if new_mode == "exact" and any(
+                    not tok.startswith(("Soul (", "Small Key ("))
+                    for m in new_members
+                    if m.startswith("Souls|")
+                    for tok in m.split("|")[1:]
+                ):
+                    new_mode = "group"
             virt[vkey] = new_members
             row["location"] = vkey
             row["logic"] = new_mode
@@ -238,6 +297,7 @@ def upgrade_tracker_logic(
                 split_age_member(str(m))[1]
                 for m in cur_v
                 if not str(m).startswith(("Souls|", "Region|"))
+                and not split_age_member(str(m))[1].startswith("Region|")
             )
         )
         if len(base_ap) > 1:
@@ -251,8 +311,18 @@ def upgrade_tracker_logic(
             row = checks_meta[cid]
             vkey = str(row.get("location") or "")
             cur_v = virt.get(vkey) or []
-            guards = [str(m) for m in cur_v if str(m).startswith(("Souls|", "Region|"))]
-            ap_mems = [str(m) for m in cur_v if not str(m).startswith(("Souls|", "Region|"))]
+            guards = [
+                str(m)
+                for m in cur_v
+                if str(m).startswith(("Souls|", "Region|"))
+                or split_age_member(str(m))[1].startswith("Region|")
+            ]
+            ap_mems = [
+                str(m)
+                for m in cur_v
+                if not str(m).startswith(("Souls|", "Region|"))
+                and not split_age_member(str(m))[1].startswith("Region|")
+            ]
             cname = str((by_id.get(cid) or {}).get("name") or (by_id.get(cid) or {}).get("label") or "")
             cands = _candidate_norm_labels(cname)
             if not cands:
@@ -291,8 +361,18 @@ def upgrade_tracker_logic(
                     continue
                 vkey = str(checks_meta[cid]["location"])
                 cur_v = virt.get(vkey) or []
-                guards = [str(m) for m in cur_v if str(m).startswith(("Souls|", "Region|"))]
-                ap_mems = [str(m) for m in cur_v if not str(m).startswith(("Souls|", "Region|"))]
+                guards = [
+                    str(m)
+                    for m in cur_v
+                    if str(m).startswith(("Souls|", "Region|"))
+                    or split_age_member(str(m))[1].startswith("Region|")
+                ]
+                ap_mems = [
+                    str(m)
+                    for m in cur_v
+                    if not str(m).startswith(("Souls|", "Region|"))
+                    and not split_age_member(str(m))[1].startswith("Region|")
+                ]
                 kept = [m for m in ap_mems if split_age_member(m)[1] not in unique_claims]
                 if kept and len(kept) < len(ap_mems):
                     virt[vkey] = [*kept, *guards]
@@ -302,6 +382,25 @@ def upgrade_tracker_logic(
                         stats["group_pinned"] += 1
                     else:
                         stats["group_narrowed"] += 1
+
+    # Pass 3: Upgrade generic shrub/crate/stun/beehive/bush events on single-age checks
+    if known_events:
+        for cid, row in checks_meta.items():
+            if not isinstance(row, dict):
+                continue
+            vkey = str(row.get("location") or "")
+            cur_v = virt.get(vkey)
+            if not cur_v:
+                continue
+            single_age = infer_banc_age_only(by_id.get(cid), row, cid)
+            if not single_age:
+                non_souls = [str(m) for m in cur_v if not str(m).startswith("Souls|")]
+                if non_souls:
+                    prefixes = {split_age_member(m)[0] for m in non_souls}
+                    if len(prefixes) == 1 and None not in prefixes:
+                        single_age = next(iter(prefixes))
+            if single_age in ("child", "adult"):
+                virt[vkey] = _upgrade_age_scoped_event_guards(cur_v, single_age, known_events)
 
     logic.virtual = virt
     metadata["checks"] = checks_meta
@@ -316,15 +415,7 @@ def compute_group_cardinality_caps(
     completed_ids: set[str],
     result: dict[str, str],
 ) -> dict[str, tuple[str, int]]:
-    """Apply bijection cardinality exhaustion to ``result`` and return ``{gid: (group_key, remaining_open_cap)}``.
-
-    When ``k`` checks share ``k`` AP locations (1-to-1 bijection) and ``r < k`` of those AP
-    locations are reachable in ``state``:
-    - If ``completed_in_group >= r``, all reachable slots in the group have already been collected,
-      so any remaining uncompleted checks in the group become ``'blocked'`` (or ``'unknown'`` if ``best`` reaches more).
-    - Otherwise, at most ``r - completed_in_group`` of the remaining ``'partial'`` checks in that
-      group can actually be collected right now, capping Area HUD counts accurately.
-    """
+    """Apply bijection cardinality exhaustion to ``result`` and return ``{gid: (group_key, remaining_open_cap)}``."""
     group_caps: dict[str, tuple[str, int]] = {}
     if logic is None or getattr(logic, "data", None) is None or not isinstance(metadata, dict):
         return group_caps
@@ -335,7 +426,6 @@ def compute_group_cardinality_caps(
     for gid, row in checks_meta.items():
         if not isinstance(row, dict):
             continue
-        # Any un-upgraded whole-dungeon 'area' fallback on a real World is uncertain ('unknown'), not 'partial'
         if row.get("logic") == "area" and result.get(gid) == "partial":
             result[gid] = "unknown"
             continue
@@ -348,6 +438,7 @@ def compute_group_cardinality_caps(
                 split_age_member(str(m))[1]
                 for m in cur_v
                 if not str(m).startswith(("Souls|", "Region|"))
+                and not split_age_member(str(m))[1].startswith("Region|")
             )
         )
         if len(base_ap) > 1:
@@ -357,14 +448,32 @@ def compute_group_cardinality_caps(
     for (folder, base_ap), gids in clusters.items():
         if len(gids) != len(base_ap):
             continue
-        # Count distinct base AP members reachable in current state and optimistic best state
-        sample_v = virt.get(str(checks_meta[gids[0]].get("location") or "")) or []
-        guards = [str(m) for m in sample_v if str(m).startswith(("Souls|", "Region|"))]
-        if not all(logic.accessible(state, g) for g in guards):
-            continue
-        ap_mems = [str(m) for m in sample_v if not str(m).startswith(("Souls|", "Region|"))]
-        reach_now = sum(1 for m in ap_mems if logic.accessible(state, m))
-        reach_best = sum(1 for m in ap_mems if logic.accessible(best, m))
+        now_bases: set[str] = set()
+        best_bases: set[str] = set()
+        for g in gids:
+            gv = virt.get(str(checks_meta[g].get("location") or "")) or []
+            g_guards = [
+                str(m)
+                for m in gv
+                if str(m).startswith(("Souls|", "Region|"))
+                or split_age_member(str(m))[1].startswith("Region|")
+            ]
+            g_others = [
+                str(m)
+                for m in gv
+                if not str(m).startswith(("Souls|", "Region|"))
+                and not split_age_member(str(m))[1].startswith("Region|")
+            ]
+            if all(logic.accessible(state, gd) for gd in g_guards):
+                for m in g_others:
+                    if logic.accessible(state, m):
+                        now_bases.add(split_age_member(m)[1])
+            if all(logic.accessible(best, gd) for gd in g_guards):
+                for m in g_others:
+                    if logic.accessible(best, m):
+                        best_bases.add(split_age_member(m)[1])
+        reach_now = len(now_bases)
+        reach_best = len(best_bases)
         done_in_grp = sum(1 for g in gids if g in completed_ids)
         rem_open = max(0, reach_now - done_in_grp)
         gkey = f"{folder}#grp#{hash(base_ap)}"

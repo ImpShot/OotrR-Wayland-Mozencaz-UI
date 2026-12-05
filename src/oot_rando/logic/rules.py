@@ -299,6 +299,8 @@ class Logic:
                 if location == 'ToT Master Sword':
                     rule = REMAKE_LOCATION_RULES.get('Master Sword Pedestal', rule)
                 rule = REMAKE_LOCATION_RULES.get(location, rule)
+                if not REMAKE_LOCATION_RULES and location == 'Market Night Green Rupee Crate 3':
+                    rule = rule.replace('at_night (', 'at_night and (')
                 if location == 'Dodongos Cavern GS Side Room Near Lower Lizalfos':
                     dc_liz = extra_exit_requirements.get(
                         ('Dodongos Cavern Before Upper Lizalfos', 'Dodongos Cavern Upper Lizalfos'), ()
@@ -320,7 +322,7 @@ class Logic:
                 compiled['locations'].append((location, compiled_rule))
                 self.location_region.setdefault(location, name)
                 self.location_rules.setdefault(location, []).append((name, compiled_rule))
-            for event, rule in dict(region.get('events', {}), **self.remake_events.get(name, {})).items():
+            for event, rule in {**region.get('events', {}), **self.remake_events.get(name, {})}.items():
                 compiled['events'].append((event, self.compile(rule)))
             self.regions[name] = compiled
         self._region = None
@@ -430,7 +432,9 @@ class Logic:
                 return node
             if name == 'region_has_shortcuts':
                 return ast.Constant(False)
-            if name in ('at_night',):
+            if name in ('at_night', 'at_day', 'at_dampe_time'):
+                if node.args:
+                    raise ValueError('Invalid rule call: ' + name)
                 return ast.Name(name, ast.Load())
             if name in self.helpers:
                 params, body = self.helpers[name]

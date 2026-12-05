@@ -768,7 +768,7 @@ def check_matches_overlay_area(chk, area_name: str | None) -> bool:
     return _check_matches_overlay_area(chk, _canonical_overlay_area(area_name))
 
 
-def required_other_age(chk, st, current_age: str | None) -> str | None:
+def required_other_age(chk, st, current_age: str | None, meta_row=None) -> str | None:
     """Return 'adult' or 'child' when an uncompleted available/partial check requires swapping age, else None."""
     age = str(current_age or "").strip().casefold()
     if age not in ("child", "adult"):
@@ -787,6 +787,10 @@ def required_other_age(chk, st, current_age: str | None) -> str | None:
         if age in avail_ages:
             return None
         return other
+    from oot_rando.tracker.auto_tracker import infer_banc_age_only
+    banc_only = infer_banc_age_only(chk, meta_row)
+    if banc_only and banc_only != age:
+        return banc_only
     return None
 
 

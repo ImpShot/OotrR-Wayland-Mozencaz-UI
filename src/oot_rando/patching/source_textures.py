@@ -375,9 +375,17 @@ def persist_skulltula_dead_flags(gamedata_raw, gs_records):
         return gamedata_raw
     document = codec.load(gamedata_raw)
     changed = False
+    newly_saved = 0
     for row in document['root'].get('Data', {}).get('Bool', ()):
         if row.get('Hash') in target_hashes:
+            if row.get('SaveFileIndex') != 0:
+                newly_saved += 1
             row['SaveFileIndex'] = 0
             row['ResetTypeValue'] = 24
             changed = True
+    if newly_saved and 'MetaData' in document['root']:
+        grown = 8 * newly_saved
+        meta = document['root']['MetaData']
+        meta['SaveDataSize'][0] += grown
+        meta['SaveDataOffsetPos'][0] += grown
     return codec.dump(document) if changed else gamedata_raw

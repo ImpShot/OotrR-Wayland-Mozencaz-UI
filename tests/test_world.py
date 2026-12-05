@@ -23,7 +23,7 @@ class WorldTests(unittest.TestCase):
         # KF Shop Blue Rupee (is_child), Graveyard Dampe Race Chest event, Goron City fixes,
         # and Bombchu logic gated behind Bomb Bag.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), '312f946aef045f7a7dc11fc3e2570714edfaad9ee167114869154b5f3fbaa99d')
+        self.assertEqual(self.world.fingerprint(), 'e1d855770b34e2d5e760a2281824ab19b47c3dd513b9aa3e64aacdf097f6998c')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)
