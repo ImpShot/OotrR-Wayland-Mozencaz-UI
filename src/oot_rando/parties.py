@@ -128,6 +128,7 @@ def _operation(function):
                 finally:
                     self._lock_depth = 0
                     if os.name == 'nt':
+                        handle.seek(0)
                         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                     else:
                         fcntl.flock(handle, fcntl.LOCK_UN)

@@ -117,13 +117,35 @@ def is_port_process(image_path):
     return path.parent != Path('.') and game_folder(path) is not None
 
 
+def is_longshot_profile_folder(folder):
+    """True when ``folder`` is a Longshot 2.0 profile directory (``profile.json`` or ``settings.ini``)."""
+    if not folder:
+        return False
+    p = Path(folder)
+    try:
+        return p.is_dir() and ((p / 'profile.json').is_file() or (p / 'settings.ini').is_file())
+    except OSError:
+        return False
+
+
 def options_ini(folder):
-    """The port's options ini: ``<exe stem>_options.ini``, else any ``*_options.ini``, else Hookshot's."""
+    """The port's options ini: Longshot 2.0 ``settings.ini`` / ``config/settings.ini``, ``<exe stem>_options.ini``, any ``*_options.ini``, else Hookshot's."""
     folder = Path(folder)
+    try:
+        if (folder / 'settings.ini').is_file() or (folder / 'profile.json').is_file():
+            return folder / 'settings.ini'
+        if (folder / 'config' / 'settings.ini').is_file():
+            return folder / 'config' / 'settings.ini'
+    except OSError:
+        pass
     exe = port_exe(folder) if folder.is_dir() else None
     own = folder / (exe.stem.lower() + '_options.ini') if exe else folder / DEFAULT_OPTIONS
     if own.exists():
         return own
+    for legacy_name in ('longshot_options.ini', 'hookshot_options.ini'):
+        cand = folder / legacy_name
+        if cand.is_file():
+            return cand
     try:
         found = sorted(folder.glob('*_options.ini'))
     except OSError:

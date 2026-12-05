@@ -4,7 +4,18 @@ closed checks and the live tracker). ``tracker/live_memory.py`` reads their memo
 from pathlib import PureWindowsPath
 
 
-EMULATOR_EXES = {'lichii.exe', 'ryuchii.exe', 'eden.exe', 'yuzu.exe', 'suyu.exe', 'citron.exe', 'sudachi.exe'}
+EMULATOR_EXES = {
+    'lichii.exe',
+    'ryuchii.exe',
+    'eden.exe',
+    'yuzu.exe',
+    'suyu.exe',
+    'citron.exe',
+    'sudachi.exe',
+    'ryujinx.exe',
+    'ryujinx.ava.exe',
+    'ryubing.exe',
+}
 
 
 EXTRA_EMULATORS_KEY = 'extra_emulators'   # gui_state.json: executables the player added (Setup page)

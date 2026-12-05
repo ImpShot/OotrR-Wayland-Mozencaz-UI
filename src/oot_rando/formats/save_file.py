@@ -170,8 +170,8 @@ def load_snapshot(path, attempts=3):
             snapshot.update(path=str(path), mtime_ns=second_stat.st_mtime_ns,
                             size=second_stat.st_size, source='save')
             return snapshot
-        except SaveChangedError:
+        except (SaveChangedError, PermissionError):
             if attempt == attempts - 1:
                 raise
-            time.sleep(0.02)
+            time.sleep(0.03 * (attempt + 1))
     raise AssertionError('unreachable')

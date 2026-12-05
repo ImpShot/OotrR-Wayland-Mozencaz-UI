@@ -3,7 +3,8 @@ import ctypes
 import json
 import math
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
 import shutil
 import subprocess
 import sys
@@ -65,6 +66,7 @@ def _blend_tile_fill(tb: QColor, tbd: QColor, alpha: int) -> QColor:
 
 
 _GAME_RECT_CACHE: List[Any] = [0.0, None, None]
+_GAME_WIN32_SCREEN: List[Any] = [None]
 _WIN32_SINGLETON: List[Any] = [None]
 _KWIN_BRIDGE: List[Any] = [None]
 _KWIN_WATCHDOG_TS: List[float] = [0.0]
@@ -86,6 +88,8 @@ def _set_win32_noactivate(widget: Any, noactivate: bool) -> None:
     if os.name != "nt" or widget is None:
         return
     try:
+        from ctypes import wintypes
+
         hwnd = int(widget.winId())
         if not hwnd:
             return
@@ -95,42 +99,269 @@ def _set_win32_noactivate(widget: Any, noactivate: bool) -> None:
         get_long = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
         set_long = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
         if hasattr(get_long, "argtypes"):
-            get_long.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            get_long.argtypes = [wintypes.HWND, ctypes.c_int]
             get_long.restype = ctypes.c_ssize_t
         if hasattr(set_long, "argtypes"):
-            set_long.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+            set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
             set_long.restype = ctypes.c_ssize_t
-        cur = int(get_long(ctypes.c_void_p(hwnd), gwl_exstyle))
+        cur = int(get_long(wintypes.HWND(hwnd), gwl_exstyle))
         want = (cur | ws_ex_noactivate) if noactivate else (cur & ~ws_ex_noactivate)
         if cur != want:
-            set_long(ctypes.c_void_p(hwnd), gwl_exstyle, want)
+            set_long(wintypes.HWND(hwnd), gwl_exstyle, want)
     except Exception:
         pass
 
 
+def win32_physical_rect_to_qt_logical(
+    hwnd: int,
+    physical_rect: Tuple[int, int, int, int],
+    screens: Optional[list] = None,
+) -> Tuple[Any, Tuple[int, int, int, int]]:
+    """Convert a Win32 physical pixel rect ``(gx, gy, gw, gh)`` to ``(QScreen, logical_rect)``."""
+    gx, gy, gw, gh = (
+        int(physical_rect[0]),
+        int(physical_rect[1]),
+        int(physical_rect[2]),
+        int(physical_rect[3]),
+    )
+    if screens is None:
+        try:
+            from PySide6.QtGui import QGuiApplication
+
+            app = QGuiApplication.instance()
+            screens = list(QGuiApplication.screens()) if app is not None else []
+        except Exception:
+            screens = []
+    else:
+        screens = list(screens)
+
+    if os.name != "nt":
+        scr_fb = _screen_for_rect((gx, gy, gw, gh), screens) if screens else None
+        if scr_fb is None and screens:
+            scr_fb = screens[0]
+        return (scr_fb, (gx, gy, max(1, gw), max(1, gh)))
+
+    rc_left: Optional[int] = None
+    rc_top: Optional[int] = None
+    rc_w: int = 0
+    rc_h: int = 0
+    sz_device = ""
+
+    try:
+        from ctypes import wintypes
+
+        class _MONITORINFOEXW(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+                ("szDevice", ctypes.c_wchar * 32),
+            ]
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        mon_from_win = user32.MonitorFromWindow
+        if hasattr(mon_from_win, "argtypes"):
+            mon_from_win.argtypes = [wintypes.HWND, wintypes.DWORD]
+            mon_from_win.restype = wintypes.HMONITOR
+
+        mon_from_pt = user32.MonitorFromPoint
+        if hasattr(mon_from_pt, "argtypes"):
+            mon_from_pt.argtypes = [wintypes.POINT, wintypes.DWORD]
+            mon_from_pt.restype = wintypes.HMONITOR
+
+        get_mon_info = user32.GetMonitorInfoW
+        if hasattr(get_mon_info, "argtypes"):
+            get_mon_info.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+            get_mon_info.restype = wintypes.BOOL
+
+        monitor_default_nearest = 2
+        hmon = mon_from_win(wintypes.HWND(int(hwnd)), monitor_default_nearest) if hwnd else None
+        if not hmon:
+            pt = wintypes.POINT(gx + gw // 2, gy + gh // 2)
+            hmon = mon_from_pt(pt, monitor_default_nearest)
+        if hmon:
+            mi = _MONITORINFOEXW()
+            mi.cbSize = ctypes.sizeof(_MONITORINFOEXW)
+            if get_mon_info(wintypes.HMONITOR(hmon), ctypes.byref(mi)):
+                rc_left = int(mi.rcMonitor.left)
+                rc_top = int(mi.rcMonitor.top)
+                rc_w = int(mi.rcMonitor.right - mi.rcMonitor.left)
+                rc_h = int(mi.rcMonitor.bottom - mi.rcMonitor.top)
+                sz_device = str(mi.szDevice or "").strip()
+    except Exception:
+        pass
+
+    matched_scr = None
+    if screens:
+        if sz_device:
+            for scr in screens:
+                try:
+                    if scr.name() == sz_device:
+                        matched_scr = scr
+                        break
+                except Exception:
+                    continue
+            if matched_scr is None:
+                dev_low = sz_device.lower()
+                for scr in screens:
+                    try:
+                        if str(scr.name() or "").strip().lower() == dev_low:
+                            matched_scr = scr
+                            break
+                    except Exception:
+                        continue
+
+        if matched_scr is None and rc_left is not None and rc_top is not None and rc_w > 0 and rc_h > 0:
+            best_dist = float("inf")
+            mon_cx = rc_left + rc_w * 0.5
+            mon_cy = rc_top + rc_h * 0.5
+            for scr in screens:
+                try:
+                    sg = scr.geometry()
+                    dpr_c = max(float(scr.devicePixelRatio()), 1.0)
+                    pw = round(sg.width() * dpr_c)
+                    ph = round(sg.height() * dpr_c)
+                    if abs(sg.x() - rc_left) <= 4 and abs(sg.y() - rc_top) <= 4 and abs(pw - rc_w) <= 8 and abs(ph - rc_h) <= 8:
+                        matched_scr = scr
+                        break
+                    scx = sg.x() + pw * 0.5
+                    scy = sg.y() + ph * 0.5
+                    dist = math.hypot(scx - mon_cx, scy - mon_cy) + abs(pw - rc_w) + abs(ph - rc_h)
+                    if dist < best_dist:
+                        best_dist = dist
+                        matched_scr = scr
+                except Exception:
+                    continue
+
+        if matched_scr is None:
+            matched_scr = _screen_for_rect((gx, gy, gw, gh), screens)
+        if matched_scr is None:
+            try:
+                from PySide6.QtGui import QGuiApplication
+
+                matched_scr = QGuiApplication.primaryScreen() or screens[0]
+            except Exception:
+                matched_scr = screens[0]
+
+    if matched_scr is not None:
+        try:
+            dpr = max(float(matched_scr.devicePixelRatio()), 1.0)
+            sg = matched_scr.geometry()
+            mon_left = rc_left if rc_left is not None else int(sg.x())
+            mon_top = rc_top if rc_top is not None else int(sg.y())
+            lx = int(sg.x()) + round((gx - mon_left) / dpr)
+            ly = int(sg.y()) + round((gy - mon_top) / dpr)
+            lw = max(1, round(gw / dpr))
+            lh = max(1, round(gh / dpr))
+            return (matched_scr, (lx, ly, lw, lh))
+        except Exception:
+            pass
+
+    return (matched_scr, (gx, gy, max(1, gw), max(1, gh)))
+
+
+_QDBUS_CANDIDATES: Tuple[str, ...] = (
+    "qdbus6",
+    "qdbus-qt6",
+    "/usr/lib/qt6/bin/qdbus",
+    "/usr/lib64/qt6/bin/qdbus",
+    "/usr/lib/x86_64-linux-gnu/qt6/bin/qdbus",
+    "qdbus",
+)
+
+
 def _clean_host_env() -> dict:
     env = os.environ.copy()
-    if getattr(sys, "frozen", False):
-        orig = env.get("LD_LIBRARY_PATH_ORIG")
-        if orig is not None:
-            if orig:
-                env["LD_LIBRARY_PATH"] = orig
-            else:
-                env.pop("LD_LIBRARY_PATH", None)
-        else:
-            mei = getattr(sys, "_MEIPASS", "")
+    if (
+        getattr(sys, "frozen", False)
+        or os.environ.get("APPIMAGE")
+        or os.environ.get("APPDIR")
+        or "LD_LIBRARY_PATH_ORIG" in env
+    ):
+        for restore_key in ("LD_LIBRARY_PATH", "PATH", "XDG_DATA_DIRS"):
+            orig_key = f"{restore_key}_ORIG"
+            if orig_key in env:
+                orig_val = env.get(orig_key, "")
+                if orig_val:
+                    env[restore_key] = orig_val
+                else:
+                    env.pop(restore_key, None)
+        if "LD_LIBRARY_PATH_ORIG" not in env:
+            mei = getattr(sys, "_MEIPASS", "") or ""
+            appdir = os.environ.get("APPDIR", "") or ""
             ld = env.get("LD_LIBRARY_PATH", "")
-            if mei and ld:
-                kept = [p for p in ld.split(":") if p and not p.startswith(mei)]
+            if ld:
+                kept = [
+                    p
+                    for p in ld.split(":")
+                    if p
+                    and not (mei and p.startswith(mei))
+                    and not (appdir and p.startswith(appdir))
+                    and "/.mount_" not in p
+                ]
                 if kept:
                     env["LD_LIBRARY_PATH"] = ":".join(kept)
                 else:
                     env.pop("LD_LIBRARY_PATH", None)
+        if "PATH_ORIG" not in env and os.environ.get("APPDIR"):
+            appdir = os.environ.get("APPDIR", "")
+            raw_path = env.get("PATH", "")
+            if raw_path:
+                kept_p = [
+                    p
+                    for p in raw_path.split(":")
+                    if p and not p.startswith(appdir) and "/.mount_" not in p
+                ]
+                if kept_p:
+                    env["PATH"] = ":".join(kept_p)
+        for bundled_qt_var in (
+            "QT_PLUGIN_PATH",
+            "QT_QPA_PLATFORM_PLUGIN_PATH",
+            "QML2_IMPORT_PATH",
+            "PYTHONHOME",
+            "PYTHONPATH",
+        ):
+            orig_qt = env.get(f"{bundled_qt_var}_ORIG")
+            if orig_qt:
+                env[bundled_qt_var] = orig_qt
+            else:
+                env.pop(bundled_qt_var, None)
     return env
 
 
+def _resolve_qdbus_bin() -> Optional[str]:
+    host_path = _clean_host_env().get("PATH")
+    for cand in _QDBUS_CANDIDATES:
+        if "/" in cand:
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                return cand
+        else:
+            hit = shutil.which(cand, path=host_path) or shutil.which(cand)
+            if hit:
+                return hit
+    return None
+
+
+def _is_wayland() -> bool:
+    if os.name == "nt":
+        return False
+    try:
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is not None:
+            return "wayland" in (app.platformName() or "").lower()
+    except Exception:
+        pass
+    qpa = os.environ.get("QT_QPA_PLATFORM", "").strip().lower()
+    if qpa:
+        return "wayland" in qpa
+    return bool(os.environ.get("WAYLAND_DISPLAY"))
+
+
 def _kwin_scripting(*args: str, timeout: float = 0.6) -> Optional[subprocess.CompletedProcess]:
-    qdbus = shutil.which("qdbus6") or shutil.which("qdbus")
+    qdbus = _resolve_qdbus_bin()
     if not qdbus:
         return None
     try:
@@ -275,10 +506,11 @@ class _KWinWaylandTracker:
         self._setup()
 
     def _setup(self) -> None:
-        if os.name == "nt" or not os.environ.get("WAYLAND_DISPLAY"):
+        if os.name == "nt" or not _is_wayland():
             return
         import atexit
-        if not shutil.which("qdbus6"):
+        qdbus_bin = _resolve_qdbus_bin()
+        if not qdbus_bin:
             return
         try:
             from PySide6.QtCore import Slot
@@ -408,13 +640,13 @@ sendSnapshot();
 
             host_env = _clean_host_env()
             subprocess.run(
-                ["qdbus6", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", self._plugin_name],
+                [qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", self._plugin_name],
                 capture_output=True,
                 timeout=0.5,
                 env=host_env,
             )
             sid = subprocess.check_output(
-                ["qdbus6", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", self._js_path, self._plugin_name],
+                [qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", self._js_path, self._plugin_name],
                 text=True,
                 stderr=subprocess.DEVNULL,
                 timeout=0.8,
@@ -423,7 +655,7 @@ sendSnapshot();
             ran = False
             for spath in (f"/Scripting/Script{sid}", f"/{sid}"):
                 r = subprocess.run(
-                    ["qdbus6", "org.kde.KWin", spath, "org.kde.kwin.Script.run"],
+                    [qdbus_bin, "org.kde.KWin", spath, "org.kde.kwin.Script.run"],
                     capture_output=True,
                     timeout=0.5,
                     env=host_env,
@@ -444,15 +676,17 @@ sendSnapshot();
             self.cleanup()
 
     def cleanup(self) -> None:
-        try:
-            subprocess.run(
-                ["qdbus6", "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", self._plugin_name],
-                capture_output=True,
-                timeout=0.4,
-                env=_clean_host_env(),
-            )
-        except Exception:
-            pass
+        qdbus_bin = _resolve_qdbus_bin()
+        if qdbus_bin:
+            try:
+                subprocess.run(
+                    [qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", self._plugin_name],
+                    capture_output=True,
+                    timeout=0.4,
+                    env=_clean_host_env(),
+                )
+            except Exception:
+                pass
         if self._js_path and os.path.exists(self._js_path):
             try:
                 os.unlink(self._js_path)
@@ -526,7 +760,7 @@ def _window_backend_available() -> bool:
         return _get_win32() is not None
     if _get_kwin_tracker() is not None:
         return True
-    return bool(not os.environ.get("WAYLAND_DISPLAY") and shutil.which("xdotool"))
+    return bool(not _is_wayland() and shutil.which("xdotool", path=_clean_host_env().get("PATH")))
 
 
 def _query_game_window_rect(ttl: float = 0.04):
@@ -535,15 +769,18 @@ def _query_game_window_rect(ttl: float = 0.04):
         return _GAME_RECT_CACHE[1]
     rect = None
     win_id = None
+    win32_scr = None
     if os.name == "nt":
         w32 = _get_win32()
         if w32 is not None:
             try:
                 hwnd, pid = w32.find_game()
+                if not hwnd:
+                    hwnd, pid = _win32_find_emulator_window(w32, live_memory.emulator_exes())
                 if hwnd:
                     cr = w32.client_rect(hwnd)
                     if cr and cr[2] >= 320 and cr[3] >= 240:
-                        rect = cr
+                        win32_scr, rect = win32_physical_rect_to_qt_logical(int(hwnd), cr)
                         win_id = ("win32", hwnd, pid)
             except Exception:
                 pass
@@ -612,6 +849,7 @@ def _query_game_window_rect(ttl: float = 0.04):
     _GAME_RECT_CACHE[0] = now
     _GAME_RECT_CACHE[1] = rect
     _GAME_RECT_CACHE[2] = win_id
+    _GAME_WIN32_SCREEN[0] = win32_scr
     return rect
 
 
@@ -851,6 +1089,141 @@ def _resolve_small_key_icon(tok: str, search_dirs: List[Path], size: int, fk: in
     return pm
 
 
+_LAYERSHELL_MULTIARCH_DIRS: Tuple[str, ...] = (
+    "/usr/lib",
+    "/usr/lib64",
+    "/usr/lib/x86_64-linux-gnu",
+    "/usr/lib/aarch64-linux-gnu",
+    "/lib/x86_64-linux-gnu",
+    "/lib64",
+)
+
+
+def _is_non_layershell_desktop() -> bool:
+    """Return True on GNOME / Ubuntu / Cinnamon desktops that do not implement wlr-layer-shell."""
+    desk = f"{os.environ.get('XDG_CURRENT_DESKTOP', '')} {os.environ.get('DESKTOP_SESSION', '')}".lower()
+    return any(tok in desk for tok in ("gnome", "ubuntu", "cinnamon"))
+
+
+def _pyside_qt_major_minor() -> Optional[Tuple[int, int]]:
+    try:
+        from PySide6 import QtCore
+
+        raw = str(getattr(QtCore, "__version__", "") or QtCore.qVersion() or "")
+        parts = raw.split(".")
+        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+            return (int(parts[0]), int(parts[1]))
+    except Exception:
+        pass
+    return None
+
+
+def _find_layershell_so_candidates() -> List[str]:
+    host_env = _clean_host_env()
+    search_dirs: List[str] = []
+    for p in (host_env.get("LD_LIBRARY_PATH") or "").split(":"):
+        if p and p not in search_dirs:
+            search_dirs.append(p)
+    for d in _LAYERSHELL_MULTIARCH_DIRS:
+        if d not in search_dirs:
+            search_dirs.append(d)
+    found: List[str] = []
+    for d in search_dirs:
+        cand = os.path.join(d, "libLayerShellQtInterface.so.6")
+        if os.path.isfile(cand):
+            rp = os.path.realpath(cand)
+            if cand not in found:
+                found.append(cand)
+            elif rp not in found:
+                found.append(rp)
+    return found
+
+
+def _is_layershell_abi_compatible(so_path: str, expected_qt: Optional[Tuple[int, int]] = None) -> bool:
+    """Safely verify that ``so_path`` links against the exact same Qt6 ``(major, minor)`` as PySide6 BEFORE dlopen."""
+    if not so_path or not os.path.isfile(so_path):
+        return False
+    want = expected_qt if expected_qt is not None else _pyside_qt_major_minor()
+    if want is None:
+        return False
+
+    host_env = _clean_host_env()
+    host_path = host_env.get("PATH")
+    detected_versions: List[Tuple[int, int]] = []
+
+    readelf_bin = shutil.which("readelf", path=host_path) or shutil.which("readelf")
+    if readelf_bin:
+        try:
+            out = subprocess.run(
+                [readelf_bin, "-d", "-V", so_path],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                env=host_env,
+                check=False,
+            )
+            if out.returncode == 0 and out.stdout:
+                vers = [(int(m.group(1)), int(m.group(2))) for m in re.finditer(r"\bQt_(\d+)\.(\d+)\b", out.stdout)]
+                if vers:
+                    detected_versions.append(max(vers))
+        except Exception:
+            pass
+
+    ldd_bin = shutil.which("ldd", path=host_path) or shutil.which("ldd")
+    if ldd_bin:
+        try:
+            out_ldd = subprocess.run(
+                [ldd_bin, so_path],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+                env=host_env,
+                check=False,
+            )
+            if out_ldd.returncode == 0 and out_ldd.stdout:
+                for m in re.finditer(
+                    r"libQt6(?:Core|Gui|WaylandClient)\.so\.6\s*=>\s*(\S+)",
+                    out_ldd.stdout,
+                ):
+                    target = m.group(1).strip()
+                    if target == "not" or not os.path.exists(target):
+                        return False
+                    rp = os.path.realpath(target)
+                    vm = re.search(r"\.so\.(\d+)\.(\d+)(?:\.\d+)?$", os.path.basename(rp))
+                    if vm:
+                        detected_versions.append((int(vm.group(1)), int(vm.group(2))))
+        except Exception:
+            pass
+
+    if not detected_versions:
+        try:
+            raw = Path(so_path).read_bytes()
+            b_vers = [(int(m.group(1)), int(m.group(2))) for m in re.finditer(rb"Qt_(\d+)\.(\d+)\x00", raw)]
+            if b_vers:
+                detected_versions.append(max(b_vers))
+            sib_qt = os.path.join(os.path.dirname(os.path.realpath(so_path)), "libQt6Core.so.6")
+            if os.path.exists(sib_qt):
+                vm2 = re.search(r"\.so\.(\d+)\.(\d+)(?:\.\d+)?$", os.path.basename(os.path.realpath(sib_qt)))
+                if vm2:
+                    detected_versions.append((int(vm2.group(1)), int(vm2.group(2))))
+        except OSError:
+            return False
+
+    if not detected_versions:
+        return False
+    return all(v == want for v in detected_versions)
+
+
+def _can_use_layershell_qt() -> bool:
+    """Return True if wlr-layer-shell is supported by the session and an ABI-matching LayerShellQt exists."""
+    if not sys.platform.startswith("linux") or _is_non_layershell_desktop():
+        return False
+    want = _pyside_qt_major_minor()
+    if want is None:
+        return False
+    return any(_is_layershell_abi_compatible(cand, expected_qt=want) for cand in _find_layershell_so_candidates())
+
+
 class _LayerShellBridge:
     """Binds a QWindow to Wayland wlr-layer-shell OVERLAY layer via libLayerShellQtInterface.so.6."""
 
@@ -875,9 +1248,14 @@ class _LayerShellBridge:
         if cls._checked:
             return cls._lib
         cls._checked = True
-        if not sys.platform.startswith("linux"):
+        if not sys.platform.startswith("linux") or not _is_wayland() or _is_non_layershell_desktop():
             return None
-        for cand in ("/usr/lib/libLayerShellQtInterface.so.6", "libLayerShellQtInterface.so.6"):
+        want_qt = _pyside_qt_major_minor()
+        if want_qt is None:
+            return None
+        for cand in _find_layershell_so_candidates():
+            if not _is_layershell_abi_compatible(cand, expected_qt=want_qt):
+                continue
             try:
                 lib = ctypes.CDLL(cand)
                 lib._ZN12LayerShellQt6Window3getEP7QWindow.argtypes = [ctypes.c_void_p]
@@ -996,11 +1374,17 @@ def _kwin_game_tokens() -> List[str]:
     return sorted(tokens)
 
 
-def _win32_emulator_window_open(win: Any, emulators: Any) -> bool:
+def _win32_find_emulator_window(
+    win: Any,
+    emulators: Any,
+    *,
+    min_w: int = 320,
+    min_h: int = 240,
+) -> Tuple[Optional[int], Optional[int]]:
     wanted = {str(e).lower() for e in (emulators or ()) if e}
     if not wanted:
-        return False
-    matched = [False]
+        return (None, None)
+    found: List[Tuple[int, int, int]] = []
     names: Dict[int, bool] = {}
 
     def visit(hwnd: int, _lparam: int) -> bool:
@@ -1008,16 +1392,30 @@ def _win32_emulator_window_open(win: Any, emulators: Any) -> bool:
             pid = win.pid(hwnd)
             if pid not in names:
                 exe = win.exe(pid)
-                names[pid] = bool(exe and Path(exe).name.lower() in wanted)
+                names[pid] = bool(exe and PureWindowsPath(exe).name.lower() in wanted)
             if names[pid]:
+                title_fn = getattr(win, "_title", None)
+                title_low = str(title_fn(hwnd) or "").lower() if callable(title_fn) else ""
+                if any(
+                    skip in title_low
+                    for skip in ("loading pipelines", "preparing shaders", "fullscreen tracker")
+                ):
+                    return True
                 rect = win.client_rect(hwnd)
-                if rect and rect[2] > 0 and rect[3] > 0:
-                    matched[0] = True
-                    return False
+                if rect and rect[2] >= min_w and rect[3] >= min_h:
+                    found.append((rect[2] * rect[3], int(hwnd), int(pid)))
         return True
 
     win.user32.EnumWindows(win.enum_proc(visit), 0)
-    return matched[0]
+    if not found:
+        return (None, None)
+    best = max(found)
+    return (best[1], best[2])
+
+
+def _win32_emulator_window_open(win: Any, emulators: Any) -> bool:
+    hwnd, _pid = _win32_find_emulator_window(win, emulators, min_w=1, min_h=1)
+    return bool(hwnd)
 
 
 def _apply_kwin_keep_above(window_title: str, offset_x: int = 16, offset_y: int = 16) -> None:
@@ -1025,9 +1423,10 @@ def _apply_kwin_keep_above(window_title: str, offset_x: int = 16, offset_y: int 
         return
     if "KDE" not in (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper():
         return
-    qdbus_bin = shutil.which("qdbus6") or shutil.which("qdbus")
+    qdbus_bin = _resolve_qdbus_bin()
     if not qdbus_bin:
         return
+    host_env = _clean_host_env()
     tokens_json = json.dumps(_kwin_game_tokens())
     js = (
         "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();"
@@ -1062,18 +1461,19 @@ def _apply_kwin_keep_above(window_title: str, offset_x: int = 16, offset_y: int 
         with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
             tf.write(js)
             tmp_path = tf.name
-        subprocess.run([qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", "oot_hud_keepabove"], capture_output=True, timeout=1.0)
+        subprocess.run([qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", "oot_hud_keepabove"], capture_output=True, timeout=1.0, env=host_env)
         out = subprocess.run(
             [qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", tmp_path, "oot_hud_keepabove"],
             capture_output=True,
             text=True,
             timeout=1.5,
+            env=host_env,
         )
         script_id = out.stdout.strip()
         if script_id.isdigit():
             for script_path in ("/Scripting/Script" + script_id, "/" + script_id):
-                subprocess.run([qdbus_bin, "org.kde.KWin", script_path, "org.kde.kwin.Script.run"], capture_output=True, timeout=1.0)
-            subprocess.run([qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", "oot_hud_keepabove"], capture_output=True, timeout=1.0)
+                subprocess.run([qdbus_bin, "org.kde.KWin", script_path, "org.kde.kwin.Script.run"], capture_output=True, timeout=1.0, env=host_env)
+            subprocess.run([qdbus_bin, "org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", "oot_hud_keepabove"], capture_output=True, timeout=1.0, env=host_env)
     except Exception:
         pass
     finally:
@@ -2615,12 +3015,7 @@ class QtGameHud(QWidget):
 
     @staticmethod
     def _is_wayland() -> bool:
-        try:
-            from PySide6.QtWidgets import QApplication
-            app = QApplication.instance()
-            return bool(app and "wayland" in app.platformName().lower())
-        except Exception:
-            return False
+        return _is_wayland()
 
     def _game_running_now(self) -> bool:
         tracker = getattr(self.state, "tracker", None) if self.state is not None else None
@@ -2982,6 +3377,8 @@ class QtGameHud(QWidget):
                     return s
         grect = _query_game_window_rect()
         if grect is not None:
+            if os.name == "nt" and _GAME_WIN32_SCREEN[0] in screens:
+                return _GAME_WIN32_SCREEN[0]
             g_scr = _screen_for_rect(grect, screens)
             if g_scr is not None:
                 return g_scr

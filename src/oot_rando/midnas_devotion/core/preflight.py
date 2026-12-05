@@ -10,10 +10,12 @@ import json
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 import zlib
 
@@ -90,12 +92,77 @@ def strip_archive_ext(archive_path: str) -> str:
     return os.path.splitext(base)[0]
 
 
+def _rmtree_safe(path: str, *, ignore_errors: bool = False) -> None:
+    """Remove a file, symlink, or directory safely, clearing Windows read-only flags and retrying brief locks."""
+    from oot_rando.path_safety import fs_path
+
+    fp = fs_path(path)
+    if not (os.path.islink(path) or os.path.islink(fp) or os.path.exists(fp)):
+        return
+
+    def _clear_readonly(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        func(p)
+
+    for attempt in range(5):
+        try:
+            if os.path.islink(path) or os.path.islink(fp) or os.path.isfile(fp):
+                try:
+                    os.unlink(fp)
+                except PermissionError:
+                    try:
+                        os.chmod(fp, stat.S_IWRITE | stat.S_IREAD)
+                    except OSError:
+                        pass
+                    os.unlink(fp)
+            elif os.path.isdir(fp):
+                if sys.version_info >= (3, 12):
+                    shutil.rmtree(fp, onexc=_clear_readonly)
+                else:
+                    shutil.rmtree(fp, onerror=_clear_readonly)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if attempt < 4:
+                time.sleep(0.04)
+                continue
+            if ignore_errors:
+                return
+            raise
+        except OSError:
+            if ignore_errors:
+                return
+            raise
+
+
+def _atomic_replace(src: str, dst: str) -> None:
+    """Replace ``dst`` with ``src``, retrying transient Windows sharing violations."""
+    from oot_rando.path_safety import fs_path
+
+    src_fp = fs_path(src)
+    dst_fp = fs_path(dst)
+    for attempt in range(6):
+        try:
+            os.replace(src_fp, dst_fp)
+            return
+        except PermissionError:
+            if os.path.isfile(dst_fp):
+                try:
+                    os.chmod(dst_fp, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+            if attempt >= 5:
+                raise
+            time.sleep(0.04)
+
+
 def _remove_path(path: str) -> None:
     """Remove a file, symlink, or directory safely."""
-    if os.path.islink(path) or os.path.isfile(path):
-        os.unlink(path)
-    elif os.path.isdir(path):
-        shutil.rmtree(path)
+    _rmtree_safe(path)
 
 
 def _find_bundled_7zip() -> Optional[str]:
@@ -324,7 +391,16 @@ class ArchiveHandle:
         for tool_name, cmd in candidates:
             for entry in os.listdir(dst_dir):
                 _remove_path(os.path.join(dst_dir, entry))
-            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=clean_env)
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                env=clean_env,
+            )
             if proc.returncode == 0:
                 return
             err_msg = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
@@ -383,7 +459,7 @@ class ArchiveHandle:
             finally:
                 self._zf = None
         if self._tmpdir and os.path.isdir(self._tmpdir):
-            shutil.rmtree(self._tmpdir, ignore_errors=True)
+            _rmtree_safe(self._tmpdir, ignore_errors=True)
             self._tmpdir = None
 
     def __enter__(self) -> "ArchiveHandle":
@@ -942,12 +1018,21 @@ def install_archive_to_dir(
         validate_file_path(target, label="Extracted mod file", enforce_win_classic=enforce_classic)
         planned_writes.append((norm, target))
 
-    _remove_path(dst_root)
-    os.makedirs(fs_path(os.path.join(dst_root, "romfs")), exist_ok=True)
-    for norm, target in planned_writes:
-        os.makedirs(fs_path(os.path.dirname(target)), exist_ok=True)
-        with open(fs_path(target), "wb") as f_out:
-            f_out.write(archive.read_bytes(norm))
+    os.makedirs(fs_path(parent_dir), exist_ok=True)
+    stage_root = tempfile.mkdtemp(prefix=f".{safe_name}.stage-", dir=fs_path(parent_dir))
+    try:
+        os.makedirs(fs_path(os.path.join(stage_root, "romfs")), exist_ok=True)
+        for norm, target in planned_writes:
+            rel_to_dst = os.path.relpath(target, dst_root)
+            staged_target = os.path.join(stage_root, rel_to_dst)
+            os.makedirs(fs_path(os.path.dirname(staged_target)), exist_ok=True)
+            with open(fs_path(staged_target), "wb") as f_out:
+                f_out.write(archive.read_bytes(norm))
+        _rmtree_safe(dst_root)
+        _atomic_replace(stage_root, dst_root)
+    except Exception:
+        _rmtree_safe(stage_root, ignore_errors=True)
+        raise
     return dst_root
 
 

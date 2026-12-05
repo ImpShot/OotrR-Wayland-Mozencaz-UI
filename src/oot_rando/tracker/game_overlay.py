@@ -194,37 +194,87 @@ class _Win32:
         from ctypes import wintypes
         self.wt = wintypes
         self.user32, self.kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-        u = self.user32
-        u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
-        u.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-        u.SetWindowLongPtrW.restype = ctypes.c_ssize_t
-        u.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                   ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-        u.GetForegroundWindow.restype = wintypes.HWND
+        u, k = self.user32, self.kernel32
         self.enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        get_long = getattr(u, 'GetWindowLongPtrW', None) or u.GetWindowLongW
+        set_long = getattr(u, 'SetWindowLongPtrW', None) or u.SetWindowLongW
+        get_long.restype = ctypes.c_ssize_t
+        get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+        set_long.restype = ctypes.c_ssize_t
+        set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        self._get_window_long = get_long
+        self._set_window_long = set_long
+
+        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        u.SetWindowPos.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.IsWindow.argtypes = [wintypes.HWND]
+        u.IsWindow.restype = wintypes.BOOL
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetClientRect.restype = wintypes.BOOL
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        u.ClientToScreen.restype = wintypes.BOOL
+        u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetWindowTextW.restype = wintypes.c_int if hasattr(wintypes, 'c_int') else ctypes.c_int
+        u.EnumWindows.argtypes = [self.enum_proc, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.MonitorFromWindow.restype = wintypes.HMONITOR
+        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        u.MonitorFromPoint.restype = wintypes.HMONITOR
+        u.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+        u.GetMonitorInfoW.restype = wintypes.BOOL
+
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        k.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.restype = wintypes.BOOL
+
+    def _hwnd(self, hwnd):
+        return hwnd if isinstance(hwnd, ctypes.c_void_p) else self.wt.HWND(hwnd)
 
     def pid(self, hwnd):
         pid = self.wt.DWORD()
-        self.user32.GetWindowThreadProcessId(self.wt.HWND(hwnd), ctypes.byref(pid))
+        self.user32.GetWindowThreadProcessId(self._hwnd(hwnd), ctypes.byref(pid))
         return pid.value
 
     def exe(self, pid):
-        handle = self.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = self.kernel32.OpenProcess(0x1000, False, self.wt.DWORD(int(pid)))  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return ''
+        h = handle if isinstance(handle, ctypes.c_void_p) else self.wt.HANDLE(handle)
         try:
             size = self.wt.DWORD(520)
             buffer = ctypes.create_unicode_buffer(size.value)
-            if self.kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            if self.kernel32.QueryFullProcessImageNameW(h, 0, buffer, ctypes.byref(size)):
                 return buffer.value
             return ''
         finally:
-            self.kernel32.CloseHandle(handle)
+            self.kernel32.CloseHandle(h)
 
     def client_rect(self, hwnd):
         rect, origin = self.wt.RECT(), self.wt.POINT(0, 0)
-        h = self.wt.HWND(hwnd)
+        h = self._hwnd(hwnd)
         if not self.user32.GetClientRect(h, ctypes.byref(rect)) or not self.user32.ClientToScreen(h, ctypes.byref(origin)):
             return None
         return origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top
@@ -232,7 +282,7 @@ class _Win32:
     def _title(self, hwnd):
         try:
             buf = ctypes.create_unicode_buffer(256)
-            length = self.user32.GetWindowTextW(self.wt.HWND(hwnd), buf, 256)
+            length = self.user32.GetWindowTextW(self._hwnd(hwnd), buf, 256)
             return buf.value[:length] if length > 0 else ''
         except Exception:
             return ''
@@ -419,15 +469,15 @@ class GameHud:
         self.top.update_idletasks()
         self.hwnd = int(self.top.wm_frame(), 16)
         self._apply_style()
-        self.win.user32.ShowWindow(self.hwnd, SW_HIDE)
+        self.win.user32.ShowWindow(self.win.wt.HWND(self.hwnd), SW_HIDE)
         self.root.after(self.TICK_MS, self._tick)
 
     def _apply_style(self):
-        u = self.win.user32
-        style = u.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        h = self.win.wt.HWND(self.hwnd)
+        style = self.win._get_window_long(h, GWL_EXSTYLE)
         wanted = (style | HUD_STYLE) & ~WS_EX_TRANSPARENT
         if style != wanted:
-            u.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, wanted)
+            self.win._set_window_long(h, GWL_EXSTYLE, wanted)
 
     # ------------------------------------------------------------ position
     def _load_offset(self):
@@ -487,7 +537,7 @@ class GameHud:
         if self.preview:
             return 0, 0, 1280, 720
         u = self.win.user32
-        if self.game and not u.IsWindow(self.game):
+        if self.game and not u.IsWindow(self.win.wt.HWND(self.game)):
             self.game = None
         if not self.game:
             self.rescan -= 1
@@ -499,7 +549,7 @@ class GameHud:
             if not self.game:
                 self.status = 'Overlay: game not found (Hookshot / Longshot)'
                 return None
-        if u.IsIconic(self.game):
+        if u.IsIconic(self.win.wt.HWND(self.game)):
             self.status = 'Overlay: game minimised'
             return None
         foreground = u.GetForegroundWindow()
@@ -524,11 +574,11 @@ class GameHud:
                 self._apply_style()
                 u = self.win.user32
                 if not self.shown:
-                    u.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+                    u.ShowWindow(self.win.wt.HWND(self.hwnd), SW_SHOWNOACTIVATE)
                     self.shown = True
-                u.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                u.SetWindowPos(self.win.wt.HWND(self.hwnd), self.win.wt.HWND(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
             elif self.shown:
-                self.win.user32.ShowWindow(self.hwnd, SW_HIDE)
+                self.win.user32.ShowWindow(self.win.wt.HWND(self.hwnd), SW_HIDE)
                 self.shown = False
         except tk.TclError:
             return

@@ -42,7 +42,7 @@ import os
 import struct
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from oot_rando.pc_port import KNOWN_NAMES, is_port_process
 
@@ -248,11 +248,41 @@ class ProcessMemory:
         from ctypes import wintypes
         self.wt = wintypes
         self.k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        self.k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         self.k32.OpenProcess.restype = wintypes.HANDLE
-        self.k32.ReadProcessMemory.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
-                                               ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
-        self.k32.VirtualQueryEx.argtypes = [wintypes.HANDLE, ctypes.c_ulonglong, ctypes.POINTER(MemoryRegion),
-                                            ctypes.c_size_t]
+        self.k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.k32.CloseHandle.restype = wintypes.BOOL
+        self.k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        self.k32.GetExitCodeProcess.restype = wintypes.BOOL
+        self.k32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        self.k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        self.k32.ReadProcessMemory.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        self.k32.ReadProcessMemory.restype = wintypes.BOOL
+        self.k32.WriteProcessMemory.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        self.k32.WriteProcessMemory.restype = wintypes.BOOL
+        self.k32.VirtualQueryEx.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            ctypes.POINTER(MemoryRegion),
+            ctypes.c_size_t,
+        ]
         self.k32.VirtualQueryEx.restype = ctypes.c_size_t
         self.handle, self.pid, self.next_scan = None, None, 0.0
         self.image = ''   # full path of the attached game's exe
@@ -260,23 +290,33 @@ class ProcessMemory:
 
     def _pids(self):
         from ctypes import wintypes
-        psapi = ctypes.WinDLL('psapi')
+        psapi = ctypes.WinDLL('psapi', use_last_error=True)
+        psapi.EnumProcesses.argtypes = [
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        psapi.EnumProcesses.restype = wintypes.BOOL
         array = (wintypes.DWORD * 4096)()
         needed = wintypes.DWORD()
-        psapi.EnumProcesses(array, ctypes.sizeof(array), ctypes.byref(needed))
+        if not psapi.EnumProcesses(array, ctypes.sizeof(array), ctypes.byref(needed)):
+            return []
         return list(array[:needed.value // 4])
+
+    def _h(self, handle):
+        return handle if isinstance(handle, ctypes.c_void_p) else self.wt.HANDLE(handle)
 
     def _exe(self, handle):
         size = self.wt.DWORD(520)
         buffer = ctypes.create_unicode_buffer(size.value)
-        if self.k32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+        if self.k32.QueryFullProcessImageNameW(self._h(handle), 0, buffer, ctypes.byref(size)):
             return buffer.value
         return ''
 
     def attach(self):
         if self.handle:
             code = self.wt.DWORD()
-            if self.k32.GetExitCodeProcess(self.handle, ctypes.byref(code)) and code.value == 259:  # STILL_ACTIVE
+            if self.k32.GetExitCodeProcess(self._h(self.handle), ctypes.byref(code)) and code.value == 259:  # STILL_ACTIVE
                 return
             self.close()
         now = time.monotonic()
@@ -285,34 +325,36 @@ class ProcessMemory:
         self.next_scan = now + 5   # scanning every process each second would be wasteful
         emulators = emulator_exes()
         for pid in self._pids():
-            handle = self.k32.OpenProcess(0x0010 | 0x0400, False, pid)   # VM_READ | QUERY_INFORMATION
+            handle = self.k32.OpenProcess(0x0010 | 0x0400, False, self.wt.DWORD(int(pid)))   # VM_READ | QUERY_INFORMATION
             if not handle:
                 continue
-            image = self._exe(handle)
-            name = Path(image).name.lower()
+            h = self._h(handle)
+            image = self._exe(h)
+            name = PureWindowsPath(image).name.lower()
             layout = None
-            if name not in emulators and is_port_process(image) and self._probe(handle):
+            if name not in emulators and is_port_process(image) and self._probe(h):
                 layout = HOST_BASE, GAMEDATA_SLOT
             elif name in emulators:
-                layout = emulator_layout(self._regions(handle), lambda host, size: self._read(handle, host, size))
+                layout = emulator_layout(self._regions(h), lambda host, size, _h=h: self._read(_h, host, size))
             if layout:
-                self.handle, self.pid, self.image = handle, pid, image
+                self.handle, self.pid, self.image = h, pid, image
                 self.base, self.slot = layout
                 return
-            self.k32.CloseHandle(handle)
+            self.k32.CloseHandle(h)
         raise LiveUnavailable('game not running')
 
     def _regions(self, handle):
         """(address, size, state) of every region of the process, in address order."""
         result, address, region = [], 0, MemoryRegion()
-        while self.k32.VirtualQueryEx(handle, address, ctypes.byref(region), ctypes.sizeof(region)):
+        h = self._h(handle)
+        while self.k32.VirtualQueryEx(h, ctypes.c_void_p(address), ctypes.byref(region), ctypes.sizeof(region)):
             result.append((region.BaseAddress, region.RegionSize, region.State))
             address = region.BaseAddress + region.RegionSize
         return result
 
     def _read(self, handle, host, size):
         buffer, done = ctypes.create_string_buffer(size), ctypes.c_size_t()
-        if not self.k32.ReadProcessMemory(handle, ctypes.c_void_p(host), buffer, size, ctypes.byref(done)) \
+        if not self.k32.ReadProcessMemory(self._h(handle), ctypes.c_void_p(host), buffer, size, ctypes.byref(done)) \
                 or done.value != size:
             return None
         return buffer.raw
@@ -320,7 +362,7 @@ class ProcessMemory:
     def _probe(self, handle):
         """The launcher is also the port's exe: keep the process whose guest window is mapped."""
         buffer, done = ctypes.create_string_buffer(8), ctypes.c_size_t()
-        return bool(self.k32.ReadProcessMemory(handle, ctypes.c_void_p(HOST_BASE + GAMEDATA_SLOT), buffer, 8,
+        return bool(self.k32.ReadProcessMemory(self._h(handle), ctypes.c_void_p(HOST_BASE + GAMEDATA_SLOT), buffer, 8,
                                                ctypes.byref(done)))
 
     def read(self, guest, size):
@@ -331,22 +373,22 @@ class ProcessMemory:
 
     def write(self, guest, data):
         """WriteProcessMemory through a handle opened for this write only."""
-        handle = self.k32.OpenProcess(0x0008 | 0x0020 | 0x0010, False, self.pid)   # VM_OPERATION|VM_WRITE|VM_READ
+        handle = self.k32.OpenProcess(0x0008 | 0x0020 | 0x0010, False, self.wt.DWORD(int(self.pid)))   # VM_OPERATION|VM_WRITE|VM_READ
         if not handle:
             raise LiveUnavailable('cannot open the game for writing')
+        h = self._h(handle)
         try:
-            self.k32.WriteProcessMemory.argtypes = [self.wt.HANDLE, ctypes.c_void_p, ctypes.c_char_p,
-                                                    ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+            buf = ctypes.create_string_buffer(bytes(data), len(data))
             done = ctypes.c_size_t()
-            if not self.k32.WriteProcessMemory(handle, ctypes.c_void_p(self.base + guest), data, len(data),
+            if not self.k32.WriteProcessMemory(h, ctypes.c_void_p(self.base + guest), buf, len(data),
                                                ctypes.byref(done)) or done.value != len(data):
                 raise LiveUnavailable(f'cannot write at {guest:#x}')
         finally:
-            self.k32.CloseHandle(handle)
+            self.k32.CloseHandle(h)
 
     def close(self):
         if self.handle:
-            self.k32.CloseHandle(self.handle)
+            self.k32.CloseHandle(self._h(self.handle))
         self.handle, self.pid, self.image = None, None, ''
 
 

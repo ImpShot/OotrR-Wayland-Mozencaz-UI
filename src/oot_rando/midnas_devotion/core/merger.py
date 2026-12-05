@@ -18,6 +18,9 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 import shutil
+import stat
+import sys
+import time
 from oot_rando.parallel import io_workers, parallel_copy_tree
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
@@ -52,14 +55,78 @@ from oot_rando.midnas_devotion.core.formats import (
 _LOG = logging.getLogger(__name__)
 
 
+def _rmtree_safe(path: str | Path, *, ignore_errors: bool = False) -> None:
+    """Remove a directory, file, or symlink safely, clearing Windows read-only flags and retrying transient locks."""
+    from oot_rando.path_safety import fs_path
+
+    raw_s = str(path)
+    fp = fs_path(raw_s)
+    if not (os.path.islink(raw_s) or os.path.islink(fp) or os.path.exists(fp)):
+        return
+
+    def _clear_readonly(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        func(p)
+
+    for attempt in range(5):
+        try:
+            if os.path.islink(raw_s) or os.path.islink(fp) or os.path.isfile(fp):
+                try:
+                    os.unlink(fp)
+                except PermissionError:
+                    try:
+                        os.chmod(fp, stat.S_IWRITE | stat.S_IREAD)
+                    except OSError:
+                        pass
+                    os.unlink(fp)
+            elif os.path.isdir(fp):
+                if sys.version_info >= (3, 12):
+                    shutil.rmtree(fp, onexc=_clear_readonly)
+                else:
+                    shutil.rmtree(fp, onerror=_clear_readonly)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if attempt < 4:
+                time.sleep(0.04)
+                continue
+            if ignore_errors:
+                return
+            raise
+        except OSError:
+            if ignore_errors:
+                return
+            raise
+
+
+def _atomic_replace(src: str | Path, dst: str | Path) -> None:
+    """Replace ``dst`` with ``src``, retrying transient Windows sharing violations."""
+    from oot_rando.path_safety import fs_path
+
+    src_fp = fs_path(str(src))
+    dst_fp = fs_path(str(dst))
+    for attempt in range(6):
+        try:
+            os.replace(src_fp, dst_fp)
+            return
+        except PermissionError:
+            if os.path.isfile(dst_fp):
+                try:
+                    os.chmod(dst_fp, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+            if attempt >= 5:
+                raise
+            time.sleep(0.04)
+
+
 def _remove_path(path: str) -> None:
     "Remove a directory, file, or symlink (including broken symlinks) safely."
-    from oot_rando.path_safety import fs_path
-    fp = fs_path(path)
-    if os.path.islink(path) or os.path.islink(fp) or os.path.isfile(fp):
-        os.unlink(fp)
-    elif os.path.isdir(fp):
-        shutil.rmtree(fp)
+    _rmtree_safe(path)
 
 
 @dataclass
@@ -500,21 +567,35 @@ def _collect_needed_romfs_rels(
 def _swap_in_directory(stage_dir: str, final_dir: str) -> None:
     """Atomically replace ``final_dir`` with ``stage_dir``, rolling back if the swap fails."""
     backup_dir = final_dir + ".old_backup"
-    _remove_path(backup_dir)
+    try:
+        _rmtree_safe(backup_dir)
+    except PermissionError as exc:
+        raise RuntimeError(
+            "Cannot update mod folder while the game is holding files open — please close the game first."
+        ) from exc
     had_existing = os.path.exists(final_dir) or os.path.islink(final_dir)
     if had_existing:
-        os.rename(final_dir, backup_dir)
+        try:
+            _atomic_replace(final_dir, backup_dir)
+        except PermissionError as exc:
+            raise RuntimeError(
+                "Cannot update mod folder while the game is holding files open — please close the game first."
+            ) from exc
     try:
-        os.rename(stage_dir, final_dir)
-    except Exception:
+        _atomic_replace(stage_dir, final_dir)
+    except Exception as exc:
         if had_existing and os.path.exists(backup_dir) and not os.path.exists(final_dir):
             try:
-                os.rename(backup_dir, final_dir)
+                _atomic_replace(backup_dir, final_dir)
             except Exception:
                 _LOG.error("Rollback failed restoring %s from %s", final_dir, backup_dir, exc_info=True)
+        if isinstance(exc, PermissionError):
+            raise RuntimeError(
+                "Cannot update mod folder while the game is holding files open — please close the game first."
+            ) from exc
         raise
     if had_existing:
-        _remove_path(backup_dir)
+        _rmtree_safe(backup_dir, ignore_errors=True)
 
 
 def run_build(
