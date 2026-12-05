@@ -299,6 +299,14 @@ class Logic:
                 if location == 'ToT Master Sword':
                     rule = REMAKE_LOCATION_RULES.get('Master Sword Pedestal', rule)
                 rule = REMAKE_LOCATION_RULES.get(location, rule)
+                if location == 'Dodongos Cavern GS Side Room Near Lower Lizalfos':
+                    dc_liz = extra_exit_requirements.get(
+                        ('Dodongos Cavern Before Upper Lizalfos', 'Dodongos Cavern Upper Lizalfos'), ()
+                    )
+                    if 'Soul (Region:DodongoCavern)' in dc_liz:
+                        rule = f"has_explosives or ('Soul (Region:DodongoCavern)' and ({rule}))"
+                    elif 'Soul (Lizalfos)' in dc_liz:
+                        rule = f"has_explosives or ('Soul (BabyDodongo)' and ({rule}))"
                 rule = self._escape_rule(location, rule)
                 extra_rule = shop_rule(data.vanilla_item(location))
                 if extra_rule:
