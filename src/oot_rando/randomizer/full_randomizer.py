@@ -662,8 +662,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     pool.extend(sorted(ring_keys.values()))
     pool.extend(souls['items'])
     pool = balance_pool(pool, len(shuffled), removable)
-    pool = apply_item_pool(pool, options['item_pool_value'], relevant,
-                           never_extra=set(ring_keys.values()) | set(souls['items']))
+    from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
+    never_extra = (set(ring_keys.values()) | set(souls['items'])
+                   | {i for i in pool if is_key(i)} | {'Gold Skulltula Token', 'Ocarina'})
+    if options.get('shuffle_song_items', 'song') != 'everywhere':
+        never_extra |= set(SONG_ACTOR_ITEMS.values())
+    pool = apply_item_pool(pool, options['item_pool_value'], relevant, never_extra=never_extra)
     # Starting inventory: each copy found in the pool is taken out of it (OoTR /
     # AP start_inventory_from_pool); progressive copies take the lowest levels.
     start_items = []

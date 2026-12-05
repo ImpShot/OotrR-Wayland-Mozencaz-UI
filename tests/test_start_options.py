@@ -294,6 +294,9 @@ class Integration(unittest.TestCase):
         for overrides in ({'shuffle_smallkeys': 'remove', 'shuffle_bosskeys': 'remove',
                            'shuffle_mapcompass': 'startwith'},
                           {'item_pool_value': 'plentiful'}, {'item_pool_value': 'minimal'},
+                          {'item_pool_value': 'plentiful', 'shuffle_song_items': 'dungeon',
+                           'shuffle_bosskeys': 'dungeon', 'shuffle_quest_rewards': True,
+                           'skip_child_zelda': True},
                           {'logic_no_night_tokens_without_suns_song': True, 'tokensanity': 'all'}):
             with self.subTest(overrides=overrides):
                 options = dict(rando_options.defaults(), **overrides)
