@@ -79,7 +79,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 8
+PATCH_REVISION = 9
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -1622,7 +1622,13 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         plan['cows'] = cow_records
 
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
-    if derived or repeatables or cow_records:
+    from oot_rando.patching.source_textures import (
+        build_files as build_source_texture_files,
+        collect_skulltula_source_records,
+        persist_skulltula_dead_flags,
+    )
+    gs_source_records = collect_skulltula_source_records(plan, maps, raw_maps)
+    if derived or repeatables or cow_records or gs_source_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1649,18 +1655,22 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
-        from oot_rando.patching.source_textures import build_files as build_source_texture_files
         report('Building unchecked source textures…')
-        new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        new.update(build_source_texture_files(
+            repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
         if cow_records:
             new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
-    if repeatables:
+    if repeatables or gs_source_records:
         raw = modified.get(GAMEDATA)
         if raw is None:
             raw = decompress(read(GAMEDATA), dictionaries_)
-        modified[GAMEDATA], plan['repeatable_flags'] = register_repeatable_flags(raw, repeatables)
+        if repeatables:
+            raw, plan['repeatable_flags'] = register_repeatable_flags(raw, repeatables)
+        if gs_source_records:
+            raw = persist_skulltula_dead_flags(raw, gs_source_records)
+        modified[GAMEDATA] = raw
     plan['master_sword_flows'] = {}
     for path in special_item_shuffle.flow_paths(settings.full, members):
         raw = modified.get(path)

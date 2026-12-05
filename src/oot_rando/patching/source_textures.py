@@ -34,6 +34,7 @@ REMAPS = {
     'Obj_HidingHole_Beehive_A_Alb': 'random_beehive_000000001_Alb',
     'Tree_SpruceTrunk_B_01_Alb': 'random_tree_trunk_v01_Alb',
     'Obj_Tree_A_Billboard_01_Alb': 'random_tree_billboard01_Alb',
+    'Obj_SmallFarm_A_01_Soils_B_Alb': 'random_bean_soil_00000001_Alb',
 }
 
 
@@ -285,3 +286,94 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
     for rows in tables.values():
         rows.sort(key=lambda r: r['__RowId'])
     return files
+
+
+def collect_skulltula_source_records(plan, maps, raw_maps):
+    """Build source-texture records for Skulltula bonk trees and bean soil patches.
+
+    When Gold Skulltulas are randomized, each Skulltula tree (``Gimmick_SwayingTree_Skulltula_Gold_*``)
+    and each Magic Bean soft-soil patch (``Obj_SmallFarm_A_01`` / ``Obj_SmallFarm_A_02`` beside an
+    ``Enemy_Skulltula_Gold`` with ``Enemy_Skulltula_Gold_IsMagicBeanSoil``) gets a Triforce
+    texture whose visibility is driven by the Skulltula's native ``IsGoldSkullDead.IsGoldSkullDead_<hash>``
+    flag, keeping the actor's vanilla drop table and AI group links intact.
+    """
+    shuffled_gs = {}
+    for entry in (plan or {}).get('full', ()):
+        if entry.get('category') != 'skulltula' and '#gs#' not in str(entry.get('id', '')):
+            continue
+        for variant in entry.get('variants', ()):
+            res = variant.get('resource')
+            h = variant.get('hash')
+            if res and h is not None:
+                shuffled_gs.setdefault(res, set()).add(int(h))
+    if not shuffled_gs:
+        return []
+    by_gs = {}
+    for res, gs_hashes in sorted(shuffled_gs.items()):
+        raw = raw_maps.get(res)
+        if raw is None and res in maps:
+            raw = maps[res]['raw']
+        if raw is None:
+            continue
+        root = codec.load(raw)['root']
+        actors = root.get('Actors', ())
+        by_hash = {int(a['Hash']): (idx, a) for idx, a in enumerate(actors) if isinstance(a.get('Hash'), int)}
+        # 1. Skulltula bonk trees via Gimmick_SwayingTree_Skulltula_Gold_* AiGroup
+        for group in root.get('AiGroups', ()):
+            if 'SwayingTree_Skulltula_Gold' not in str(group.get('Logic', '')):
+                continue
+            refs = [int(r['Reference']) for r in group.get('References', ()) if isinstance(r.get('Reference'), int)]
+            gs_in_group = [h for h in refs if h in gs_hashes]
+            if not gs_in_group:
+                continue
+            gs_h = gs_in_group[0]
+            for oh in refs:
+                if oh == gs_h or oh not in by_hash:
+                    continue
+                idx, actor = by_hash[oh]
+                gy = actor.get('Gyaml', '')
+                if gy.startswith(('Obj_Tree', 'Land_Tree')):
+                    by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
+        # 2. Magic Bean soft-soil patches beside Enemy_Skulltula_Gold_IsMagicBeanSoil
+        for gs_h in sorted(gs_hashes):
+            if gs_h not in by_hash:
+                continue
+            _, gs_actor = by_hash[gs_h]
+            if not (gs_actor.get('Dynamic') or {}).get('Enemy_Skulltula_Gold_IsMagicBeanSoil'):
+                continue
+            gx, gy_pos, gz = gs_actor.get('Translate', (0.0, 0.0, 0.0))
+            for idx, actor in enumerate(actors):
+                gy = actor.get('Gyaml', '')
+                if gy not in ('Obj_SmallFarm_A_01', 'Obj_SmallFarm_A_02'):
+                    continue
+                ax, ay, az = actor.get('Translate', (0.0, 0.0, 0.0))
+                if (ax - gx) ** 2 + (ay - gy_pos) ** 2 + (az - gz) ** 2 < 2.25:
+                    by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
+    records = []
+    for gs_h, variants in sorted(by_gs.items()):
+        records.append({
+            'kind': 'pickup',
+            'flag': f'IsGoldSkullDead.IsGoldSkullDead_{gs_h}',
+            'actor': None,
+            'gs_hash': gs_h,
+            'variants': variants,
+        })
+    return records
+
+
+def persist_skulltula_dead_flags(gamedata_raw, gs_records):
+    """Mark ``IsGoldSkullDead.IsGoldSkullDead_<hash>`` rows persistent in GameDataList."""
+    if not gs_records:
+        return gamedata_raw
+    from oot_rando.patching.repeatable_adapter import murmur3
+    target_hashes = {murmur3(r['flag']) for r in gs_records if r.get('flag')}
+    if not target_hashes:
+        return gamedata_raw
+    document = codec.load(gamedata_raw)
+    changed = False
+    for row in document['root'].get('Data', {}).get('Bool', ()):
+        if row.get('Hash') in target_hashes:
+            row['SaveFileIndex'] = 0
+            row['ResetTypeValue'] = 24
+            changed = True
+    return codec.dump(document) if changed else gamedata_raw
