@@ -74,7 +74,7 @@ SETTING_GROUPS = (
      ["shuffle_pots", "shuffle_crates", "shuffle_beehives", "shuffle_bushes", "shuffle_rocks", "shuffle_trees"]),
     ("Dungeon contents", "",
      ["shuffle_mapcompass", "shuffle_smallkeys", "key_rings", "key_rings_list", "shuffle_bosskeys"]),
-    ("Enemy souls", "", ["shuffle_enemy_spawns"]),
+    ("Souls & languages", "", ["shuffle_enemy_spawns", "shuffle_npc_souls", "shuffle_languages"]),
     ("Minigames", "", ["big_poe_first_count", "big_poe_count", "chicken_count"]),
     ("Gossip Stone hints", "Dynamic progression hints when your run stalls.",
      ["gossip_stall_hints", "gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"]),

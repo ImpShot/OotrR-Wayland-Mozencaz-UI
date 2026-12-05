@@ -180,6 +180,10 @@ OPTION_TIPS = {
     'shuffle_enemy_spawns': 'Enemies only appear once you have found their soul. Bosses only: one soul per boss. '
                             'One soul per region: all enemies of a region at once. One soul per enemy type: '
                             'every kind of enemy has its own soul. A new game is required.',
+    'shuffle_npc_souls': 'NPCs only appear once you have found their NPC Soul. One soul per region, Key NPCs, '
+                         'or All NPCs (named NPCs plus townsfolk). A new game is required.',
+    'shuffle_languages': 'NPCs speak gibberish until you find their tribe\'s Language item (Hylian, Gerudo, '
+                         'Zora, Goron, and optionally Kokiri). A new game is required.',
     'ganon_trials': 'Skip: every trial starts completed, the tower barrier is gone and you can climb to Ganon\'s '
                     'Boss Key chest at once. Set number: choose how many trials to complete below (6 is the '
                     'vanilla game); which ones is drawn at random. Random number: the generator draws how many '
@@ -223,7 +227,7 @@ SETTING_GROUPS = (
      ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees']),
     ('Dungeon contents', '',
      ['shuffle_mapcompass', 'shuffle_smallkeys', 'key_rings', 'key_rings_list', 'shuffle_bosskeys']),
-    ('Enemy souls', '', ['shuffle_enemy_spawns']),
+    ('Souls & languages', '', ['shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages']),
     ('Minigames', '', ['big_poe_first_count', 'big_poe_count', 'chicken_count']),
     ('Gossip Stone hints', 'Dynamic progression hints when your run stalls.',
      ['gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask']),

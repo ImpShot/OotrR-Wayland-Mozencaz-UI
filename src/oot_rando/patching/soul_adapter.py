@@ -236,7 +236,7 @@ def plan_souls(mode, enemies, logic_regions):
 
 def chest_requirements(plan, group, ap_locations):
     """Extra souls for one remake chest group (conditional chests, named enemies)."""
-    if not plan['items']:
+    if not plan['items'] or not plan.get('mode') or plan.get('mode') == 'off':
         return set()
     required = set()
     required.update(plan.get('combat_targets', {}).get(group.get('id'), ()))
@@ -285,14 +285,35 @@ MESSAGE_FILE = 'ActorMsg/PouchContent.msbt'
 
 
 def soul_messages(item, language):
-    """The four get-item texts of a soul for a ``Mals`` language code (e.g. ``EUfr``)."""
-    if language.endswith('fr'):
-        name = soul_name(item, True)
+    """The four get-item texts of a soul or language for a ``Mals`` language code."""
+    key = item[len('Soul ('):-1]
+    is_fr = language.endswith('fr')
+    name = soul_name(item, is_fr)
+    if key.startswith('Lang:'):
+        if is_fr:
+            return {'Name': 'Langue : ' + name,
+                    'Caption': f'Maîtrise de la langue « {name} ».\nPermet de comprendre les personnages {name}.',
+                    'GetMessage': f'Vous avez appris la langue : {name} !',
+                    'GetCaption': f'Vous pouvez désormais comprendre les {name}.'}
+        return {'Name': 'Language: ' + name,
+                'Caption': f'Fluency in the {name} language.\nLets you understand and speak with {name} NPCs.',
+                'GetMessage': f'You learned the {name} language!',
+                'GetCaption': f'You can now understand {name} NPCs.'}
+    if key.startswith('NPC:'):
+        if is_fr:
+            return {'Name': 'Âme PNJ : ' + name,
+                    'Caption': f"L'âme de « {name} ».\nSans elle, ce personnage n'apparaît pas.",
+                    'GetMessage': f"Vous avez obtenu l'âme PNJ : {name} !",
+                    'GetCaption': 'Ce personnage peut désormais apparaître.'}
+        return {'Name': 'NPC Soul: ' + name,
+                'Caption': f'The soul of {name}.\nWithout it, this character does not appear.',
+                'GetMessage': f'You got the NPC soul: {name}!',
+                'GetCaption': 'This character can now appear in the world.'}
+    if is_fr:
         return {'Name': 'Âme : ' + name,
                 'Caption': f"L'âme des monstres « {name} ».\nSans elle, ces ennemis n'apparaissent pas.",
                 'GetMessage': f"Vous avez obtenu l'âme : {name} !",
                 'GetCaption': 'Ces monstres peuvent désormais apparaître.'}
-    name = soul_name(item, False)
     return {'Name': 'Soul: ' + name,
             'Caption': f'The soul of the "{name}" monsters.\nWithout it, these enemies do not appear.',
             'GetMessage': f'You got the soul: {name}!',

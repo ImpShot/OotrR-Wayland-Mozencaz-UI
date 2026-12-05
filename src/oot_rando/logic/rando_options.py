@@ -306,6 +306,15 @@ OPTIONS = [
            (('off', 'Off', OK), ('bosses', 'Bosses only', OK), ('regional', 'One soul per region', OK),
             ('all', 'One soul per enemy type', OK)), 'off',
            'Enemies and bosses only spawn once their matching Soul item is obtained (requires a new save).'),
+    Option('shuffle_npc_souls', 'Souls', 'NPC souls',
+           (('off', 'Off', OK), ('regional', 'One soul per region', OK), ('named', 'Key NPCs', OK),
+            ('all', 'All NPCs', OK)), 'off',
+           'NPCs only spawn once their matching NPC Soul item is obtained (requires a new save).'),
+    Option('shuffle_languages', 'Souls', 'Languages',
+           (('off', 'Off', OK),
+            ('four', '4 languages (Hylian, Gerudo, Zora, Goron — Kokiri understood)', OK),
+            ('all', '5 languages (Hylian, Gerudo, Zora, Goron, Kokiri)', OK)), 'off',
+           'NPCs speak gibberish until you find their tribe\'s Language item (requires a new save).'),
     # -------------------------------------------------------- Quality of life
     Option('skip_child_zelda', 'Quality of life', 'Skip child Hyrule Castle', ((False, OK), (True, OK)), False,
            'Starts a new game with child Hyrule Castle already visited and shuffles Zelda\'s Letter and '
@@ -366,6 +375,7 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
               'ganon_trials': 'set', 'medallion_locked_trials': False,
               'auto_skip_cutscenes': False,
+              'shuffle_npc_souls': 'off', 'shuffle_languages': 'off',
               'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
               'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none'}
 
@@ -586,7 +596,8 @@ def from_ap_yaml(text):
 
 
 REMAKE_ONLY = ('shuffle_chests', 'shuffle_remake_items',
-               'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
+               'shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages',
+               'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
                'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards',
                'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask')
 

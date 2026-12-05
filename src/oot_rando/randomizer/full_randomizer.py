@@ -495,7 +495,7 @@ def _check_bipartite_sets(item_counts, elig_by_unique, locations,
 
 
 def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None,
-            extra=None):
+            extra=None, npcs=None):
     """Everything before the fill: matched sources, shuffled locations, item pool and rules.
 
     Shared by :func:`plan` (built-in fill) and the Archipelago world (AP fill).
@@ -535,6 +535,23 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 entry['guards'] = list(entry['guards']) + [DEEP_GUARD]
         matches.update(chosen)
     souls = plan_souls(options['shuffle_enemy_spawns'], enemies, data.regions)
+    from oot_rando.patching.npc_soul_adapter import plan_languages, plan_npc_souls
+    npc_souls = plan_npc_souls(options.get('shuffle_npc_souls', 'off'), npcs or ())
+    lang_plan = plan_languages(options.get('shuffle_languages', 'off'))
+    if npc_souls['items'] or lang_plan['items']:
+        souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
+        souls['edits'] = list(souls['edits']) + list(npc_souls['edits'])
+        for loc, reqs in npc_souls['location_requirements'].items():
+            souls['location_requirements'].setdefault(loc, [])
+            for req in reqs:
+                if req not in souls['location_requirements'][loc]:
+                    souls['location_requirements'][loc].append(req)
+        for loc, reqs in lang_plan['location_requirements'].items():
+            souls['location_requirements'].setdefault(loc, [])
+            for req in reqs:
+                if req not in souls['location_requirements'][loc]:
+                    souls['location_requirements'][loc].append(req)
+    souls['languages'] = list(lang_plan['tribes'])
     location_requirements = {k: set(v) for k, v in souls['location_requirements'].items()}
     # Scrubs keep their remake price with 'regular': above the child wallet, buying
     # needs the first wallet upgrade (the AP rules do not know these prices).
@@ -1287,13 +1304,14 @@ def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total
     return True
 
 
-def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None):
+def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None,
+         npcs=None):
     """Return the complete placement plan. Raises if no beatable seed is found.
 
     With ``forced`` (group id → item), no fill is done: the given placements are
     swept from scratch and the sphere of every chest is returned (``replay``).
     """
-    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra)
+    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra, npcs=npcs)
     options, logic, matches, shuffled, pool = c.options, c.logic, c.matches, c.shuffled, c.pool
     relevant, progression, logic_locations = c.relevant, c.progression, c.logic_locations
     restricted_dungeon, allowed, sweep, base, souls = c.restricted_dungeon, c.allowed, c.sweep, c.base, c.souls
@@ -1599,7 +1617,7 @@ def starting_actors(starting):
 
 
 def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_forest=True, progress=None,
-                  extra=None, labels=None, starting=()):
+                  extra=None, labels=None, starting=(), npcs=None):
     """Plan with placements chosen elsewhere (Archipelago): gid → item, every shuffled gid.
 
     Items of other players are given as a stand-in by the caller. Victory is not
@@ -1607,7 +1625,7 @@ def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_fores
     starting items (AP names), collected from the start; progressive copies among
     them take the lowest levels.
     """
-    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, extra=extra)
+    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, extra=extra, npcs=npcs)
     if set(assigned) != set(c.shuffled):
         extra_ids = sorted(set(assigned) - set(c.shuffled))[:3]
         missing = sorted(set(c.shuffled) - set(assigned))[:3]
