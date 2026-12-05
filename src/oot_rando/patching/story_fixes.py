@@ -1859,12 +1859,13 @@ def scene_module_fixes():
     from oot_rando.patching.world_openings import PEDESTAL_MODULE as CHILD_PEDESTAL, pedestal_before_sages
     from oot_rando.patching.world_openings import (KAKARIKO_CLOSED_MODULE, KAKARIKO_OPEN_MODULE,
                                                   kakariko_gate_on_letter)
-    from oot_rando.patching import link_goron
+    from oot_rando.patching import deku_tree_ladder, link_goron
     from oot_rando.patching import lost_dog, shop_hours
     return (*shop_hours.module_fixes(),
             (lost_dog.MODULE, 'lost_dog_map', lost_dog.map_from_start),
             (lost_dog.POOL_MODULE, 'lost_dog_pool', lost_dog.pool_from_start),
             (link_goron.MODULE, 'link_goron_spawn', link_goron.spawn_from_first_entry),
+            (deku_tree_ladder.MODULE, 'deku_tree_slingshot_ladder', deku_tree_ladder.drop_on_slingshot_chest),
             (WATER_GATE_MODULE, 'water_gate', water_gate_for_adult),
             (EPONA_CORRAL_MODULE, 'epona_song_corral', epona_song_corral_always_ready),
             (KAKARIKO_CLOSED_MODULE, 'kakariko_gate_closed',

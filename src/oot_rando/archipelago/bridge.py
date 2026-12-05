@@ -187,12 +187,11 @@ def _catalog_variants():
                       shuffle_bushes=True, shuffle_rocks=True, shuffle_trees=True, shuffle_mapcompass='dungeon',
                       shuffle_smallkeys='keysanity', shuffle_bosskeys='keysanity',
                       shuffle_song_items='any')
-    for matching in ('strict', 'scene'):
-        for spawns in ('off', 'bosses', 'regional', 'all'):
-            for rings in ('off', 'all'):
-                # Remake small keys are generic: out of their dungeon only as key rings.
-                yield dict(everything, chest_matching=matching, shuffle_enemy_spawns=spawns, key_rings=rings,
-                           shuffle_smallkeys='keysanity' if rings == 'all' else 'vanilla')
+    for spawns in ('off', 'bosses', 'regional', 'all'):
+        for rings in ('off', 'all'):
+            # Remake small keys are generic: out of their dungeon only as key rings.
+            yield dict(everything, shuffle_enemy_spawns=spawns, key_rings=rings,
+                       shuffle_smallkeys='keysanity' if rings == 'all' else 'vanilla')
 
 
 def build_catalog(data, groups, enemies, extra, game_build, progress=None):
@@ -200,7 +199,7 @@ def build_catalog(data, groups, enemies, extra, game_build, progress=None):
     report = progress or (lambda message: None)
     names, items = {}, set(data.item_table)
     for index, options in enumerate(_catalog_variants()):
-        report(f'Catalog: option set {index + 1}/16')
+        report(f'Catalog: option set {index + 1}/8')
         c = prepare(data, options, copy.deepcopy(groups), copy.deepcopy(enemies), 'catalog', True,
                     extra=copy.deepcopy(extra))
         for gid in sorted(c.matches):

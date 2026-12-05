@@ -67,7 +67,7 @@ SETTING_GROUPS = (
       "shuffle_master_sword", "shuffle_gerudo_card", "shuffle_remake_items", "blue_fire_arrows",
       "fake_item_traps"]),
     ("Shuffled locations", "Where items can be found.",
-     ["shuffle_chests", "chest_matching", "tokensanity", "shuffle_freestanding_items", "shuffle_npc_gifts",
+     ["shuffle_chests", "tokensanity", "shuffle_freestanding_items", "shuffle_npc_gifts",
       "shuffle_quest_rewards", "shuffle_boss_rewards", "shuffle_great_fairies", "shuffle_song_items",
       "shopsanity", "shuffle_scrubs", "shuffle_cows"]),
     ("Pots, crates and scenery", "The first item of each source is shuffled, then the vanilla loot.",
@@ -80,7 +80,7 @@ SETTING_GROUPS = (
      ["gossip_stall_hints", "gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"]),
 )
 
-HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests", "auto_skip_cutscenes")
+HIDDEN_OPTIONS = ("fast_chests", "auto_skip_cutscenes")
 
 GAME_OPTION_COPY = {
     "open_forest": "Open the way from Kokiri Forest to Hyrule Field",
@@ -103,7 +103,6 @@ QT_OPTION_LABELS = {
     "accessibility": "Accessibility goal",
     "logic_no_night_tokens_without_suns_song": "Night Skulltulas require Sun's Song",
     "shuffle_chests": "Shuffle chest contents",
-    "chest_matching": "Chest placement mode",
     "shuffle_kokiri_sword": "Shuffle Kokiri Sword",
     "shuffle_master_sword": "Shuffle Master Sword",
     "shuffle_gerudo_card": "Shuffle Gerudo Membership Card",

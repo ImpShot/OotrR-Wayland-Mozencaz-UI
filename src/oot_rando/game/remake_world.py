@@ -726,20 +726,29 @@ CHEST_RULE_EVENTS = {
     'InsideGanonCastle#14962432460641118089': 'GCastle Light Invisible Enemies Chest',
     'InsideGanonCastle#4733634471038136588': 'GCastle Light Lullaby Chest',
     'InsideGanonCastle#15320975652699461295': 'GCastle Light Hidden Key Chest',
+    'DesertColossus#1186167733408299582': 'Colossus Silver Boulder Chest Reach',
+    'ZoraFountain#15055117029957340138': 'ZF Scarecrow Chest Reach',
+    'GerudoFortress#16619432200060282313': 'GF Storms Grotto Chest',
+    'InsideJabuJabuBelly#3609242017501283521': 'Jabu B1 Southeast Room Chest',
 }
 # Chests the item matching left filler-only though AP has them by name (team sheet, 01/12: clear
 # every "logic unknown" check). Their own AP location, when no other chest took it.
 KNOWN_CHEST_LOCATIONS = {
+    'DeathMountainCrater#1158729434763801603': 'DMC Upper Grotto Chest',
     'DeathMountainTrail#9809508929088891725': 'DMT Chest',
     'DodongoCavern#11582649900854566065': 'Dodongos Cavern Bomb Flower Platform Chest',
     'DodongoCavern#7524527082521156886': 'Dodongos Cavern End of Bridge Chest',
     'FireTemple#862385681502746018': 'Fire Temple Scarecrow Chest',
     'GerudoValley#13612880783193811229': 'GV Chest',
+    'HountedWasteland#8825521833684392638': 'Wasteland Chest',
+    'KokiriForest#14818888396401495482': 'KF Storms Grotto Chest',
+    'LostWood#17479747339356189279': 'LW Near Shortcuts Grotto Chest',
     'SpiritTemple#5309180490719879013': 'Spirit Temple Child Bridge Chest',
     'GerudoTrainingGround#10743352138513225188': 'Gerudo Training Ground Maze Path Third Chest',
     'GerudoTrainingGround#11683433230229591151': 'Gerudo Training Ground Maze Right Side Chest',
     'Graveyard#16912540161937823130': 'Graveyard Shield Grave Chest',
     'KakarikoVillage#12902291359202819102': 'Kak Open Grotto Chest',
+    'ZoraRiver#8838426083116998768': 'ZR Open Grotto Chest',
 }
 # Chests the remake adds where AP has no chest at all (no AP location to match): each is a
 # location of its own, its rule the remake event of the same name (CHEST_RULE_EVENTS).
@@ -776,6 +785,15 @@ REMAKE_ONLY_CHESTS = (
     'GerudoTrainingGround#1883068192328530224',  # GTG Maze Near SoT Door Chest
     'InsideGanonCastle#14962432460641118089',    # GCastle Light Invisible Enemies Chest
     'InsideGanonCastle#4733634471038136588',     # GCastle Light Lullaby Chest
+    'InsideGanonCastle#15320975652699461295',    # GCastle Light Hidden Key Chest
+    'GoronCity#9159710900681116662',             # GC Lower Ledge Chest 2
+    'GoronCity#4402942101476009858',             # GC Hammer Rock Chest
+    'GoronCity#14647422914070455120',            # GC Maze Rocks Chest 1
+    'GoronCity#1176975953041865014',             # GC Maze Rocks Chest 2
+    'DesertColossus#1186167733408299582',        # Colossus Silver Boulder Chest
+    'ZoraFountain#15055117029957340138',         # ZF Scarecrow Chest
+    'GerudoFortress#16619432200060282313',       # GF Storms Grotto Chest
+    'InsideJabuJabuBelly#3609242017501283521',   # Jabu B1 Southeast Room Chest
 )
 
 # One chest placed in two maps. The Kokiri Forest map holds a copy of the Lost Woods

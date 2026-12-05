@@ -580,7 +580,7 @@ def verify(nup_path, seed_dir):
         opened = bool(((manifest.get('settings') or {}).get('full') or {}).get('open_door_of_time'))
         for module, key, fix in story_fixes.scene_module_fixes():
             # Earlier seeds did not patch these shop, child gate, and Epona corral modules.
-            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn', 'epona_song_corral') and key not in manifest['skips']['story_fixes']:
+            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn', 'epona_song_corral', 'deku_tree_slingshot_ladder') and key not in manifest['skips']['story_fixes']:
                 continue
             expected, _ = fix(nup.read(members[module]))
             if module == story_fixes.DOOR_MODULE and opened:

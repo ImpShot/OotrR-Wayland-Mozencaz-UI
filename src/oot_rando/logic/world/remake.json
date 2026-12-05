@@ -485,6 +485,18 @@
     "why": "Remake chest inside Sacred Forest Meadow Storms Grotto behind Song of Time blocks."
    }
   },
+  "GF Storms Grotto": {
+   "GF Storms Grotto Chest": {
+    "rule": "True",
+    "why": "Remake chest inside Gerudo Fortress Storms Grotto."
+   }
+  },
+  "Jabu Jabus Belly Main": {
+   "Jabu B1 Southeast Room Chest": {
+    "rule": "True",
+    "why": "Remake chest in Jabu-Jabu's Belly B1 southeast room (Room 13)."
+   }
+  },
   "HC Garden Locations": {
    "Met Zelda": {
     "rule": "is_child",

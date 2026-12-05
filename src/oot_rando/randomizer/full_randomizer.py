@@ -512,7 +512,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     if trials != TRIALS:
         settings['required_trials'] = list(trials)   # absent for the six trials: same logic settings as before
     probe = Logic(data, settings)
-    matches, unmatched_ap = match_locations(groups, data, probe, options['chest_matching'])
+    matches, unmatched_ap = match_locations(groups, data, probe)
     for entry in matches.values():
         entry.setdefault('source', 'chest')
         entry.setdefault('form', 'chest')
@@ -666,7 +666,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             return options['shuffle_mapcompass'] in ('dungeon', 'remove', 'startwith', 'any_dungeon',
                                                      'overworld', 'keysanity')
         if item == 'Kokiri Sword':
-            return options['shuffle_kokiri_sword']
+            return (options['shuffle_kokiri_sword']
+                    or 'Kokiri Sword' in options['start_inventory_from_pool'])
         if item.startswith('Remake: '):
             return options['shuffle_remake_items']
         return True
