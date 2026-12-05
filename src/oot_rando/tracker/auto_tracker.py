@@ -1348,6 +1348,25 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                     kept_m = ['Kak Open Grotto Chest']
                 elif str(vkey) == 'Remake|DeathMountainTrail#rocks#14939062091580693841':
                     kept_m = [m for m in kept_m if m != 'Souls|DMT Megaton Rocks Breakable']
+                elif str(vkey) == 'Remake|DodongoCavern#11582649900854566065':
+                    kept_m = ['Dodongos Cavern Bomb Flower Platform Chest']
+                elif str(vkey) == 'Remake|DodongoCavern#8607798771661947511':
+                    kept_m = ['Region|Dodongos Cavern Lobby']
+                elif str(vkey) in (
+                    'Remake|DodongoCavern#pots#10636680471375736003',
+                    'Remake|DodongoCavern#pots#3941834049759865192',
+                ):
+                    kept_m = ['Region|Dodongos Cavern Climb']
+                if str(vkey).startswith(('Remake|DodongoCavern#', 'Remake|DeathMountainTrail#')):
+                    cleaned_dc = []
+                    for m in kept_m:
+                        if m.startswith('Souls|'):
+                            parts = [p for p in m.split('|')[1:] if p != 'Soul (Dodongo)']
+                            if parts:
+                                cleaned_dc.append('Souls|' + '|'.join(parts))
+                        else:
+                            cleaned_dc.append(m)
+                    kept_m = cleaned_dc
                 clean_virtual[str(vkey)] = kept_m
     return exits, clean_locs, clean_virtual
 

@@ -92,6 +92,9 @@ TIER3_SCRUB_DROP_ROOMS = {
 TIER3_EXACT_GUARDS = {
     # DMT child rock near Dodongo's Cavern (not a Megaton Hammer rock; child Link cannot use Hammer)
     'DeathMountainTrail#rocks#14939062091580693841': ('Child|Region|Death Mountain',),
+    # Dodongo's Cavern Room 13 (Bomb Flower Platform / Climb) pots
+    'DodongoCavern#pots#10636680471375736003': ('Region|Dodongos Cavern Climb',),
+    'DodongoCavern#pots#3941834049759865192': ('Region|Dodongos Cavern Climb',),
     # Hyrule Field NW Storms Grotto crates (child & adult)
     'HyruleField#crates#1921578605840057080': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
     'HyruleField#crates#7249046631724680605': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
