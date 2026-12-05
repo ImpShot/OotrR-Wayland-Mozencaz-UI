@@ -1268,6 +1268,41 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
             if scrub_gate and 'Deku Tree Before Boss' in known_regions and 'Deku Tree Boss Door' in known_regions:
                 exits.setdefault(('Deku Tree Before Boss', 'Deku Tree Boss Door'), set()).update(scrub_gate)
 
+    # Upgrade legacy conservative Dodongo's Cavern dungeon-entrance soul gates
+    # to the Upper Lizalfos room so Lobby/Lower Right/Staircase/Climb checks
+    # are in logic as soon as the player can enter Dodongo's Cavern.
+    dc_entry = exits.get(('Death Mountain', 'Dodongos Cavern Beginning'))
+    if dc_entry:
+        dc_souls = {s for s in dc_entry if s in (
+            'Soul (Beamos)', 'Soul (Lizalfos)', 'Soul (Region:DodongoCavern)',
+        )}
+        if dc_souls:
+            rem_dc = dc_entry - dc_souls
+            if rem_dc:
+                exits[('Death Mountain', 'Dodongos Cavern Beginning')] = rem_dc
+            else:
+                exits.pop(('Death Mountain', 'Dodongos Cavern Beginning'), None)
+            kd_back = exits.get(('King Dodongo Boss Room', 'Dodongos Cavern Boss Door'))
+            if kd_back:
+                rem_kd = kd_back - dc_souls
+                if rem_kd:
+                    exits[('King Dodongo Boss Room', 'Dodongos Cavern Boss Door')] = rem_kd
+                else:
+                    exits.pop(('King Dodongo Boss Room', 'Dodongos Cavern Boss Door'), None)
+            liz_gate = {s for s in dc_souls if s in ('Soul (Lizalfos)', 'Soul (Region:DodongoCavern)')}
+            if (
+                liz_gate
+                and 'Dodongos Cavern Before Upper Lizalfos' in known_regions
+                and 'Dodongos Cavern Upper Lizalfos' in known_regions
+            ):
+                exits.setdefault(
+                    ('Dodongos Cavern Before Upper Lizalfos', 'Dodongos Cavern Upper Lizalfos'), set()
+                ).update(liz_gate)
+                if 'Dodongos Cavern Far Bridge' in known_regions:
+                    exits.setdefault(
+                        ('Dodongos Cavern Far Bridge', 'Dodongos Cavern Upper Lizalfos'), set()
+                    ).update(liz_gate)
+
     clean_locs = {}
     raw_loc_reqs = graph.get('locations') or {}
     if isinstance(raw_loc_reqs, dict):
@@ -1309,6 +1344,10 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                         if m != 'Souls|Soul (Skulltula)|Soul (Skullwalltula)'
                         and m != 'Souls|Soul (Region:InsideTheDekuTree)'
                     ]
+                elif str(vkey) == 'Remake|KakarikoVillage#12902291359202819102':
+                    kept_m = ['Kak Open Grotto Chest']
+                elif str(vkey) == 'Remake|DeathMountainTrail#rocks#14939062091580693841':
+                    kept_m = [m for m in kept_m if m != 'Souls|DMT Megaton Rocks Breakable']
                 clean_virtual[str(vkey)] = kept_m
     return exits, clean_locs, clean_virtual
 

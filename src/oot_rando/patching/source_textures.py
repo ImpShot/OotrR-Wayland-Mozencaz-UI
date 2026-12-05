@@ -298,14 +298,18 @@ def collect_skulltula_source_records(plan, maps, raw_maps):
     flag, keeping the actor's vanilla drop table and AI group links intact.
     """
     shuffled_gs = {}
-    for entry in (plan or {}).get('full', ()):
-        if entry.get('category') != 'skulltula' and '#gs#' not in str(entry.get('id', '')):
+    for entry in (plan or {}).get('placements', ()):
+        if entry.get('source') != 'skulltula' and '#gs#' not in str(entry.get('id', '')):
             continue
-        for variant in entry.get('variants', ()):
-            res = variant.get('resource')
-            h = variant.get('hash')
-            if res and h is not None:
-                shuffled_gs.setdefault(res, set()).add(int(h))
+        for patch in entry.get('patches', ()):
+            res = patch.get('resource')
+            path = patch.get('path') or ()
+            if not res or tuple(path[:1]) != ('Actors',) or len(path) < 2 or res not in maps:
+                continue
+            actor = maps[res]['root']['Actors'][path[1]]
+            h = actor.get('Hash')
+            if isinstance(h, int):
+                shuffled_gs.setdefault(res, set()).add(h)
     if not shuffled_gs:
         return []
     by_gs = {}

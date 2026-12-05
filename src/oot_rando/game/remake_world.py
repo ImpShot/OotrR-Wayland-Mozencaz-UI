@@ -666,6 +666,7 @@ KNOWN_CHEST_LOCATIONS = {
     'GerudoTrainingGround#10743352138513225188': 'Gerudo Training Ground Maze Path Third Chest',
     'GerudoTrainingGround#11683433230229591151': 'Gerudo Training Ground Maze Right Side Chest',
     'Graveyard#16912540161937823130': 'Graveyard Shield Grave Chest',
+    'KakarikoVillage#12902291359202819102': 'Kak Open Grotto Chest',
 }
 # Chests the remake adds where AP has no chest at all (no AP location to match): each is a
 # location of its own, its rule the remake event of the same name (CHEST_RULE_EVENTS).

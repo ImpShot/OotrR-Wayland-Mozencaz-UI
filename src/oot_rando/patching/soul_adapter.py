@@ -108,6 +108,10 @@ INTERIOR_DUNGEON_SOUL_EXITS = {
     'InsideTheDekuTree': (
         ('Deku Tree Before Boss', 'Deku Tree Boss Door', frozenset(('DekuScrub',))),
     ),
+    'DodongoCavern': (
+        ('Dodongos Cavern Before Upper Lizalfos', 'Dodongos Cavern Upper Lizalfos', frozenset(('Lizalfos',))),
+        ('Dodongos Cavern Far Bridge', 'Dodongos Cavern Upper Lizalfos', frozenset(('Lizalfos',))),
+    ),
 }
 
 # Room-wide prefab targets that are unconditionally present in the room (not

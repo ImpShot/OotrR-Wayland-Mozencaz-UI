@@ -90,6 +90,8 @@ TIER3_SCRUB_DROP_ROOMS = {
 }
 # Tier 3 exact per-check guards for overworld sub-areas / Hideout / DMC / DMT / BotW side rooms.
 TIER3_EXACT_GUARDS = {
+    # DMT child rock near Dodongo's Cavern (not a Megaton Hammer rock; child Link cannot use Hammer)
+    'DeathMountainTrail#rocks#14939062091580693841': ('Child|Region|Death Mountain',),
     # Hyrule Field NW Storms Grotto crates (child & adult)
     'HyruleField#crates#1921578605840057080': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
     'HyruleField#crates#7249046631724680605': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
