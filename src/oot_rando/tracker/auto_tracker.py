@@ -1335,7 +1335,7 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                 if base_loc.startswith('Region|'):
                     if base_loc[len('Region|'):] in known_regions:
                         kept_m.append(ms)
-                elif base_loc in known_locations or base_loc in valid_tokens:
+                elif base_loc in known_locations or base_loc in valid_tokens or (base_loc.startswith('Soul (') and base_loc.endswith(')')):
                     kept_m.append(ms)
             if kept_m or not members:
                 if str(vkey) == 'Remake|InsideTheDekuTree#8579518566955184384':
