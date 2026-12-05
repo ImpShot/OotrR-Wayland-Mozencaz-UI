@@ -25,6 +25,10 @@
    "rule": "(at('Dodongos Cavern Climb', True) and (can_use(Slingshot) or can_use(Boomerang) or can_use(Bow) or can_use(Hookshot) or can_use(Dins_Fire))) or (logic_dc_vines_gs and can_use(Longshot))",
    "why": "In the remake, the Gold Skulltula on the netting above the Bomb Flower staircase cannot be damaged with melee/Bombchus while climbing; it requires a ranged weapon (Slingshot, Boomerang, Bow, Hookshot) or Din's Fire."
   },
+  "GC Rolling Goron as Adult": {
+   "rule": "is_adult and 'Stop GC Rolling Goron as Adult'",
+   "why": "Keep GC Rolling Goron as Adult strictly Adult-only so the global Stop GC Rolling Goron event does not mark it available for Child."
+  },
   "HF Deku Scrub Grotto": {
    "rule": "is_adult and can_stun_deku",
    "why": "The remake's single-sale scrub in the grotto near Hyrule Castle is only reachable as adult Link (in-game report, 21/11). Keep the stun requirement."
@@ -120,6 +124,50 @@
   "LLR Talons Chickens": {
    "rule": "is_child and at_day and 'Met Zelda'",
    "why": "Talon's cucco game depends on the castle quest (Minigame_FindOutCucco: Goto_HyruleCastle past Step03_02), not on Zelda's Letter held."
+  },
+  "Spirit Temple Child Climb North Chest": {
+   "rule": "(is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 5)) or (is_adult and has_projectile(adult) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle))) or has_projectile(both)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Child Climb East Chest": {
+   "rule": "(is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 5)) or (is_adult and has_projectile(adult) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle))) or has_projectile(both)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple GS Sun on Floor Room": {
+   "rule": "(is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 5)) or (is_adult and (has_projectile(adult) or can_take_damage) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle))) or has_projectile(both) or can_use(Dins_Fire) or (can_take_damage and (Sticks or Kokiri_Sword or has_projectile(child)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Map Chest": {
+   "rule": "(is_child and Sticks and (Small_Key_Spirit_Temple, 5)) or (is_adult and (has_fire_source or (logic_spirit_map_chest and Bow)) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or ((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or logic_spirit_map_chest) and Bow and Sticks)) and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Sun Block Room Chest": {
+   "rule": "(is_child and Sticks and (Small_Key_Spirit_Temple, 5)) or (is_adult and (has_fire_source or (logic_spirit_sun_chest and Bow)) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or ((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or logic_spirit_sun_chest) and Bow and Sticks)) and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Central Chamber Flying Pot 1": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Central Chamber Flying Pot 2": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Hall After Sun Block Room Pot 1": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Hall After Sun Block Room Pot 2": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple GS Lobby": {
+   "rule": "(is_child and logic_spirit_lobby_gs and Boomerang and (Small_Key_Spirit_Temple, 5)) or (is_adult and (Hookshot or Hover_Boots or logic_spirit_lobby_jump) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or (logic_spirit_lobby_gs and Boomerang and (Hookshot or Hover_Boots or logic_spirit_lobby_jump) and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple GS Hall After Sun Block Room": {
+   "rule": "(is_child and Boomerang and (Small_Key_Spirit_Temple, 5)) or (is_adult and Hookshot and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or (Boomerang and Hookshot and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
   }
  },
  "exit_rules": {
@@ -466,6 +514,16 @@
     "rule": "can_play(Eponas_Song)",
     "why": "Tier 4 guard: Gerudo Fortress cow (remake-only 8th cow) requires playing Epona's Song."
    }
+  }
+ },
+ "helper_rules": {
+  "has_bombchus": {
+   "rule": "(Buy_Bombchu_5 or Buy_Bombchu_10 or Buy_Bombchu_20 or Bombchu_Drop) and Bomb_Bag",
+   "why": "In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (pouch capacity is 0 without Bomb Bag, so Bombchu pickups/purchases leave 0 Bombchus). Gate all Bombchu usage behind Bomb_Bag even when bombchus_in_logic is enabled."
+  },
+  "found_bombchus": {
+   "rule": "Bomb_Bag and (not bombchus_in_logic or Bombchus or Bombchus_5 or Bombchus_10 or Bombchus_20)",
+   "why": "In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag. Gating found_bombchus behind Bomb_Bag ensures Bombchu shop purchases and Bombchu Bowling's repeatable Bombchu drop never count as usable without a Bomb Bag."
   }
  },
  "location_vanilla": {

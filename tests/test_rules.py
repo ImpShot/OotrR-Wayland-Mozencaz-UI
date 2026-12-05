@@ -537,6 +537,32 @@ class LogicTests(unittest.TestCase):
         self.assertNotIn('Bottle with Big Poe', self.logic.bottles)
         self.assertIn('Deliver Letter', self.logic.bottles)
 
+    def test_bombchus_require_bomb_bag_even_with_bombchus_in_logic(self):
+        # In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (pouch capacity is 0).
+        logic_bil = Logic(self.data, {'bombchus_in_logic': True})
+        chus_no_bag = {
+            'Bombchus': 1, 'Bombchus (5)': 1, 'Bombchus (10)': 1, 'Bombchus (20)': 1,
+            'Buy Bombchu (5)': 1, 'Buy Bombchu (10)': 1, 'Buy Bombchu (20)': 1, 'Bombchu Drop': 1,
+        }
+        for helper in ('has_bombchus', 'found_bombchus', 'has_explosives'):
+            fn = logic_bil.compile(helper)
+            self.assertFalse(fn(None, chus_no_bag, 'child'), f'{helper} must be False without Bomb Bag')
+            self.assertTrue(fn(None, dict(chus_no_bag, **{'Bomb Bag': 1}), 'child'), f'{helper} should be True with Bomb Bag')
+        # Bombchu Bowling repeatable Bombchus & Kak GS Watchtower & GC GS Boulder Maze all stay blocked without Bomb Bag.
+        checks = {
+            'Market Bombchu Bowling Bombchus': None,
+            'Kak GS Watchtower': None,
+            'GC GS Boulder Maze': None,
+        }
+        _, got_no_bag, _ = logic_bil.sweep(checks, logic_bil.new_state(Counter(chus_no_bag)))
+        self.assertNotIn('Market Bombchu Bowling Bombchus', got_no_bag)
+        self.assertNotIn('Kak GS Watchtower', got_no_bag)
+        self.assertNotIn('GC GS Boulder Maze', got_no_bag)
+        _, got_with_bag, _ = logic_bil.sweep(checks, logic_bil.new_state(Counter(dict(chus_no_bag, **{'Bomb Bag': 1}))))
+        self.assertIn('Market Bombchu Bowling Bombchus', got_with_bag)
+        self.assertIn('Kak GS Watchtower', got_with_bag)
+        self.assertIn('GC GS Boulder Maze', got_with_bag)
+
 
 if __name__ == '__main__':
     unittest.main()

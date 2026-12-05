@@ -619,7 +619,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             _spirit_tail = (
                 '((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or {trick}) and Bow and Sticks)) '
                 'and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic '
-                'and not entrance_shuffle)))'
+                'and Bomb_Bag and not entrance_shuffle)))'
             )
             for _loc, _trick in (
                 ('Spirit Temple Map Chest', 'logic_spirit_map_chest'),

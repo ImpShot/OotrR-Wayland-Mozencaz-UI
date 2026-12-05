@@ -113,7 +113,12 @@ TIER3_EXACT_GUARDS = {
     'GerudoFortress#pots#2056417943849283718': ('Hideout Kitchen Pot 1',),
     'GerudoFortress#pots#7637566006997697590': ('Hideout Break Room Pot 1',),
     # Goron City Darunia's Chamber pot (child)
+    # Goron City Darunia's Chamber pots & Boulder Maze rocks
     'GoronCity#pots#10324626920382966851': ('Region|GC Darunias Chamber',),
+    'GoronCity#pots#15844472277169991248': ('Region|GC Darunias Chamber',),
+    'GoronCity#pots#5321285816867041493': ('Region|GC Darunias Chamber',),
+    'GoronCity#rocks#1632991845137831542': ('Child|GC Maze Right Chest',),
+    'GoronCity#rocks#12582170880756375404': ('Adult|GC Maze Right Chest',),
     # Death Mountain Crater pot & small lift rocks (adult)
     'DeathMountainCrater#pots#16987791207545600180': ('DMC Near GC Pot 1',),
     'DeathMountainCrater#rocks#14216626233574515210': ('Region|DMC Lower Local',),
@@ -193,7 +198,8 @@ BEYOND_THE_AREA = frozenset((
     'GerudoFortress#pots#10284629266025908616', 'GerudoFortress#pots#5950791967684866655',
     'GerudoFortress#pots#940439159177345831', 'GerudoFortress#pots#17564413325240842430',
     'GerudoFortress#pots#2056417943849283718', 'GerudoFortress#pots#7637566006997697590',
-    'GoronCity#pots#10324626920382966851', 'DeathMountainCrater#pots#16987791207545600180',
+    'GoronCity#pots#10324626920382966851', 'GoronCity#pots#15844472277169991248',
+    'GoronCity#pots#5321285816867041493', 'DeathMountainCrater#pots#16987791207545600180',
     'ZoraFountain#pots#11141668837643914565', 'ZoraFountain#pots#18012345028628492631',
     'ZoraRiver#pots#12253865241549498327', 'ZoraRiver#pots#13505325356541728049'))
 # Of those, the ones the N64 logic has a pot or crate for (30/11): the remake's pot takes that

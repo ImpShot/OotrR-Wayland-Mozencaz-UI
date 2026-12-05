@@ -294,15 +294,18 @@ def _without_remake_fixes(enabled):
         return
     rules, regions = dict(world.REMAKE_LOCATION_RULES), dict(world.REMAKE_LOCATION_REGIONS)
     exits = dict(world.REMAKE_EXIT_RULES)
+    helpers = dict(world.REMAKE_HELPER_RULES)
     world.REMAKE_LOCATION_RULES.clear()
     world.REMAKE_LOCATION_REGIONS.clear()
     world.REMAKE_EXIT_RULES.clear()
+    world.REMAKE_HELPER_RULES.clear()
     try:
         yield
     finally:
         world.REMAKE_LOCATION_RULES.update(rules)
         world.REMAKE_LOCATION_REGIONS.update(regions)
         world.REMAKE_EXIT_RULES.update(exits)
+        world.REMAKE_HELPER_RULES.update(helpers)
 
 
 def matched_entries(data, logic, groups, extra, options):

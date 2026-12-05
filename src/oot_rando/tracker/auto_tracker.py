@@ -1362,6 +1362,15 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                     'Remake|DodongoCavern#pots#2045413023280716382',
                 ):
                     kept_m = ['Region|Dodongos Cavern Far Bridge']
+                elif str(vkey) in (
+                    'Remake|GoronCity#pots#15844472277169991248',
+                    'Remake|GoronCity#pots#5321285816867041493',
+                ):
+                    kept_m = ['Child|Region|GC Darunias Chamber']
+                elif str(vkey) == 'Remake|GoronCity#rocks#1632991845137831542':
+                    kept_m = ['Child|GC Maze Right Chest']
+                elif str(vkey) == 'Remake|GoronCity#rocks#12582170880756375404':
+                    kept_m = ['Adult|GC Maze Right Chest']
                 if str(vkey).startswith(('Remake|DodongoCavern#', 'Remake|DeathMountainTrail#')):
                     cleaned_dc = []
                     for m in kept_m:
@@ -1801,6 +1810,11 @@ class TrackerSession:
         it has none (the check is blocked, red) unless the logic earns it another way."""
         for buys, held in STAND_INS:
             if not any(b in referenced for b in buys):
+                continue
+            # In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (capacity is 0).
+            if 'Bombchu Drop' in buys and not counts.get('Bomb Bag'):
+                if 'Bomb Bag' in known or any(item in known for item in held):
+                    known.update(buys)
                 continue
             if any(counts.get(item) for item in held):
                 for buy in buys:
