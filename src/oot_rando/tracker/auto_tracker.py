@@ -1242,6 +1242,32 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
         if a in known_regions and b in known_regions:
             exits[(str(a), str(b))] = {str(it) for it in (items or ()) if _valid_item_token(str(it))}
 
+    # Upgrade legacy conservative Deku Tree dungeon-entrance soul gates to the
+    # exact 2-3-1 Deku Scrub Brothers door so Lobby/Slingshot/Compass/Basement
+    # checks are in logic as soon as the player can enter Deku Tree.
+    dt_entry = exits.get(('KF Outside Deku Tree', 'Deku Tree Lobby'))
+    if dt_entry:
+        dt_souls = {s for s in dt_entry if s in (
+            'Soul (DekuScrub)', 'Soul (Skulltula)', 'Soul (Skullwalltula)',
+            'Soul (Region:InsideTheDekuTree)',
+        )}
+        if dt_souls:
+            remaining = dt_entry - dt_souls
+            if remaining:
+                exits[('KF Outside Deku Tree', 'Deku Tree Lobby')] = remaining
+            else:
+                exits.pop(('KF Outside Deku Tree', 'Deku Tree Lobby'), None)
+            boss_back = exits.get(('Queen Gohma Boss Room', 'Deku Tree Boss Door'))
+            if boss_back:
+                rem_back = boss_back - dt_souls
+                if rem_back:
+                    exits[('Queen Gohma Boss Room', 'Deku Tree Boss Door')] = rem_back
+                else:
+                    exits.pop(('Queen Gohma Boss Room', 'Deku Tree Boss Door'), None)
+            scrub_gate = {s for s in dt_souls if s in ('Soul (DekuScrub)', 'Soul (Region:InsideTheDekuTree)')}
+            if scrub_gate and 'Deku Tree Before Boss' in known_regions and 'Deku Tree Boss Door' in known_regions:
+                exits.setdefault(('Deku Tree Before Boss', 'Deku Tree Boss Door'), set()).update(scrub_gate)
+
     clean_locs = {}
     raw_loc_reqs = graph.get('locations') or {}
     if isinstance(raw_loc_reqs, dict):
@@ -1277,6 +1303,12 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                 elif base_loc in known_locations or base_loc in valid_tokens:
                     kept_m.append(ms)
             if kept_m or not members:
+                if str(vkey) == 'Remake|InsideTheDekuTree#8579518566955184384':
+                    kept_m = [
+                        m for m in kept_m
+                        if m != 'Souls|Soul (Skulltula)|Soul (Skullwalltula)'
+                        and m != 'Souls|Soul (Region:InsideTheDekuTree)'
+                    ]
                 clean_virtual[str(vkey)] = kept_m
     return exits, clean_locs, clean_virtual
 

@@ -549,16 +549,9 @@ def instrument_drop_ai(raw, flag, filename, event_raw, mark_on_spawn=None, resto
     starts[0]['Plugs']['Child'].insert(0, {'Node Index': selector_index, 'Name': ''})
     nodes.extend([query, gone, noop, selector] + handover)
     if mark_on_spawn:
-        can_index, setter_index, skip_index, mark_index = range(len(nodes), len(nodes) + 4)
-        can_add = native(templates, 'QueryPouchMgrIsEnablePushToPouch')
-        can_add.update({'Node Index': can_index, 'GUID': stable_guid(flag + '/drop-can-add'), 'Queries': [], 'Plugs': {}})
-        can_add['Parameters']['Inputs'] = {'String': [ainb_default('ActorName', mark_on_spawn)]}
-        skip = copy.deepcopy(noop_template)
-        skip.update({'Node Index': skip_index, 'GUID': stable_guid(flag + '/drop-mark-later')})
-        nodes.extend([can_add, _flag_setter(setter_index, flag, stable_guid(flag + '/drop-mark')), skip,
-                      _bool_selector(selector_template, mark_index, stable_guid(flag + '/drop-mark-if-room'),
-                                     can_index, setter_index, skip_index)])
-        starts[0]['Plugs']['Child'].insert(1, {'Node Index': mark_index, 'Name': ''})
+        setter_index = len(nodes)
+        nodes.append(_flag_setter(setter_index, flag, stable_guid(flag + '/drop-mark')))
+        starts[0]['Plugs']['Child'].insert(1, {'Node Index': setter_index, 'Name': ''})
     document['Filename'] = filename
     binary = build(document)
     result = ainb.AINB.from_binary(binary).as_dict()

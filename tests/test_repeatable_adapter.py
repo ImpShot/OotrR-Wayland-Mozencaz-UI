@@ -658,14 +658,14 @@ class LocalGraphTests(unittest.TestCase):
                         if state['valid']:
                             drops.append('vanilla')
                         self.assertEqual(drops, [], 'Collecting the shuffled reward emits a second, vanilla drop')
-                        self.assertEqual(state['flag'], bool(minor and room))
+                        self.assertEqual(state['flag'], bool(minor))
                     else:
                         self.assertEqual(drops, ['vanilla'], 'Later source respawns retain the vanilla refill')
 
     def test_minor_drop_marks_its_check_on_spawn(self):
-        """A minor reward's short pick-up runs no get event: its drop sets the check flag
-        when it spawns, after the test that removes an already collected one, if the
-        pouch can take the reward then."""
+        """A minor reward's short pick-up runs no get event: its drop unconditionally
+        sets the check flag when it spawns (even with a full wallet/pouch), after
+        the test that removes an already collected one."""
         import ainb
         from oot_rando.formats.inspect_nup import Nup
         from oot_rando.formats.inspect_resources import dictionaries
@@ -684,24 +684,17 @@ class LocalGraphTests(unittest.TestCase):
                                                          pack[EVENT_MEMBER], mark_on_spawn='TBox_Rupee_Red')).as_dict()
         self.assertEqual(before['Commands'], after['Commands'])
         count = len(before['Nodes'])
-        query, delete, keep, selector, can_add, setter, later, mark = after['Nodes'][count:]
+        query, delete, keep, selector, setter = after['Nodes'][count:]
         changed = [i for i in range(count) if before['Nodes'][i] != after['Nodes'][i]]
         self.assertEqual(len(changed), 1)
         start = after['Nodes'][changed[0]]
         self.assertEqual([p['Node Index'] for p in start['Plugs']['Child'][:2]],
-                         [selector['Node Index'], mark['Node Index']])
+                         [selector['Node Index'], setter['Node Index']])
         self.assertEqual(start['Plugs']['Child'][2:], before['Nodes'][changed[0]]['Plugs']['Child'])
         self.assertEqual(setter['Name'], 'OneShotSetNonStructGameDataBool')
         inputs = setter['Parameters']['Inputs']
         self.assertEqual((inputs['String'][0]['Default Value'], inputs['Bool'][0]['Default Value']),
                          ('Rando.Check.test', True))
-        # Only when the pouch can take the reward then: a full wallet keeps the check.
-        self.assertEqual(can_add['Name'], 'QueryPouchMgrIsEnablePushToPouch')
-        self.assertEqual(can_add['Parameters']['Inputs']['String'][0]['Default Value'], 'TBox_Rupee_Red')
-        self.assertEqual(mark['Queries'], [can_add['Node Index']])
-        self.assertEqual({p['Name']: p['Node Index'] for p in mark['Plugs']['Child']},
-                         {'True': setter['Node Index'], 'False': later['Node Index']})
-        self.assertEqual(later['Name'], 'OneshotDoNothing')
         # The test before it reads the flag once, on entering: setting it does not
         # delete the pickup that has just spawned.
         self.assertIs({p['Name']: p['Default Value'] for p in query['Properties']['Bool']}['OutputOnlyOnEnter'], True)
