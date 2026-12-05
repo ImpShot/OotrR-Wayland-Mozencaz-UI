@@ -123,6 +123,10 @@
   }
  },
  "exit_rules": {
+  "Dodongos Cavern Lobby -> Dodongos Cavern Far Bridge": {
+   "rule": "is_adult and at('Dodongos Cavern Far Bridge', True)",
+   "why": "Prevent Adult-only Hover Boots / Longshot reachability of Far Bridge from leaking into Child reachability via the Lobby shortcut rule before Adult actually lowers the block."
+  },
   "Market -> Market Bazaar": {
    "rule": "is_child",
    "why": "Shop opening hours are removed in patching/shop_hours.py, including attendant service checks; native age, quest and minigame state restrictions remain."
