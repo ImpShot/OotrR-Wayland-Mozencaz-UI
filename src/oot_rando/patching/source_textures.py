@@ -13,7 +13,9 @@ from pathlib import Path
 
 from oot_rando.formats import byml_codec as codec
 from oot_rando.game.item_forms import resolve_components, pack_path
-from oot_rando.patching.repeatable_adapter import EVENT_PACK, EVENT_MEMBER, ainb_default, stable_guid
+from oot_rando.patching.repeatable_adapter import (
+    ACTOR_DROP_TYPE, DROP_PARAM_DEFAULT, EVENT_PACK, EVENT_MEMBER, ainb_default, stable_guid,
+)
 from oot_rando.patching.song_models import read_pointer, read_u16, read_u32, read_name
 from oot_rando.formats.inspect_resources import decompress
 from oot_rando.formats.inspect_resources import sarc
@@ -224,6 +226,38 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                 override = {'ModelInfoRef': '?' + model_ref, 'AIInfoRef': '?' + info_ref}
                 override['PreActorSettingRef'] = (
                     '?ActorSystem/PreActorSetting/ActorOnly.game__actor__PreActorSetting.bgyml')
+                # Invincible trees drop via AI OneShotDropDrop, which rolls their default ""
+                # DropTable (DropTable_ResourceSupply_00) instead of Dynamic.Drop__DropActor.
+                # Replace the default "" DropTable on each shuffled tree pack with a 100%
+                # single-item table pointing at its Obj_RandoOnce_* pickup actor.
+                drop_actor = record.get('actor')
+                if source.startswith(('Obj_Tree', 'Land_Tree')) and drop_actor:
+                    sub_ref = f'Work/Drop/DropSubTable/{actor}.game__drop__DropSubTable.gyml'
+                    tbl_ref = f'Work/Drop/DropTable/{actor}.game__drop__DropTable.gyml'
+                    drop_param_path = f'Component/DropParam/{actor}.game__component__DropParam.bgyml'
+                    drop_item = {
+                        'BadLuckValueRate': 1.0,
+                        'DropActorName': f'Work/Actor/{drop_actor}.engine__actor__ActorParam.gyml',
+                        'DropCreateCount': codec.U32(1),
+                        'DropProbability': 100,
+                        'IsReplace': False,
+                        'MostDepletedResource': [],
+                        'Type': codec.U32(ACTOR_DROP_TYPE),
+                    }
+                    cloned[pack_path(sub_ref)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'Items': [drop_item]},
+                    })
+                    cloned[pack_path(tbl_ref)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'DropTableName': '', 'SubTableList': [sub_ref]},
+                    })
+                    drop_tables = [tbl_ref]
+                    if 'Drop/DropTable/Obj_Tree_None.game__drop__DropTable.bgyml' in cloned:
+                        drop_tables.append('Work/Drop/DropTable/Obj_Tree_None.game__drop__DropTable.gyml')
+                    cloned[drop_param_path] = codec.dump({
+                        'endian': '<', 'version': 7,
+                        'root': {'$parent': DROP_PARAM_DEFAULT, 'DropTableResourceList': drop_tables},
+                    })
+                    override['DropRef'] = '?' + drop_param_path
                 cloned[f'Actor/{actor}.engine__actor__ActorParam.bgyml'] = codec.dump({
                     'endian': '<', 'version': 7, 'root': {
                         '$parent': f'Work/Actor/{source}.engine__actor__ActorParam.gyml', 'Components': override}})
