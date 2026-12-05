@@ -95,6 +95,9 @@ TIER3_EXACT_GUARDS = {
     # Dodongo's Cavern Room 13 (Bomb Flower Platform / Climb) pots
     'DodongoCavern#pots#10636680471375736003': ('Region|Dodongos Cavern Climb',),
     'DodongoCavern#pots#3941834049759865192': ('Region|Dodongos Cavern Climb',),
+    # Dodongo's Cavern Room 5 tall platforms (only reachable after Eye Switch / Fire Ring -> Far Bridge)
+    'DodongoCavern#pots#10493525405478862270': ('Region|Dodongos Cavern Far Bridge',),
+    'DodongoCavern#pots#2045413023280716382': ('Region|Dodongos Cavern Far Bridge',),
     # Hyrule Field NW Storms Grotto crates (child & adult)
     'HyruleField#crates#1921578605840057080': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),
     'HyruleField#crates#7249046631724680605': ('Souls|HF Northwest Storms Grotto', 'Souls|Can Break Crate'),

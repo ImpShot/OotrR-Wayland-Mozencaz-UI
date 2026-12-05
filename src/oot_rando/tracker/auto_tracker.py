@@ -1357,6 +1357,11 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                     'Remake|DodongoCavern#pots#3941834049759865192',
                 ):
                     kept_m = ['Region|Dodongos Cavern Climb']
+                elif str(vkey) in (
+                    'Remake|DodongoCavern#pots#10493525405478862270',
+                    'Remake|DodongoCavern#pots#2045413023280716382',
+                ):
+                    kept_m = ['Region|Dodongos Cavern Far Bridge']
                 if str(vkey).startswith(('Remake|DodongoCavern#', 'Remake|DeathMountainTrail#')):
                     cleaned_dc = []
                     for m in kept_m:
