@@ -76,6 +76,8 @@ SETTING_GROUPS = (
      ["shuffle_mapcompass", "shuffle_smallkeys", "key_rings", "key_rings_list", "shuffle_bosskeys"]),
     ("Enemy souls", "", ["shuffle_enemy_spawns"]),
     ("Minigames", "", ["big_poe_first_count", "big_poe_count", "chicken_count"]),
+    ("Gossip Stone hints", "Dynamic progression hints when your run stalls.",
+     ["gossip_stall_hints", "gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"]),
 )
 
 HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests", "auto_skip_cutscenes")
@@ -1345,6 +1347,9 @@ class NewSeedPageQt(QWidget):
             elif name == "trials":
                 val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
                 rec["widget"].setVisible(match and val == "set")
+            elif name in ("gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"):
+                val = str(self._full_values.get("gossip_stall_hints") or "off").strip().lower()
+                rec["widget"].setVisible(match and val != "off")
             else:
                 rec["widget"].setVisible(match)
 
@@ -1438,6 +1443,13 @@ class NewSeedPageQt(QWidget):
             query = self.setting_search.text().strip().casefold()
             match = (not query) or (query in trials_rec["search"])
             trials_rec["widget"].setVisible(match and gt_val == "set")
+        gh_val = str(self._full_values.get("gossip_stall_hints") or "off").strip().lower()
+        query = self.setting_search.text().strip().casefold()
+        for sub_name in ("gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"):
+            sub_rec = self._setting_rows.get(sub_name)
+            if sub_rec is not None:
+                match = (not query) or (query in sub_rec["search"])
+                sub_rec["widget"].setVisible(match and gh_val != "off")
 
     def _reconcile_dependent_options(self, changed_key: str = "") -> None:
         """Keep paired constraints valid (e.g. 1 <= big_poe_first_count < big_poe_count <= 10)."""
@@ -1485,7 +1497,7 @@ class NewSeedPageQt(QWidget):
             return
         self._full_values[name] = value
         self._reconcile_dependent_options(changed_key=name)
-        if name in ("key_rings", "ganon_trials"):
+        if name in ("key_rings", "ganon_trials", "gossip_stall_hints"):
             self._sync_key_rings_visibility()
         self._update_changes_and_presets()
 

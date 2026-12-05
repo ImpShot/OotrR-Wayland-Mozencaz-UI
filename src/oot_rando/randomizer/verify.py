@@ -38,7 +38,7 @@ from oot_rando.randomizer.artifact import read_artifact
 from oot_rando.patching.randomize_kokiri import RESTBL, MAP
 from oot_rando.patching.qol_patches import (STATIC, KOKIRI_SHOP_MAPS, KOKIRI_SHOP_FLAG, shop_actor,
                                             NOCTURNAL_FIELD, is_nocturnal_skulltula)
-from oot_rando.formats import byml_codec
+from oot_rando.formats import byml_codec, msbt
 from oot_rando.game.resource_allocations import allocation
 from oot_rando.patching.soul_adapter import murmur3, RSDB_FILES, GAMEDATA, FLAG_PREFIX
 from oot_rando.game.remake_world import PROGRESSIVE, item_actor, TREASURE_GAME_REWARD
@@ -333,6 +333,54 @@ def verify(nup_path, seed_dir):
                 map_edits[v['resource']].setdefault(v['index'], {})['Gyaml'] = record['actor']
         cow_flows = cow_adapter.by_flow(cow_records)
         report['cows'] = len(cow_records)
+    from oot_rando.patching import gossip_hints
+    full_opts_for_hints = (manifest.get('settings') or {}).get('full') or {}
+    hints_enabled = gossip_hints.enabled(full_opts_for_hints)
+    hint_skip = (manifest.get('skips') or {}).get('gossip_hints')
+    if bool(hint_skip) != hints_enabled:
+        raise ValueError('Gossip Stone stall hints patch differs from the settings.')
+    expected_hint_steps = []
+    if hints_enabled:
+        hint_flags_by_id = gossip_hints.reconstruct_tracking_flags(
+            plan['matches'],
+            manifest['seed_id'],
+            {p['id'] for p in full},
+            chest_records=chest_records,
+            cow_records=cow_records,
+            repeatables=tracking.get('repeatables', []),
+        )
+        expected_hint_steps = gossip_hints.plan_hint_steps(
+            full,
+            checks['checks'],
+            spoiler.get('playthrough', []),
+            hint_flags_by_id,
+            plan['progressive']['tokens'],
+            required_trials,
+            full_opts_for_hints,
+            bool(manifest['settings'].get('open_forest', True)),
+        )
+        hint_cfg = gossip_hints.config_from_options(full_opts_for_hints)
+        if hint_skip.get('steps') != len(expected_hint_steps) or hint_skip.get('mode') != hint_cfg['mode']:
+            raise ValueError('Gossip Stone stall hints summary differs from the spoiler.')
+        gd_doc = byml_codec.load(out(GAMEDATA))['root']['Data']
+        gd_bools = {int(e['Hash']) for e in gd_doc['Bool']}
+        gd_ints = {int(e['Hash']) for e in gd_doc['Int']}
+        gd_floats = {int(e['Hash']) for e in gd_doc['Float']}
+        exp_b, exp_i, exp_f = gossip_hints.saved_gamedata_entries(expected_hint_steps)
+        if any(murmur3(n) not in gd_bools for n in exp_b):
+            raise ValueError('Missing Gossip Stone seen flag in GameData.')
+        if any(murmur3(n) not in gd_ints for n in exp_i):
+            raise ValueError('Missing Gossip Stone int record in GameData.')
+        if any(murmur3(n) not in gd_floats for n in exp_f):
+            raise ValueError('Missing Gossip Stone stall float in GameData.')
+        for mpath in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
+            lang = mpath.split('/', 1)[1].split('.', 1)[0]
+            mals_files = sarc(out(mpath))
+            msg = msbt.load(mals_files[gossip_hints.GOSSIP_MSG_FILE])
+            for lbl in gossip_hints.message_labels(expected_hint_steps, hint_cfg, lang):
+                if msg.get(lbl) is None:
+                    raise ValueError(f'Missing Gossip Stone hint label {lbl} in {mpath}')
+        report['gossip_hints'] = len(expected_hint_steps)
     mailbox =manifest.get('skips', {}).get('ap_mailbox')
     if mailbox is not None:
         # Archipelago reception: the global sequence's watcher and its event row.
@@ -353,6 +401,8 @@ def verify(nup_path, seed_dir):
         if manifest.get('skips', {}).get('bow_gated_arrows'):
             from oot_rando.patching import bow_gated_arrows
             main_update = bow_gated_arrows.patch_main_update_bow_gate(main_update)
+        if hints_enabled:
+            main_update = gossip_hints.patch_main_update_stall_timer(main_update, expected_hint_steps)
         if (seed_dir / 'romfs' / ap_mailbox.MAIN_UPDATE).read_bytes() != main_update:
             raise ValueError('Unexpected global sequence (Archipelago reception).')
         rows = {r['__RowId']: r for r in Byml(out(ap_mailbox.EVENT_SETTINGS)).root}
@@ -381,6 +431,8 @@ def verify(nup_path, seed_dir):
             if manifest.get('skips', {}).get('bow_gated_arrows'):
                 from oot_rando.patching import bow_gated_arrows
                 expected_mu = bow_gated_arrows.patch_main_update_bow_gate(expected_mu)
+            if hints_enabled:
+                expected_mu = gossip_hints.patch_main_update_stall_timer(expected_mu, expected_hint_steps)
             if (seed_dir / 'romfs' / progressive.MAIN_UPDATE).read_bytes() != expected_mu:
                 raise ValueError('Unexpected global sequence (progressive tokens).')
         row = {r['__RowId']: r for r in Byml(out(progressive.EVENT_SETTINGS)).root}.get(progressive.WATCH_EVENT)
@@ -393,6 +445,8 @@ def verify(nup_path, seed_dir):
         if mailbox is None and not watch:
             expected_mu = bow_gated_arrows.patch_main_update_bow_gate(
                 nup.read(members[bow_gated_arrows.MAIN_UPDATE]))
+            if hints_enabled:
+                expected_mu = gossip_hints.patch_main_update_stall_timer(expected_mu, expected_hint_steps)
             if (seed_dir / 'romfs' / bow_gated_arrows.MAIN_UPDATE).read_bytes() != expected_mu:
                 raise ValueError('Unexpected global sequence (bow gated arrows).')
         bg_row = {r['__RowId']: r for r in Byml(out(bow_gated_arrows.EVENT_SETTINGS)).root}.get(bow_gated_arrows.WATCH_EVENT)
@@ -816,6 +870,8 @@ def verify(nup_path, seed_dir):
             if path in cow_flows:
                 from oot_rando.patching import cow_adapter
                 original = cow_adapter.add_entries(original, cow_flows[path])
+            if hints_enabled and path == gossip_hints.GOSSIP_FLOW_PATH:
+                original = gossip_hints.patch_gossip_flow(original, expected_hint_steps, full_opts_for_hints)
             before = _event_snapshot(original)
             after = _event_snapshot(out(path))
             for (name, param), actor in event_edits.get(path, {}).items():

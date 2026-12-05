@@ -549,6 +549,12 @@ class WorldDebugIndex:
             "MiniGame_BombchuBowling_ClearThirdTime",
             "Minigame_SkullKidSession_CurrentGradeSoundNumForSession",
             "Minigame_SkullKidSession_IsGetHeartPiece",
+            "RandoHint.StallTicks",
+            "RandoHint.ActiveStep",
+            "RandoHint.Stage",
+            "Goto_HyruleCastle_IsCompleted_Exp",
+            "DoorOfTime_IsAfter_Step05_Exp",
+            *(f"RandoHint.Seen.{i}" for i in range(1, 160)),
             *(f"IsGet.RandoCow_{re.sub(r'[^A-Za-z0-9]+', '_', cs[0]).strip('_')}" for cs in COW_SPOTS),
         ):
             self.flag_names.setdefault(murmur3(known_flag), known_flag)
@@ -913,8 +919,8 @@ class WorldDebugIndex:
                             region="Global",
                             detail=(
                                 f"Seed was generated with patch_revision={seed_rev} (current is {_CUR_PATCH_REV}). "
-                                "Generate a fresh seed to enable newer RomFS patches such as Bow-gated Elemental Arrows "
-                                "and expanded Cutscene Skip / Auto-Skip patches."
+                                "Generate a fresh seed to enable newer RomFS patches such as Bow-gated Elemental Arrows, "
+                                "Dynamic Gossip Stone Stall Hints, and expanded Cutscene Skip / Auto-Skip patches."
                             ),
                         )
                     )
@@ -2320,6 +2326,7 @@ class LogicDebuggerEngine:
             "bool": dict(snap.get("bool") or {}),
             "bool64": dict(snap.get("bool64") or {}),
             "int": dict(snap.get("int") or {}),
+            "float": dict(snap.get("float") or {}),
             "enum": dict(snap.get("enum") or {}),
             "strings": dict(snap.get("strings") or {}),
             "vectors": dict(snap.get("vectors") or {}),

@@ -198,6 +198,11 @@ OPTION_TIPS = {
     'skip_child_zelda': 'Start as if Malon, Talon, Zelda and Impa had been met: Zelda\'s Letter and Lullaby '
                         'are shuffled elsewhere. The child castle grounds become optional: their shuffled checks hold '
                         'green rupees, except the Great Fairy. New save required.',
+    'gossip_stall_hints': 'When enabled, talking to any Gossip Stone after going without progression for the stall timer '
+                          'guides you toward the next reachable story trigger or key item (1, 2, or 3 escalating stages).',
+    'gossip_stall_minutes': 'Minutes of active unpaused gameplay without progression before a Gossip Stone unlocks the next hint (20 to 60).',
+    'gossip_stall_followup': 'How long you wait on the same stuck step to escalate from Stage 1 to Stage 2 or Stage 3 (half or full stall timer).',
+    'gossip_stall_mask': 'Choose whether Gossip Stones speak directly to Child and Adult Link without a mask, or require wearing the Mask of Truth.',
 }
 # Settings page layout: (card title, card note, [option names]). "game:" names are the
 # general settings of the application (Settings fields), the others complete-mode options.
@@ -223,6 +228,8 @@ SETTING_GROUPS = (
      ['shuffle_mapcompass', 'shuffle_smallkeys', 'key_rings', 'key_rings_list', 'shuffle_bosskeys']),
     ('Enemy souls', '', ['shuffle_enemy_spawns']),
     ('Minigames', '', ['big_poe_first_count', 'big_poe_count', 'chicken_count']),
+    ('Gossip Stone hints', 'Dynamic progression hints when your run stalls.',
+     ['gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask']),
 )
 # Kept in settings files (older seeds, AP YAML), but never shown.
 HIDDEN_OPTIONS = ('progressive_order', 'progressive_strict', 'fast_chests', 'auto_skip_cutscenes')

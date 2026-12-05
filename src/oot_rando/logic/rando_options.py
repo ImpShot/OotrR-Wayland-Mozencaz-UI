@@ -353,6 +353,26 @@ OPTIONS = [
            'Automatically bypasses gameplay timeline movies and forced story/Navi dialogue sequences without pressing + or mashing A. '
            'Keeps all item grants, quest flags, shops, minigames, signs, gossip stones, and ending credits intact.',
            kind='bool'),
+    Option('gossip_stall_hints', 'Quality of life', 'Gossip Stone stall hints',
+           (('off', 'Off', OK),
+            ('one_stage', '1-Stage (Region + check type)', OK),
+            ('two_stage', '2-Stage (Region → Specific check)', OK),
+            ('three_stage', '3-Stage (Region → Specific check → Exact item)', OK)), 'off',
+           'Dynamic progression hints from Gossip Stones when you have gone without story or key-item '
+           'progress for the stall timer duration.'),
+    Option('gossip_stall_minutes', 'Quality of life', 'Stall timer before hint (minutes)', None, 30,
+           'Minutes of active unpaused gameplay without progression before Gossip Stones unlock the next hint.',
+           kind='int', minimum=20, maximum=60, supported_ints=tuple(range(20, 61))),
+    Option('gossip_stall_followup', 'Quality of life', 'Follow-up stage timer',
+           (('half', 'Half stall timer', OK),
+            ('full', 'Full stall timer', OK)), 'half',
+           'How long to wait for Stages 2 and 3 when still stuck on the same step '
+           '(for example 15 minutes vs 30 minutes at a 30-minute stall timer).'),
+    Option('gossip_stall_mask', 'Quality of life', 'Gossip Stone mask requirement',
+           (('none', 'No mask required', OK),
+            ('mask_of_truth', 'Require Mask of Truth', OK)), 'none',
+           'No mask required lets both Child and Adult Link consult Gossip Stones directly; '
+           'Require Mask of Truth keeps the vanilla mask requirement.'),
     Option('free_scarecrow', 'Quality of life', 'Free scarecrow', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('big_poe_first_count', 'Quality of life', 'Big Poes to bring back: 1st reward', None, 5,
            'How many Big Poes the Poe Collector requires for his 1st reward (vanilla: 5).',
@@ -368,7 +388,7 @@ OPTIONS = [
 ]
 BY_NAME = {option.name: option for option in OPTIONS}
 TABS = ('Logic', 'World', 'Goal', 'Items', 'Dungeons', 'Souls', 'Quality of life')
-OUT_OF_SCOPE = ('Entrance shuffle, Master Quest, multiworld and gossip stone hints: out of scope '
+OUT_OF_SCOPE = ('Entrance shuffle, Master Quest and multiworld: out of scope '
                 'for this version, AP default values enforced (no shuffling).')
 
 
@@ -377,7 +397,9 @@ OUT_OF_SCOPE = ('Entrance shuffle, Master Quest, multiworld and gossip stone hin
 UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'blue_fire_arrows': False,
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
               'ganon_trials': 'set', 'medallion_locked_trials': False,
-              'auto_skip_cutscenes': False}
+              'auto_skip_cutscenes': False,
+              'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
+              'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none'}
 
 
 def recorded(values):
@@ -592,7 +614,8 @@ def from_ap_yaml(text):
 
 REMAKE_ONLY = ('shuffle_chests', 'chest_matching', 'shuffle_remake_items', 'progressive_order',
                'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
-               'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards')
+               'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards',
+               'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask')
 
 
 AP_GAME = 'OoT Remake'

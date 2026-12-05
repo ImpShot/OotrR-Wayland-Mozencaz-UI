@@ -79,7 +79,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 5
+PATCH_REVISION = 6
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -1083,6 +1083,48 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw[GAMEDATA] = add_saved_flags(
                     extra_raw[GAMEDATA], {r['flag']: False for r in cow_records})
                 skips['cows'] = cow_records
+            from oot_rando.patching import gossip_hints
+            if gossip_hints.enabled(settings.full):
+                report('Dynamic Gossip Stone stall hints…')
+                hint_cfg = gossip_hints.config_from_options(settings.full)
+                hint_flags_by_id = {
+                    gid: entry['tracking_flag']
+                    for gid, entry in full['matches'].items()
+                    if entry.get('tracking_flag')
+                }
+                hint_steps = gossip_hints.plan_hint_steps(
+                    full['spoiler'],
+                    full['checks'],
+                    full['playthrough'],
+                    hint_flags_by_id,
+                    full['progressive']['tokens'],
+                    full['required_trials'],
+                    settings.full,
+                    settings.open_forest,
+                )
+                extra_raw[GAMEDATA] = gossip_hints.register_gamedata(extra_raw[GAMEDATA], hint_steps)
+                gossip_raw = current_raw(gossip_hints.GOSSIP_FLOW_PATH)
+                extra_raw[gossip_hints.GOSSIP_FLOW_PATH] = gossip_hints.patch_gossip_flow(
+                    gossip_raw, hint_steps, settings.full
+                )
+                hint_main = plain_raw.get(gossip_hints.MAIN_UPDATE) or read(gossip_hints.MAIN_UPDATE)
+                plain_raw[gossip_hints.MAIN_UPDATE] = gossip_hints.patch_main_update_stall_timer(
+                    hint_main, hint_steps
+                )
+                mals_archives = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+                for mpath in mals_archives:
+                    lang = mpath.split('/', 1)[1].split('.', 1)[0]
+                    extra_raw[mpath] = gossip_hints.patch_mals_archive(
+                        current_raw(mpath), lang, hint_steps, hint_cfg
+                    )
+                skips['gossip_hints'] = {
+                    'mode': hint_cfg['mode'],
+                    'max_stage': hint_cfg['max_stage'],
+                    'minutes': hint_cfg['minutes'],
+                    'followup': hint_cfg['followup'],
+                    'mask': hint_cfg['mask'],
+                    'steps': len(hint_steps),
+                }
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
