@@ -767,7 +767,7 @@ def resolve_snapshot_inventory(
         if item_name == "Gold Skulltula Token" or item_name.startswith(("Small Key (", "Small Key Ring (", "Boss Key (")):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
         elif (
-            item_name in tracked_set
+            (item_name in tracked_set and item_name not in known)
             or item_name in _SONG_STRING_TOKENS.values()
             or item_name.endswith("Song")
             or "Lullaby" in item_name
