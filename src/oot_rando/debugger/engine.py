@@ -1069,7 +1069,14 @@ def candidate_seed_directories() -> list[Path]:
             continue
         for depth_glob in ("*/mods/*", "stable/*/mods/*", "Parties/*", "Parties/*/midna_merged/*", "mods/*", "data/seeds*/*"):
             for p in r.glob(depth_glob):
-                if p.is_dir() and (p / "tracking.json").is_file() and (p / "checks.json").is_file():
+                if p.name.startswith(".") or p.name.endswith((".building", ".staging", ".tmp", ".bak", ".old")):
+                    continue
+                if (
+                    p.is_dir()
+                    and (p / "manifest.json").is_file()
+                    and (p / "tracking.json").is_file()
+                    and (p / "checks.json").is_file()
+                ):
                     rp = p.resolve()
                     if rp not in seen:
                         seen.add(rp)
