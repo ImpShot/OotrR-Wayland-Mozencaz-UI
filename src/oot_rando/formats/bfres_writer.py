@@ -14,6 +14,7 @@ and assembles a native BFRES 10.4.0 file at generation time by grafting ``FSKL``
 (skeleton) and ``FMAT`` (PBR materials) sub-graphs from the local game's own
 BFRES files.
 """
+import math
 import struct
 
 MESH_MAGIC = b'RMSH\x01\x00\x00\x00'
@@ -134,6 +135,7 @@ def extract_mesh_pack(bfres):
     rlt = struct.unpack_from('<I', bfres, 0x18)[0]
     if bfres[rlt:rlt + 4] != b'_RLT':
         raise ValueError('Missing BFRES _RLT table.')
+    sec0_end = struct.unpack_from('<I', bfres, rlt + 0x10 + 0x0C)[0]
     sec1_pos = struct.unpack_from('<I', bfres, rlt + 0x10 + 1 * 0x18 + 8)[0]
     fmdl = struct.unpack_from('<Q', bfres, 0x28)[0]
     fvtx0 = struct.unpack_from('<Q', bfres, fmdl + 0x20)[0]
@@ -217,7 +219,8 @@ def extract_mesh_pack(bfres):
         rad_ptr = struct.unpack_from('<Q', bfres, fs + 0x40)[0]
         bbox_cnt = (rad_ptr - bbox_ptr) // 24 if rad_ptr > bbox_ptr and (rad_ptr - bbox_ptr) % 24 == 0 else (sub_total + mesh_cnt)
         bboxes = bfres[bbox_ptr:bbox_ptr + bbox_cnt * 24]
-        rad_floats = mesh_cnt
+        sphere_floats = max(1, skin_cnt) * 4
+        rad_floats = sphere_floats if rad_ptr and rad_ptr + sphere_floats * 4 <= sec0_end else mesh_cnt
         radii = bfres[rad_ptr:rad_ptr + rad_floats * 4]
 
         out += struct.pack('<H', len(sname)) + sname
@@ -531,13 +534,24 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
         # Override material name if distinct from donor material name.
         if mname != src_mname:
             set_ptr(dst_fm + 8, str_ptr(mname))
-        if (src_idx in seen_src_mats or 'textures' in spec) and out[dst_fm + 0xA2] > 0:
+        is_cloned = src_idx in seen_src_mats
+        if (is_cloned or 'textures' in spec) and out[dst_fm + 0xA2] > 0:
             tex_cnt = out[dst_fm + 0xA2]
             tex_rt = alloc(8 * tex_cnt, 8)
             desc_rt = alloc(8 * tex_cnt, 8)
             out[desc_rt:desc_rt + 8 * tex_cnt] = b'\xff' * (8 * tex_cnt)
             set_ptr(dst_fm + 0x18, tex_rt)
             set_ptr(dst_fm + 0x98, desc_rt)
+        if is_cloned:
+            samp_cnt = out[dst_fm + 0xA3]
+            if samp_cnt > 0:
+                samp_rt = alloc(0x78 * samp_cnt, 8)
+                samp_slots = alloc(8 * samp_cnt, 8)
+                out[samp_slots:samp_slots + 8 * samp_cnt] = b'\xff' * (8 * samp_cnt)
+                set_ptr(dst_fm + 0x28, samp_rt)
+                set_ptr(dst_fm + 0x90, samp_slots)
+            if struct.unpack_from('<Q', out, dst_fm + 0x80)[0]:
+                set_ptr(dst_fm + 0x80, alloc(0x18, 8))
         seen_src_mats.add(src_idx)
         # Optional custom texture array or parameter overrides (leaves shared donor arrays untouched).
         if 'textures' in spec:
@@ -620,8 +634,8 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
             set_ptr(ae, str_ptr(aname))
             struct.pack_into('<HHHH', out, ae + 8, afmt, apad, aoff, abuf)
         attr_dict = write_resdic([a[0] for a in attrs])
-        rt_ptrs = alloc(8, 8)
-        rt_objs = alloc(16, 8)
+        vbuf_rt_objs = alloc(0x48, 8)
+        vbuf_rt_ptrs = alloc(8, 8)
         sz_info = alloc(16, 8)
         st_info = alloc(16, 8)
         struct.pack_into('<IIII', out, sz_info, len(vbuf), 0, 0, 0)
@@ -630,8 +644,8 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
         set_ptr(fv + 0x08, attr_arr)
         set_ptr(fv + 0x10, attr_dict)
         mem_pool_placeholders.append(fv + 0x18)
-        set_ptr(fv + 0x20, rt_ptrs)
-        set_ptr(fv + 0x28, rt_objs)
+        set_ptr(fv + 0x20, vbuf_rt_objs)
+        set_ptr(fv + 0x28, vbuf_rt_ptrs)
         set_ptr(fv + 0x30, sz_info)
         set_ptr(fv + 0x38, st_info)
         struct.pack_into('<QIBBHIHH', out, fv + 0x40, 0, fvtx_vbuf_offsets[i],
@@ -644,7 +658,7 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
             ms = mesh_arr + mi * 0x38
             sub_pos = alloc(len(subs), 8)
             out[sub_pos:sub_pos + len(subs)] = subs
-            ib_rt = alloc(16, 8)
+            ib_rt = alloc(0x48, 8)
             ib_sz = alloc(16, 8)
             struct.pack_into('<IIII', out, ib_sz, len(ib), 0, 0, 0)
             set_ptr(ms + 0x00, sub_pos)
@@ -660,8 +674,13 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
             out[skin_pos:skin_pos + len(sh['skin_indices'])] = sh['skin_indices']
         bbox_pos = alloc(len(sh['bboxes']), 4)
         out[bbox_pos:bbox_pos + len(sh['bboxes'])] = sh['bboxes']
-        rad_pos = alloc(len(sh['radii']), 4)
-        out[rad_pos:rad_pos + len(sh['radii'])] = sh['radii']
+        sphere_cnt = max(1, sh['skin_cnt'])
+        radii_bytes = sh['radii']
+        if len(radii_bytes) != sphere_cnt * 16:
+            cx, cy, cz, ex, ey, ez = struct.unpack_from('<6f', sh['bboxes'], len(sh['bboxes']) - 24)
+            radii_bytes = struct.pack('<4f', cx, cy, cz, math.hypot(ex, ey, ez)) * sphere_cnt
+        rad_pos = alloc(len(radii_bytes), 4)
+        out[rad_pos:rad_pos + len(radii_bytes)] = radii_bytes
 
         out[fs:fs + 8] = b'FSHP\x02\x00\x00\x00'
         set_ptr(fs + 0x08, str_ptr(sh['name']))
@@ -729,7 +748,7 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
     out[0:8] = b'FRES    '
     struct.pack_into('<BBBBHH', out, 0x08, 0, 4, 10, 0, 0xFEFF, 0x000C)
     # 0x10: filename ptr (+2 past u16 len in FRES header!), 0x18: rlt_pos, 0x1c: file_size
-    struct.pack_into('<I', out, 0x10, fname_pos + 2)
+    struct.pack_into('<IHH', out, 0x10, fname_pos + 2, 0, str_start & 0xFFFF)
     set_ptr(0x20, fname_pos)
     set_ptr(0x28, fmdl_pos)
     set_ptr(0x30, fmdl_dict_pos)

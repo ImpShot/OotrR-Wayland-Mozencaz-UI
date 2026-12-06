@@ -319,6 +319,10 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             self.assertEqual((seed_dir / '.impshot_marker').read_text(encoding='utf-8'), 'keep')
             mf_on, _ = read_artifact(seed_dir)
             self.assertIn('item_toasts', mf_on['skips'])
+            # Stale patch_revision must NOT force a silent seed regenerate on Play when toast flows already match
+            stale_rev_mf = dict(mf_on, patch_revision=1)
+            self.assertTrue(item_toasts.seed_toasts_reconciled(stale_rev_mf, enabled=True))
+            self.assertFalse(item_toasts.seed_toasts_reconciled(stale_rev_mf, enabled=False))
             rep_on = verify(NUP, seed_dir)
             self.assertEqual(rep_on['toast_flows'], 8)
             self.assertEqual(rep_on['toast_mals'], 16)

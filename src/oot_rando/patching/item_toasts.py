@@ -252,7 +252,6 @@ def apply_item_toasts(extra_raw: dict, current_flow, extra_shop_actors=(), prepa
 def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True) -> bool:
     """Return True when ``manifest`` already matches ``enabled`` with Longshot 4.0.0 toast schema."""
     from oot_rando.randomizer.artifact import QOL_KIND
-    from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION, PATCH_REVISION
 
     want = bool(enabled)
     skips = manifest.get('skips') if isinstance(manifest.get('skips'), Mapping) else {}
@@ -268,8 +267,6 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
             and (toast_cfg.get('dm_sy_get') or {}).get('version') == 2
         )
 
-    if manifest.get('generator_version') != GENERATOR_VERSION or int(manifest.get('patch_revision') or 0) < PATCH_REVISION:
-        return False
     settings_doc = manifest.get('settings') if isinstance(manifest.get('settings'), Mapping) else {}
     recorded_toasts = settings_doc.get('in_game_toasts', True) is not False
     if recorded_toasts != want or bool(toast_cfg) != want:
