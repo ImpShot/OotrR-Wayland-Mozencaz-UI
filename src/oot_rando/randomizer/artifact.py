@@ -82,7 +82,8 @@ def read_artifact(directory):
     else:
         identity = settings_identity(settings, *version)
         from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION
-        if manifest.get('seed_id') != identity and version[0] != GENERATOR_VERSION:
+        if manifest.get('seed_id') != identity and (
+                version[0] != GENERATOR_VERSION or manifest.get('patch_revision') != PATCH_REVISION):
             identity = hashlib.sha256(json.dumps({'generator': version[0], 'adapter': version[1],
                                                   'settings': manifest['settings']}, ensure_ascii=False,
                                                  sort_keys=True, separators=(',', ':')).encode()).hexdigest()
