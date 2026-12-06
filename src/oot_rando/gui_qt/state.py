@@ -1020,19 +1020,49 @@ def discover_parties_root(saved_root: str = "") -> Path:
 
 
 def find_installed_seed_dir(mods_dir: str) -> Optional[Path]:
-    """Detect an active randomizer seed installed directly in mods_dir (including Midna Merged_Zelda_Rando)."""
+    """Detect an active randomizer seed installed directly in mods_dir (including Midna Thin Overlay & Merged_Zelda_Rando)."""
     if not mods_dir:
         return None
     mpath = Path(mods_dir)
     if not mpath.is_dir():
         return None
+    from oot_rando.longshot_v4 import (
+        MIDNA_COMPAT_OVERLAY_FOLDER,
+        MIDNA_OVERLAY_MANIFEST_FILENAME,
+        profile_dir_for_mods,
+        read_profile_json,
+    )
     from oot_rando.randomizer.artifact import is_randomizer_seed
+
+    overlay_manifest = mpath / MIDNA_COMPAT_OVERLAY_FOLDER / MIDNA_OVERLAY_MANIFEST_FILENAME
+    if overlay_manifest.is_file():
+        try:
+            ov = json.loads(overlay_manifest.read_text(encoding="utf-8"))
+            rpath = Path(str(ov.get("rando_path") or ""))
+            if rpath.is_dir() and is_randomizer_seed(rpath):
+                return rpath
+        except Exception:
+            pass
+
+    disabled_rel_paths: set[str] = set()
+    prof = profile_dir_for_mods(mpath)
+    if prof is not None and (prof / "profile.json").is_file():
+        try:
+            pdoc = read_profile_json(prof)
+            for ent in pdoc.get("mods") or []:
+                if isinstance(ent, dict) and ent.get("on") is False and isinstance(ent.get("path"), str):
+                    disabled_rel_paths.add(ent["path"].replace("\\", "/"))
+        except Exception:
+            pass
+
     seeds = []
     try:
         for entry in mpath.iterdir():
             if not entry.is_dir():
                 continue
             if entry.name.startswith(".") or entry.name.endswith((".building", ".staging", ".tmp", ".bak", ".old")):
+                continue
+            if f"mods/{entry.name}" in disabled_rel_paths:
                 continue
             if is_randomizer_seed(entry) or (entry.name == "Merged_Zelda_Rando" and (entry / "manifest.json").is_file()):
                 try:
@@ -1046,6 +1076,6 @@ def find_installed_seed_dir(mods_dir: str) -> Optional[Path]:
         seeds.sort(key=lambda item: item[0], reverse=True)
         return seeds[0][1]
     merged = mpath / "Merged_Zelda_Rando"
-    if (merged / "manifest.json").is_file():
+    if (merged / "manifest.json").is_file() and "mods/Merged_Zelda_Rando" not in disabled_rel_paths:
         return merged
     return None

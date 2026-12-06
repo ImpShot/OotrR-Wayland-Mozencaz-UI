@@ -838,6 +838,76 @@ class NoProcessMemory:
         pass
 
 
+class HosControlProcessMemory:
+    """Official Longshot 4.0.0 `HOS_CONTROL` guest memory & game-state adapter.
+
+    Matches the `ProcessMemory` / `LinuxProcessMemory` interface (`attach`, `read`, `write`, `close`),
+    plus `read_many` batch snapshots and `status_game()` for sandbox-safe event/map/pos queries.
+    """
+    def __init__(self, endpoint=None):
+        from oot_rando.tracker.hos_control import HosControlClient
+        self.client = HosControlClient(endpoint)
+        self.base, self.slot = 0, GAMEDATA_SLOT
+        self.pid = None
+        self.image = 'hos_control'
+        self._last_game_status = None
+
+    def attach(self):
+        from oot_rando.tracker.hos_control import HosControlError
+        if not self.client.endpoint:
+            raise LiveUnavailable('HOS_CONTROL not configured')
+        try:
+            st = self.client.status(timeout=1.0)
+            self._last_game_status = st.get('game') if isinstance(st.get('game'), dict) else None
+            if isinstance(st.get('pid'), int):
+                self.pid = st['pid']
+        except HosControlError as exc:
+            self.client.close()
+            raise LiveUnavailable(str(exc)) from exc
+
+    def status_game(self):
+        from oot_rando.tracker.hos_control import HosControlError
+        try:
+            st = self.client.status(timeout=1.0)
+            game = st.get('game')
+            self._last_game_status = dict(game) if isinstance(game, dict) else None
+            return self._last_game_status
+        except HosControlError as exc:
+            self.client.close()
+            raise LiveUnavailable(str(exc)) from exc
+
+    def read(self, guest, size):
+        from oot_rando.tracker.hos_control import HosControlError
+        try:
+            return self.client.mem_read(guest, size)
+        except HosControlError as exc:
+            if exc.code in ('closed', 'eof', 'io_error', 'connect_failed'):
+                self.client.close()
+            raise LiveUnavailable(f'cannot read at {guest:#x}: {exc}') from exc
+
+    def read_many(self, ranges):
+        from oot_rando.tracker.hos_control import HosControlError
+        try:
+            return self.client.mem_read_many(ranges)
+        except HosControlError as exc:
+            if exc.code in ('closed', 'eof', 'io_error', 'connect_failed'):
+                self.client.close()
+            raise LiveUnavailable(f'cannot batch-read via HOS_CONTROL: {exc}') from exc
+
+    def write(self, guest, data):
+        from oot_rando.tracker.hos_control import HosControlError
+        try:
+            self.client.mem_write(guest, data)
+        except HosControlError as exc:
+            if exc.code in ('closed', 'eof', 'io_error', 'connect_failed'):
+                self.client.close()
+            raise LiveUnavailable(f'cannot write at {guest:#x}: {exc}') from exc
+
+    def close(self):
+        self._last_game_status = None
+        self.client.close()
+
+
 def process_memory():
     """This system's process memory reader."""
     if os.name == 'nt':
@@ -850,7 +920,11 @@ def process_memory():
 class LiveGameData:
     """snapshot() -> {'bool': {hash: bool}, 'sha256': ...} or raises LiveUnavailable."""
     def __init__(self, memory=None):
-        self.memory = memory or process_memory()
+        self._auto_hos = memory is None
+        self._hos_memory = HosControlProcessMemory() if self._auto_hos else None
+        self._fallback_memory = memory or process_memory()
+        self.memory = self._fallback_memory
+        self.transport = 'hos_control' if isinstance(memory, HosControlProcessMemory) else 'process_memory'
 
     def u64(self, guest):
         return struct.unpack('<Q', self.memory.read(guest, 8))[0]
@@ -858,7 +932,38 @@ class LiveGameData:
     def u32(self, guest):
         return struct.unpack('<I', self.memory.read(guest, 4))[0]
 
+    def _read_pair(self, addr_a, size_a, addr_b, size_b):
+        batch_fn = getattr(self.memory, 'read_many', None)
+        if callable(batch_fn):
+            blobs = batch_fn([(addr_a, size_a), (addr_b, size_b)])
+            return blobs[0], blobs[1]
+        return self.memory.read(addr_a, size_a), self.memory.read(addr_b, size_b)
+
+    def close(self):
+        if self._hos_memory is not None:
+            self._hos_memory.close()
+        self._fallback_memory.close()
+
     def snapshot(self):
+        from oot_rando.tracker.hos_control import resolve_hos_control_endpoint
+        if self._auto_hos and self._hos_memory is not None and resolve_hos_control_endpoint():
+            try:
+                self.memory = self._hos_memory
+                snap = self._snapshot_with_current_memory()
+                self.transport = 'hos_control'
+                if isinstance(self._hos_memory._last_game_status, dict):
+                    snap['hos_game'] = dict(self._hos_memory._last_game_status)
+                return snap
+            except LiveUnavailable:
+                self._hos_memory.close()
+                self.memory = self._fallback_memory
+        self.transport = 'hos_control' if isinstance(self.memory, HosControlProcessMemory) else 'process_memory'
+        snap = self._snapshot_with_current_memory()
+        if isinstance(self.memory, HosControlProcessMemory) and isinstance(self.memory._last_game_status, dict):
+            snap['hos_game'] = dict(self.memory._last_game_status)
+        return snap
+
+    def _snapshot_with_current_memory(self):
         try:
             self.memory.attach()
             holder = self.u64(getattr(self.memory, 'slot', GAMEDATA_SLOT))
@@ -869,8 +974,7 @@ class LiveGameData:
             entries, count = self.u64(manager + 24), self.u32(manager + 16)
             if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
                 raise LiveUnavailable('unexpected GameData structure (game version?)')
-            raw_table = self.memory.read(table, size * 8)
-            raw_entries = self.memory.read(entries, count * 24)
+            raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * 24)
         except LiveUnavailable:
             self.memory.close()
             raise
@@ -926,8 +1030,7 @@ class LiveGameData:
         size = self.u32(manager + mgr_offset + 0x24)
         if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
             raise LiveUnavailable('unexpected GameData scalar table')
-        raw_table = self.memory.read(table, size * 8)
-        raw_entries = self.memory.read(entries, count * entry_size)
+        raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
         values = parse_scalars(raw_table, raw_entries, count, entry_size, val_offset, signed=signed)
         if probe is not None and probe not in values:
             raise LiveUnavailable('GameData scalar probe not found')
@@ -942,8 +1045,7 @@ class LiveGameData:
         size = self.u32(manager + mgr_offset + 0x24)
         if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
             raise LiveUnavailable('unexpected GameData string table')
-        raw_table = self.memory.read(table, size * 8)
-        raw_entries = self.memory.read(entries, count * entry_size)
+        raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
         values = parse_strings(raw_table, raw_entries, count, entry_size, val_offset, max_len=max_len)
         if probe is not None and probe not in values:
             raise LiveUnavailable('GameData string probe not found')
@@ -957,8 +1059,7 @@ class LiveGameData:
         size = self.u32(manager + mgr_offset + 0x24)
         if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
             raise LiveUnavailable('unexpected GameData vector table')
-        raw_table = self.memory.read(table, size * 8)
-        raw_entries = self.memory.read(entries, count * entry_size)
+        raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
         values = parse_vectors(raw_table, raw_entries, count, entry_size, val_offset)
         if probe is not None and probe not in values:
             raise LiveUnavailable('GameData vector probe not found')
@@ -1023,14 +1124,35 @@ def event_playing_from(holder, manager, word):
 
 
 class LiveEventState:
-    """``playing()`` -> bool, or raises LiveUnavailable. Reads 24 bytes, never writes."""
+    """``playing()`` -> bool, or raises LiveUnavailable. Uses HOS_CONTROL status when available, else reads 24 bytes."""
     def __init__(self, memory=None):
-        self.memory = memory or process_memory()
+        self._auto_hos = memory is None
+        self._hos_memory = HosControlProcessMemory() if self._auto_hos else None
+        self._fallback_memory = memory or process_memory()
+        self.memory = self._fallback_memory
 
     def u64(self, guest):
         return struct.unpack('<Q', self.memory.read(guest, 8))[0]
 
     def playing(self):
+        from oot_rando.tracker.hos_control import resolve_hos_control_endpoint
+        if self._auto_hos and self._hos_memory is not None and resolve_hos_control_endpoint():
+            try:
+                game = self._hos_memory.status_game()
+                if isinstance(game, dict) and isinstance(game.get('event'), bool):
+                    return bool(game['event'])
+                self.memory = self._hos_memory
+                return self._playing_from_memory()
+            except LiveUnavailable:
+                self._hos_memory.close()
+                self.memory = self._fallback_memory
+        if isinstance(self.memory, HosControlProcessMemory):
+            game = self.memory.status_game()
+            if isinstance(game, dict) and isinstance(game.get('event'), bool):
+                return bool(game['event'])
+        return self._playing_from_memory()
+
+    def _playing_from_memory(self):
         try:
             self.memory.attach()
             holder = self.u64(getattr(self.memory, 'slot', GAMEDATA_SLOT) - GAMEDATA_SLOT + EVENTMGR_SLOT)

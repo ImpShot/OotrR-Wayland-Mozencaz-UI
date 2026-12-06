@@ -227,18 +227,29 @@ class RandomizerWindow(QMainWindow):
         return cand
 
     def _resolve_longshot_binary(self) -> Optional[Path]:
-        # 1. If Midna tab is open with a configured binary, prefer its direct game binary
+        from oot_rando.longshot_v4 import find_longshot_v4_builder, is_longshot_v4_port
+
+        # 1. If Midna tab is open with a configured binary, prefer its direct game binary (or 4.0 builder)
         midna_win = getattr(self, "_midna_window", None)
         if midna_win is not None:
             cfg = getattr(midna_win, "cfg", None)
             resolved = cfg.resolve_game_binary() if (cfg is not None and hasattr(cfg, "resolve_game_binary")) else None
             if resolved and os.path.isfile(resolved):
-                return Path(resolved)
+                rp = Path(resolved)
+                if is_longshot_v4_port(rp):
+                    v4_builder = find_longshot_v4_builder(rp)
+                    if v4_builder is not None:
+                        return v4_builder
+                return rp
 
         # 2. Auto-detect from active mods_dir / Longshot installation
         try:
             from oot_rando import pc_port
-            mods_dir = getattr(self.state, "mods_dir", None)
+            mods_dir = getattr(self.state, "mods_dir", None) or getattr(self.state, "mods", None)
+            if mods_dir and is_longshot_v4_port(mods_dir):
+                v4_builder = find_longshot_v4_builder(mods_dir)
+                if v4_builder is not None:
+                    return v4_builder
             roots = []
             if mods_dir:
                 mp = Path(mods_dir)
@@ -258,6 +269,10 @@ class RandomizerWindow(QMainWindow):
                 if rp in seen:
                     continue
                 seen.add(rp)
+                if is_longshot_v4_port(r):
+                    v4_builder = find_longshot_v4_builder(r)
+                    if v4_builder is not None:
+                        return v4_builder
                 exe = pc_port.port_exe(r)
                 if exe is not None and exe.is_file():
                     return self._prefer_direct_game_binary(exe)
@@ -270,7 +285,12 @@ class RandomizerWindow(QMainWindow):
             cfg = AppConfig()
             resolved = cfg.resolve_game_binary()
             if resolved and os.path.isfile(resolved):
-                return Path(resolved)
+                rp = Path(resolved)
+                if is_longshot_v4_port(rp):
+                    v4_builder = find_longshot_v4_builder(rp)
+                    if v4_builder is not None:
+                        return v4_builder
+                return rp
         except Exception:
             pass
 
@@ -281,6 +301,8 @@ class RandomizerWindow(QMainWindow):
             self.tracker_page.ensure_hud_enabled()
 
     def _launch_longshot(self) -> None:
+        from oot_rando.longshot_v4 import build_launch_plan
+
         binary = self._resolve_longshot_binary()
         if binary is None or not binary.is_file():
             QMessageBox.warning(
@@ -295,11 +317,12 @@ class RandomizerWindow(QMainWindow):
             env = clean_subprocess_env()
         except Exception:
             env = os.environ.copy()
-        launch_cwd = binary.parent.parent if binary.parent.name.lower() == "bin" else binary.parent
+        mods_hint = getattr(self.state, "mods_dir", None) or getattr(self.state, "mods", None)
         try:
-            subprocess.Popen([str(binary)], cwd=str(launch_cwd), env=env, close_fds=True)
+            plan = build_launch_plan(binary, mods_dir=mods_hint)
+            subprocess.Popen(plan.argv, cwd=str(plan.cwd), env=env, close_fds=True)
             self._maybe_auto_launch_overlay()
-        except OSError as exc:
+        except (OSError, FileNotFoundError) as exc:
             QMessageBox.critical(
                 self,
                 "Launch Failed",
@@ -716,7 +739,19 @@ class RandomizerWindow(QMainWindow):
         except Exception as exc:
             resolved_dir = Path(directory)
             recovered = False
-            if resolved_dir.name == "Merged_Zelda_Rando" and (resolved_dir / "manifest.json").is_file():
+            from oot_rando.longshot_v4 import MIDNA_COMPAT_OVERLAY_FOLDER, MIDNA_OVERLAY_MANIFEST_FILENAME
+            if resolved_dir.name == MIDNA_COMPAT_OVERLAY_FOLDER and (resolved_dir / MIDNA_OVERLAY_MANIFEST_FILENAME).is_file():
+                try:
+                    import json as _json
+                    ov_meta = _json.loads((resolved_dir / MIDNA_OVERLAY_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+                    rando_src = str(ov_meta.get("rando_path") or "")
+                    if rando_src and Path(rando_src).is_dir():
+                        manifest, _cat = read_artifact(Path(rando_src))
+                        directory = Path(rando_src)
+                        recovered = True
+                except Exception:
+                    recovered = False
+            if not recovered and resolved_dir.name == "Merged_Zelda_Rando" and (resolved_dir / "manifest.json").is_file():
                 try:
                     import json as _json
                     raw_manifest = _json.loads((resolved_dir / "manifest.json").read_text(encoding="utf-8"))

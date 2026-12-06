@@ -2439,6 +2439,13 @@ class TrackerSession:
             "sha256": live["sha256"],
             "mtime_ns": int(time.time() * 1e9),
         }
+        if isinstance(live.get("hos_game"), dict):
+            hos_g = live["hos_game"]
+            snap["hos_game"] = dict(hos_g)
+            if not snap["strings"].get(CURRENT_BANC_STR_HASH) and hos_g.get("map"):
+                snap["strings"][CURRENT_BANC_STR_HASH] = str(hos_g["map"])
+            if not snap["vectors"].get(PLAYER_CURRENT_POS_VEC_HASH) and isinstance(hos_g.get("pos"), (list, tuple)) and len(hos_g["pos"]) == 3:
+                snap["vectors"][PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g["pos"])
         extra = self._promote_minor_repeatables(snap)
         digest = live["sha256"]
         if extra:
@@ -2666,6 +2673,13 @@ class TrackerSession:
             snapshot.setdefault('strings', {}).update(live['strings'])
         if isinstance(live.get('vectors'), dict):
             snapshot['vectors'] = {**(snapshot.get('vectors') or {}), **live['vectors']}
+        if isinstance(live.get('hos_game'), dict):
+            hos_g = live['hos_game']
+            snapshot['hos_game'] = dict(hos_g)
+            if hos_g.get('map') and not (snapshot.get('strings') or {}).get(CURRENT_BANC_STR_HASH):
+                snapshot.setdefault('strings', {})[CURRENT_BANC_STR_HASH] = str(hos_g['map'])
+            if isinstance(hos_g.get('pos'), (list, tuple)) and len(hos_g['pos']) == 3 and not (snapshot.get('vectors') or {}).get(PLAYER_CURRENT_POS_VEC_HASH):
+                snapshot.setdefault('vectors', {})[PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g['pos'])
         extra = self._promote_minor_repeatables(snapshot)
         digest = live['sha256']
         return f"{digest}{extra}" if extra else digest

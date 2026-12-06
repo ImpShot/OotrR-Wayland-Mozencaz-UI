@@ -1313,12 +1313,46 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                                 'new_save_required': True, 'mode': 'save'}
         report('Writing the mod and its manifests atomically…')
         def write_spoiler_text(staging):
-            # Human-readable spoiler next to spoiler.json (not part of the manifest).
+            # Human-readable spoiler and Longshot 4.0.0 mod.toml next to spoiler.json (not part of manifest['files']).
+            from oot_rando.longshot_v4 import make_mod_id, write_mod_toml
             from oot_rando.randomizer.spoiler_report import SPOILER_TEXT, load_report, write_text
             write_text(load_report(staging), staging / SPOILER_TEXT)
+            seed_mod_id = (
+                'impshot/seed'
+                if output.name.lower() == 'impshot_seed'
+                else make_mod_id(output.name, owner='local')
+            )
+            write_mod_toml(
+                staging,
+                mod_id=seed_mod_id,
+                name=f"OoT Randomizer ({manifest['seed_id'][:8]})",
+                version='1.0.0',
+                order='last',
+                description='Generated Ocarina of Time Remake Randomizer seed.',
+            )
         publish_mod(output, files, {'manifest.json': json_document(manifest), 'checks.json': json_document(checks),
                                     'spoiler.json': json_document(spoiler), 'tracking.json': tracking_bytes},
                     write_spoiler_text)
+        try:
+            from oot_rando.longshot_v4 import make_mod_id, profile_dir_for_mods, register_single_mod_in_profile
+            if profile_dir_for_mods(output.parent) is not None:
+                seed_mod_id = (
+                    'impshot/seed'
+                    if output.name.lower() == 'impshot_seed'
+                    else make_mod_id(output.name, owner='local')
+                )
+                register_single_mod_in_profile(
+                    output.parent,
+                    output.name,
+                    mod_id=seed_mod_id,
+                    name=f"OoT Randomizer ({manifest['seed_id'][:8]})",
+                    order='last',
+                    enabled=True,
+                    disable_other_seeds=True,
+                    nup_path=str(nup_path),
+                )
+        except Exception:
+            pass
         report('Generation done.')
         return manifest
     finally:

@@ -105,7 +105,28 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     report('Writing the mod…')
     if destination.exists():
         shutil.rmtree(destination)
-    publish_mod(destination, files, {'manifest.json': json_document(manifest)})
+    from oot_rando.longshot_v4 import format_mod_toml, profile_dir_for_mods, register_single_mod_in_profile
+    qol_toml = format_mod_toml(
+        mod_id='local/oot_qol',
+        name='OoT Quality of Life',
+        version='1.0.0',
+        order='last',
+        description='Standalone intro skip and fast chest patches for Ocarina of Time Remake.',
+    ).encode('utf-8')
+    publish_mod(destination, files, {'manifest.json': json_document(manifest), 'mod.toml': qol_toml})
+    try:
+        if profile_dir_for_mods(title_directory) is not None:
+            register_single_mod_in_profile(
+                title_directory,
+                QOL_FOLDER,
+                mod_id='local/oot_qol',
+                name='OoT Quality of Life',
+                order='last',
+                enabled=True,
+                nup_path=str(nup_path),
+            )
+    except Exception:
+        pass
     report('Installed: ' + str(destination))
     return QolInstall(destination, warnings)
 

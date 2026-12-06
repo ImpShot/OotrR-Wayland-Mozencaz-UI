@@ -680,6 +680,17 @@ class MainWindow(QMainWindow):
         self.cb_prefer_rando_logo.toggled.connect(self._update_setup_summary)
         s2.addWidget(self.cb_prefer_rando_logo)
 
+        self.cb_full_standalone_pack = QCheckBox(
+            "Build Full Standalone Pack (Merged_Zelda_Rando) for Switch emulators / legacy Longshot 3.x"
+        )
+        self.cb_full_standalone_pack.setToolTip(
+            "Unchecked (default on Longshot 4.0.0): builds a lightweight zz_Midna_Compat_Overlay while keeping your seed and mods mounted cleanly in profile.json.\n"
+            "Checked: copies all layers into a monolithic Merged_Zelda_Rando folder for Switch emulators or legacy Longshot 3.x."
+        )
+        self.cb_full_standalone_pack.setChecked(bool(getattr(self.cfg, "full_standalone_pack", False)))
+        self.cb_full_standalone_pack.toggled.connect(self._on_full_standalone_pack_toggled)
+        s2.addWidget(self.cb_full_standalone_pack)
+
         left_lay.addWidget(step2_card, 1)
 
         # STEP 3: Unified Mod List (Visual, Audio & Extra Mods)
@@ -999,19 +1010,28 @@ class MainWindow(QMainWindow):
         merged_dir = ""
         for base_dir in (target_mods, live_mods):
             if base_dir:
-                cand = os.path.join(base_dir, "Merged_Zelda_Rando")
-                if os.path.isdir(cand):
-                    merged_dir = cand
+                for mname in ("zz_Midna_Compat_Overlay", "Merged_Zelda_Rando"):
+                    cand = os.path.join(base_dir, mname)
+                    if os.path.isdir(cand):
+                        merged_dir = cand
+                        break
+                if merged_dir:
                     break
         if not merged_dir and active_mods:
-            merged_dir = os.path.join(active_mods, "Merged_Zelda_Rando")
+            default_mname = (
+                "zz_Midna_Compat_Overlay"
+                if (hasattr(self.cfg, "effective_thin_overlay_mode") and self.cfg.effective_thin_overlay_mode())
+                else "Merged_Zelda_Rando"
+            )
+            merged_dir = os.path.join(active_mods, default_mname)
 
         stage_dir = self._party_stage_dir or getattr(self.cfg, "staged_mods_dir", "") or str(data_dir() / "staged_for_generation")
+        overlay_label = os.path.basename(merged_dir) if merged_dir else "Merged_Zelda_Rando"
         return [
             ("UserModLibrary", getattr(self.cfg, "backup_dir", "") or "", True),
             ("ArchivedSeeds", getattr(self.cfg, "uninstalled_seeds_dir", "") or "", True),
             ("staged_for_generation", stage_dir, True),
-            ("Merged_Zelda_Rando", merged_dir, False),
+            (overlay_label, merged_dir, False),
             ("Active mods/ Folder", active_mods, True),
         ]
 
@@ -2057,12 +2077,12 @@ class MainWindow(QMainWindow):
                 variants, exefs_hits = list_archive_variants(arc)
                 QApplication.restoreOverrideCursor()
 
-                if exefs_hits:
+                if exefs_hits and not (hasattr(self.cfg, "is_longshot_v4_target") and self.cfg.is_longshot_v4_target()):
                     QMessageBox.critical(
                         self,
                         "Unsupported Code Mod",
                         f"This archive contains {len(exefs_hits)} Switch code-mod file(s) (exefs/), "
-                        "which stock Longshot cannot load.",
+                        "which legacy Longshot 3.x cannot load.",
                     )
                     return
                 if not variants:
@@ -3261,8 +3281,19 @@ class MainWindow(QMainWindow):
         except OSError as exc:
             QMessageBox.warning(self, "Could Not Open Folder", str(exc))
 
+    def _on_full_standalone_pack_toggled(self, checked: bool) -> None:
+        self.cfg.full_standalone_pack = bool(checked)
+        try:
+            self.cfg.save_settings({"full_standalone_pack": bool(checked)})
+        except OSError:
+            pass
+        self._update_mode_ui()
+        self._update_setup_summary()
+
     def _launch_longshot(self) -> None:
-        """Spawn the direct Longshot game binary (matching MainWindow._launch_longshot, never the Launcher/Updater)."""
+        """Spawn Longshot 4.0.0 (`<builder> play --profile <dir>`) or legacy Longshot binary."""
+        from oot_rando.longshot_v4 import build_launch_plan
+
         binary = self.cfg.resolve_game_binary()
         if not binary:
             host = self.window()
@@ -3281,7 +3312,14 @@ class MainWindow(QMainWindow):
                 "Check your game folder in 'Configure Folders…' (or Setup).",
             )
             return
-        if self.cfg.sandbox_mode:
+
+        is_v4_sandbox = bool(
+            self.cfg.sandbox_mode
+            and hasattr(self.cfg, "effective_thin_overlay_mode")
+            and self.cfg.effective_thin_overlay_mode()
+            and os.path.isfile(os.path.join(self.cfg.sandbox_v4_profile_dir, "profile.json"))
+        )
+        if self.cfg.sandbox_mode and not is_v4_sandbox:
             res = QMessageBox.information(
                 self,
                 "Test Mode Reminder",
@@ -3292,11 +3330,17 @@ class MainWindow(QMainWindow):
             )
             if res != QMessageBox.StandardButton.Yes:
                 return
-        bin_dir = os.path.dirname(binary)
-        launch_cwd = os.path.dirname(bin_dir) if os.path.basename(bin_dir).lower() == "bin" else bin_dir
+
+        target_prof = self.cfg.sandbox_v4_profile_dir if is_v4_sandbox else None
         try:
-            subprocess.Popen([binary], cwd=launch_cwd, env=clean_subprocess_env(), close_fds=True)
-        except OSError as exc:
+            plan = build_launch_plan(
+                binary,
+                mods_dir=self.cfg.live_mods_dir or None,
+                profile_dir=target_prof,
+                nup_path=self.cfg.nup_path or None,
+            )
+            subprocess.Popen(plan.argv, cwd=str(plan.cwd), env=clean_subprocess_env(), close_fds=True)
+        except (OSError, FileNotFoundError) as exc:
             QMessageBox.critical(
                 self,
                 "Launch Failed",
@@ -3306,15 +3350,15 @@ class MainWindow(QMainWindow):
         host = self.window()
         if host is not self and hasattr(host, "_maybe_auto_launch_overlay"):
             host._maybe_auto_launch_overlay()
-        if self.cfg.longshot_binary != binary:
-            self.cfg.longshot_binary = binary
+        if self.cfg.longshot_binary != str(plan.binary):
+            self.cfg.longshot_binary = str(plan.binary)
             try:
                 self.cfg.save_settings()
             except OSError:
                 pass
         self._set_status_style("ok")
-        self.status_lbl.setText("▶  Launched Longshot!")
-        self.log_view.appendPlainText(f"Launched: {binary}")
+        self.status_lbl.setText("▶  Launched Longshot (Test Mode Sandbox)!" if is_v4_sandbox else "▶  Launched Longshot!")
+        self.log_view.appendPlainText(f"Launched: {' '.join(plan.argv)}")
 
     def _start_build(self) -> None:
         if self.worker and self.worker.isRunning():
@@ -3338,13 +3382,16 @@ class MainWindow(QMainWindow):
             rando_path=self._effective_seed_path(),
             prefer_rando_logo=self.cb_prefer_rando_logo.isChecked(),
             enabled_standalone_names=enabled_names,
+            full_standalone_pack=self.cb_full_standalone_pack.isChecked(),
         )
         try:
+            self.cfg.full_standalone_pack = bool(self.cb_full_standalone_pack.isChecked())
             self.cfg.save_settings(
                 {
                     "selected_char_path": opts.char_path,
                     "vanilla_playthrough": bool(self.cb_vanilla_playthrough.isChecked()),
                     "prefer_rando_logo": opts.prefer_rando_logo,
+                    "full_standalone_pack": bool(opts.full_standalone_pack),
                     "enabled_standalone": enabled_names,
                     "mod_order": all_order,
                 }

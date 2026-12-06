@@ -118,22 +118,41 @@ def is_port_process(image_path):
 
 
 def is_longshot_profile_folder(folder):
-    """True when ``folder`` is a Longshot 2.0 profile directory (``profile.json`` or ``settings.ini``)."""
+    """True when ``folder`` is a Longshot 2.0 / 4.0.0 profile directory."""
     if not folder:
         return False
     p = Path(folder)
     try:
-        return p.is_dir() and ((p / 'profile.json').is_file() or (p / 'settings.ini').is_file())
+        return p.is_dir() and (
+            (p / 'profile.json').is_file()
+            or (p / 'settings.ini').is_file()
+            or (p / 'settings' / 'settings.toml').is_file()
+            or (p / 'settings' / 'settings.ini').is_file()
+        )
     except OSError:
         return False
 
 
 def options_ini(folder):
-    """The port's options ini: Longshot 2.0 ``settings.ini`` / ``config/settings.ini``, ``<exe stem>_options.ini``, any ``*_options.ini``, else Hookshot's."""
+    """The port's settings file: Longshot 4.0.0 ``settings/settings.toml``, Longshot 2.0 ``settings.ini`` / ``config/settings.ini``, ``<exe stem>_options.ini``, any ``*_options.ini``, else Hookshot's."""
     folder = Path(folder)
     try:
-        if (folder / 'settings.ini').is_file() or (folder / 'profile.json').is_file():
+        toml_in_prof = folder / 'settings' / 'settings.toml'
+        if toml_in_prof.is_file() and toml_in_prof.stat().st_size > 0:
+            return toml_in_prof
+        ini_in_settings = folder / 'settings' / 'settings.ini'
+        if ini_in_settings.is_file():
+            return ini_in_settings
+        if (folder / 'settings.ini').is_file():
             return folder / 'settings.ini'
+        if (folder / 'profile.json').is_file():
+            from oot_rando.longshot_v4 import is_longshot_v4_port
+            if (folder / 'settings').is_dir() or is_longshot_v4_port(folder):
+                return toml_in_prof
+            return folder / 'settings.ini'
+        standalone_toml = folder / 'profile' / 'settings' / 'settings.toml'
+        if standalone_toml.is_file() and standalone_toml.stat().st_size > 0:
+            return standalone_toml
         if (folder / 'config' / 'settings.ini').is_file():
             return folder / 'config' / 'settings.ini'
     except OSError:

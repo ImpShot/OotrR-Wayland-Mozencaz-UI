@@ -101,19 +101,31 @@ LOG_MAX_BYTES = 256 * 1024
 
 
 def parse_binds(text):
-    """The bindings of hookshot_options.ini the turbo needs: ``pad_*`` int or None, ``key_*`` (vk, vk)."""
+    """The bindings of hookshot_options.ini or Longshot 4.0.0 settings.toml: ``pad_*`` int or None, ``key_*`` (vk, vk)."""
     binds = dict(DEFAULTS)
+    in_other_toml_table = False
     for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']') and not stripped.startswith('[['):
+            sec = stripped[1:-1].strip().strip('"').strip("'")
+            # In Longshot 4.0.0 settings.toml, bindings live in `[lines]`; skip `["system/..."]` / mod tables.
+            in_other_toml_table = ('/' in sec or '.' in sec) and sec != 'lines'
+            continue
+        if in_other_toml_table or stripped.startswith('#'):
+            continue
         name, sep, value = line.partition('=')
-        name = name.strip()
+        name = name.strip().strip('"').strip("'")
         if not sep or name not in DEFAULTS:
             continue
+        raw_val = value.strip()
+        if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
+            raw_val = raw_val[1:-1].strip()
         try:
             if name.startswith('pad_'):
-                code = int(value.strip())
+                code = int(raw_val)
                 binds[name] = code if code >= 0 else None
             else:
-                parts = [int(p) for p in value.split(',')[:2]] + [0, 0]
+                parts = [int(p) for p in raw_val.split(',')[:2]] + [0, 0]
                 binds[name] = tuple(v if 0 < v < 256 else 0 for v in parts[:2])
         except ValueError:
             continue
@@ -172,8 +184,32 @@ def set_ini_lines(text, lines):
     return '\n'.join(out) + '\n'
 
 
+def set_bind_lines_for_path(path, text, lines):
+    """Update ``lines`` in either Longshot 4.0.0 ``settings/settings.toml`` (``[lines]``) or legacy ``.ini``."""
+    from oot_rando.longshot_v4 import is_settings_toml_path, update_settings_toml_values
+    if is_settings_toml_path(path):
+        return update_settings_toml_values(text, {k: str(v) for k, v in lines.items()}, table_name='lines')
+    return set_ini_lines(text, lines)
+
+
+def _write_settings_atomic(path, content):
+    """Write ``path`` atomically, holding ``.longshot-edit.lock`` when ``path`` belongs to a Longshot profile."""
+    p = Path(path)
+    prof_dir = None
+    if p.parent.name.lower() == 'settings' and (p.parent.parent / 'profile.json').is_file():
+        prof_dir = p.parent.parent
+    elif (p.parent / 'profile.json').is_file():
+        prof_dir = p.parent
+    if prof_dir is not None:
+        from oot_rando.longshot_v4 import profile_edit_lock
+        with profile_edit_lock(prof_dir):
+            _write_text_atomic(p, content)
+    else:
+        _write_text_atomic(p, content)
+
+
 def remap_ini(text, saved=None):
-    """(new ini text, the player's A as ini lines) for the turbo.
+    """(new ini/toml text, the player's A as ini lines) for the turbo.
 
     ``saved``: the A kept by an earlier run (used when the ini is already remapped,
     e.g. the app did not close normally). Remapped without anything saved: Hookshot's
@@ -183,6 +219,9 @@ def remap_ini(text, saved=None):
         player = dict(saved) if saved else ini_a(DEFAULTS)
     else:
         player = ini_a(parse_binds(text))
+    if '[lines]' in text or '["' in text:
+        from oot_rando.longshot_v4 import update_settings_toml_values
+        return update_settings_toml_values(text, TURBO_LINES, table_name='lines'), player
     return set_ini_lines(text, TURBO_LINES), player
 
 
@@ -385,12 +424,12 @@ class TurboA:
             player = dict(saved) if saved else ini_a(DEFAULTS)
         else:
             player = ini_a(parse_binds(text))
-        new = set_ini_lines(text, TURBO_LINES)
+        new = set_bind_lines_for_path(self.ini, text, TURBO_LINES)
         try:
             _write_text_atomic(self.state_path, json.dumps(player))
             if new != text:
-                _write_text_atomic(self.ini, new)
-        except OSError as error:
+                _write_settings_atomic(self.ini, new)
+        except (OSError, TimeoutError) as error:
             self.status = 'Turbo A: cannot write ' + self.ini.name + ' (' + str(error) + ')'
             return None
         self.remapped = True
@@ -721,9 +760,9 @@ def heal_remapped_ini(ini_path, state_path=None):
         return False
     player = _load_saved_player_binds(state_path) or ini_a(DEFAULTS)
     try:
-        _write_text_atomic(p, set_ini_lines(text, player))
+        _write_settings_atomic(p, set_bind_lines_for_path(p, text, player))
         return True
-    except OSError:
+    except (OSError, TimeoutError):
         return False
 
 
@@ -1044,12 +1083,12 @@ def _turbo_apply_linux_remap(self, has_kbd):
     player_parsed = parse_binds(chr(10).join(f"{k}={v}" for k, v in player_lines.items()))
     k1 = player_parsed["key_a"][0] or ord("E")
     target_key_a = f"{self._linux_vk},0" if has_kbd else f"{k1},{self._linux_vk}"
-    new_text = set_ini_lines(text, {"pad_a": "-1", "key_a": target_key_a})
+    new_text = set_bind_lines_for_path(self.ini, text, {"pad_a": "-1", "key_a": target_key_a})
     try:
         _write_text_atomic(self.state_path, json.dumps(player_lines))
         if new_text != text:
-            _write_text_atomic(self.ini, new_text)
-    except OSError as exc:
+            _write_settings_atomic(self.ini, new_text)
+    except (OSError, TimeoutError) as exc:
         self.status = "Turbo A: cannot write " + self.ini.name + " (" + str(exc) + ")"
         return False
     self.player = player_parsed

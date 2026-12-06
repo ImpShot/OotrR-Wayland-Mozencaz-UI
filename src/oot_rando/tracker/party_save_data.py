@@ -602,12 +602,19 @@ def build_party_summary_from_counts(
             "icon": game_overlay.icon_name(letter_item, 1),
         },
     ]
+    from oot_rando.longshot_v4 import describe_save_slot
+    slot_str = str(slot or "slot_00")
+    slot_meta = describe_save_slot(slot_str)
     return {
         "started": bool(started),
         "saved_mtime_ns": int(saved_mtime_ns or 0),
         "base_save_mtime_ns": int(base_save_mtime_ns or saved_mtime_ns or 0),
         "live_active": bool(live_active),
-        "slot": str(slot or "slot_00"),
+        "slot": slot_str,
+        "slot_label": slot_meta["label"],
+        "file_number": slot_meta["file_number"],
+        "quest": slot_meta["quest"],
+        "is_master_quest": slot_meta["is_master_quest"],
         "hearts": hearts,
         "skulltulas": skulltulas,
         "rupees": rupees,

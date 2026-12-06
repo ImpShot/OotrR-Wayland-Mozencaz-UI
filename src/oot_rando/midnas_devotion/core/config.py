@@ -34,8 +34,11 @@ RSTB_REL = os.path.join(
 
 MANAGED_MOD_NAMES = {
     "Merged_Zelda_Rando",
+    "zz_Midna_Compat_Overlay",
     "OoT_QoL",
     "impshot_seed",
+    "ImpShot_Seed",
+    "impshot-companion",
 }
 
 
@@ -43,7 +46,13 @@ def _is_reserved_mod_entry(entry_name: str) -> bool:
     low = str(entry_name or "").strip().lower()
     if not low or low.startswith("."):
         return True
-    if entry_name in MANAGED_MOD_NAMES or low in ("merged_zelda_rando", "oot_qol", "impshot_seed"):
+    if entry_name in MANAGED_MOD_NAMES or low in (
+        "merged_zelda_rando",
+        "zz_midna_compat_overlay",
+        "oot_qol",
+        "impshot_seed",
+        "impshot-companion",
+    ):
         return True
     return low.startswith(("oot_randomizer_", "local~"))
 
@@ -271,16 +280,24 @@ def auto_detect_from_folder(folder: str) -> Dict[str, str]:
             result["uninstalled_seeds_dir"] = seeds_cand
             break
 
-    # Cross-platform direct game binary detection (never pick LongshotLauncher/updater at root_dir)
+    # Cross-platform direct game binary detection (or Longshot 4.0.0 supervised builder)
     try:
+        from oot_rando.longshot_v4 import find_longshot_v4_builder, is_longshot_v4_port
         from oot_rando.pc_port import is_port_folder, port_exe
-        for cand_root in (ver_dir, root_dir):
-            if not cand_root or not is_port_folder(cand_root):
-                continue
-            exe = port_exe(cand_root)
-            if exe is not None and exe.is_file():
-                result["longshot_binary"] = str(_prefer_direct_port_binary(Path(exe)))
-                break
+        for cand_root in (folder, ver_dir, root_dir):
+            if cand_root and is_longshot_v4_port(cand_root):
+                v4_builder = find_longshot_v4_builder(cand_root)
+                if v4_builder is not None and v4_builder.is_file():
+                    result["longshot_binary"] = str(v4_builder)
+                    break
+        if not result.get("longshot_binary"):
+            for cand_root in (ver_dir, root_dir):
+                if not cand_root or not is_port_folder(cand_root):
+                    continue
+                exe = port_exe(cand_root)
+                if exe is not None and exe.is_file():
+                    result["longshot_binary"] = str(_prefer_direct_port_binary(Path(exe)))
+                    break
     except Exception:
         _LOG.debug("Failed to detect port executable under %s", folder, exc_info=True)
 
@@ -476,6 +493,7 @@ class AppConfig:
 
         self.ui_theme: str = ""
         self.sandbox_mode: bool = True
+        self.full_standalone_pack: bool = False
         self.saved_state: Dict = {}
         self.rando_synced_keys: set[str] = set()
         self.migration_notices: List[str] = list(_STARTUP_MIGRATION_NOTICES)
@@ -531,16 +549,47 @@ class AppConfig:
         return "live"
 
     @property
+    def sandbox_v4_profile_dir(self) -> str:
+        from oot_rando.longshot_v4 import profile_dir_for_mods
+        src_prof = profile_dir_for_mods(self.live_mods_dir) if self.live_mods_dir else None
+        if src_prof is not None and src_prof.parent.name.lower() == "profiles":
+            return str(src_prof.parent / "midna-sandbox")
+        return os.path.join(self.workspace_dir, "profiles", "midna-sandbox")
+
+    def is_longshot_v4_target(self) -> bool:
+        """True when Midna's active target belongs to a Longshot 4.0.0+ profile/port."""
+        from oot_rando.longshot_v4 import is_longshot_v4_port
+        if (not self.sandbox_mode) and self.custom_out_dir:
+            return is_longshot_v4_port(self.custom_out_dir)
+        for hint in (self.live_mods_dir, self.longshot_binary, self.romfs_dir):
+            if hint and is_longshot_v4_port(hint):
+                return True
+        return False
+
+    def effective_thin_overlay_mode(self) -> bool:
+        """True when builds should emit ``zz_Midna_Compat_Overlay`` instead of ``Merged_Zelda_Rando``."""
+        return (not bool(self.full_standalone_pack)) and self.is_longshot_v4_target()
+
+    @property
     def target_mods_dir(self) -> str:
         if self.sandbox_mode:
+            if self.effective_thin_overlay_mode():
+                return os.path.join(self.sandbox_v4_profile_dir, "mods")
             return self.sandbox_mods_dir
         if self.custom_out_dir:
             return self.custom_out_dir
         return self.live_mods_dir
 
     def resolve_game_binary(self) -> Optional[str]:
-        """Resolve the direct Longshot/Hookshot game executable, bypassing any Launcher/Updater wrapper."""
+        """Resolve the direct Longshot/Hookshot game executable (or Longshot 4.0.0 builder), bypassing wrappers."""
         from oot_rando import pc_port
+        from oot_rando.longshot_v4 import find_longshot_v4_builder, is_longshot_v4_port
+
+        for v4_hint in (self.live_mods_dir, self.longshot_binary, self.romfs_dir):
+            if v4_hint and is_longshot_v4_port(v4_hint):
+                v4_builder = find_longshot_v4_builder(v4_hint)
+                if v4_builder is not None and v4_builder.is_file():
+                    return str(v4_builder)
 
         seen: set[str] = set()
         port_roots: List[Path] = []
@@ -809,6 +858,8 @@ class AppConfig:
             self.ui_theme = raw_theme if raw_theme in ("mozencaz", "araragi") else ""
             if "sandbox_mode" in data:
                 self.sandbox_mode = bool(data.get("sandbox_mode"))
+            if "full_standalone_pack" in data:
+                self.full_standalone_pack = bool(data.get("full_standalone_pack"))
             pend_mig = data.get("pending_migration_notices")
             if isinstance(pend_mig, list):
                 for item in pend_mig:
@@ -1280,6 +1331,7 @@ class AppConfig:
         self.saved_state["custom_out_dir"] = self.custom_out_dir
         self.saved_state["workspace_dir"] = self.workspace_dir
         self.saved_state["sandbox_mode"] = bool(self.sandbox_mode)
+        self.saved_state["full_standalone_pack"] = bool(self.full_standalone_pack)
         if self.migration_notices:
             self.saved_state["pending_migration_notices"] = list(self.migration_notices)
         if self.ui_theme in ("mozencaz", "araragi"):
@@ -1677,8 +1729,9 @@ class AppConfig:
         prefer_rando_logo: bool = False,
         auto_merge_bars: bool = True,
         seed_id: str = "",
+        thin_overlay: bool = False,
     ) -> str:
-        """Compute a deterministic SHA-256 signature of all inputs affecting ``Merged_Zelda_Rando``."""
+        """Compute a deterministic SHA-256 signature of all inputs affecting Midna's build."""
         is_vanilla = bool(vanilla_playthrough) or not bool(rando_path)
         char_norm = _norm_path_key(char_path) if char_path else ""
         rando_norm = "" if is_vanilla else (_norm_path_key(rando_path) if rando_path else "")
@@ -1713,6 +1766,8 @@ class AppConfig:
             "prefer_rando_logo": bool(prefer_rando_logo),
             "auto_merge_bars": bool(auto_merge_bars),
         }
+        if thin_overlay:
+            payload["thin_overlay"] = True
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
@@ -1791,7 +1846,14 @@ class AppConfig:
         for root_dir, label in sources:
             if not root_dir or not os.path.isdir(root_dir):
                 continue
-            for cand in glob.glob(os.path.join(root_dir, 'OoT_Randomizer_*')):
+            seed_globs = [
+                *glob.glob(os.path.join(root_dir, 'OoT_Randomizer_*')),
+                os.path.join(root_dir, 'ImpShot_Seed'),
+                os.path.join(root_dir, 'impshot_seed'),
+            ]
+            for cand in seed_globs:
+                if not os.path.isdir(cand):
+                    continue
                 abs_c = os.path.abspath(cand)
                 norm_k = os.path.normcase(abs_c)
                 if norm_k in seen_paths:
@@ -1952,10 +2014,10 @@ class AppConfig:
 
     def _active_merged_dir(self) -> Optional[str]:
         cands = []
-        if self.target_mods_dir:
-            cands.append(os.path.join(self.target_mods_dir, "Merged_Zelda_Rando"))
-        if self.live_mods_dir:
-            cands.append(os.path.join(self.live_mods_dir, "Merged_Zelda_Rando"))
+        for base in (self.target_mods_dir, self.live_mods_dir):
+            if base:
+                cands.append(os.path.join(base, "zz_Midna_Compat_Overlay"))
+                cands.append(os.path.join(base, "Merged_Zelda_Rando"))
         return next((p for p in cands if os.path.isdir(os.path.join(p, "romfs"))), None)
 
     def classify_overlaps(

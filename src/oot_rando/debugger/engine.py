@@ -1468,16 +1468,28 @@ class LogicDebuggerEngine:
             return self.events[start_idx:]
 
         try:
-            self.event_playing = False if snapshot_override is not None else bool(self.event_state.playing())
+            hos_ev = snap.get("hos_game", {}).get("event") if isinstance(snap.get("hos_game"), dict) else None
+            if isinstance(hos_ev, bool):
+                self.event_playing = hos_ev
+            else:
+                self.event_playing = False if snapshot_override is not None else bool(self.event_state.playing())
         except LiveUnavailable:
             self.event_playing = False
 
         was_connected = self.connected
         self.connected = True
 
-        strings_map = snap.get("strings") or {}
-        vectors_map = snap.get("vectors") or {}
-        ints_map = snap.get("int") or {}
+        strings_map = dict(snap.get("strings") or {})
+        vectors_map = dict(snap.get("vectors") or {})
+        ints_map = dict(snap.get("int") or {})
+        hos_game = snap.get("hos_game") if isinstance(snap.get("hos_game"), dict) else None
+        if hos_game:
+            if not strings_map.get(CURRENT_BANC_STR_HASH) and hos_game.get("map"):
+                strings_map[CURRENT_BANC_STR_HASH] = str(hos_game["map"])
+            if not strings_map.get(CURRENT_BGM_STR_HASH) and hos_game.get("music"):
+                strings_map[CURRENT_BGM_STR_HASH] = str(hos_game["music"])
+            if not vectors_map.get(auto_tracker.PLAYER_CURRENT_POS_VEC_HASH) and isinstance(hos_game.get("pos"), (list, tuple)) and len(hos_game["pos"]) == 3:
+                vectors_map[auto_tracker.PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(c) for c in hos_game["pos"])
         bools_map = snap.get("bool") or {}
         bool64_map = snap.get("bool64") or {}
 

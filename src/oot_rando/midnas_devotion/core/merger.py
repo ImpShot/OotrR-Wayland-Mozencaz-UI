@@ -13,6 +13,7 @@ Executes an 8-stage pipeline:
 from __future__ import annotations
 from pathlib import Path
 
+import contextlib
 import json
 import logging
 import os
@@ -138,6 +139,8 @@ class BuildOptions:
     prefer_rando_logo: bool = False
     enabled_standalone_names: List[str] = field(default_factory=list)
     auto_merge_bars: bool = True
+    thin_overlay: Optional[bool] = None
+    full_standalone_pack: Optional[bool] = None
 
 
 def _sync_standalone_mods(
@@ -698,13 +701,595 @@ def _swap_in_directory(stage_dir: str, final_dir: str) -> None:
         _rmtree_safe(backup_dir, ignore_errors=True)
 
 
+def _run_thin_overlay_build(
+    cfg: AppConfig,
+    opts: BuildOptions,
+    *,
+    char_src: Optional[str],
+    rando_src: Optional[str],
+    all_list_mods: List[StandaloneMod],
+    ordered_enabled: List[StandaloneMod],
+    codecs: CodecBundle,
+    log: Callable[[str], None],
+    emit_progress: Callable[[int], None],
+) -> None:
+    """Build Longshot 4.0.0 ``zz_Midna_Compat_Overlay`` while keeping mods & seeds mounted read-only."""
+    from oot_rando.longshot_v4 import (
+        MIDNA_COMPAT_OVERLAY_FOLDER,
+        MIDNA_COMPAT_OVERLAY_ID,
+        MIDNA_OVERLAY_MANIFEST_FILENAME,
+        ProfileModSpec,
+        _link_or_mount_mod_dir,
+        infer_mod_identity,
+        make_mod_id,
+        prepare_zero_copy_sandbox_profile,
+        profile_dir_for_mods,
+        read_mod_toml,
+        sync_profile_mods,
+        write_mod_toml,
+    )
+    from oot_rando.randomizer.artifact import is_randomizer_seed
+
+    custom_target = (
+        (not cfg.sandbox_mode)
+        and bool(getattr(cfg, "custom_out_dir", ""))
+        and (not cfg.live_mods_dir or _norm_path_key(cfg.target_mods_dir) != _norm_path_key(cfg.live_mods_dir))
+    )
+    mode_tag = "SANDBOX (ZERO-COPY V4)" if cfg.sandbox_mode else ("CUSTOM OUT (V4)" if custom_target else "LIVE (THIN OVERLAY)")
+
+    if cfg.sandbox_mode:
+        target_profile_dir: Optional[Path] = Path(cfg.sandbox_v4_profile_dir)
+        target_mods_path = target_profile_dir / "mods"
+        src_profile_dir = profile_dir_for_mods(cfg.live_mods_dir) if cfg.live_mods_dir else None
+    else:
+        target_mods_path = Path(cfg.target_mods_dir)
+        target_profile_dir = profile_dir_for_mods(target_mods_path)
+        src_profile_dir = target_profile_dir
+
+    os.makedirs(target_mods_path, exist_ok=True)
+    log(f"=== Starting {mode_tag} build ===")
+    log(f"Base romfs/  : {cfg.romfs_dir}")
+    log(f"Target mods/ : {target_mods_path}")
+
+    if (not cfg.sandbox_mode) and (not custom_target):
+        cfg.restore_bars_originals(log=log)
+
+    active_mods: List[StandaloneMod] = []
+    skipped_conflict_mods: List[Tuple[str, str]] = []
+    for mod in ordered_enabled:
+        sk_reason = (
+            cfg.detect_skeleton_conflict(char_src, mod.source_path)
+            if hasattr(cfg, "detect_skeleton_conflict")
+            else ("incompatible with Playable Malon skeleton" if cfg.is_malon_skeleton_conflict(char_src, mod.source_path) else "")
+        )
+        if sk_reason:
+            skipped_conflict_mods.append((mod.name, sk_reason))
+            continue
+        active_mods.append(mod)
+
+    active_enabled_names = [m.name for m in active_mods]
+    seed_id = _read_seed_id(rando_src)
+    merge_sig = (
+        cfg.compute_merge_signature(
+            char_path=char_src,
+            rando_path=rando_src,
+            enabled_standalone_names=active_enabled_names,
+            vanilla_playthrough=(rando_src is None),
+            prefer_rando_logo=opts.prefer_rando_logo,
+            auto_merge_bars=opts.auto_merge_bars,
+            seed_id=seed_id,
+            thin_overlay=True,
+        )
+        if hasattr(cfg, "compute_merge_signature")
+        else ""
+    )
+
+    # Remove any legacy monolithic Merged_Zelda_Rando from target_mods_path when switching to Thin Overlay.
+    stale_merged = target_mods_path / "Merged_Zelda_Rando"
+    if stale_merged.exists() or stale_merged.is_symlink():
+        _remove_path(str(stale_merged))
+        log("Removed legacy Merged_Zelda_Rando (using Longshot 4.0.0 zz_Midna_Compat_Overlay).")
+
+    overlay_dir = target_mods_path / MIDNA_COMPAT_OVERLAY_FOLDER
+    char_name = os.path.basename(char_src) if char_src else "Vanilla Link"
+    emit_progress(10)
+
+    has_any_layer = any((char_src, rando_src, active_mods))
+    if not has_any_layer:
+        if overlay_dir.exists() or overlay_dir.is_symlink():
+            _remove_path(str(overlay_dir))
+            log(f"Removed {MIDNA_COMPAT_OVERLAY_FOLDER} (no active layers selected).")
+    else:
+        log(f"Character    : {char_name}")
+        log(f"Randomizer   : {os.path.basename(rando_src) if rando_src else '(None)'}")
+        log(f"Active Mods  : {active_enabled_names or '(None)'}")
+        if skipped_conflict_mods:
+            log(f"Skipped NPC  : {[n for n, _ in skipped_conflict_mods]} ({skipped_conflict_mods[0][1]})")
+
+        stage_dir = str(target_mods_path / f".{MIDNA_COMPAT_OVERLAY_FOLDER}.building")
+        _remove_path(stage_dir)
+        os.makedirs(os.path.join(stage_dir, "romfs"), exist_ok=True)
+
+        try:
+            # 1. Multi-owner UI (.blarc / .bntx) synthesis across character + active mods + rando.
+            blarc_headroom: Dict[str, Tuple[int, int]] = {}
+            blarc_layers: Dict[str, List[str]] = {}
+            bntx_layers: Dict[str, List[str]] = {}
+            non_rando_layer_roots: List[Tuple[str, str]] = []
+            if char_src:
+                non_rando_layer_roots.append((char_name, char_src))
+            for mod in active_mods:
+                non_rando_layer_roots.append((mod.name, mod.source_path))
+
+            for _lname, lroot in non_rando_layer_roots:
+                lromfs = os.path.join(lroot, "romfs")
+                if not os.path.isdir(lromfs):
+                    continue
+                for root, _, files in os.walk(lromfs):
+                    for filename in files:
+                        src_p = os.path.join(root, filename)
+                        rel_norm = os.path.relpath(src_p, lromfs).replace("\\", "/")
+                        low_norm = rel_norm.lower()
+                        if low_norm.endswith((".blarc.zs", ".blarc")):
+                            blarc_layers.setdefault(rel_norm, []).append(src_p)
+                        elif low_norm.endswith((".bntx.zs", ".bntx")):
+                            bntx_layers.setdefault(rel_norm, []).append(src_p)
+
+            merged_ui_notes: List[str] = []
+            for rel_norm, layer_paths in sorted(blarc_layers.items()):
+                parts = rel_norm.split("/")
+                base_p = os.path.join(cfg.romfs_dir, *parts)
+                rando_p = os.path.join(rando_src, "romfs", *parts) if rando_src else None
+                has_rando = bool(rando_p and os.path.exists(rando_p))
+                if os.path.exists(base_p) and (len(layer_paths) > 1 or has_rando):
+                    dst_p = os.path.join(stage_dir, "romfs", *parts)
+                    m_sz, max_in, spliced = merge_blarc_layers(
+                        base_p, layer_paths, rando_p if has_rando else None, dst_p, codecs
+                    )
+                    canon_blarc = rel_norm[:-3] if rel_norm.lower().endswith(".zs") else rel_norm
+                    blarc_headroom[canon_blarc] = (m_sz, max(0, m_sz - max_in))
+                    merged_ui_notes.append(f"{os.path.basename(rel_norm)} ({len(layer_paths)} layer(s), spliced {spliced}B)")
+
+            for rel_norm, layer_paths in sorted(bntx_layers.items()):
+                parts = rel_norm.split("/")
+                base_p = os.path.join(cfg.romfs_dir, *parts)
+                rando_p = os.path.join(rando_src, "romfs", *parts) if rando_src else None
+                has_rando = bool(rando_p and os.path.exists(rando_p))
+                if os.path.exists(base_p) and (len(layer_paths) > 1 or has_rando):
+                    dst_p = os.path.join(stage_dir, "romfs", *parts)
+                    _, patched_tex = merge_bntx_layers(
+                        base_p,
+                        layer_paths,
+                        rando_p if has_rando else None,
+                        dst_p,
+                        codecs,
+                        prefer_rando_logo=opts.prefer_rando_logo,
+                    )
+                    merged_ui_notes.append(
+                        f"{os.path.basename(rel_norm)} ({len(layer_paths)} layer(s), rando tex: {patched_tex})"
+                    )
+            log(f"1. Synthesized overlapping UI archives: {merged_ui_notes or '(none needed)'}")
+            emit_progress(30)
+
+            # 2. Overlapping Pack/Actor 3-way merge + Havok Phive cloth stripping on swapped Npc_* packs.
+            merged_pack_sizes: Dict[str, int] = {}
+            for _lname, lroot in non_rando_layer_roots:
+                mod_actor_dir = os.path.join(lroot, "romfs", "Pack", "Actor")
+                if not os.path.isdir(mod_actor_dir):
+                    continue
+                for fn in os.listdir(mod_actor_dir):
+                    low_fn = fn.lower()
+                    full_fn = os.path.join(mod_actor_dir, fn)
+                    if (low_fn.endswith(".pack.zs") or low_fn.endswith(".pack")) and os.path.isfile(full_fn):
+                        raw_p, _ = read_maybe_zstd(full_fn, codecs)
+                        canon_p = f"Pack/Actor/{fn[:-3]}" if low_fn.endswith(".zs") else f"Pack/Actor/{fn}"
+                        merged_pack_sizes[canon_p] = max(merged_pack_sizes.get(canon_p, 0), len(raw_p) + 16384)
+
+            for pack_name, (pack_layers, pack_rando) in _discover_overlapping_actor_packs(
+                char_src, active_mods, rando_src
+            ).items():
+                base_pack = os.path.join(cfg.romfs_dir, "Pack", "Actor", pack_name)
+                out_pack = os.path.join(stage_dir, "romfs", "Pack", "Actor", pack_name)
+                if os.path.isfile(base_pack):
+                    m_sz, applied = merge_actor_pack_layers(base_pack, pack_layers, pack_rando, out_pack, codecs)
+                    canon_pack = f"Pack/Actor/{pack_name[:-3]}" if pack_name.lower().endswith(".zs") else f"Pack/Actor/{pack_name}"
+                    merged_pack_sizes[canon_pack] = m_sz + 16384
+                    log(f"   + 3-way merged {pack_name} ({len(pack_layers)} layer(s), {applied} delta entry(ies))")
+                elif pack_layers:
+                    first_raw, first_cctx = read_maybe_zstd(pack_layers[0], codecs)
+                    fb_writer = oead.SarcWriter.from_sarc(oead.Sarc(first_raw))
+                    if hasattr(fb_writer, "set_min_alignment"):
+                        fb_writer.set_min_alignment(8)
+                    for extra_lp in pack_layers[1:]:
+                        ex_raw, _ = read_maybe_zstd(extra_lp, codecs)
+                        for ent in oead.Sarc(ex_raw).get_files():
+                            fb_writer.files[ent.name] = bytes(ent.data)
+                    if pack_rando and os.path.isfile(pack_rando):
+                        rn_raw, _ = read_maybe_zstd(pack_rando, codecs)
+                        for ent in oead.Sarc(rn_raw).get_files():
+                            if ent.name not in fb_writer.files:
+                                fb_writer.files[ent.name] = bytes(ent.data)
+                    _, fb_bytes = fb_writer.write()
+                    fb_raw = bytes(fb_bytes)
+                    os.makedirs(os.path.dirname(out_pack), exist_ok=True)
+                    write_maybe_zstd(out_pack, fb_raw, first_cctx or codecs.cctx_pack, codecs)
+                    canon_pack = f"Pack/Actor/{pack_name[:-3]}" if pack_name.lower().endswith(".zs") else f"Pack/Actor/{pack_name}"
+                    merged_pack_sizes[canon_pack] = len(fb_raw) + 16384
+
+            patched_npcs: List[str] = []
+            for pack_name in _discover_swapped_npc_packs(char_src):
+                src_npc = os.path.join(char_src, "romfs", "Pack", "Actor", pack_name) if char_src else ""
+                out_npc = os.path.join(stage_dir, "romfs", "Pack", "Actor", pack_name)
+                already_staged = os.path.isfile(out_npc)
+                if not already_staged and src_npc and os.path.isfile(src_npc):
+                    os.makedirs(os.path.dirname(out_npc), exist_ok=True)
+                    shutil.copy2(src_npc, out_npc)
+                if os.path.isfile(out_npc):
+                    if patch_npc_cloth(out_npc, codecs):
+                        patched_npcs.append(pack_name)
+                        raw_npc, _ = read_maybe_zstd(out_npc, codecs)
+                        canon_npc = f"Pack/Actor/{pack_name[:-3]}" if pack_name.lower().endswith(".zs") else f"Pack/Actor/{pack_name}"
+                        merged_pack_sizes[canon_npc] = max(merged_pack_sizes.get(canon_npc, 0), len(raw_npc) + 16384)
+                    elif not already_staged:
+                        _remove_path(out_npc)
+            log(f"2. Patched Havok Cloth on {len(patched_npcs)} character-swapped NPC(s): {patched_npcs}")
+
+            # 3. Adult Nabooru 1.08x + Child 0.75x ice-shell ELink2 synthesis.
+            merged_elink_size: Optional[int] = None
+            if char_src and _is_adult_nabooru_mod(char_src, codecs):
+                elink_rel = os.path.join("ELink2", "elink2.Product.110.belnk.zs")
+                elink_cands = [
+                    os.path.join(rando_src, "romfs", elink_rel) if rando_src else "",
+                    os.path.join(char_src, "romfs", elink_rel),
+                    os.path.join(cfg.romfs_dir, elink_rel),
+                ]
+                elink_in = next((p for p in elink_cands if p and os.path.isfile(p)), None)
+                if elink_in is not None:
+                    from oot_rando.patching.fake_traps import NABOORU_ADULT_FROZEN_SCALE, adult_nabooru_ice_shell
+
+                    elink_raw, elink_cctx = read_maybe_zstd(elink_in, codecs)
+                    patched_elink = adult_nabooru_ice_shell(elink_raw, scale=NABOORU_ADULT_FROZEN_SCALE)
+                    stage_elink = os.path.join(stage_dir, "romfs", elink_rel)
+                    os.makedirs(os.path.dirname(stage_elink), exist_ok=True)
+                    write_maybe_zstd(stage_elink, patched_elink, elink_cctx, codecs)
+                    merged_elink_size = len(patched_elink) + 16384
+                    log(f"3. Applied {NABOORU_ADULT_FROZEN_SCALE:.2f}x Adult Nabooru ice shell scale to ELink2")
+            emit_progress(50)
+
+            # 4. 3-way Mals dialogue merge (.100 -> .110, USen <-> EUen, shop captions).
+            merged_mals_sizes: Dict[str, int] = {}
+            target_mals = _discover_mals_archives(char_src, active_mods, rando_src, romfs_dir=cfg.romfs_dir)
+            actor_aliases = _load_rando_actor_aliases(rando_src, codecs) if rando_src else {}
+            dialogue_conflicts: Dict[str, List[str]] = {}
+            synthesized_mals = 0
+
+            for mal_name in target_mals:
+                base_mal = os.path.join(cfg.romfs_dir, "Mals", mal_name)
+                base_mal_opt = base_mal if os.path.isfile(base_mal) else None
+                layer_entries: List[Tuple[str, Optional[str]]] = []
+
+                char_entry = _resolve_mod_mal_for_target(char_src, mal_name, cfg.romfs_dir)
+                if char_entry is not None:
+                    layer_entries.append(char_entry)
+                for m in active_mods:
+                    mod_entry = _resolve_mod_mal_for_target(m.source_path, mal_name, cfg.romfs_dir)
+                    if mod_entry is not None:
+                        layer_entries.append(mod_entry)
+                rand_entry = _resolve_mod_mal_for_target(rando_src, mal_name, cfg.romfs_dir)
+                if rand_entry is not None:
+                    layer_entries.append(rand_entry)
+                if not layer_entries:
+                    continue
+
+                canon_mal = f"Mals/{mal_name[:-3]}" if mal_name.lower().endswith(".zs") else f"Mals/{mal_name}"
+                if len(layer_entries) == 1:
+                    single_src, single_base = layer_entries[0]
+                    promoted = (os.path.basename(single_src) != mal_name) or (single_base != base_mal_opt)
+                    if not promoted:
+                        raw_m, _ = read_maybe_zstd(single_src, codecs)
+                        if not rando_src:
+                            merged_mals_sizes[canon_mal] = len(raw_m) + 8192
+                            continue
+                        s_check = oead.Sarc(raw_m)
+                        p_entry = s_check.get_file("ActorMsg/PouchContent.msbt")
+                        if p_entry is not None and b"TBox_Rupee_Green_ShopCaption" in bytes(p_entry.data):
+                            merged_mals_sizes[canon_mal] = len(raw_m) + 8192
+                            continue
+
+                out_mal = os.path.join(stage_dir, "romfs", "Mals", mal_name)
+                os.makedirs(os.path.dirname(out_mal), exist_ok=True)
+                job_conflicts: List[str] = []
+                sarc_sz, _mcnt, _scnt = merge_mals_layers(
+                    base_mal_opt,
+                    layer_entries,
+                    out_mal,
+                    codecs,
+                    synthesize_shop_captions=bool(rando_src),
+                    actor_aliases=actor_aliases,
+                    conflicts=job_conflicts,
+                )
+                if job_conflicts:
+                    dialogue_conflicts[mal_name] = job_conflicts
+                merged_mals_sizes[canon_mal] = sarc_sz + 8192
+                synthesized_mals += 1
+
+            log(f"4. Synthesized {synthesized_mals} overlapping/promoted Mals archive(s) ({len(merged_mals_sizes)} tracked in RESTBL)")
+            emit_progress(68)
+
+            # 5. Non-destructive 3-way .bars audio merge (zero bars_originals mutation!).
+            bars_restbl_bumps: Dict[str, Tuple[int, int]] = {}
+            merged_bars_rels: List[str] = []
+            if opts.auto_merge_bars:
+                bars_owners: Dict[str, List[Tuple[str, str]]] = {}
+                if char_src and os.path.isdir(os.path.join(char_src, "romfs")):
+                    for rel in cfg._walk_romfs_rel(char_src):
+                        if rel.endswith(BARS_EXTS):
+                            bars_owners.setdefault(rel, []).append((char_name, os.path.join(char_src, "romfs", *rel.split("/"))))
+                if rando_src and os.path.isdir(os.path.join(rando_src, "romfs")):
+                    for rel in cfg._walk_romfs_rel(rando_src):
+                        if rel.endswith(BARS_EXTS):
+                            bars_owners.setdefault(rel, []).append(("Randomizer Seed", os.path.join(rando_src, "romfs", *rel.split("/"))))
+                for mod in active_mods:
+                    for rel in mod.rel_files:
+                        if rel.endswith(BARS_EXTS):
+                            src_b = cfg.resolve_mod_file_path(mod, rel)
+                            if os.path.isfile(src_b):
+                                bars_owners.setdefault(rel, []).append((mod.name, src_b))
+
+                for rel, sources in sorted(bars_owners.items()):
+                    if len(sources) < 2:
+                        continue
+                    rel_parts = rel.split("/")
+                    van_p = os.path.join(cfg.romfs_dir, *rel_parts)
+                    if not os.path.isfile(van_p):
+                        continue
+                    out_p = os.path.join(stage_dir, "romfs", *rel_parts)
+                    os.makedirs(os.path.dirname(out_p), exist_ok=True)
+                    merged_sz, van_sz, applied, _bconf = merge_bars_files(van_p, sources, out_p, codecs)
+                    merged_bars_rels.append(rel)
+                    canon_key = rel[:-3] if rel.endswith(".zs") else rel
+                    bars_restbl_bumps[canon_key] = (merged_sz, van_sz)
+                    log(
+                        f"   + Non-destructively merged {os.path.basename(rel)} from "
+                        f"[{' + '.join(n for n, _ in sources)}] ({len(applied)} track edit(s))"
+                    )
+            emit_progress(80)
+
+            # 6. Synthesize unified RESTBL (+20 MiB .bfres headroom + Mals/UI/Actor/ELink2/BARS bumps).
+            def _find_any_rstb(mod_root: Optional[str]) -> Optional[str]:
+                if not mod_root:
+                    return None
+                exact_111 = os.path.join(mod_root, RSTB_REL)
+                if os.path.isfile(exact_111):
+                    return exact_111
+                res_dir = os.path.join(mod_root, "romfs", "System", "Resource")
+                if not os.path.isdir(res_dir):
+                    return None
+                cands = sorted(
+                    (
+                        os.path.join(res_dir, fn)
+                        for fn in os.listdir(res_dir)
+                        if fn.startswith("ResourceSizeTable") and fn.endswith((".rsizetable.zs", ".rsizetable"))
+                    ),
+                    reverse=True,
+                )
+                return cands[0] if cands else None
+
+            base_rstb_candidates = []
+            if rando_src:
+                base_rstb_candidates.append(os.path.join(rando_src, RSTB_REL))
+            van_rstb_111 = os.path.join(cfg.romfs_dir, RSTB_REL[len("romfs") + 1 :])
+            base_rstb_candidates.append(van_rstb_111)
+            if os.path.isdir(os.path.join(cfg.romfs_dir, "System", "Resource")):
+                for fn in sorted(os.listdir(cfg.romfs_dir, "System", "Resource") if False else os.listdir(os.path.join(cfg.romfs_dir, "System", "Resource")), reverse=True):
+                    if fn.startswith("ResourceSizeTable") and fn.endswith((".rsizetable.zs", ".rsizetable")):
+                        base_rstb_candidates.append(os.path.join(cfg.romfs_dir, "System", "Resource", fn))
+            if char_src:
+                any_c = _find_any_rstb(char_src)
+                if any_c:
+                    base_rstb_candidates.append(any_c)
+
+            base_rstb_path = next((p for p in base_rstb_candidates if p and os.path.exists(p)), None)
+            if not base_rstb_path:
+                raise RuntimeError("Could not locate any ResourceSizeTable to use as base")
+
+            base_rstb_raw, base_rstb_cctx = read_maybe_zstd(base_rstb_path, codecs)
+            t_merged = restbl.ResourceSizeTable.from_binary(base_rstb_raw)
+            t_van = (
+                restbl.ResourceSizeTable.from_binary(read_maybe_zstd(van_rstb_111, codecs)[0])
+                if os.path.isfile(van_rstb_111)
+                else None
+            )
+
+            rstb_updates = 0
+            for _lname, lroot in non_rando_layer_roots:
+                lromfs = os.path.join(lroot, "romfs")
+                if not os.path.isdir(lromfs):
+                    continue
+                lrstb = _find_any_rstb(lroot)
+                if lrstb and os.path.exists(lrstb) and _norm_path_key(lrstb) != _norm_path_key(base_rstb_path):
+                    lraw, _ = read_maybe_zstd(lrstb, codecs)
+                    t_layer = restbl.ResourceSizeTable.from_binary(lraw)
+                    rstb_updates += merge_restbl_from_mod(lromfs, t_layer, t_merged, codecs)
+                rstb_updates += ensure_mod_restbl_headroom(lromfs, cfg.romfs_dir, t_merged, codecs)
+
+            for canon_blarc, (m_sz, delta) in blarc_headroom.items():
+                cur = t_merged.get_size(canon_blarc) or 0
+                t_merged.set_size(canon_blarc, max(cur + delta + 4096, m_sz + 8192))
+            for canon_mal, sz in merged_mals_sizes.items():
+                cur = t_merged.get_size(canon_mal) or 0
+                t_merged.set_size(canon_mal, max(cur, sz))
+            for canon_pack, sz in merged_pack_sizes.items():
+                cur = t_merged.get_size(canon_pack) or 0
+                t_merged.set_size(canon_pack, max(cur, sz))
+            if merged_elink_size is not None:
+                canon_elink = "ELink2/elink2.Product.110.belnk"
+                cur = t_merged.get_size(canon_elink) or 0
+                t_merged.set_size(canon_elink, max(cur, merged_elink_size))
+            for canon_bars, (m_sz, v_sz) in bars_restbl_bumps.items():
+                van_entry = t_van.get_size(canon_bars) if t_van else None
+                van_margin = max(8192, (van_entry - v_sz)) if (van_entry and van_entry > v_sz) else 8192
+                cur = t_merged.get_size(canon_bars) or 0
+                t_merged.set_size(canon_bars, max(cur, m_sz + van_margin))
+
+            out_rstb = os.path.join(stage_dir, RSTB_REL)
+            os.makedirs(os.path.dirname(out_rstb), exist_ok=True)
+            write_maybe_zstd(out_rstb, t_merged.to_binary(), base_rstb_cctx, codecs)
+            log(f"6. Synthesized unified RESTBL ({rstb_updates} mod headroom update(s))")
+
+            write_mod_toml(
+                stage_dir,
+                mod_id=MIDNA_COMPAT_OVERLAY_ID,
+                name="Midna Compatibility Overlay",
+                version="1.0.0",
+                order="last",
+                description="Synthesized RESTBL, Mals, UI, ActorPack, Cloth, ELink2 & BARS compatibility overlay",
+            )
+            synthesized_rels = cfg._walk_romfs_rel(stage_dir)
+            meta_payload = {
+                "schema": MIDNA_MERGE_SCHEMA_VERSION,
+                "mode": "thin_overlay",
+                "merge_signature": merge_sig,
+                "seed_id": seed_id,
+                "rando_path": os.path.abspath(rando_src) if rando_src else "",
+                "char_path": os.path.abspath(char_src) if char_src else "",
+                "enabled_standalone": list(active_enabled_names),
+                "skipped_conflicts": [name for name, _ in skipped_conflict_mods],
+                "prefer_rando_logo": bool(opts.prefer_rando_logo),
+                "auto_merge_bars": bool(opts.auto_merge_bars),
+                "synthesized_files": synthesized_rels,
+                "merged_bars": merged_bars_rels,
+            }
+            for meta_fn in (MIDNA_OVERLAY_MANIFEST_FILENAME, MIDNA_MERGE_META_FILENAME):
+                with open(os.path.join(stage_dir, meta_fn), "w", encoding="utf-8") as mf_out:
+                    json.dump(meta_payload, mf_out, indent=2)
+
+            _swap_in_directory(stage_dir, str(overlay_dir))
+        except Exception:
+            _remove_path(stage_dir)
+            raise
+
+    # 7. Mount read-only mod layers & synchronize profile.json["mods"] under .longshot-edit.lock
+    emit_progress(90)
+    log("7. Mounting read-only layers & syncing profile.json['mods']...")
+    mount_entries: List[Tuple[str, Path, bool, str]] = []
+    seen_folder_names: set[str] = set()
+
+    def _push_mount(folder_name: str, src_path: Path, enabled: bool, order: str = "normal") -> None:
+        if not folder_name or folder_name in seen_folder_names:
+            return
+        seen_folder_names.add(folder_name)
+        mount_entries.append((folder_name, src_path, enabled, order))
+
+    if char_src:
+        c_folder = os.path.basename(os.path.normpath(char_src))
+        _push_mount(c_folder, Path(char_src), True, "normal")
+
+    if rando_src:
+        r_folder = os.path.basename(os.path.normpath(rando_src))
+        # Ensure seed mod.toml uses `order = "normal"` while Thin Overlay sits at `order = "last"`
+        # (never modifies manifest.json or romfs/ SHA-256s!).
+        if os.access(rando_src, os.W_OK):
+            existing_mt = read_mod_toml(rando_src) or {}
+            r_id = str(existing_mt.get("id") or ("impshot/seed" if r_folder.lower() == "impshot_seed" else make_mod_id(r_folder, owner="local")))
+            r_title = str(existing_mt.get("name") or f"OoT Randomizer ({seed_id[:12] or r_folder})")
+            with contextlib.suppress(OSError):
+                write_mod_toml(rando_src, mod_id=r_id, name=r_title, order="normal")
+        _push_mount(r_folder, Path(rando_src), True, "normal")
+
+    active_mod_names_set = {m.name for m in active_mods}
+    for mod in active_mods:
+        _push_mount(mod.name, Path(mod.source_path), True, "normal")
+
+    # Keep unchecked / skeleton-conflicting mods in place with `on: false` (zero disabled_mods/ moves!)
+    for mod in all_list_mods:
+        if mod.name in active_mod_names_set:
+            continue
+        in_target = target_mods_path / mod.name
+        if in_target.exists() or in_target.is_symlink():
+            _push_mount(mod.name, in_target, False, "normal")
+        elif cfg.sandbox_mode:
+            _push_mount(mod.name, Path(mod.source_path), False, "normal")
+
+    # Keep any inactive seed folders in target_mods_path in place with `on: false` (zero ArchivedSeeds/ eviction!)
+    for entry_name in sorted(os.listdir(target_mods_path)):
+        if entry_name in seen_folder_names or entry_name == MIDNA_COMPAT_OVERLAY_FOLDER or entry_name.startswith("."):
+            continue
+        cand_dir = target_mods_path / entry_name
+        if cand_dir.is_dir() and (
+            is_randomizer_seed(cand_dir)
+            or entry_name.startswith("OoT_Randomizer_")
+            or entry_name.lower() == "impshot_seed"
+        ):
+            _push_mount(entry_name, cand_dir, False, "normal")
+
+    if overlay_dir.is_dir():
+        _push_mount(MIDNA_COMPAT_OVERLAY_FOLDER, overlay_dir, True, "last")
+
+    if cfg.sandbox_mode:
+        prepare_zero_copy_sandbox_profile(
+            workspace_dir=cfg.workspace_dir,
+            source_profile_dir=src_profile_dir,
+            nup_path=cfg.nup_path or None,
+            mod_sources=mount_entries,
+        )
+    else:
+        specs: List[ProfileModSpec] = []
+        for folder_name, src_dir, enabled, order in mount_entries:
+            dst_entry = target_mods_path / folder_name
+            if enabled and _norm_path_key(str(src_dir)) != _norm_path_key(str(dst_entry)):
+                _link_or_mount_mod_dir(src_dir.resolve(), dst_entry)
+            eff_dir = dst_entry if (dst_entry.exists() or dst_entry.is_symlink()) else src_dir
+            if eff_dir.is_dir() and not (eff_dir / "mod.toml").is_file() and os.access(eff_dir, os.W_OK):
+                has_exefs = (eff_dir / "exefs").is_dir()
+                with contextlib.suppress(OSError):
+                    write_mod_toml(
+                        eff_dir,
+                        mod_id=MIDNA_COMPAT_OVERLAY_ID if folder_name == MIDNA_COMPAT_OVERLAY_FOLDER else make_mod_id(folder_name, owner="local"),
+                        name=folder_name,
+                        order=order,
+                        permissions=["exefs"] if has_exefs else (),
+                    )
+            mod_id, _mname, inferred_order = infer_mod_identity(eff_dir, default_order=order)
+            eff_order = "last" if order == "last" else ("normal" if folder_name != MIDNA_COMPAT_OVERLAY_FOLDER else inferred_order)
+            specs.append(
+                ProfileModSpec(
+                    mod_id=mod_id,
+                    rel_path=f"mods/{folder_name}",
+                    enabled=bool(enabled),
+                    order=eff_order,
+                )
+            )
+        if target_profile_dir is not None:
+            sync_profile_mods(
+                target_profile_dir,
+                specs,
+                remove_ids=("local/merged_zelda_rando",),
+                remove_paths=("mods/Merged_Zelda_Rando",),
+                nup_path=cfg.nup_path or None,
+            )
+
+    if merge_sig and hasattr(cfg, "saved_state"):
+        state_updates = {
+            "last_merge_signature": merge_sig,
+            "last_merged_seed_id": seed_id,
+        }
+        try:
+            cfg.save_settings(state_updates)
+        except Exception:
+            cfg.saved_state.update(state_updates)
+
+    emit_progress(100)
+    log(f"Done! {mode_tag} ready in: {target_mods_path}")
+
+
 def run_build(
     cfg: AppConfig,
     opts: BuildOptions,
     log: Callable[[str], None] = print,
     progress: Optional[Callable[[int], None]] = None,
 ) -> None:
-    """Build ``Merged_Zelda_Rando``, sync standalone mods, and auto-merge shared ``.bars`` files."""
+    """Build ``zz_Midna_Compat_Overlay`` (Longshot 4.0.0) or ``Merged_Zelda_Rando`` (Full Standalone Pack)."""
     def emit_progress(pct: int) -> None:
         if progress:
             progress(pct)
@@ -729,6 +1314,32 @@ def run_build(
     ok, issues = cfg.validate_paths()
     if not ok:
         raise RuntimeError("Invalid folder configuration:\n• " + "\n• ".join(issues))
+
+    if opts.thin_overlay is not None:
+        use_thin_overlay = bool(opts.thin_overlay)
+    elif opts.full_standalone_pack is not None:
+        use_thin_overlay = (not bool(opts.full_standalone_pack)) and bool(
+            hasattr(cfg, "is_longshot_v4_target") and cfg.is_longshot_v4_target()
+        )
+    else:
+        use_thin_overlay = bool(
+            hasattr(cfg, "effective_thin_overlay_mode") and cfg.effective_thin_overlay_mode()
+        )
+
+    if use_thin_overlay:
+        codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
+        _run_thin_overlay_build(
+            cfg,
+            opts,
+            char_src=char_src,
+            rando_src=rando_src,
+            all_list_mods=all_list_mods,
+            ordered_enabled=ordered_enabled,
+            codecs=codecs,
+            log=log,
+            emit_progress=emit_progress,
+        )
+        return
 
     custom_target = (
         (not cfg.sandbox_mode)
@@ -781,6 +1392,10 @@ def run_build(
     codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
     merged_dir = os.path.join(cfg.target_mods_dir, "Merged_Zelda_Rando")
     os.makedirs(cfg.target_mods_dir, exist_ok=True)
+    stale_thin_overlay = os.path.join(cfg.target_mods_dir, "zz_Midna_Compat_Overlay")
+    if os.path.exists(stale_thin_overlay) or os.path.islink(stale_thin_overlay):
+        _remove_path(stale_thin_overlay)
+        log("Removed zz_Midna_Compat_Overlay (building Full Standalone Pack Merged_Zelda_Rando).")
     emit_progress(5)
 
     has_core_layers = any((char_src, rando_src, core_merged_mods))
@@ -1183,6 +1798,14 @@ def run_build(
             }
             with open(os.path.join(stage_dir, MIDNA_MERGE_META_FILENAME), "w", encoding="utf-8") as mf_out:
                 json.dump(meta_payload, mf_out, indent=2)
+            from oot_rando.longshot_v4 import write_mod_toml
+            write_mod_toml(
+                stage_dir,
+                mod_id="local/merged_zelda_rando",
+                name="Midna Merged Zelda Rando",
+                version="1.0.0",
+                order="last",
+            )
 
             _swap_in_directory(stage_dir, merged_dir)
         except Exception:
@@ -1226,6 +1849,39 @@ def run_build(
         merged_bars = _auto_merge_shared_bars(cfg, merged_dir, standalone_names, codecs, log)
         if not merged_bars:
             log("   No shared .bars archives needed merging.")
+
+    from oot_rando.longshot_v4 import (
+        MIDNA_COMPAT_OVERLAY_FOLDER,
+        MIDNA_COMPAT_OVERLAY_ID,
+        ProfileModSpec,
+        infer_mod_identity,
+        profile_dir_for_mods,
+        sync_profile_mods,
+    )
+    full_pack_prof = profile_dir_for_mods(cfg.target_mods_dir)
+    if full_pack_prof is not None:
+        fp_specs: List[ProfileModSpec] = []
+        for sname in standalone_names:
+            sdir = os.path.join(cfg.target_mods_dir, sname)
+            if os.path.isdir(sdir):
+                sid, _, sord = infer_mod_identity(sdir, default_order="normal")
+                fp_specs.append(ProfileModSpec(mod_id=sid, rel_path=f"mods/{sname}", enabled=True, order=sord))
+        if os.path.isdir(merged_dir):
+            fp_specs.append(
+                ProfileModSpec(
+                    mod_id="local/merged_zelda_rando",
+                    rel_path="mods/Merged_Zelda_Rando",
+                    enabled=True,
+                    order="last",
+                )
+            )
+        sync_profile_mods(
+            full_pack_prof,
+            fp_specs,
+            remove_ids=(MIDNA_COMPAT_OVERLAY_ID,),
+            remove_paths=(f"mods/{MIDNA_COMPAT_OVERLAY_FOLDER}",),
+            nup_path=cfg.nup_path or None,
+        )
 
     if merge_sig and hasattr(cfg, "saved_state"):
         state_updates = {
