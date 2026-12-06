@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.30'  # keep_minor_when_full recorded (off) in new settings
+GENERATOR_VERSION = '0.12.31'  # counted bridges, Ganon's Boss Key modes, the bridge sign
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -739,8 +739,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw.get(story_fixes.SHEIK_TEMPLE_MODULE) or read(story_fixes.SHEIK_TEMPLE_MODULE))
             # Scenes no longer required: the Water Temple gate (Serenade), the Door of Time
             # (Zelda's escape) and the rainbow bridge (Zelda's revelation).
-            extra_raw[GAMEDATA], story['scene_conditions'] = story_fixes.scene_expressions(
-                extra_raw[GAMEDATA], rando_options.stored_value(settings.full, 'bridge'))
+            # The bridge as drawn for the seed (a random mode or count: full_randomizer).
+            bridge = rando_options.drawn_bridge(full['options'])
+            extra_raw[GAMEDATA], story['scene_conditions'] = story_fixes.scene_expressions(extra_raw[GAMEDATA], bridge)
+            story['bridge'] = bridge if isinstance(bridge, str) else list(bridge)
             extra_raw[GAMEDATA], story['gerudo_card_conditions'] = gerudo_fortress.membership_expressions(extra_raw[GAMEDATA])
             # The altar rejects the song before the opening flow can run unless
             # its native invalid-condition is updated too.
@@ -863,6 +865,16 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 path = free_scarecrow.FLOW_PATH
                 extra_raw[path], story['free_scarecrow'] = free_scarecrow.patch_flow(
                     extra_raw[path] if path in extra_raw else decompress(read(path), d))
+            # A sign before the rainbow bridge tells its goal (and Ganon's Boss Key's): patching/bridge_sign.py.
+            from oot_rando.patching import bridge_sign
+            sign_map = raw_maps[bridge_sign.MAP] if bridge_sign.MAP in raw_maps else decompress(read(bridge_sign.MAP), d)
+            raw_maps[bridge_sign.MAP], story['bridge_sign'] = bridge_sign.add_sign(
+                sign_map, decompress(read(bridge_sign.TEMPLATE_MAP), d))
+            sign_text = bridge_sign.sign_text(rando_options.drawn_bridge(full['options']),
+                                              rando_options.ganon_key_requirement(full['options']))
+            for path in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
+                extra_raw[path] = bridge_sign.add_message(extra_raw.get(path) or decompress(read(path), d), sign_text)
+            story['bridge_sign']['text'] = sign_text
         skips = {'title_badge': title_badge}
         if settings.full is not None:
             skips['ocarina_guide'] = ocarina_guide
@@ -957,6 +969,24 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             main_update = plain_raw.get(progressive.MAIN_UPDATE) or read(progressive.MAIN_UPDATE)
             plain_raw[progressive.MAIN_UPDATE] = progressive.patch_main_update(main_update, full['progressive']['actors'])
             skips['progressive_watch'] = {'tokens': list(full['progressive']['actors']), 'row': watch_row}
+        ganon_goal = rando_options.ganon_key_requirement(full['options']) if full is not None else None
+        if ganon_goal:
+            # Ganon's Boss Key on a counted goal: the global sequence hands it over once the goal
+            # is reached (patching/ganon_key.py), with the reception's item get.
+            report("Ganon's Boss Key given at its goal…")
+            from oot_rando.patching import ap_mailbox, ganon_key
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as key_info, flow_path as key_flow_path
+            key_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            key_record = ganon_key.record()
+            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(key_raw(ap_mailbox.FLOW_PATH), [key_record])
+            key_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
+                                      else key_raw(key_flow_path(name)) if key_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(key_raw(EVENT_SETTINGS), [key_record])
+            extra_raw[key_info], key_row = ap_mailbox.add_analyzed_rows(key_raw(key_info), [key_record], key_flows)
+            main_update = plain_raw.get(ganon_key.MAIN_UPDATE) or read(ganon_key.MAIN_UPDATE)
+            plain_raw[ganon_key.MAIN_UPDATE] = ganon_key.patch_main_update(main_update, read(ganon_key.QUERY_MODULE))
+            extra_raw[GAMEDATA] = ganon_key.add_expressions(extra_raw[GAMEDATA], *ganon_goal)
+            skips['ganon_key'] = {'mode': ganon_goal[0], 'count': ganon_goal[1], 'row': key_row}
         from oot_rando.patching import ganon_trials
         if full is not None and list(full['required_trials']) != list(ganon_trials.TRIALS):
             skips['ganon_trials'] = {'required': list(full['required_trials'])}
@@ -1297,6 +1327,10 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     key_items = {p['item'] for p in plan['placements'] if is_key_actor(_reward(p))}
     # Received from other worlds too: the mailbox hands over the same actors.
     key_items = sorted(key_items | set(_mailbox_key_items(ap_records(settings))))
+    if rando_options.ganon_key_requirement(plan['options']):
+        # Ganon's Boss Key on a goal: handed over by the seed's own key actor (patching/ganon_key.py).
+        from oot_rando.patching.ganon_key import KEY_ITEM as _GANON_KEY
+        key_items = sorted(set(key_items) | {_GANON_KEY})
     plan['key_items'] = key_records(key_items)
     if plan['key_items']:
         report("Building dungeon-specific items (key rings, boss keys, maps, compasses)…")

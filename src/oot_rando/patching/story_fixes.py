@@ -1409,6 +1409,7 @@ BRIDGE_MEDALS = ('IsGet.Item_Medal_Shadow', 'IsGet.Item_Medal_Spirit')
 BRIDGE_ALL_MEDALS = tuple('IsGet.Item_Medal_' + name for name in ('Forest', 'Fire', 'Water', 'Shadow', 'Spirit', 'Light'))
 BRIDGE_REWARDS = {'medallions': BRIDGE_ALL_MEDALS,
                   'dungeons': BRIDGE_ALL_MEDALS + tuple(STONE_FLAG_PREFIX + n for n in STONE_SETS['all'])}
+# Counted modes (stones, medallions, rewards, tokens, hearts): patching/goal_conditions.py.
 ALL_SAGE_FLOW = 'Event/EventFlow/AllSage.bfevfl.zs'
 DEFEAT_GANON_STEPS = ('Ready', 'Step01', 'Step02', 'Step03', 'Step04', 'Step05', 'Step06', 'Step07',
                       'Step08', 'Step09')
@@ -1464,26 +1465,46 @@ def door_song_condition_applied(gamedata_raw, requirement='song'):
             == _door_song_program(requirement))
 
 
-def _bridge_program(bridge):
+BRIDGE_HELPER_PREFIX = 'RandoGanonBridge_AtLeast_'
+
+
+def bridge_requirement(bridge):
+    """``(mode, count)`` of a ``bridge`` value: ``'vanilla'``, a mode with its count, or (older
+    seeds) ``'medallions'`` / ``'dungeons'`` alone, meaning all of them."""
+    if isinstance(bridge, (list, tuple)):
+        return tuple(bridge)
+    from oot_rando.patching.goal_conditions import REWARD_FLAGS
+    if bridge in REWARD_FLAGS:
+        return bridge, len(REWARD_FLAGS[bridge])
+    return bridge, None
+
+
+def _bridge_programs(bridge):
+    """``(BRIDGE_READY program, helper BoolExps)`` of a ``bridge`` value (:func:`bridge_requirement`)."""
     from oot_rando.patching.soul_adapter import murmur3
-    if bridge == 'vanilla':
+    from oot_rando.patching.goal_conditions import COUNT_INTS, REWARD_FLAGS, at_least
+    mode, count = bridge_requirement(bridge)
+    if mode == 'vanilla':
         medals = [[0, murmur3(name)] for name in BRIDGE_MEDALS] + [[3]]
-        return [[10, murmur3(BRIDGE_VANILLA)], *medals, [0, murmur3(BRIDGE_PLAYED)], [5], [3], [4]]
-    if bridge not in BRIDGE_REWARDS:
+        return [[10, murmur3(BRIDGE_VANILLA)], *medals, [0, murmur3(BRIDGE_PLAYED)], [5], [3], [4]], {}
+    if mode not in REWARD_FLAGS and mode not in COUNT_INTS:
         raise ValueError('No game adapter for the rainbow bridge requirement: ' + str(bridge))
-    names = BRIDGE_REWARDS[bridge]
-    program = [[0, murmur3(names[0])]]
-    for name in names[1:]:
-        program.extend([[0, murmur3(name)], [3]])
-    return program + [[0, murmur3(BRIDGE_PLAYED)], [5], [3]]
+    program, helpers = at_least(BRIDGE_HELPER_PREFIX, mode, count)
+    return program + [[0, murmur3(BRIDGE_PLAYED)], [5], [3]], helpers
+
+
+def _bridge_program(bridge):
+    """The :data:`BRIDGE_READY` program alone (its helpers: :func:`_bridge_programs`)."""
+    return _bridge_programs(bridge)[0]
 
 
 def _scene_programs(bridge='vanilla'):
     """{BoolExp name: postfix program}; push Bool 0 / BoolExp 10, AND 3, OR 4, NOT 5."""
     from oot_rando.patching.soul_adapter import murmur3
+    ready, helpers = _bridge_programs(bridge)
     return {
         WATER_GATE_OPEN: [[10, murmur3(WATER_GATE_STEP)], [0, murmur3(CHILDHOOD)], [5], [4]],
-        BRIDGE_READY: _bridge_program(bridge),
+        BRIDGE_READY: ready, **helpers,
     }
 
 
@@ -1498,10 +1519,14 @@ def scene_expressions(gamedata_raw, bridge='vanilla'):
     expressions = {int(e['Hash']) for e in data['BoolExp']}
     if any(murmur3(name) in known for name in programs):
         raise ValueError('Scene conditions already present.')
-    flags = {CHILDHOOD, BRIDGE_PLAYED, *BRIDGE_MEDALS, *BRIDGE_REWARDS.get(bridge, ())}
+    flags = {CHILDHOOD, BRIDGE_PLAYED, *BRIDGE_MEDALS}
     if (any(murmur3(name) not in bools for name in flags)
             or any(murmur3(name) not in expressions for name in (WATER_GATE_STEP, BRIDGE_VANILLA))):
         raise ValueError('Scene conditions: flag missing from the game data.')
+    mode, _ = bridge_requirement(bridge)
+    if mode != 'vanilla':
+        from oot_rando.patching.goal_conditions import check_names
+        check_names(data, mode)
     for name, program in programs.items():
         data['BoolExp'].append({'Hash': byml_codec.U32(murmur3(name)), 'ResetTypeValue': 0, 'SaveFileIndex': -1,
                                 'Values': [[byml_codec.U64(v) for v in step] for step in program]})

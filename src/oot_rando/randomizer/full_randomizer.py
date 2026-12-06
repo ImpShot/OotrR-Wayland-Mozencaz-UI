@@ -371,6 +371,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     """
     report = progress or (lambda message: None)
     options = rando_options.validate(options, supported_only=True)
+    # The Poe collector's 2nd reward left vanilla (his gold rupee): not a shuffled check.
+    poe_second_shuffled = rando_options.big_poe_second_shuffled(options)
     # Random Big Poe counts: drawn from the seed, the logic sees the counts.
     options = rando_options.with_big_poe_counts(options, seed_key)
     settings = ap_settings(options, open_forest)
@@ -458,6 +460,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     ring_keys = {small_key_item(folder): ring_item(folder) for folder in ring_folders}
     specific_boss = options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity')
     boss_keys = ({f'Boss Key ({FOLDER_DUNGEON[f]})' for f in BOSS_KEY_DUNGEONS} if specific_boss else set())
+    # Ganon's Boss Key has its own setting: shuffled (its own actor, placed by its zone rule) or
+    # given on a counted goal (the AP "Gift from Sages" location; its chest holds filler).
+    ganon_mode = options.get('shuffle_ganon_bosskey', 'vanilla')
+    ganon_goal = rando_options.ganon_key_requirement(options) is not None
+    if ganon_mode in rando_options.GANON_KEY_PLACED or ganon_goal:
+        boss_keys.add(GANON_BOSS_KEY)
     # A ring counts as every small key of its dungeon (logic.bundles).
     logic.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
     relevant |= set(ring_keys.values())
@@ -471,6 +479,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         if entry['source'] != 'chest':
             if kept_for_child_trade(entry, options):
                 return False
+            if not poe_second_shuffled and entry.get('ap') and entry['ap'][0] == BIG_POE_SECOND:
+                return False      # vanilla: the gold rupee stays (logic: its virtual location keeps it)
             return entry['kind'] != 'junk' or entry['reason'] in SAFE_JUNK
         if not options['shuffle_chests']:
             return False
@@ -552,6 +562,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         if base[location] in ring_keys or base[location] in moved_boss:
             # Rings: the remake's own small keys (unshuffled sources) only add spare keys.
             base[location] = None
+    if ganon_goal:
+        base[GANON_GIFT] = GANON_BOSS_KEY   # given at the goal (AP rule can_receive_ganon_bosskey)
     # Souls for conditional chests and named enemy checks.
     for gid, entry in matches.items():
         name = vname(gid)
@@ -624,7 +636,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         item = entry['vanilla']
         if is_mapcompass(item) and options['shuffle_mapcompass'] in ('remove', 'startwith'):
             item = 'Rupees (5)'
-        if item in removed_keys:
+        if item in removed_keys or (item == GANON_BOSS_KEY and ganon_goal):
             item = 'Rupees (5)'
         if entry['source'] == 'shop':
             item = SHOP_FILLER  # the displaced purchase stays sold in other slots
@@ -700,6 +712,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     for item in set(pool):
         if item in ring_keys.values():
             rule = options['shuffle_smallkeys']
+        elif item == GANON_BOSS_KEY and item in moved_boss:
+            rule = ganon_mode
         elif item in moved_boss:
             rule = options['shuffle_bosskeys']
         elif is_key(item) or (is_mapcompass(item) and options['shuffle_mapcompass'] == 'dungeon'):
@@ -1152,8 +1166,9 @@ def _result(data, logic, options, matches, shuffled, placed, natives, sphere_of,
         item = placed[gid]
         source = entry.get('source', 'chest')
         canonical = tokens[gid] if gid in tokens else item_actor(item, entry['folder'])
-        if (item.startswith('Boss Key (') and 'Ganons Castle' not in item
-                and options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity')):
+        if ((item.startswith('Boss Key (') and 'Ganons Castle' not in item
+                and options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity'))
+                or (item == GANON_BOSS_KEY and options.get('shuffle_ganon_bosskey') in rando_options.GANON_KEY_PLACED)):
             from oot_rando.patching.key_adapter import boss_actor, item_folder
             canonical = boss_actor(item_folder(item))   # opens its own dungeon's boss door anywhere
         if (item.startswith(('Map (', 'Compass (')) and 'Ganons Castle' not in item
@@ -1294,6 +1309,8 @@ def tracker_checks(data, matches, shuffled):
 
 # AP locations with no readable trace in the remake (absent from the spoiler, unticked by the tracker).
 UNTRACKED_LOCATIONS = frozenset({'Gift from Sages'})
+GANON_BOSS_KEY, GANON_GIFT = 'Boss Key (Ganons Castle)', 'Gift from Sages'
+BIG_POE_SECOND = 'Market 10 Big Poes'
 ORIGINAL_ONLY_TYPES = {'Freestanding', 'Pot', 'FlyingPot', 'Crate', 'SmallCrate', 'Beehive', 'RupeeTower'}
 _JUNK_PREFIXES = ('Rupee', 'Rupees', 'Recovery Heart', 'Deku Nuts', 'Deku Stick', 'Deku Seeds', 'Arrows',
                   'Bombs', 'Bombchus', 'Fairy', 'Magic Jar')

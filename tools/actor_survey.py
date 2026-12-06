@@ -94,6 +94,8 @@ def main():
                                                               'Presence', 'Rotate', 'Scale', 'SRTHash'))
                 lines.append(f"[{index}] {actor.get('Gyaml')}  hash {actor.get('Hash')}  "
                              f"at {', '.join(f'{v:.2f}' for v in position)}")
+                if actor.get('Name'):
+                    lines.append(f"      Name: {actor['Name']}")
                 if actor.get('Presence'):
                     lines.append('      Presence: ' + json.dumps(plain(actor['Presence'])))
                 if dynamic:

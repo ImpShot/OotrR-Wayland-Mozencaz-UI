@@ -507,6 +507,10 @@ class TrackerSession:
                 item = data.vanilla_item(location)
                 if item:
                     fixed[location] = item
+        from oot_rando.logic.rando_options import GANON_KEY_GOALS
+        if (logic.settings or {}).get('shuffle_ganon_bosskey') in GANON_KEY_GOALS:
+            # Ganon's Boss Key given on its goal: the logic gets it there (full_randomizer).
+            fixed['Gift from Sages'] = 'Boss Key (Ganons Castle)'
         return fixed
 
     @staticmethod

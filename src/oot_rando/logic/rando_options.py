@@ -24,6 +24,7 @@ class Option:
     supported_ints: tuple = ()
     experimental: tuple = ()  # supported values requiring an in-game pilot
     random: bool = False      # int: 'random' is also a value (drawn from the seed)
+    named: tuple = ()         # int: other named values ('vanilla'...)
 
     def supported(self, value):
         if self.kind in ('items', 'list'):
@@ -54,7 +55,8 @@ class Option:
         if self.kind == 'bool':
             return (False, True)
         if self.kind == 'int':
-            return tuple(range(self.minimum, self.maximum + 1)) + (('random',) if self.random else ())
+            return (tuple(self.named) + tuple(range(self.minimum, self.maximum + 1))
+                    + (('random',) if self.random else ()))
         return tuple(v for v, _, _ in self.values)
 
 
@@ -157,14 +159,25 @@ OPTIONS = [
     # ------------------------------------------------------------------- Goal
     Option('bridge', 'Goal', 'Rainbow Bridge',
            (('vanilla', 'Shadow and Spirit medallions (vanilla)', OK), ('open', 'Open', NO_ADAPTER),
-            ('stones', 'Stones', NO_ADAPTER), ('medallions', 'All medallions', OK),
-            ('dungeons', 'All medallions and stones', OK), ('tokens', 'Skulltulas', NO_ADAPTER),
-            ('hearts', 'Hearts', NO_ADAPTER)), 'vanilla',
+            ('stones', 'Spiritual Stones', OK), ('medallions', 'Medallions', OK),
+            ('dungeons', 'Dungeon Rewards', OK), ('tokens', 'Gold Skulltula Tokens', OK),
+            ('hearts', 'Hearts', OK), ('random', 'Random', OK)), 'vanilla',
            'What raises the bridge to Ganon\'s Castle. Vanilla: the Shadow and Spirit Medallions (Zelda\'s '
-           'revelation no longer needed). All medallions: the six medallions, Light included. All medallions '
-           'and stones: the six medallions and the three Spiritual Stones; Zelda\'s revelation does not raise '
-           'the bridge. The logic requires the same rewards. To be confirmed in game.',
-           experimental=('medallions', 'dungeons')),
+           'revelation no longer needed). Spiritual Stones, Medallions (Light included), Dungeon Rewards '
+           '(stones and medallions), Gold Skulltula Tokens or Hearts: the number set below. Random: one of '
+           'these, with a random number. A sign before the bridge tells what it needs. The logic requires '
+           'the same. To be confirmed in game.',
+           experimental=('stones', 'medallions', 'dungeons', 'tokens', 'hearts', 'random')),
+    *(Option(name, 'Goal', label, None, top, kind='int', minimum=1, maximum=top,
+             supported_ints=tuple(range(1, top + 1)) + ('random',),
+             experimental=tuple(range(1, top + 1)) + ('random',), random=True,
+             help=f'With the "{mode}" bridge: how many are needed (1 to {top}, or random).')
+      for name, label, mode, top in (
+          ('bridge_stones', 'Bridge: Spiritual Stones needed', 'Spiritual Stones', 3),
+          ('bridge_medallions', 'Bridge: Medallions needed', 'Medallions', 6),
+          ('bridge_rewards', 'Bridge: Dungeon Rewards needed', 'Dungeon Rewards', 9),
+          ('bridge_tokens', 'Bridge: Gold Skulltula Tokens needed', 'Gold Skulltula Tokens', 100),
+          ('bridge_hearts', 'Bridge: Hearts needed', 'Hearts', 20))),
     Option('ganon_trials', 'Goal', 'Ganon\'s Castle trials',
            (('set', 'Set number', OK), ('skip', 'Skip', OK), ('random', 'Random number', OK)), 'set',
            'Skip: every trial starts completed and the tower barrier is gone from the start. Set number: '
@@ -181,9 +194,27 @@ OPTIONS = [
            'Trial...); entering a trial is needed for its chests and to complete it. To be confirmed in game.',
            kind='bool', experimental=(True,)),
     Option('shuffle_ganon_bosskey', 'Goal', 'Ganon\'s Boss Key',
-           (('vanilla', 'Vanilla', OK), ('remove', 'Removed', NO_ADAPTER), ('dungeon', 'In the castle', NO_ADAPTER),
-            ('medallions', 'Medallions', NO_ADAPTER), ('stones', 'Stones', NO_ADAPTER),
-            ('dungeons', 'Dungeons', NO_ADAPTER), ('tokens', 'Skulltulas', NO_ADAPTER)), 'vanilla'),
+           (('vanilla', 'Vanilla', OK), ('remove', 'Removed', NO_ADAPTER), ('dungeon', 'Own Dungeon', OK),
+            ('overworld', 'Overworld Only', OK), ('any_dungeon', 'Any Dungeon', OK), ('keysanity', 'Anywhere', OK),
+            ('stones', 'Spiritual Stones', OK), ('medallions', 'Medallions', OK),
+            ('dungeons', 'Dungeon Rewards', OK), ('tokens', 'Gold Skulltula Tokens', OK), ('hearts', 'Hearts', OK)),
+           'vanilla',
+           'Vanilla: in its chest of Ganon\'s Tower. Own Dungeon: anywhere inside Ganon\'s Castle. Overworld '
+           'Only: anywhere outside the dungeons. Any Dungeon: inside a dungeon, not necessarily Ganon\'s Castle. '
+           'Anywhere: anywhere in the world. Spiritual Stones, Medallions, Dungeon Rewards, Gold Skulltula '
+           'Tokens, Hearts: given automatically once you hold the number set below; its chest holds '
+           'another item. To be confirmed in game.',
+           experimental=('dungeon', 'overworld', 'any_dungeon', 'keysanity', 'stones', 'medallions', 'dungeons',
+                         'tokens', 'hearts')),
+    *(Option(name, 'Goal', label, None, top, kind='int', minimum=1, maximum=top,
+             supported_ints=tuple(range(1, top + 1)), experimental=tuple(range(1, top + 1)),
+             help=f'With the "{mode}" Ganon\'s Boss Key: how many give the key (1 to {top}).')
+      for name, label, mode, top in (
+          ('ganon_bosskey_stones', "Ganon's Boss Key: Spiritual Stones needed", 'Spiritual Stones', 3),
+          ('ganon_bosskey_medallions', "Ganon's Boss Key: Medallions needed", 'Medallions', 6),
+          ('ganon_bosskey_rewards', "Ganon's Boss Key: Dungeon Rewards needed", 'Dungeon Rewards', 9),
+          ('ganon_bosskey_tokens', "Ganon's Boss Key: Gold Skulltula Tokens needed", 'Gold Skulltula Tokens', 100),
+          ('ganon_bosskey_hearts', "Ganon's Boss Key: Hearts needed", 'Hearts', 20))),
     Option('triforce_hunt', 'Goal', 'Triforce hunt', ((False, OK), (True, NO_ADAPTER)), False, kind='bool'),
     # ------------------------------------------------------------------ Items
     Option('blue_fire_arrows', 'Items', 'Ice arrows melt red ice',
@@ -393,10 +424,12 @@ OPTIONS = [
            'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5). To be confirmed in game.',
            kind='int', minimum=1, maximum=9, supported_ints=tuple(range(1, 10)) + ('random',),
            experimental=tuple(v for v in range(1, 10) if v != 5) + ('random',), random=True),
-    Option('big_poe_count', 'Quality of life', 'Big Poes to bring back: 2nd reward', None, 10,
-           'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10). To be confirmed in game.',
-           kind='int', minimum=2, maximum=10, supported_ints=tuple(range(2, 11)) + ('random',),
-           experimental=tuple(range(2, 10)) + ('random',), random=True),
+    Option('big_poe_count', 'Quality of life', 'Big Poes to bring back: 2nd reward', None, 'vanilla',
+           'Vanilla: the Poe collector\'s 2nd reward is not shuffled: his gold rupee after 10 Big Poes, as in '
+           'the game. A number: the reward is a shuffled check, given after this many Big Poes (2 to 10, or '
+           'random). To be confirmed in game.',
+           kind='int', minimum=2, maximum=10, supported_ints=('vanilla',) + tuple(range(2, 11)) + ('random',),
+           experimental=tuple(range(2, 10)) + ('random',), random=True, named=('vanilla',)),
     Option('fill_hardness', 'Items', 'Placement difficulty',
            (('easy', 'Easy (standard placement)', OK),
             ('medium', 'Medium (major items deeper)', OK),
@@ -427,7 +460,10 @@ OUT_OF_SCOPE = ('Entrance shuffle, Master Quest, multiworld and gossip stone hin
 UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'blue_fire_arrows': False,
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
               'ganon_trials': 'set', 'medallion_locked_trials': False,
-              'fill_hardness': 'easy', 'keep_minor_when_full': True}
+              'fill_hardness': 'easy', 'keep_minor_when_full': True,
+              'bridge_stones': 3, 'bridge_medallions': 6, 'bridge_rewards': 9, 'bridge_tokens': 100,
+              'bridge_hearts': 20, 'ganon_bosskey_stones': 3, 'ganon_bosskey_medallions': 6,
+              'ganon_bosskey_rewards': 9, 'ganon_bosskey_tokens': 100, 'ganon_bosskey_hearts': 20}
 
 
 def recorded(values):
@@ -510,7 +546,7 @@ def validate(values, supported_only=False):
             if type(value) is not bool:
                 raise ValueError(f'{name} must be a boolean.')
         elif option.kind == 'int':
-            if option.random and value == 'random':
+            if (option.random and value == 'random') or value in option.named:
                 pass
             elif type(value) is not int or not option.minimum <= value <= option.maximum:
                 raise ValueError(f'{name} must be an integer between {option.minimum} and {option.maximum}.')
@@ -519,7 +555,7 @@ def validate(values, supported_only=False):
         if supported_only and not option.supported(value):
             raise ValueError(f'{option.label} = {value!r}: {option.reason(value)}')
     if ('random' not in (result['big_poe_count'], result['big_poe_first_count'])
-            and result['big_poe_count'] <= result['big_poe_first_count']):
+            and big_poe_second(result) <= result['big_poe_first_count']):
         raise ValueError('Big Poes to bring back: the 2nd reward must ask for more Big Poes than the 1st.')
     if result['starting_age'] == 'adult':
         result['open_door_of_time'] = True   # the adult starts beyond the door: it stands open
@@ -624,6 +660,8 @@ def from_ap_yaml(text):
             raw = raw if isinstance(raw, bool) else str(raw).lower() in ('true', 'on', '1')
         elif option.kind == 'int' and option.random and str(raw).lower() in ('random', 'randomized'):
             raw = 'random'
+        elif option.kind == 'int' and str(raw).lower() in option.named:
+            raw = str(raw).lower()
         elif option.kind == 'int':
             try:
                 raw = int(raw)
@@ -691,12 +729,26 @@ def set_category(values, category, checked):
     return result
 
 
+BIG_POE_VANILLA_SECOND = 10
+
+
+def big_poe_second(options):
+    """The 2nd reward's count as a number: ``'vanilla'`` (the reward not shuffled) asks for 10."""
+    value = options.get('big_poe_count', BIG_POE_VANILLA_SECOND)
+    return BIG_POE_VANILLA_SECOND if value == 'vanilla' else value
+
+
+def big_poe_second_shuffled(options):
+    """False when the Poe collector's 2nd reward keeps its vanilla gold rupee (``'vanilla'``)."""
+    return options.get('big_poe_count', BIG_POE_VANILLA_SECOND) != 'vanilla'
+
+
 def big_poe_counts(options, seed_key):
     """``(1st reward, 2nd reward)``: the Big Poe counts of a seed, a ``'random'`` one drawn from
     ``seed_key`` (always the same for a seed). 1 <= 1st < 2nd <= 10."""
     import hashlib
     import random
-    first, second = options.get('big_poe_first_count', 5), options.get('big_poe_count', 10)
+    first, second = options.get('big_poe_first_count', 5), big_poe_second(options)
     if 'random' not in (first, second):
         return first, second
     rng = random.Random(hashlib.sha256((seed_key + '\0big-poes-v1').encode('utf-8')).digest())
@@ -708,10 +760,72 @@ def big_poe_counts(options, seed_key):
     return first, rng.randint(first + 1, 10)
 
 
+# Counted goals of the bridge and of Ganon's Boss Key: mode -> (bridge option, key option, maximum).
+GOAL_COUNTS = {'stones': ('bridge_stones', 'ganon_bosskey_stones', 3),
+               'medallions': ('bridge_medallions', 'ganon_bosskey_medallions', 6),
+               'dungeons': ('bridge_rewards', 'ganon_bosskey_rewards', 9),
+               'tokens': ('bridge_tokens', 'ganon_bosskey_tokens', 100),
+               'hearts': ('bridge_hearts', 'ganon_bosskey_hearts', 20)}
+# Ganon's Boss Key modes giving the key on a counted goal (the others place it).
+GANON_KEY_GOALS = tuple(GOAL_COUNTS)
+# Ganon's Boss Key modes shuffling the key itself (a check holds it).
+GANON_KEY_PLACED = ('dungeon', 'overworld', 'any_dungeon', 'keysanity')
+
+
+def bridge_requirement(options, seed_key):
+    """``(mode, count)`` of the rainbow bridge, a ``'random'`` mode or count drawn from ``seed_key``
+    (always the same for a seed). ``count`` is None for the vanilla bridge."""
+    import hashlib
+    import random
+    mode = options.get('bridge', 'vanilla')
+    rng = random.Random(hashlib.sha256((seed_key + '\0bridge-v1').encode('utf-8')).digest())
+    if mode == 'random':
+        mode = rng.choice(sorted(GOAL_COUNTS))
+        return mode, rng.randint(1, GOAL_COUNTS[mode][2])
+    if mode not in GOAL_COUNTS:
+        return mode, None
+    name, _, top = GOAL_COUNTS[mode]
+    count = options.get(name, top)
+    return mode, (rng.randint(1, top) if count == 'random' else count)
+
+
+def drawn_bridge(options):
+    """The bridge of drawn options (:func:`with_drawn`): ``'vanilla'`` or ``(mode, count)``."""
+    mode = options.get('bridge', 'vanilla')
+    if mode in GOAL_COUNTS:
+        name, _, top = GOAL_COUNTS[mode]
+        return mode, options.get(name, top)
+    return mode
+
+
+def ganon_key_requirement(options):
+    """``(mode, count)`` giving Ganon's Boss Key, or None when the key is placed (vanilla included)."""
+    mode = options.get('shuffle_ganon_bosskey', 'vanilla')
+    if mode not in GANON_KEY_GOALS:
+        return None
+    _, name, top = GOAL_COUNTS[mode]
+    return mode, options.get(name, top)
+
+
+def with_drawn(options, seed_key):
+    """``options`` with the seed's drawn values (Big Poe counts, random bridge) in place of ``'random'``."""
+    first, second = big_poe_counts(options, seed_key)
+    # A vanilla 2nd reward stays 'vanilla' (not shuffled; full_randomizer reads it after this).
+    result = dict(options, big_poe_first_count=first,
+                  big_poe_count='vanilla' if options.get('big_poe_count') == 'vanilla' else second)
+    mode, count = bridge_requirement(options, seed_key)
+    result['bridge'] = mode
+    if count is not None:
+        result[GOAL_COUNTS[mode][0]] = count
+    for name, _, top in GOAL_COUNTS.values():   # random counts of the other modes: unused, the maximum
+        if result.get(name) == 'random':
+            result[name] = top
+    return result
+
+
 def with_big_poe_counts(options, seed_key):
     """``options`` with the seed's Big Poe counts in place of ``'random'``."""
-    first, second = big_poe_counts(options, seed_key)
-    return dict(options, big_poe_first_count=first, big_poe_count=second)
+    return with_drawn(options, seed_key)
 
 
 def ap_settings(options, open_forest):
@@ -725,6 +839,14 @@ def ap_settings(options, open_forest):
                                                'logic_no_night_tokens_without_suns_song',
                                                'skip_child_zelda')}
     values['open_forest'] = 'closed_deku' if open_forest else 'closed'
+    # The rules count Big Poes: a 2nd reward left vanilla still asks for its 10.
+    values['big_poe_count'] = big_poe_second(options)
+    # Counted bridge / Ganon's Boss Key goals: absent at the maximum (the AP default), so the
+    # logic settings of the seeds made before them stay the same.
+    for names in GOAL_COUNTS.values():
+        for name in names[:2]:
+            if options.get(name, names[2]) != names[2]:
+                values[name] = options[name]
     if options.get('medallion_locked_trials'):
         values['medallion_locked_trials'] = True   # absent when off: the logic settings stay as before
     # Which trials remain is drawn from the seed key (full_randomizer.required_trials), not here.

@@ -207,6 +207,17 @@ OPTION_TIPS = {
                     '(0 to 6), you find out at the castle. A trial is completed by reaching its end and shooting '
                     'the dark magic with the Light Arrows. To be confirmed in game.',
     'trials': 'Only used with "Set number": how many trials must be completed (0 to 6).',
+    'bridge': 'What raises the rainbow bridge to Ganon\'s Castle. Vanilla: the Shadow and Spirit Medallions. '
+              'Spiritual Stones (1-3), Medallions (1-6), Dungeon Rewards (stones and medallions, 1-9), Gold '
+              'Skulltula Tokens (1-100) or Hearts (1-20): how many is set below, or random. Random: one of '
+              'these goals with a random number. A sign before the bridge says what it needs. To be '
+              'confirmed in game.',
+    'shuffle_ganon_bosskey': 'Vanilla: Ganon\'s Castle Boss Key will appear in the vanilla location. Own Dungeon: '
+                             'it can only appear inside Ganon\'s Castle. Overworld Only: only outside of dungeons. '
+                             'Any Dungeon: only inside of a dungeon, but not necessarily Ganon\'s Castle. Anywhere: '
+                             'anywhere in the world. Spiritual Stones, Medallions, Dungeon Rewards, Skulltula '
+                             'Tokens, Hearts: it will be awarded automatically when reaching the target number '
+                             'set below. To be confirmed in game.',
     'medallion_locked_trials': 'Each trial door stays shut until you hold its medallion (Forest Medallion for '
                                'the Forest Trial...). You need to enter a trial to open its chests and to '
                                'complete it. To be confirmed in game.',
@@ -237,7 +248,10 @@ SETTING_GROUPS = (
     ('Open world', 'Zones and quests open from the start.',
      ['game:open_forest', 'starting_age', 'open_kakariko', 'open_door_of_time', 'door_of_time_requirement', 'spiritual_stones', 'zora_fountain', 'gerudo_fortress',
       'open_gerudo_valley_bridge', 'skip_child_zelda']),
-    ('Goal', 'What opens the way to Ganon.', ['bridge', 'ganon_trials', 'trials', 'medallion_locked_trials']),
+    ('Goal', 'What opens the way to Ganon.',
+     ['bridge', 'bridge_stones', 'bridge_medallions', 'bridge_rewards', 'bridge_tokens', 'bridge_hearts',
+      'shuffle_ganon_bosskey', 'ganon_bosskey_stones', 'ganon_bosskey_medallions', 'ganon_bosskey_rewards',
+      'ganon_bosskey_tokens', 'ganon_bosskey_hearts', 'ganon_trials', 'trials', 'medallion_locked_trials']),
     ('Logic and accessibility', '',
      ['accessibility', 'logic_no_night_tokens_without_suns_song', 'game:skulltulas_always_present',
       'free_scarecrow']),
@@ -317,13 +331,16 @@ class CountOrRandomVar:
     def __init__(self, value):
         self.text = tk.StringVar(value=self.shown(value))
 
+    NAMED = {'random': 'Random', 'vanilla': 'Vanilla'}
+
     @staticmethod
     def shown(value):
-        return 'Random' if value == 'random' else str(value)
+        return CountOrRandomVar.NAMED.get(value, str(value))
 
     def get(self):
         text = self.text.get()
-        return 'random' if text == 'Random' else int(text)
+        named = {shown: value for value, shown in self.NAMED.items()}
+        return named[text] if text in named else int(text)
 
     def set(self, value):
         self.text.set(self.shown(value))
@@ -1386,6 +1403,7 @@ class Application(PartiesPage):
             if var:
                 var.trace_add('write', lambda *args: self.sync_categories())
         self.keep_big_poes_apart()
+        self.keep_goal_counts_relevant()
         self.show_setting_group(groups[0][0])
         self.apply_full(rando_options.preset('ap_defaults'), enable=True)
 
@@ -2264,7 +2282,8 @@ class Application(PartiesPage):
         elif option.kind == 'int' and option.random:
             # A count or "Random" (drawn from the seed): a drop-down.
             variable = CountOrRandomVar(option.default)
-            choices = ['Random'] + [str(v) for v in option.supported_ints if v != 'random']
+            choices = ([CountOrRandomVar.shown(v) for v in option.named] + ['Random']
+                       + [str(v) for v in option.supported_ints if v != 'random' and v not in option.named])
             widget = ttk.Combobox(parent, state='readonly', values=choices, textvariable=variable.text,
                                   width=8) if parent else None
             if widget:
@@ -2296,8 +2315,10 @@ class Application(PartiesPage):
                     describe()
                 widget.bind('<<ComboboxSelected>>', selected)
                 widget.unbind_class("TCombobox", "<MouseWheel>")
-            if not external_variable:
-                self.full_vars[option.name] = variable
+        # Every kind of option (counts, switches, lists, starting inventory), not only the
+        # drop-downs: an option missing here is generated at its stored default.
+        if not external_variable:
+            self.full_vars[option.name] = variable
         if widget:
             if option.kind != 'bool':
                 text_label, icon = self.label_cell(parent, index, label, tip, wraplength=420)
@@ -2362,6 +2383,37 @@ class Application(PartiesPage):
         variable.listeners.append(redraw)
         return frame
 
+
+    def keep_goal_counts_relevant(self):
+        """Goal tab: one count row under the bridge and one under Ganon's Boss Key, the one of the
+        goal chosen in the drop-down (its own label, range and number); none for the other modes."""
+        pairs = (('bridge', 0), ('shuffle_ganon_bosskey', 1))
+
+        def show(name, visible):
+            record = self.setting_rows.get(name)
+            if record is None:
+                return
+            if visible:
+                for widget in record.pop('goal_hidden', ()):
+                    if widget.winfo_exists():
+                        widget.grid()
+            elif 'goal_hidden' not in record:
+                parent, row = record['parent'], record['row']
+                record['goal_hidden'] = parent.grid_slaves(row=row) + parent.grid_slaves(row=row + 1)
+                for widget in record['goal_hidden']:
+                    widget.grid_remove()
+
+        def refresh(*args):
+            for setting, column in pairs:
+                variable = self.full_vars.get(setting)
+                mode = variable.get() if variable is not None else None
+                for goal, names in rando_options.GOAL_COUNTS.items():
+                    show(names[column], mode == goal)     # a random bridge draws its own count
+        for setting, _ in pairs:
+            if setting in self.full_vars:
+                self.full_vars[setting].trace_add('write', refresh)
+        self.refresh_goal_counts = refresh
+        refresh()
 
     def full_value(self, option):
         return self.full_vars[option.name].get()
