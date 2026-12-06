@@ -256,3 +256,218 @@ def call_tree(data, user, path):
         else:
             rows.append((target.key(call), record[2], record[3], params, record[9], kind, depth[call]))
     return rows
+
+
+def call_structure(data, user, path):
+    """``call_tree`` with each leaf's ``AssetParam`` normalized by stripping only the ``Scale`` bit.
+
+    Distinguishes real emitter calls (e.g. ``Ply_Frozen_End_Adult_01``) from ``@Blank`` while
+    remaining equal across ``Scale``-adjusted copies of the same call tree.
+    """
+    xl = Xlink(data)
+    lay = _param_layout(data, xl)
+    ap_base, scale_bit = lay['ap_base'], lay['scale_bit']
+    rows = []
+    for k, flags, emit, params, cond, kind, depth in call_tree(data, user, path):
+        if params is None:
+            norm_ap = None
+        else:
+            pos = ap_base + params
+            mask = struct.unpack_from('<Q', data, pos)[0]
+            bits = mask.bit_count()
+            vals = list(struct.unpack_from(f'<{bits}I', data, pos + 8))
+            if mask & (1 << scale_bit):
+                pos_idx = (mask & ((1 << scale_bit) - 1)).bit_count()
+                vals.pop(pos_idx)
+                mask &= ~(1 << scale_bit)
+            norm_ap = (mask, tuple(vals))
+        rows.append((k, flags, emit, norm_ap, cond, kind, depth))
+    return rows
+
+
+def _param_layout(data, xl):
+    """Locate ``(ap_base, trig_pos, local_prop_pos, direct_pos, num_direct, scale_bit, n_asset)`` in XLNK v0x24."""
+    magic, data_size, version, num_res_param, num_res_asset_param, _num_trig = struct.unpack_from('<4s5I', data, 0)
+    if magic != b'XLNK' or version != 0x24 or data_size != len(data):
+        raise ValueError('Unexpected XLNK v0x24 header layout.')
+    trig_pos, local_prop_pos = struct.unpack_from('<QQ', data, 0x18)
+    num_lpn, num_lpe, num_direct = struct.unpack_from('<3I', data, 0x28)
+    ex_pos = struct.unpack_from('<Q', data, 0x40)[0]
+
+    pdef_pos = xl.offset_table + 8 * len(xl.offsets)
+    pdef_size, n_user, n_asset, _n_user_asset, n_trig = struct.unpack_from('<5I', data, pdef_pos)
+    total_defs = n_user + n_asset + n_trig
+    str_base = pdef_pos + 24 + 24 * total_defs
+    scale_bit = None
+    for bit in range(n_asset):
+        noff, ptype, _pad, _defval = struct.unpack_from('<QIIQ', data, pdef_pos + 24 + 24 * (n_user + bit))
+        s = str_base + noff
+        if data[s:data.index(b'\0', s)] == b'Scale' and ptype == 1:
+            scale_bit = bit
+            break
+    if scale_bit is None:
+        raise ValueError('XLNK Scale float asset parameter definition not found.')
+
+    ap_base = pdef_pos + pdef_size
+    direct_pos = local_prop_pos + 8 * (num_lpn + num_lpe)
+    return {
+        'num_res_param': num_res_param,
+        'num_res_asset_param': num_res_asset_param,
+        'ap_base': ap_base,
+        'trig_pos': trig_pos,
+        'local_prop_pos': local_prop_pos,
+        'direct_pos': direct_pos,
+        'num_direct': num_direct,
+        'ex_pos': ex_pos,
+        'scale_bit': scale_bit,
+    }
+
+
+def leaf_scales(data, user, path):
+    """``[(key_bytes, scale_or_None)]`` for every leaf asset call under ``(user, path)``."""
+    xl = Xlink(data)
+    lay = _param_layout(data, xl)
+    ap_base, direct_pos, scale_bit = lay['ap_base'], lay['direct_pos'], lay['scale_bit']
+    u = xl.user(user)
+    root = u.find(path)
+    out = []
+    for c in u.tree(root):
+        rec = u.calls[c]
+        if rec[2] & CONTAINER_FLAG:
+            continue
+        pos = ap_base + rec[8]
+        mask = struct.unpack_from('<Q', data, pos)[0]
+        if mask & (1 << scale_bit):
+            idx_in_ap = (mask & ((1 << scale_bit) - 1)).bit_count()
+            pv = struct.unpack_from('<I', data, pos + 8 + 4 * idx_in_ap)[0]
+            rtype, vidx = pv >> 24, pv & 0xFFFFFF
+            if rtype != 0:
+                raise ValueError(f'Unsupported non-direct Scale reference type {rtype}.')
+            scale = struct.unpack_from('<f', data, direct_pos + 4 * vidx)[0]
+        else:
+            scale = None
+        out.append((u.key(c), scale))
+    return out
+
+
+def scale_calls(data, user, paths, factor):
+    """Multiply the ``Scale`` asset parameter of every leaf call under ``paths`` of ``user`` by ``factor``.
+
+    Appends cloned ``AssetParam`` records and any new float entries to ``DirectValueTable`` with
+    8-byte-aligned section deltas so all other users, ``Player_Adult`` / ``Player`` siblings,
+    conditions, and names remain untouched.
+    """
+    xl = Xlink(data)
+    lay = _param_layout(data, xl)
+    ap_base = lay['ap_base']
+    trig_pos = lay['trig_pos']
+    local_prop_pos = lay['local_prop_pos']
+    direct_pos = lay['direct_pos']
+    num_direct = lay['num_direct']
+    scale_bit = lay['scale_bit']
+
+    u = xl.user(user)
+    leaf_indices = []
+    seen_leaves = set()
+    for path in paths:
+        root = u.find(path)
+        for c in u.tree(root):
+            if not (u.calls[c][2] & CONTAINER_FLAG) and c not in seen_leaves:
+                seen_leaves.add(c)
+                leaf_indices.append(c)
+    if not leaf_indices:
+        return bytes(data)
+
+    direct_u32s = list(struct.unpack_from(f'<{num_direct}I', data, direct_pos))
+    direct_index_by_u32 = {}
+    for idx, u32_val in enumerate(direct_u32s):
+        direct_index_by_u32.setdefault(u32_val, idx)
+    added_direct_u32s = []
+
+    def resolve_float_index(fval):
+        u32_val = struct.unpack('<I', struct.pack('<f', float(fval)))[0]
+        if u32_val in direct_index_by_u32:
+            return direct_index_by_u32[u32_val]
+        new_idx = num_direct + len(added_direct_u32s)
+        added_direct_u32s.append(u32_val)
+        direct_index_by_u32[u32_val] = new_idx
+        return new_idx
+
+    added_ap = bytearray()
+    added_ap_count = 0
+    added_param_values = 0
+    new_off_by_old = {}
+
+    for c in leaf_indices:
+        orig_off = u.calls[c][8]
+        if orig_off not in new_off_by_old:
+            pos = ap_base + orig_off
+            mask = struct.unpack_from('<Q', data, pos)[0]
+            bits = mask.bit_count()
+            vals = list(struct.unpack_from(f'<{bits}I', data, pos + 8))
+            pos_idx = (mask & ((1 << scale_bit) - 1)).bit_count()
+            if mask & (1 << scale_bit):
+                pv = vals[pos_idx]
+                rtype, vidx = pv >> 24, pv & 0xFFFFFF
+                if rtype != 0:
+                    raise ValueError(f'Unsupported non-direct Scale reference type {rtype}.')
+                base_scale = struct.unpack_from('<f', data, direct_pos + 4 * vidx)[0]
+                target_scale = base_scale * factor
+                dv_idx = resolve_float_index(target_scale)
+                new_mask = mask
+                new_vals = list(vals)
+                new_vals[pos_idx] = dv_idx
+            else:
+                dv_idx = resolve_float_index(factor)
+                new_mask = mask | (1 << scale_bit)
+                new_vals = vals[:pos_idx] + [dv_idx] + vals[pos_idx:]
+
+            new_off = (trig_pos - ap_base) + len(added_ap)
+            added_ap += struct.pack(f'<Q{len(new_vals)}I', new_mask, *new_vals)
+            added_ap_count += 1
+            added_param_values += len(new_vals)
+            new_off_by_old[orig_off] = new_off
+        u.calls[c][8] = new_off_by_old[orig_off]
+
+    if len(added_ap) % 8 == 4:
+        added_ap += struct.pack('<QI', 1, 0)
+        added_ap_count += 1
+        added_param_values += 1
+    if (4 * len(added_direct_u32s)) % 8 == 4:
+        added_direct_u32s.append(0)
+
+    user_bytes = u.build()
+    if len(user_bytes) != u.end - u.start:
+        raise ValueError('XLNK user size changed unexpectedly while updating AssetParam offsets.')
+
+    direct_end = direct_pos + 4 * num_direct
+    added_dv_bytes = struct.pack(f'<{len(added_direct_u32s)}I', *added_direct_u32s) if added_direct_u32s else b''
+    out = bytearray()
+    out += data[:trig_pos]
+    out += added_ap
+    out += data[trig_pos:direct_end]
+    out += added_dv_bytes
+    out += data[direct_end:u.start]
+    out += user_bytes
+    out += data[u.end:]
+
+    ap_delta = len(added_ap)
+    dv_delta = len(added_dv_bytes)
+    total_delta = ap_delta + dv_delta
+    if ap_delta % 8 or dv_delta % 8:
+        raise ValueError('Unaligned XLNK AssetParam / DirectValue growth.')
+
+    struct.pack_into('<I', out, 0x04, len(out))
+    struct.pack_into('<II', out, 0x0C, lay['num_res_param'] + added_param_values, lay['num_res_asset_param'] + added_ap_count)
+    struct.pack_into('<QQ', out, 0x18, trig_pos + ap_delta, local_prop_pos + ap_delta)
+    struct.pack_into('<I', out, 0x30, num_direct + len(added_direct_u32s))
+    struct.pack_into('<Q', out, 0x40, lay['ex_pos'] + total_delta)
+    struct.pack_into('<QQ', out, CONDITION_POS, xl.condition_pos + total_delta, xl.name_pos + total_delta)
+    offsets = [off + total_delta for off in xl.offsets]
+    struct.pack_into(f'<{len(offsets)}Q', out, xl.offset_table, *offsets)
+    return bytes(out)
+
+
+def scale_call_tree(data, user, path, factor):
+    """Multiply the ``Scale`` asset parameter of every leaf call under ``(user, path)`` by ``factor``."""
+    return scale_calls(data, user, (path,), factor)

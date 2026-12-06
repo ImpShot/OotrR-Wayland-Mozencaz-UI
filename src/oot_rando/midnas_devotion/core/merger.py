@@ -331,6 +331,106 @@ def _discover_swapped_npc_packs(char_src: Optional[str]) -> List[str]:
     )
 
 
+def _bfres_max_vertex_y(data: bytes) -> Optional[float]:
+    """Return the maximum ``_p0`` vertex Y coordinate across non-shadow shapes of a BFRES model."""
+    import math
+    import struct as _st
+
+    if len(data) < 0x20 or data[:4] != b"FRES":
+        return None
+    rlt = _st.unpack_from("<I", data, 0x18)[0]
+    if rlt + 40 > len(data) or data[rlt : rlt + 4] != b"_RLT":
+        return None
+    buffers = _st.unpack_from("<QI", data, rlt + 16 + 24)[1]
+
+    def _bstr(off: int) -> str:
+        if off <= 0 or off + 2 > len(data):
+            return ""
+        ln = _st.unpack_from("<H", data, off)[0]
+        return data[off + 2 : off + 2 + ln].decode("utf-8", "replace")
+
+    max_y = -math.inf
+    at = data.find(b"FSHP")
+    while 0 <= at < rlt:
+        sname = _bstr(_st.unpack_from("<Q", data, at + 8)[0])
+        if "shadow" not in sname.lower():
+            fvtx = _st.unpack_from("<Q", data, at + 0x10)[0]
+            if 0 < fvtx + 0x54 <= len(data) and data[fvtx : fvtx + 4] == b"FVTX":
+                attrs = _st.unpack_from("<Q", data, fvtx + 8)[0]
+                for i in range(data[fvtx + 0x4C]):
+                    ent = attrs + i * 16
+                    if _bstr(_st.unpack_from("<Q", data, ent)[0]) == "_p0":
+                        pos_fmt = _st.unpack_from("<H", data, ent + 8)[0]
+                        buf_idx = data[ent + 10]
+                        v_off = _st.unpack_from("<H", data, ent + 12)[0]
+                        strides_ptr = _st.unpack_from("<Q", data, fvtx + 0x38)[0]
+                        sizes_ptr = _st.unpack_from("<Q", data, fvtx + 0x30)[0]
+                        first_off = _st.unpack_from("<I", data, fvtx + 0x48)[0]
+                        stride = _st.unpack_from("<I", data, strides_ptr + buf_idx * 16)[0]
+                        v_cnt = _st.unpack_from("<I", data, fvtx + 0x50)[0]
+                        cur_b = buffers + first_off
+                        for bi in range(buf_idx):
+                            bsz = _st.unpack_from("<I", data, sizes_ptr + bi * 16)[0]
+                            cur_b = (cur_b + bsz + 7) & ~7
+                        for v in range(v_cnt):
+                            addr = cur_b + v * stride + v_off
+                            if pos_fmt in (0x1805, 0x1705, 0x1809, 0x1709):
+                                y = _st.unpack_from("<f", data, addr + 4)[0]
+                            elif pos_fmt == 0x1505:
+                                y = _st.unpack_from("<e", data, addr + 2)[0]
+                            else:
+                                break
+                            if math.isfinite(y) and y > max_y:
+                                max_y = y
+                        break
+        at = data.find(b"FSHP", at + 4)
+    return max_y if math.isfinite(max_y) else None
+
+
+def _is_adult_nabooru_mod(char_src: Optional[str], codecs: CodecBundle) -> bool:
+    """Return True when ``char_src`` is Playable Nabooru (by name or >=1.82 m Gerudo Adult mesh)."""
+    if not char_src:
+        return False
+    mod_base = os.path.basename(os.path.normpath(char_src)).lower()
+    if "nabooru" in mod_base:
+        return True
+    adult_pack = os.path.join(char_src, "romfs", "Pack", "Actor", "Player_Adult.pack.zs")
+    if not os.path.isfile(adult_pack):
+        adult_pack = os.path.join(char_src, "romfs", "Pack", "Actor", "Player_Adult.pack")
+    if not os.path.isfile(adult_pack):
+        return False
+    try:
+        from oot_rando.formats import byml_codec
+
+        raw_pack, _ = read_maybe_zstd(adult_pack, codecs)
+        sarc_obj = oead.Sarc(raw_pack)
+        ap_ent = next(
+            (e for e in sarc_obj.get_files() if e.name.endswith(".engine__actor__ActorParam.bgyml")),
+            None,
+        )
+        if ap_ent is None:
+            return False
+        ap_root = byml_codec.load(bytes(ap_ent.data))["root"]
+        mi_ref = str(ap_root.get("Components", {}).get("ModelInfoRef", "")).lstrip("?")
+        mi_ent = sarc_obj.get_file(mi_ref) if mi_ref else None
+        if mi_ent is None:
+            return False
+        mi_root = byml_codec.load(bytes(mi_ent.data))["root"]
+        proj = mi_root.get("ModelProjectName")
+        fmdb = mi_root.get("FmdbName")
+        if not proj or not fmdb:
+            return False
+        for ext in (".bfres.zs", ".bfres"):
+            bf_p = os.path.join(char_src, "romfs", "Model", f"{proj}.{fmdb}{ext}")
+            if os.path.isfile(bf_p):
+                bf_raw, _ = read_maybe_zstd(bf_p, codecs)
+                crown_y = _bfres_max_vertex_y(bf_raw)
+                return bool(crown_y is not None and crown_y >= 1.82)
+    except Exception:
+        return False
+    return False
+
+
 def _discover_overlapping_actor_packs(
     char_src: Optional[str],
     core_merged_mods: List[StandaloneMod],
@@ -846,6 +946,23 @@ def run_build(
                     merged_pack_sizes[canon_pack] = len(fb_raw) + 16384
                     log(f"   + Merged {pack_name} without vanilla base (preserved character/mod entries)")
 
+            # 3c. Apply 1.08x Adult Nabooru ice-shell modifier to ELink2 when Playable Nabooru is active.
+            merged_elink_size: Optional[int] = None
+            if char_src and _is_adult_nabooru_mod(char_src, codecs):
+                elink_rel = os.path.join("ELink2", "elink2.Product.110.belnk.zs")
+                stage_elink = os.path.join(stage_dir, "romfs", elink_rel)
+                base_elink = os.path.join(cfg.romfs_dir, elink_rel)
+                elink_in = stage_elink if os.path.isfile(stage_elink) else (base_elink if os.path.isfile(base_elink) else None)
+                if elink_in is not None:
+                    from oot_rando.patching.fake_traps import NABOORU_ADULT_FROZEN_SCALE, adult_nabooru_ice_shell
+
+                    elink_raw, elink_cctx = read_maybe_zstd(elink_in, codecs)
+                    patched_elink = adult_nabooru_ice_shell(elink_raw, scale=NABOORU_ADULT_FROZEN_SCALE)
+                    os.makedirs(os.path.dirname(stage_elink), exist_ok=True)
+                    write_maybe_zstd(stage_elink, patched_elink, elink_cctx, codecs)
+                    merged_elink_size = len(patched_elink) + 16384
+                    log(f"   + Applied {NABOORU_ADULT_FROZEN_SCALE:.2f}x Adult Nabooru ice shell scale to ELink2")
+
             # 4. Patch Havok Cloth on swapped NPC packs from character mod.
             npc_packs = list(_discover_swapped_npc_packs(char_src))
             patched_npcs = []
@@ -1045,6 +1162,11 @@ def run_build(
             for canon_pack, sz in merged_pack_sizes.items():
                 cur = t_merged.get_size(canon_pack) or 0
                 t_merged.set_size(canon_pack, max(cur, sz))
+
+            if merged_elink_size is not None:
+                canon_elink = "ELink2/elink2.Product.110.belnk"
+                cur = t_merged.get_size(canon_elink) or 0
+                t_merged.set_size(canon_elink, max(cur, merged_elink_size))
 
             out_rstb = os.path.join(stage_dir, RSTB_REL)
             write_maybe_zstd(out_rstb, t_merged.to_binary(), base_rstb_cctx, codecs)
