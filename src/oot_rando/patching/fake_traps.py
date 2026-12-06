@@ -319,6 +319,7 @@ def child_ice_shell(raw_elink):
     The child user's ``Condition_Frozen``/``_End`` are blank assets; the adult's are the
     shell tree (whole/lower body, 16 poses, cap; see :data:`FROZEN_CALLS`) and the shatter (``Ply_Frozen_*_Adult``
     emitter sets, the only ones in the game: the shell is adult-sized)."""
+    raw_elink = xlink.repair_call_hashes(raw_elink)
     for key, source in FROZEN_CALLS.items():
         if xlink.call_tree(raw_elink, CHILD_EFFECTS, (key,)) != xlink.call_tree(raw_elink, ADULT_EFFECTS, source):
             raw_elink = xlink.graft_call(raw_elink, ADULT_EFFECTS, CHILD_EFFECTS, key, source)

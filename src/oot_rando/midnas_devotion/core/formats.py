@@ -10,14 +10,18 @@ import io
 import os
 import re
 import struct
+import zlib
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import byml
 import oead
 import zstandard as zstd
 
+from oot_rando.formats import byml_codec, xlink
+
 BARS_EXTS = (".bars.zs", ".bars")
+RSDB_EXTS = (".rstbl.byml.zs", ".rstbl.byml", ".byml.zs", ".byml")
 
 
 import threading
@@ -320,6 +324,8 @@ def merge_actor_pack_layers(
 
     first_raw, first_cctx = read_maybe_zstd(layer_paths[0], codecs)
     writer = oead.SarcWriter.from_sarc(oead.Sarc(first_raw))
+    if hasattr(writer, "set_min_alignment"):
+        writer.set_min_alignment(8)
 
     def _apply_layer(layer_path: str) -> int:
         raw, _ = read_maybe_zstd(layer_path, codecs)
@@ -818,3 +824,256 @@ def merge_bntx_layers(
     out_bytes = bytes(out)
     write_maybe_zstd(out_p, out_bytes, cctx, codecs)
     return len(out_bytes), patched
+
+
+def _is_rowid_rsdb_list(root: object) -> bool:
+    """Return True when ``root`` is a standard RSDB list of dicts keyed by string ``__RowId``."""
+    return isinstance(root, list) and all(
+        isinstance(r, dict) and isinstance(r.get("__RowId"), str) for r in root
+    )
+
+
+def analyze_rsdb_compatibility(
+    base_raw: bytes,
+    layer_blobs: List[Tuple[str, bytes]],
+) -> Tuple[bool, List[str], List[str]]:
+    """Check whether overlapping ``RSDB/*.rstbl.byml(.zs)`` tables can 3-way merge cleanly by ``__RowId``."""
+    try:
+        base_doc = byml_codec.load(base_raw)
+    except Exception:
+        return False, [], ["Unsupported RSDB table layout"]
+    base_root = base_doc.get("root")
+    if not _is_rowid_rsdb_list(base_root):
+        return False, [], ["Unsupported RSDB table layout"]
+
+    base_by: Dict[str, dict] = {r["__RowId"]: r for r in base_root}
+    touched_by_id: Dict[str, List[Tuple[str, Optional[dict]]]] = {}
+
+    for owner_name, blob in layer_blobs:
+        try:
+            layer_doc = byml_codec.load(blob)
+        except Exception:
+            return False, [], ["Unsupported RSDB table layout"]
+        layer_root = layer_doc.get("root")
+        if not _is_rowid_rsdb_list(layer_root):
+            return False, [], ["Unsupported RSDB table layout"]
+        seen: set[str] = set()
+        for row in layer_root:
+            rid = row["__RowId"]
+            seen.add(rid)
+            b_row = base_by.get(rid)
+            if b_row is None or row != b_row:
+                touched_by_id.setdefault(rid, []).append((owner_name, row))
+        for rid in base_by:
+            if rid not in seen:
+                touched_by_id.setdefault(rid, []).append((owner_name, None))
+
+    conflicts: List[str] = []
+    for rid, edits in sorted(touched_by_id.items()):
+        if len(edits) < 2:
+            continue
+        if all(r == edits[0][1] for _, r in edits[1:]):
+            continue
+        if any(r is None for _, r in edits):
+            conflicts.append(rid)
+            continue
+        b_row = base_by.get(rid, {})
+        edit_dicts = [r for _, r in edits if r is not None]
+        if _byml_dicts_conflict(b_row, edit_dicts):
+            conflicts.append(rid)
+
+    if conflicts:
+        return False, [], conflicts
+    return True, ["RSDB table (row-level 3-way BYML)"], []
+
+
+def merge_rsdb_layers(
+    base_p: Optional[str],
+    layer_entries: Sequence[Tuple[str, Optional[str]]],
+    out_p: str,
+    codecs: CodecBundle,
+) -> Tuple[int, int, int]:
+    """Row-level 3-way merge of ``RSDB/*.rstbl.byml(.zs)`` tables preserving v7 BYML scalar types.
+
+    Each element of ``layer_entries`` is ``(layer_rsdb_path, layer_own_base_rsdb_path)``.
+    Returns ``(uncompressed_size, max_input_size, applied_row_delta_count)``.
+    """
+    valid_layers = [(lp, bp) for lp, bp in layer_entries if lp and os.path.isfile(lp)]
+    if not valid_layers:
+        raise ValueError("merge_rsdb_layers called without any existing RSDB layer files")
+
+    doc_cache: Dict[str, Tuple[bytes, Optional[zstd.ZstdCompressor], Optional[dict]]] = {}
+
+    def _load_rsdb(path: str) -> Tuple[bytes, Optional[zstd.ZstdCompressor], Optional[dict]]:
+        norm = os.path.abspath(path)
+        cached = doc_cache.get(norm)
+        if cached is None:
+            raw, comp = read_maybe_zstd(norm, codecs)
+            try:
+                doc = byml_codec.load(raw)
+                if not _is_rowid_rsdb_list(doc.get("root")):
+                    doc = None
+            except Exception:
+                doc = None
+            cached = (raw, comp, doc)
+            doc_cache[norm] = cached
+        return cached
+
+    base_cctx: Optional[zstd.ZstdCompressor] = None
+    target_base_doc: Optional[dict] = None
+    target_base_by: Optional[Dict[str, dict]] = None
+    max_in = 0
+
+    if base_p and os.path.isfile(base_p):
+        b_raw, base_cctx, target_base_doc = _load_rsdb(base_p)
+        max_in = max(max_in, len(b_raw))
+        if target_base_doc is None:
+            last_raw, last_cctx, _ = _load_rsdb(valid_layers[-1][0])
+            max_in = max(max_in, len(last_raw))
+            write_maybe_zstd(out_p, last_raw, base_cctx or last_cctx or codecs.cctx_zs, codecs)
+            return len(last_raw), max_in, 0
+        target_base_by = {r["__RowId"]: r for r in target_base_doc["root"]}
+
+    first_cctx: Optional[zstd.ZstdCompressor] = None
+    loaded_layers: List[Tuple[dict, Optional[Dict[str, dict]]]] = []
+    for lp, own_bp in valid_layers:
+        l_raw, l_cctx, l_doc = _load_rsdb(lp)
+        max_in = max(max_in, len(l_raw))
+        if first_cctx is None and l_cctx is not None:
+            first_cctx = l_cctx
+        if l_doc is None:
+            last_raw, last_cctx, _ = _load_rsdb(valid_layers[-1][0])
+            max_in = max(max_in, len(last_raw))
+            write_maybe_zstd(out_p, last_raw, base_cctx or last_cctx or first_cctx or codecs.cctx_zs, codecs)
+            return len(last_raw), max_in, 0
+        ref_by = target_base_by
+        if own_bp and os.path.isfile(own_bp) and (not base_p or os.path.abspath(own_bp) != os.path.abspath(base_p)):
+            _, _, own_doc = _load_rsdb(own_bp)
+            if own_doc is not None:
+                ref_by = {r["__RowId"]: r for r in own_doc["root"]}
+        loaded_layers.append((l_doc, ref_by))
+
+    applied_rows = 0
+    if target_base_doc is not None and target_base_by is not None:
+        header_doc = target_base_doc
+        merged_by: Dict[str, dict] = {r["__RowId"]: dict(r) for r in target_base_doc["root"]}
+        layer_iter = loaded_layers
+    else:
+        header_doc = loaded_layers[0][0]
+        merged_by = {r["__RowId"]: dict(r) for r in header_doc["root"]}
+        layer_iter = loaded_layers[1:]
+
+    for l_doc, ref_base_by in layer_iter:
+        seen_in_layer: set[str] = set()
+        for row in l_doc["root"]:
+            rid = row["__RowId"]
+            seen_in_layer.add(rid)
+            ref_row = ref_base_by.get(rid) if ref_base_by is not None else None
+            if ref_row is not None and row == ref_row:
+                continue
+            if rid not in merged_by or ref_row is None:
+                if rid in merged_by:
+                    if merged_by[rid] != row:
+                        merged_by[rid] = {**merged_by[rid], **row}
+                        applied_rows += 1
+                else:
+                    merged_by[rid] = dict(row)
+                    applied_rows += 1
+            else:
+                merged_by[rid] = _merge_dict_three_way(ref_row, merged_by[rid], row)
+                applied_rows += 1
+
+        if ref_base_by is not None:
+            for rid, ref_row in ref_base_by.items():
+                if rid not in seen_in_layer and rid in merged_by:
+                    t_row = target_base_by.get(rid) if target_base_by is not None else ref_row
+                    if merged_by[rid] == t_row:
+                        del merged_by[rid]
+                        applied_rows += 1
+
+    merged_rows = [merged_by[k] for k in sorted(merged_by.keys(), key=lambda s: s.encode("utf-8"))]
+    out_raw = byml_codec.dump({**header_doc, "root": merged_rows})
+    write_maybe_zstd(out_p, out_raw, base_cctx or first_cctx or codecs.cctx_zs, codecs)
+    return len(out_raw), max_in, applied_rows
+
+
+def repair_xlink_call_hashes(raw: bytes) -> bytes:
+    """Repair stale ``call[6]`` key CRC32s in hex-edited XLNK (``ELink2``/``SLink2``) buffers."""
+    return xlink.repair_call_hashes(raw)
+
+
+def _elink_has_child_ice_shell(raw_elink: bytes, base_raw: Optional[bytes] = None) -> bool:
+    """Return True if ``Player`` in ``raw_elink`` has grafted ``Condition_Frozen`` ice-shell effects."""
+    try:
+        player = xlink.Xlink(raw_elink).user("Player")
+        idx = player.top_call("Condition_Frozen")
+        if len(player.tree(idx)) > 1:
+            return True
+        if base_raw is not None:
+            return xlink.call_tree(raw_elink, "Player", ("Condition_Frozen",)) != xlink.call_tree(
+                base_raw, "Player", ("Condition_Frozen",)
+            )
+    except Exception:
+        return False
+    return False
+
+
+def merge_elink_layers(
+    base_p: Optional[str],
+    non_rando_paths: Sequence[str],
+    rando_p: Optional[str],
+    out_p: str,
+    codecs: CodecBundle,
+    *,
+    nabooru_scale: Optional[float] = None,
+) -> int:
+    """Merge character/mod ``ELink2`` tables with randomizer glow users and ice-trap shells."""
+    valid_non_rando = [p for p in non_rando_paths if p and os.path.isfile(p)]
+    has_rando = bool(rando_p and os.path.isfile(rando_p))
+    has_base = bool(base_p and os.path.isfile(base_p))
+
+    base_raw_opt: Optional[bytes] = None
+    base_cctx: Optional[zstd.ZstdCompressor] = None
+    if has_base:
+        base_raw_opt, base_cctx = read_maybe_zstd(base_p, codecs)  # type: ignore[arg-type]
+
+    if valid_non_rando:
+        cur_raw, cur_cctx = read_maybe_zstd(valid_non_rando[-1], codecs)
+    elif has_rando:
+        cur_raw, cur_cctx = read_maybe_zstd(rando_p, codecs)  # type: ignore[arg-type]
+    elif base_raw_opt is not None:
+        cur_raw, cur_cctx = base_raw_opt, base_cctx
+    else:
+        raise ValueError("merge_elink_layers called without any existing ELink2 source")
+
+    cur_raw = repair_xlink_call_hashes(cur_raw)
+
+    if valid_non_rando and has_rando:
+        rando_raw, _ = read_maybe_zstd(rando_p, codecs)  # type: ignore[arg-type]
+        rando_raw = repair_xlink_call_hashes(rando_raw)
+        try:
+            from oot_rando.patching.item_effects import RANDO_GLOW_USERS, patch_elink_table
+        except ImportError:
+            RANDO_GLOW_USERS = ()
+            patch_elink_table = None
+        if patch_elink_table is not None and RANDO_GLOW_USERS:
+            rando_hashes = set(xlink.Xlink(rando_raw).hashes)
+            wanted_glow = [u for u in RANDO_GLOW_USERS if zlib.crc32(u.encode()) in rando_hashes]
+            if wanted_glow:
+                cur_raw = patch_elink_table(cur_raw, wanted_glow)
+
+        if _elink_has_child_ice_shell(rando_raw, base_raw_opt):
+            from oot_rando.patching.fake_traps import child_ice_shell
+
+            cur_raw = child_ice_shell(cur_raw)
+
+    if nabooru_scale is not None:
+        try:
+            from oot_rando.patching.fake_traps import adult_nabooru_ice_shell
+
+            cur_raw = adult_nabooru_ice_shell(cur_raw, scale=nabooru_scale)
+        except ImportError:
+            pass
+
+    write_maybe_zstd(out_p, cur_raw, base_cctx or cur_cctx or codecs.cctx_zs, codecs)
+    return len(cur_raw)
