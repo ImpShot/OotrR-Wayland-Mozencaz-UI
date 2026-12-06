@@ -1155,7 +1155,7 @@ def prepare_zero_copy_sandbox_profile(
         if not src_abs.is_dir():
             continue
         dst_entry = mods_root / folder_name
-        if dst_entry.resolve() != src_abs:
+        if dst_entry.is_symlink() or dst_entry.resolve() != src_abs:
             _link_or_mount_mod_dir(src_abs, dst_entry)
         mod_id, _mname, eff_order = infer_mod_identity(src_abs, default_order=order)
         if order == "last":
@@ -1206,34 +1206,39 @@ def _remove_link_or_dir(path: Path) -> None:
             path.unlink()
 
 
+def _hardlink_or_copy_file(src: str, dst: str) -> None:
+    """Hardlink regular mod payload files (zero extra blocks on same drive); copy manifests independently."""
+    import shutil
+
+    base = os.path.basename(dst).lower()
+    if base in ("mod.toml", "mod.json"):
+        shutil.copy2(src, dst)
+        return
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def _link_or_mount_mod_dir(src_dir: Path, dst_path: Path) -> None:
-    """Create a zero-copy symlink (or Windows NTFS junction fallback) to `src_dir` at `dst_path`."""
-    if dst_path.exists() or dst_path.is_symlink():
-        try:
-            if dst_path.resolve() == src_dir.resolve():
-                return
-        except OSError:
-            pass
+    """Materialize `src_dir` at `dst_path` as real directories + hardlinked files.
+
+    Longshot 4.0.0's `OsDisk` (`DiskError::Link`, `symlink_metadata`) and Linux Landlock /
+    Windows AppContainer sandboxes refuse directory symlinks and NTFS junctions inside
+    `<profile>/mods/` (`state = "missing"`). Real directories with hardlinked payload files
+    consume zero extra data blocks on the same filesystem while loading natively as regular
+    directories and files in `longshot-builder` and `longshot-game`.
+    """
+    import shutil
+
+    if dst_path.is_symlink() or dst_path.exists():
+        if not dst_path.is_symlink():
+            with contextlib.suppress(OSError):
+                if os.path.samefile(dst_path, src_dir):
+                    return
         _remove_link_or_dir(dst_path)
 
-    try:
-        os.symlink(str(src_dir), str(dst_path), target_is_directory=True)
-        return
-    except OSError:
-        if os.name == "nt":
-            import subprocess
-            res = subprocess.run(
-                ["cmd", "/c", "mklink", "/J", str(dst_path), str(src_dir)],
-                capture_output=True,
-                text=True,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            if res.returncode == 0 and dst_path.exists():
-                return
-        # Last-resort hardlink tree (still zero extra data blocks on same filesystem)
-        import shutil
-        shutil.copytree(src_dir, dst_path, copy_function=os.link)
+    shutil.copytree(src_dir, dst_path, symlinks=False, copy_function=_hardlink_or_copy_file)
 
 
 # ---------------------------------------------------------------------------

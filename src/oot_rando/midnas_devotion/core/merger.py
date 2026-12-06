@@ -1186,16 +1186,25 @@ def _run_thin_overlay_build(
         _push_mount(c_folder, Path(char_src), True, "normal")
 
     if rando_src:
-        r_folder = os.path.basename(os.path.normpath(rando_src))
+        r_src_path = Path(rando_src)
+        r_raw_folder = os.path.basename(os.path.normpath(rando_src))
+        is_impshot_seed = r_raw_folder.lower() == "impshot_seed" or (
+            r_raw_folder.lower() == "seed" and r_src_path.parent.name.lower() == "impshot"
+        )
+        r_folder = "ImpShot_Seed" if is_impshot_seed else r_raw_folder
         # Ensure seed mod.toml uses `order = "normal"` while Thin Overlay sits at `order = "last"`
         # (never modifies manifest.json or romfs/ SHA-256s!).
         if os.access(rando_src, os.W_OK):
             existing_mt = read_mod_toml(rando_src) or {}
-            r_id = str(existing_mt.get("id") or ("impshot/seed" if r_folder.lower() == "impshot_seed" else make_mod_id(r_folder, owner="local")))
+            existing_id = str(existing_mt.get("id") or "")
+            if is_impshot_seed and existing_id in ("", "local/seed", "local/impshot_seed"):
+                r_id = "impshot/seed"
+            else:
+                r_id = existing_id or ("impshot/seed" if is_impshot_seed else make_mod_id(r_folder, owner="local"))
             r_title = str(existing_mt.get("name") or f"OoT Randomizer ({seed_id[:12] or r_folder})")
             with contextlib.suppress(OSError):
                 write_mod_toml(rando_src, mod_id=r_id, name=r_title, order="normal")
-        _push_mount(r_folder, Path(rando_src), True, "normal")
+        _push_mount(r_folder, r_src_path, True, "normal")
 
     active_mod_names_set = {m.name for m in active_mods}
     for mod in active_mods:
@@ -1237,7 +1246,7 @@ def _run_thin_overlay_build(
         specs: List[ProfileModSpec] = []
         for folder_name, src_dir, enabled, order in mount_entries:
             dst_entry = target_mods_path / folder_name
-            if enabled and _norm_path_key(str(src_dir)) != _norm_path_key(str(dst_entry)):
+            if enabled and (dst_entry.is_symlink() or _norm_path_key(str(src_dir)) != _norm_path_key(str(dst_entry))):
                 _link_or_mount_mod_dir(src_dir.resolve(), dst_entry)
             eff_dir = dst_entry if (dst_entry.exists() or dst_entry.is_symlink()) else src_dir
             if eff_dir.is_dir() and not (eff_dir / "mod.toml").is_file() and os.access(eff_dir, os.W_OK):

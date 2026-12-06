@@ -1052,6 +1052,25 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
             self.assertIn("fallback reached", str(ctx.exception))
             self.assertEqual(fallback_called, [True])
 
+    def test_mount_mod_dir_uses_real_dirs_and_hardlinks_for_osdisk_and_impshot_seed_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            _root, _builder, prof_dir = _setup_v4_launcher_tree(base / "ls4_hardlink")
+            src_mod = base / "ext_mods" / "ZeldaHardlinkMod"
+            (src_mod / "romfs" / "Model").mkdir(parents=True)
+            payload = src_mod / "romfs" / "Model" / "Zelda.bfres.zs"
+            payload.write_bytes(b"FRES_HARDLINK_TEST")
+            (src_mod / "mod.toml").write_text('id = "local/zelda_hl"\nname = "Zelda HL"\nversion = "1.0.0"\n', encoding="utf-8")
+
+            dst_mod = prof_dir / "mods" / "ZeldaHardlinkMod"
+            longshot_v4._link_or_mount_mod_dir(src_mod, dst_mod)
+            self.assertFalse(dst_mod.is_symlink(), "OsDisk refuses symlinks in mods/")
+            self.assertTrue(dst_mod.is_dir())
+            dst_payload = dst_mod / "romfs" / "Model" / "Zelda.bfres.zs"
+            self.assertFalse(dst_payload.is_symlink())
+            self.assertEqual(dst_payload.stat().st_ino, payload.stat().st_ino)
+            self.assertNotEqual((dst_mod / "mod.toml").stat().st_ino, (src_mod / "mod.toml").stat().st_ino)
+
 
 if __name__ == "__main__":
     unittest.main()

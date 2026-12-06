@@ -1317,9 +1317,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             from oot_rando.longshot_v4 import make_mod_id, write_mod_toml
             from oot_rando.randomizer.spoiler_report import SPOILER_TEXT, load_report, write_text
             write_text(load_report(staging), staging / SPOILER_TEXT)
+            is_impshot_seed_out = output.name.lower() == 'impshot_seed' or (
+                output.name.lower() == 'seed'
+                and output.parent.name.lower().startswith(('.seed-stage-', 'impshot'))
+            )
             seed_mod_id = (
                 'impshot/seed'
-                if output.name.lower() == 'impshot_seed'
+                if is_impshot_seed_out
                 else make_mod_id(output.name, owner='local')
             )
             write_mod_toml(
