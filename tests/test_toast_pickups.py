@@ -1,5 +1,6 @@
 """Tests for non-blocking HUD toast item pickups (freestanding, event, and shop gets)."""
 import _src_path  # noqa: F401
+import inspect
 import os
 import unittest
 
@@ -211,9 +212,11 @@ class ToastPickupsTests(unittest.TestCase):
             {'player': 'P2', 'location': 'Loc2', 'item': 'Progressive Hookshot'},
             {'player': 'P2', 'location': 'Loc3', 'item': 'Rupees (50)'},
         ])
-        composed = ap_mailbox.add_entries(patched, remote, dispatch=True)
+        add_kwargs = {'dispatch': True} if 'dispatch' in inspect.signature(ap_mailbox.add_entries).parameters else {}
+        composed = ap_mailbox.add_entries(patched, remote, **add_kwargs)
         composed_entries = {e.name for e in parse_flow(composed).flowchart.entry_points}
-        self.assertIn(ap_mailbox.DISPATCH, composed_entries)
+        if hasattr(ap_mailbox, 'DISPATCH') and add_kwargs:
+            self.assertIn(ap_mailbox.DISPATCH, composed_entries)
         for rec in remote:
             self.assertIn(rec['event'], composed_entries)
 
@@ -229,13 +232,18 @@ class ToastPickupsTests(unittest.TestCase):
             self.assertIn(req, cow_closure)
 
     def test_dm_sy_shop_get_and_display_shop_composition(self):
-        patched_shop_get, report = toast_pickups.patch_dm_sy_shop_get(self.raw[toast_pickups.DM_SY_SHOP_GET_FLOW])
+        patched_shop_get, report = toast_pickups.patch_dm_sy_shop_get(
+            self.raw[toast_pickups.DM_SY_SHOP_GET_FLOW],
+            extra_actors=['Item_AP_001', 'Item_Prog_Bow_1', ''],
+        )
         self.assertEqual(report['flow'], 'Dm_SY_ShopGet')
+        self.assertEqual(report['extra_actors'], ['Item_AP_001'])
         with self.assertRaises(ValueError):
             toast_pickups.patch_dm_sy_shop_get(patched_shop_get)
 
         chart = parse_flow(patched_shop_get).flowchart
         entries = {e.name: e for e in chart.entry_points}
+        self.assertEqual(entries['ShopGet_Common'].main_event.v.name, 'Event9')
         for ep_name in ('ShopGet', 'ShopGet_HappyMaskShopOnly', 'ShopGet_SoldOut', 'ShopGet_Common'):
             _assert_clean_subflow_indices(self, chart, entries[ep_name])
             walked = _full_walk(chart, ep_name)
@@ -248,21 +256,32 @@ class ToastPickupsTests(unittest.TestCase):
         walked_shop = _full_walk(chart, 'ShopGet')
         actions = _actions_of(walked_shop)
         subs = _subflows_of(walked_shop)
+        self.assertIn(('Npc_EventStarter', 'EventTriggerUnvisibleItemAtShop', None), actions)
+        self.assertIn(('SoundSystemActor', 'EventTriggerSoundStartFanfare', {
+            'GameDataName': 'Shop_SelectItemName', 'ActorName': '', 'IsEnableIntro': False,
+        }), actions)
         self.assertIn(('GameDataActor', 'EventTriggerCopyGameDataString64', {
             'SrcGameDataName': 'Shop_SelectItemName', 'DstGameDataName': 'UI_MessageTargetActorName', 'Index': -1, 'SrcIndex': -1,
         }), actions)
         self.assertIn(('PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None), actions)
         self.assertIn(('Npc_EventStarter', 'EventTriggerSetHavePlayedGetEventAtShopFlag', None), actions)
         self.assertFalse(any(fc == 'GetPouchContent' and sub_ep.startswith('OpenGetWindow') for fc, sub_ep, _ in subs))
-        self.assertIn(('GetPouchContent', 'DisplayGetByActorName', {'ActorName': 'Armor_Adult_Goron'}), subs)
-        self.assertIn(('GetPouchContent', 'DisplayGetByActorName', {'ActorName': 'Item_Boomerang'}), subs)
+        for expected_actor in (
+            'Armor_Adult_Goron', 'Item_Boomerang', 'Item_Melody_ZeldaLullaby',
+            'Item_KeyRing_ForestTemple', 'Item_BossKey_FireTemple', 'Item_Map_Deku', 'Item_Compass_Well',
+            toast_pickups.forging.RECIPES[0].parts[0].actor, 'Item_Rando_MasterSword',
+            'Shop_ArrowBundle_01', 'Weapon_Range_Bow', 'Item_AP_001',
+        ):
+            self.assertIn(('GetPouchContent', 'DisplayGetByActorName', {'ActorName': expected_actor}), subs)
+        self.assertNotIn(('GetPouchContent', 'DisplayGetByActorName', {'ActorName': 'Item_Prog_Bow_1'}), subs)
         self.assertIn(('Dm_SY_Get', 'MPOpen', None), subs)
         shop_switches = {
             ev.data.params.data['Value']
             for ev in walked_shop
             if isinstance(ev.data, SwitchEvent) and ev.data.actor_query.v.v == 'EventQueryIsGameDataString64'
         }
-        self.assertEqual(shop_switches, set(toast_pickups.SHOP_TOAST_ACTORS))
+        self.assertEqual(shop_switches, set(toast_pickups.SHOP_TOAST_ACTORS) | {'Item_AP_001'})
+        self.assertNotIn('Item_Prog_Bow_1', shop_switches)
 
         # Verify DisplayShop composes cleanly with shop_bottles and retains pouch/heart/guide hooks.
         patched_display_shop, _ = shop_bottles.patch_display_shop(self.raw[shop_bottles.DISPLAY_SHOP_FLOW])

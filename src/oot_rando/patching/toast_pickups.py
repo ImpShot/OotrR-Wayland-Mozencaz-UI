@@ -10,8 +10,12 @@ from evfl.common import Argument
 from evfl.event import SubFlowEvent
 from evfl.util import make_index
 
+from oot_rando.catalog import forging, keys
+from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
+from oot_rando.catalog.tokens import is_token
 from oot_rando.game.remake_world import ACTOR_ITEMS
 from oot_rando.patching.event_info import reachable
+from oot_rando.patching.master_sword_item import MASTER_SWORD_ACTOR
 from oot_rando.patching.progressive import FlowEditor, link
 
 DM_SY_GET_FLOW = 'Event/EventFlow/Dm_SY_Get.bfevfl.zs'
@@ -22,14 +26,39 @@ DM_SY_SHOP_GET_FLOW = 'Event/EventFlow/Dm_SY_ShopGet.bfevfl.zs'
 PREFIX = 'RandoToast_'
 MAGIC_ACTORS = ('Item_FairyBless_MP', 'Item_FairyBless_MPDouble')
 NATIVE_SHOP_ACTORS = (
-    'Armor_Adult_Goron', 'Armor_Adult_Zora', 'Armor_Child_Mask_Bunny', 'Armor_Child_Mask_Gerudo',
-    'Armor_Child_Mask_Goron', 'Armor_Child_Mask_Keaton', 'Armor_Child_Mask_Skull', 'Armor_Child_Mask_Spooky',
-    'Armor_Child_Mask_Truth', 'Armor_Child_Mask_Zora', 'Item_Bottle_BlueFire', 'Item_Bottle_BluePotion',
-    'Item_Bottle_Bug', 'Item_Bottle_Fairy', 'Item_Bottle_Fish', 'Item_Bottle_GreenPotion',
-    'Item_Bottle_HalfMilk', 'Item_Bottle_Poe', 'Item_Bottle_RedPotion', 'Item_DekuStick',
-    'Obj_MagicJar_Small', 'Weapon_Shield_Deku', 'Weapon_Shield_Hylian', 'Weapon_Sword_Giant',
+    'Armor_Adult_AgonyStone', 'Armor_Adult_Gauntlet_Gold', 'Armor_Adult_Gauntlet_Silver',
+    'Armor_Adult_GlassTruth', 'Armor_Adult_Goron', 'Armor_Adult_HeavyBoot', 'Armor_Adult_HoverBoot',
+    'Armor_Adult_Zora', 'Armor_Child_AgonyStone', 'Armor_Child_Gauntlet_Goron', 'Armor_Child_GlassTruth',
+    'Armor_Child_Mask_Bunny', 'Armor_Child_Mask_Gerudo', 'Armor_Child_Mask_Goron', 'Armor_Child_Mask_Keaton',
+    'Armor_Child_Mask_Skull', 'Armor_Child_Mask_Spooky', 'Armor_Child_Mask_Truth', 'Armor_Child_Mask_Zora',
+    'Item_Bombchu', 'Item_Bottle_BlueFire', 'Item_Bottle_BluePotion', 'Item_Bottle_Bug', 'Item_Bottle_Fairy',
+    'Item_Bottle_Fish', 'Item_Bottle_GreenPotion', 'Item_Bottle_HalfMilk', 'Item_Bottle_Poe',
+    'Item_Bottle_RedPotion', 'Item_DekuStick', 'Obj_Heart', 'Obj_MagicJar_Small',
+    'Shop_Armor_Goron', 'Shop_Armor_Zora', 'Shop_ArrowBundle_01', 'Shop_ArrowBundle_02', 'Shop_ArrowBundle_03',
+    'Shop_BombBundle_01', 'Shop_BombBundle_02', 'Shop_BombBundle_03', 'Shop_BombBundle_04',
+    'Shop_BombchuBundle_01', 'Shop_BombchuBundle_02', 'Shop_BombchuBundle_03', 'Shop_BombchuBundle_04',
+    'Shop_BombchuBundle_05', 'Shop_BombchuBundle_06', 'Shop_BombchuBundle_07', 'Shop_BombchuBundle_08',
+    'Shop_Bottle_BlueFire', 'Shop_Bottle_Bug', 'Shop_Bottle_Fairy', 'Shop_Bottle_Fish',
+    'Shop_Bottle_GreenPotion', 'Shop_Bottle_HalfMilk', 'Shop_Bottle_Poe', 'Shop_Bottle_RedPotion',
+    'Shop_DekuNutBundle_01', 'Shop_DekuNutBundle_02', 'Shop_DekuSeedBundle_01', 'Shop_DekuSeedBundle_02',
+    'Shop_DekuStick', 'Shop_DekuStickBundle_Medium', 'Shop_Heart', 'Shop_Heart_Bundle', 'Shop_MagicJar_Small',
+    'Shop_Mask_Bunny', 'Shop_Mask_Gerudo', 'Shop_Mask_Goron', 'Shop_Mask_Keaton', 'Shop_Mask_Skull',
+    'Shop_Mask_Spooky', 'Shop_Mask_Truth', 'Shop_Mask_Zora', 'Shop_Sword_Giant', 'Shop_Weapon_Shield_Deku',
+    'Shop_Weapon_Shield_Hylian', 'Weapon_Boomerang', 'Weapon_Hammer', 'Weapon_Range_Bow',
+    'Weapon_Range_SlingShot', 'Weapon_Shield_Deku', 'Weapon_Shield_Hylian', 'Weapon_Shield_Mirror',
+    'Weapon_Sword_Biggoron', 'Weapon_Sword_Giant', 'Weapon_Sword_Kokiri',
 )
-SHOP_TOAST_ACTORS = tuple(sorted(set(ACTOR_ITEMS) | set(NATIVE_SHOP_ACTORS)))
+SHOP_TOAST_ACTORS = tuple(sorted({
+    *ACTOR_ITEMS,
+    *SONG_ACTOR_ITEMS,
+    MASTER_SWORD_ACTOR,
+    *NATIVE_SHOP_ACTORS,
+    *(keys.ring_actor(f) for f in keys.RING_DUNGEONS),
+    *(keys.boss_actor(f) for f in keys.BOSS_KEY_DUNGEONS),
+    *(keys.map_actor(f) for f in keys.MAP_DUNGEONS),
+    *(keys.compass_actor(f) for f in keys.MAP_DUNGEONS),
+    *(part.actor for recipe in forging.RECIPES for part in recipe.parts),
+} - {''}))
 
 
 def _maps(chart):
@@ -193,7 +222,7 @@ def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:
     return result, {'flow': 'Dm_SY_GetInEvent', 'entries': touched}
 
 
-def patch_dm_sy_shop_get(raw: bytes) -> tuple[bytes, dict]:
+def patch_dm_sy_shop_get(raw: bytes, extra_actors=()) -> tuple[bytes, dict]:
     """Bypass Link's shop pose, zoom camera, and modal OpenGetWindow in ``Dm_SY_ShopGet``."""
     editor = FlowEditor(raw, 'Dm_SY_ShopGet')
     chart = editor.chart
@@ -201,10 +230,13 @@ def patch_dm_sy_shop_get(raw: bytes) -> tuple[bytes, dict]:
     if entries['ShopGet_Common'].main_event.v is not events.get('Event42'):
         raise ValueError('Dm_SY_ShopGet toast patch already applied or unexpected flow.')
 
+    clean_extra = sorted({a for a in (extra_actors or ()) if isinstance(a, str) and a and not is_token(a)})
+    shop_actors = sorted(a for a in (set(SHOP_TOAST_ACTORS) | set(clean_extra)) if a and not is_token(a))
+
     mp_open = editor.subflow(PREFIX + 'ShopMPOpen', 'Dm_SY_Get', 'MPOpen', None)
     fallback = editor.action(PREFIX + 'ShopPlayed', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
     dispatch = fallback
-    for actor in reversed(SHOP_TOAST_ACTORS):
+    for actor in reversed(shop_actors):
         show = editor.subflow(f'{PREFIX}ShopShow_{actor}', 'GetPouchContent', 'DisplayGetByActorName', {'ActorName': actor})
         if actor in MAGIC_ACTORS:
             link(show, mp_open)
@@ -212,10 +244,11 @@ def patch_dm_sy_shop_get(raw: bytes) -> tuple[bytes, dict]:
             f'{PREFIX}IsShop_{actor}', 'GameDataActor', 'EventQueryIsGameDataString64',
             {'GameDataName': 'Shop_SelectItemName', 'Index': -1, 'Value': actor}, show, dispatch,
         )
-    entries['ShopGet_Common'].main_event = make_index(events['Event6'])
+    entries['ShopGet_Common'].main_event = make_index(events['Event9'])
+    events['Event9'].data.nxt = make_index(events['Event6'])
     events['Event6'].data.nxt = make_index(events['Event72'])
     events['Event72'].data.nxt = make_index(dispatch)
     _sync_subflows(chart, entries['ShopGet_Common'])
 
     result, _ = editor.write('Dm_SY_ShopGet toast patch')
-    return result, {'flow': 'Dm_SY_ShopGet', 'entries': ['ShopGet_Common']}
+    return result, {'flow': 'Dm_SY_ShopGet', 'entries': ['ShopGet_Common'], 'extra_actors': clean_extra}
