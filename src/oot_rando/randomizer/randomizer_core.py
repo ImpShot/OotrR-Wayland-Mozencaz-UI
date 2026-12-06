@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.27'  # Merge of main 0.8.6 (trials, Big Poes, map tracker) into dev
+GENERATOR_VERSION = '0.12.28'  # custom soul, key and harp models; Poe soul and progression item auras
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
 PATCH_REVISION = 1
@@ -891,6 +891,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 skips['songs'] = full['song_flows']
             if full.get('master_sword_flows'):
                 skips['master_sword_flows'] = full['master_sword_flows']
+            if full.get('item_effects'):
+                skips['item_effects'] = full['item_effects']
             poe_first, poe_count = rando_options.big_poe_counts(settings.full, settings_identity(settings))
             if (poe_count, poe_first) != (10, 5):
                 skips['big_poes'] = [poe_count, poe_first]
@@ -1054,8 +1056,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         rest_raw = decompress(read(RESTBL), d)
         for path, (raw, template) in sorted(new_files.items()):
             compress(path, raw, read(template))
-            # A copy of a resource (model, texture) needs at least the original's allocation.
-            new_sizes[path] = max((len(raw) + 0x1000 + 4095) & ~4095, allocation(rest_raw, template) or 0)
+            # A copy of a resource (model, texture) needs at least the original's allocation,
+            # plus gsys::ModelResource runtime heap headroom for custom BFRES models.
+            headroom = max(0x40000, len(raw) // 8) if path.startswith('Model/') else 0x1000
+            new_sizes[path] = max((len(raw) + headroom + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
         if settings.skip_locked_cutscenes:
             report('Skippable cutscenes…')
@@ -1268,6 +1272,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             plan['souls']['items'], messages)
         modified.update(soul_modified)
         new.update(soul_new)
+        from oot_rando.patching import soul_models
+        smod_modified, smod_packs, smod_resources = soul_models.build_files(
+            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+            lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            plan['souls']['items'])
+        modified.update(smod_modified)
+        for pack_path, raw_sarc in smod_packs.items():
+            new[pack_path] = (raw_sarc, new[pack_path][1])
+        new.update(smod_resources)
         # Enemies with their own Presence read "soul AND vanilla condition" BoolExps.
         from oot_rando.patching.soul_adapter import GAMEDATA as _GAMEDATA, add_soul_expressions
         modified[_GAMEDATA] = add_soul_expressions(
@@ -1296,6 +1309,14 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         check_got_flags(key_modified[_GAMEDATA], plan['key_items'])
         modified.update(key_modified)
         new.update(key_new)
+        from oot_rando.patching import key_models
+        kmod_modified, kmod_packs, kmod_resources = key_models.build_files(
+            key_read, lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            [r['actor'] for r in plan['key_items']])
+        modified.update(kmod_modified)
+        for pack_path, raw_sarc in kmod_packs.items():
+            new[pack_path] = (raw_sarc, new[pack_path][1])
+        new.update(kmod_resources)
     if settings.archipelago is not None:
         from oot_rando.archipelago.bridge import foreign_items
         from oot_rando.patching.ap_item import build_ap_files
@@ -1441,16 +1462,30 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         if path in modified or path in new:
             raise ValueError('Shopkeeper pack already modified: ' + seller)
         modified[path], _ = limit_shop_stock(decompress(read(path), dictionaries_), slots)
-    # Songs in chests or as pickups: drawn as Sheik's harp in their colour (patching/song_models.py).
+    # Songs in chests or as pickups: drawn as Sheik's harp with their emblem (patching/song_models.py).
     harp_songs = sorted({_reward(p) for p in plan['placements']
-                         if p['form'] in ('chest', 'world') and _reward(p) in song_models.SONG_COLOURS})
+                         if p['form'] in ('chest', 'world') and _reward(p) in song_models.SONG_HARPS})
     plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
     if harp_songs:
-        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
+        report(f'Building {len(harp_songs)} song harps (custom emblem per song)…')
         harp_modified, harp_new = song_models.build_files(
             lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
         modified.update(harp_modified)
         new.update(harp_new)
+    from oot_rando.patching import item_effects
+    from oot_rando.catalog.souls import soul_actor as _soul_actor
+    from oot_rando.catalog.ap_items import ap_actor as _ap_actor
+    pouch_effect_actors = (
+        [_soul_actor(i) for i in plan['souls']['items']]
+        + [r['actor'] for r in plan['key_items']]
+        + ([_ap_actor(i) for i in ap_items] if settings.archipelago is not None and ap_items else [])
+        + list(tokens)
+        + list(harp_songs)
+        + ([MASTER_SWORD_ACTOR] if settings.full.get('shuffle_master_sword') else [])
+    )
+    elink_users = item_effects.apply_pouch_effects(
+        lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+        modified, new, pouch_effect_actors)
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
     if derived or repeatables:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
@@ -1479,11 +1514,18 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
+        elink_users |= item_effects.apply_world_major_effects(new, tables['ActorInfo'], derived, repeatables)
         from oot_rando.patching.source_textures import build_files as build_source_texture_files
         report('Building unchecked source textures…')
         new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
+    if elink_users:
+        plan['item_effects'] = sorted(elink_users)
+        elink_raw = modified.get(item_effects.ELINK_PATH)
+        if elink_raw is None:
+            elink_raw = decompress(read(item_effects.ELINK_PATH), dictionaries_)
+        modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(elink_raw, plan['item_effects'])
     if repeatables:
         raw = modified.get(GAMEDATA)
         if raw is None:

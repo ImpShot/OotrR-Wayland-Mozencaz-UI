@@ -152,7 +152,7 @@ class User:
         return bytes(out)
 
 
-def graft_call(data, source, target, key, source_path=None):
+def graft_call(data, source, target, key, source_path=None, reseed_guids=False):
     """``data`` where ``target``'s top-level call ``key`` plays a tree of ``source``.
 
     The tree is ``source``'s call at ``source_path`` (default: its own ``key``). It is
@@ -176,6 +176,15 @@ def graft_call(data, source, target, key, source_path=None):
         if call == root:
             record[0], record[5], record[6] = dst.calls[slot][0], dst.calls[slot][5], dst.calls[slot][6]
             record[9] = NO_CONDITION
+        elif reseed_guids:
+            salt = 0
+            while True:
+                candidate = zlib.crc32(f'{target}/{key}/{call}/{record[5]:08x}/{salt}'.encode())
+                if candidate and candidate not in guids:
+                    record[5] = candidate
+                    guids.add(candidate)
+                    break
+                salt += 1
         elif record[5] in guids:
             raise ValueError(f'XLNK GUID {record[5]:#x} already used by {target}.')
         record[4] = new_index[record[4]] if call != root else -1
@@ -223,6 +232,54 @@ def graft_call(data, source, target, key, source_path=None):
     struct.pack_into('<QQ', out, CONDITION_POS, xlink.condition_pos + delta, xlink.name_pos + delta)
     offsets = [offset + delta if offset > dst.start else offset for offset in xlink.offsets]
     struct.pack_into(f'<{len(offsets)}Q', out, xlink.offset_table, *offsets)
+    return bytes(out)
+
+
+def clone_user(data, source, new_name):
+    """Return ``data`` with a new XLNK user ``new_name`` cloned from ``source``."""
+    xlink = Xlink(data)
+    new_hash = zlib.crc32(new_name.encode())
+    if new_hash in xlink.hashes:
+        raise ValueError(f'XLNK user {new_name} already exists.')
+    src = xlink.user(source)
+    user_bytes = data[src.start:src.end]
+    if len(user_bytes) % 8:
+        raise ValueError(f'XLNK user {source} has unaligned size.')
+
+    count = len(xlink.hashes)
+    new_count = count + 1
+    old_after_table = xlink.offset_table + 8 * count
+    new_offset_table = _align(USER_HASHES + 4 * new_count, 8)
+    new_after_table = new_offset_table + 8 * new_count
+    header_delta = new_after_table - old_after_table
+
+    # Append the cloned user right before the condition table; keep hash table sorted.
+    new_user_offset = xlink.condition_pos + header_delta
+    pairs = sorted(
+        [(h, off + header_delta) for h, off in zip(xlink.hashes, xlink.offsets)]
+        + [(new_hash, new_user_offset)]
+    )
+    new_hashes = [p[0] for p in pairs]
+    new_offsets = [p[1] for p in pairs]
+
+    head = bytearray(data[:USER_HASHES])
+    total_delta = header_delta + len(user_bytes)
+    struct.pack_into('<I', head, 4, struct.unpack_from('<I', head, 4)[0] + total_delta)
+    for pos_off in (0x18, 0x20, 0x40):
+        val = struct.unpack_from('<Q', head, pos_off)[0]
+        if val:
+            struct.pack_into('<Q', head, pos_off, val + header_delta)
+    struct.pack_into('<I', head, USER_COUNT, new_count)
+    struct.pack_into('<QQ', head, CONDITION_POS,
+                     xlink.condition_pos + total_delta, xlink.name_pos + total_delta)
+
+    out = bytearray(head)
+    out.extend(struct.pack(f'<{new_count}I', *new_hashes))
+    out.extend(bytes(new_offset_table - len(out)))
+    out.extend(struct.pack(f'<{new_count}Q', *new_offsets))
+    out.extend(data[old_after_table:xlink.condition_pos])
+    out.extend(user_bytes)
+    out.extend(data[xlink.condition_pos:])
     return bytes(out)
 
 

@@ -145,14 +145,16 @@ the melody of the current `MelodyType`) and also adds it silently
   chests and pickups too (`everywhere`: also chests, freestanding spots, pots, crates,
   gold skulltulas… when shuffled). Never in shops or NPC gifts. Never at Queen Gohma
   either (her gift is given back after the cutscene with a pose).
-* **Harp in the song's colour** (`song_models.py`, `everywhere` only): a song in a
-  chest or as a pickup is held up or stands in the world, so it gets the model of
-  Sheik's harp. Each placed song has its own copy of the harp
-  (`Model/Item_Harp_<song>.Item_Harp_Sheik.bfres`) whose material `Mt_Harp_Sheik`
-  has its six colour parameters (`ns_param_color0`–`5`, white in the game) set to the
-  song's colour of the ocarina menu; its ModelInfo and ActorInfo row name that
-  project, and its pickups (`Obj_Rando_Item_Melody_*`) copy them. The pickup is
-  raised by the harp's depth below its origin (0.25 m).
+* **Harp with the song's emblem and colour** (`song_models.py`, `everywhere` only): a
+  song in a chest or as a pickup is held up or stands in the world, so it gets the
+  model of Sheik's harp. Each placed song has its own copy of the harp
+  (`Model/Item_Harp_<song>.Item_Harp_Sheik.bfres`) with `Mt_Harp_Sheik_Item_Harp_Sheik_{Alb,Nrm,Rgh}`
+  remapped in place to its bundled harp textures (`Tex/Harp_<stem>_v3_{Alb,Nrm,Rgh}.bntx.zs`,
+  keeping the strings and ribbon white and adding an embossed song emblem on both faces);
+  its ModelInfo and ActorInfo row name that project, and its pickups
+  (`Obj_Rando_Item_Melody_*`) copy them. The pickup is raised by the harp's depth
+  below its origin (0.25 m), spins via `Item_Common`, and carries `Rando_Item_Glow`.
+  **Not validated in game.**
 * **Text only**: a song is given by the silent add followed by
   `GetPouchContent/DisplayGetByActorName`, the game's get window without pose
   ("You learned Saria's Song!" and its caption; the same call Saria's ocarina gift
@@ -357,8 +359,13 @@ structure `DungeonInfo.<folder>` (RSDB `DungeonParam` rows): `.SmallKeyNum`,
   Spirit 5, Well 3, Training Ground 9, Ganon's Castle 2 keys). Small key chests
   receive other items.
 * **Boss keys = Any dungeon / Anywhere**: `Item_BossKey_<dungeon>`.
-* Items are built like souls (key item template of the Forest Medallion, 3D model
-  of the native key, texts in 16 languages, `IsGet` flag).
+* Items are built like souls (key item template of the Forest Medallion, texts in 16
+  languages, `IsGet` flag). In `key_models.py`, the six dungeon boss keys get
+  per-dungeon gem tints and `random_bosskey_*_Emc` reflection maps on
+  `Item_Dungeon_BossKey`, and `Item_KeyRing_Well` gets its custom 5-key Bottom of the
+  Well ring model (`Model/Rando_KeyRing_Well.Obj_Dungeon_SmallKey.bfres.zs`), while
+  the other seven key rings keep `Obj_Dungeon_SmallKey`; `item_effects.py` attaches
+  `Rando_Item_Glow` and `Item_Common` spin (**not validated in game**).
 * Effect: every item get ends with `ActionGuide/ActionGuide`; this flow first checks
   each key of the seed (`IsExistInPouch`): key ring not applied yet →
   `AddOrSubGameDataInt DungeonInfo.<d>.SmallKeyNum +N` then flag `RandoKeyRing.<d>`;
@@ -401,7 +408,11 @@ away. Every copy is now a *token* that becomes the next level in game:
 Modes `bosses`, `regional`, `all` (8 boss souls, 26 regional souls or 47 family souls
 in the current build). `Presence` is added to
 enemies without an existing condition; `Item_Soul_*` items (key item template of
-the Forest Medallion, 3D model of the Poe soul); RSDB rows `ActorInfo`,
+the Forest Medallion, 46 families drawn with custom monster/boss head models in
+`soul_models.py` built as native Ounce BFRES 10.4 files over `Obj_Spirit_Poe`'s
+skeleton and the enemies' own PBR materials, while `IronKnuckle` and regional souls
+keep `Obj_Spirit_Poe`; ghostly Poe/Big Poe flame auras `Rando_Soul_Poe` /
+`Rando_Soul_Boss` attached by `item_effects.py` — **not validated in game**); RSDB rows `ActorInfo`,
 `GameActorInfo`, `PouchActorInfo`; saved flags `IsGet.Item_Soul_*`; RESTBL entries;
 get texts (`<actor>_Name/_Caption/_GetMessage/_GetCaption` in
 `ActorMsg/PouchContent.msbt` of the 16 languages, via `msbt.py`) — without them
