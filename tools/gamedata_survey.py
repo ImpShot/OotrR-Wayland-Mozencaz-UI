@@ -54,7 +54,7 @@ def strings(value, found):
     elif isinstance(value, (list, tuple)):
         for item in value:
             strings(item, found)
-    elif hasattr(value, 'data') and isinstance(getattr(value, 'data'), dict):
+    elif hasattr(value, 'data') and isinstance(value.data, dict):
         strings(value.data, found)
 
 
