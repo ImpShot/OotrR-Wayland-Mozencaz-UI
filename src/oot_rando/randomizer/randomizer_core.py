@@ -77,7 +77,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 15
+PATCH_REVISION = 16
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -964,7 +964,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             from oot_rando.patching.area_presentations import start_values as presentation_start_values
             skips['presentation_flags'] = presentation_start_values()
         report('Non-blocking HUD item toasts…')
-        from oot_rando.patching.item_toasts import apply_item_toasts
+        from oot_rando.patching.item_toasts import apply_item_toasts, apply_toast_mals
         shop_extra = [
             r['canonical']
             for r in (full or {}).get('repeatables', ())
@@ -976,6 +976,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_shop_actors=shop_extra,
             prepatched={'dm_sy_get_in_event': (full or {}).get('dm_sy_get_in_event_toast')},
         )
+        skips['item_toasts']['mals'] = apply_toast_mals(extra_raw, members, current_flow)
         auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
         if auto_skip:
             report('Auto-skipping cutscenes and story dialogues…')
@@ -1760,6 +1761,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
+    plan['skulltula_sources'] = gs_source_records
     if repeatables or gs_source_records:
         raw = modified.get(GAMEDATA)
         if raw is None:

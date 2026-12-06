@@ -178,8 +178,9 @@ class NupTests(unittest.TestCase):
         from oot_rando.patching import qol_patches as q
         from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO
         from oot_rando.patching.item_toasts import TOAST_FLOWS
+        mals_paths = {m for m in self.members if m.startswith('Mals/') and '.Product.110.' in m}
         self.assertEqual(set(self.files) - {GAME_ANALYZED_EVENT_INFO},
-                         {q.INTRO, *TOAST_FLOWS,
+                         {q.INTRO, *TOAST_FLOWS, *mals_paths,
                           'System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs'})
         self.assertEqual(set(self.manifest['files']), set(self.files))
         for path, info in self.manifest['files'].items():

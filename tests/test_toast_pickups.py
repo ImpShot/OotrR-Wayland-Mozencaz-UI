@@ -120,8 +120,11 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerRequestDeath', {'DeathReason': 10}), actions)
         self.assertIn(('GameSystemActor', 'EventTriggerRequestAutoSave', None), actions)
 
+        self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
         toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
         self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
+        banners = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenSimpleInfo']
+        self.assertEqual(banners, [{'Type': 27}])
         self.assertNotIn(('GetPouchContent', 'OpenGetWindow', None), subs)
         self.assertIn(('Get_StoneOfWater', 'StoneOfWater_GetRutoletter', None), subs)
         self.assertIn(('SubEvent_GetFireArrow', 'GetFireArrow', None), subs)
@@ -146,8 +149,11 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertFalse(any(act == 'EventWait' for _, act, _ in actions))
         self.assertNotIn(('GetPouchContent', 'OpenGetWindow', None), subs)
 
+        self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
         toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
         self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
+        banners = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenSimpleInfo']
+        self.assertEqual(banners, [{'Type': 27}])
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerGetFirstExpansionMaxNumActor', None), actions)
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerAddOwnToPouch', None), actions)
         self.assertIn(('PouchContentGuestPerformer', 'EventGoOffstageForUser', {
@@ -187,10 +193,7 @@ class ToastPickupsTests(unittest.TestCase):
                 self.assertFalse(any(act == 'EventWait' for _, act, _ in actions))
                 self.assertFalse(any(fc == 'GetPouchContent' and sub_ep.startswith('OpenGetWindow') for fc, sub_ep, _ in subs))
                 toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
-                if ep_name in bottle_entries:
-                    self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
-                else:
-                    self.assertEqual(toasts, [])
+                self.assertEqual(toasts, [])
                 self.assertFalse(any(fc == '' and sub_ep in pose_entries for fc, sub_ep, _ in subs))
                 self.assertTrue(any(fc == 'GetPouchContent' for fc, _, _ in subs))
                 if ep_name not in ('GetInEvent_FishingRod', 'GetInEvent_DemoNotLookAtTurnOff'):

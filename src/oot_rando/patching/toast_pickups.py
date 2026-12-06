@@ -17,6 +17,7 @@ from oot_rando.game.remake_world import ACTOR_ITEMS
 from oot_rando.patching.event_info import reachable
 from oot_rando.patching.master_sword_item import MASTER_SWORD_ACTOR
 from oot_rando.patching.progressive import FlowEditor, link
+from oot_rando.patching.toast_pouch_guide import SIMPLE_INFO_TOAST_TYPE
 
 DM_SY_GET_FLOW = 'Event/EventFlow/Dm_SY_Get.bfevfl.zs'
 DM_SY_GET_WITHOUT_PLAYER_FLOW = 'Event/EventFlow/Dm_SY_Get_WithoutPlayer.bfevfl.zs'
@@ -101,8 +102,12 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         if required not in entries:
             raise ValueError('Missing Dm_SY_Get entry point: ' + required)
 
-    entries['PouchAddItem'].main_event = make_index(events['Event43'])
-    events['Event45'].data.nxt = make_index(events['Event123'])
+    banner = editor.action(PREFIX + 'Banner', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
+                           {'Type': SIMPLE_INFO_TOAST_TYPE})
+    entries['PouchAddItem'].main_event = make_index(events['Event38'])
+    events['Event38'].data.nxt = make_index(events['Event43'])
+    events['Event45'].data.nxt = make_index(banner)
+    banner.data.nxt = make_index(events['Event123'])
     _sync_subflows(chart, entries['PouchAddItem'])
 
     entries['Dm_SY_Get'].main_event = make_index(events['Event118'])
@@ -131,16 +136,20 @@ def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
         raise ValueError('Dm_SY_Get_WithoutPlayer toast patch already applied or unexpected flow.')
 
     mp_open = editor.subflow(PREFIX + 'MPOpen', 'Dm_SY_Get', 'MPOpen', None)
+    banner = editor.action(PREFIX + 'Banner', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
+                           {'Type': SIMPLE_INFO_TOAST_TYPE})
     death = editor.action(PREFIX + 'Death', 'PouchContentGuestPerformer', 'EventTriggerRequestDeath', {'DeathReason': 10})
     events['Event15'].data.nxt = make_index(events['Event12'])
-    events['Event12'].data.nxt = make_index(events['Event9'])
+    events['Event12'].data.nxt = make_index(events['Event2'])
+    events['Event2'].data.nxt = make_index(events['Event9'])
     events['Event9'].data.cases = {0: make_index(events['Event7']), 1: make_index(events['Event10']),
                                     2: make_index(events['Event3']), 3: make_index(events['Event3']), 4: make_index(events['Event3'])}
     events['Event10'].data.nxt = make_index(mp_open)
     mp_open.data.nxt = make_index(events['Event3'])
     events['Event0'].data.nxt = make_index(events['Event17'])
     events['Event17'].data.nxt = make_index(events['Event11'])
-    events['Event11'].data.nxt = make_index(events['Event6'])
+    events['Event11'].data.nxt = make_index(banner)
+    banner.data.nxt = make_index(events['Event6'])
     _set_param(editor, events['Event6'], 'IsWaitEnd', False)
     events['Event6'].data.nxt = make_index(death)
     death.data.nxt = make_index(events['Event8'])
@@ -172,8 +181,6 @@ def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:
         ('LetterGuide', 'ActionGuide', 'ActionGuide', actor_arg),
     ):
         events[PREFIX + suffix] = editor.subflow(PREFIX + suffix, flow, ep, params)
-    for suffix in ('BottleToast', 'EquipBottleToast', 'CuccoBottleToast', 'ShopBottleToast', 'BlueBottleToast'):
-        events[PREFIX + suffix] = editor.action(PREFIX + suffix, 'UISystemActor', 'EventTriggerRequestOpenPickUpWindow', actor_arg)
 
     direct_chains = {
         'GetInEvent': ('Event29', 'Event342', 'Event19'),
@@ -199,11 +206,11 @@ def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:
         'GetInEvent_NotLookatObjectTurnOff': ('Event118', 'Event111'),
         'GetInEvent_Goron': (PREFIX + 'GoronGive', PREFIX + 'GoronHeart', PREFIX + 'GoronGuide', 'Event121', 'Event404', 'Event403'),
         'GetInEvent_Zeldaletter': ('Event335', PREFIX + 'LetterGive', PREFIX + 'LetterHeart', PREFIX + 'LetterGuide', 'Event405'),
-        'GetInEventInBottle': ('Event34', PREFIX + 'BottleToast', 'Event35'),
-        'GetInEventInEquipedBottle': ('Event4', PREFIX + 'EquipBottleToast', 'Event140', 'Event148'),
-        'GetInEventInBottle_FindOutCucco': ('Event458', PREFIX + 'CuccoBottleToast', 'Event35'),
-        'GetInEventInBottle_2DShop': ('Event433', PREFIX + 'ShopBottleToast', 'Event436', 'Event437', 'Event432', 'Event439', 'Event434', 'Event440'),
-        'GetInEventInBottle_BlueBottleShop': ('Event646', PREFIX + 'BlueBottleToast', 'Event657', 'Event683', 'Event432', 'Event439', 'Event434', 'Event440'),
+        'GetInEventInBottle': ('Event34', 'Event35'),
+        'GetInEventInEquipedBottle': ('Event4', 'Event140', 'Event148'),
+        'GetInEventInBottle_FindOutCucco': ('Event458', 'Event35'),
+        'GetInEventInBottle_2DShop': ('Event433', 'Event436', 'Event437', 'Event432', 'Event439', 'Event434', 'Event440'),
+        'GetInEventInBottle_BlueBottleShop': ('Event646', 'Event657', 'Event683', 'Event432', 'Event439', 'Event434', 'Event440'),
     }
     _set_param(editor, events['Event335'], 'IsWaitEnd', False)
     for ep_name, names in direct_chains.items():

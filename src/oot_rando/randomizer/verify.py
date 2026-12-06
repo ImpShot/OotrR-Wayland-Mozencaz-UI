@@ -324,10 +324,12 @@ def verify(nup_path, seed_dir):
     tracking = json.loads((seed_dir / 'tracking.json').read_text(encoding='utf-8')) if manifest.get('tracking') else {}
     repeat_first, repeat_fallback = defaultdict(dict), defaultdict(list)
     textured_sources = defaultdict(dict)
-    for record in tracking.get('repeatables', []):
+    for record in tracking.get('repeatables', []) + tracking.get('skulltula_sources', []):
         for variant in record['variants']:
             if variant.get('textured_actor'):
                 textured_sources[variant['resource']][variant['index']] = variant
+    for record in tracking.get('repeatables', []):
+        for variant in record['variants']:
             # Seeds made before sources were left as they are: Presence and a vanilla copy.
             if not variant['native_once'] and 'fallback_hash' in variant:
                 repeat_first[variant['resource']][variant['index']] = record
@@ -714,11 +716,30 @@ def verify(nup_path, seed_dir):
         if c and not is_token(c)
     })
     if toast_cfg is not None:
-        from oot_rando.patching.item_toasts import TOAST_FLOWS
+        from oot_rando.patching.item_toasts import (
+            SIMPLE_INFO_MSBT,
+            SIMPLE_INFO_TOAST_LABELS,
+            TOAST_FLOWS,
+            toast_message_bytes,
+        )
         if set(TOAST_FLOWS) - set(manifest['files']):
             raise ValueError('Missing patched item toast EVFL in manifest.')
         if (toast_cfg.get('dm_sy_shop_get') or {}).get('extra_actors') != expected_shop_extra:
             raise ValueError('Shop toast extra actors differ from the spoiler.')
+        expected_toast_mals = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+        if list(toast_cfg.get('mals') or ()) != expected_toast_mals:
+            raise ValueError('Item toast Mals archive list differs from game archives.')
+        for m_path in expected_toast_mals:
+            if m_path not in manifest['files']:
+                raise ValueError(f'Missing patched item toast Mals archive: {m_path}')
+            lang = m_path.split('/', 1)[1].split('.', 1)[0]
+            m_files = dict(sarc(out(m_path)))
+            simple_msgs = msbt.read_messages(m_files[SIMPLE_INFO_MSBT])
+            want_bytes = toast_message_bytes(lang)
+            for lbl in SIMPLE_INFO_TOAST_LABELS:
+                if simple_msgs.get(lbl) != want_bytes:
+                    raise ValueError(f'Missing or mismatched SimpleInfo toast {lbl} in {m_path}')
+        report['toast_mals'] = len(expected_toast_mals)
     window_context = [None, None]
     auto_skip_context = [None, None]
     for path in sorted(manifest['files']):
@@ -1321,7 +1342,8 @@ def verify(nup_path, seed_dir):
                   for name, path in RSDB_FILES.items()}
         flags = set()
         int_hashes = set()
-        if soul_actors or expected_part_actors or forging_enabled:
+        if (soul_actors or expected_part_actors or forging_enabled or cow_records
+                or placed_trap_items or manifest.get('skips', {}).get('key_items', {}).get('records')):
             gamedata = byml_codec.load(out(GAMEDATA))['root']['Data']
             flags = {entry['Hash'] for entry in gamedata['Bool']}
             int_hashes = {entry['Hash'] for entry in gamedata['Int']}

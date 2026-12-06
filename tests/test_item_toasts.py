@@ -80,6 +80,22 @@ class ItemToastsIntegrationTests(unittest.TestCase):
         patched_display_shop, _ = shop_bottles.patch_display_shop(self.raw(shop_bottles.DISPLAY_SHOP_FLOW))
         self.assertIsNotNone(parse_flow(patched_display_shop))
 
+        # SimpleInfo_00.msbt patches cleanly across all 16 Mals archives and tokenizes as valid MSBT
+        from oot_rando.formats import msbt
+        from oot_rando.formats.inspect_resources import sarc
+        mals_paths = item_toasts.apply_toast_mals(
+            extra_raw,
+            self.members,
+            lambda p: extra_raw[p] if p in extra_raw else self.raw(p),
+        )
+        self.assertEqual(len(mals_paths), 16)
+        usen_files = dict(sarc(extra_raw['Mals/USen.Product.110.sarc.zs']))
+        usen_msgs = msbt.read_messages(usen_files[item_toasts.SIMPLE_INFO_MSBT])
+        for lbl in item_toasts.SIMPLE_INFO_TOAST_LABELS:
+            raw_msg = usen_msgs[lbl]
+            self.assertEqual(raw_msg, item_toasts.toast_message_bytes('USen'))
+            self.assertIsNotNone(msbt.tokenize_msbt_message(raw_msg))
+
     def test_seed_generation_and_verify_with_fast_chests_on_and_off(self):
         from oot_rando.randomizer.randomizer_core import CATEGORIES, PATCH_REVISION, Settings, generate
         from oot_rando.randomizer.verify import verify
@@ -96,6 +112,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
                     full={
                         'fast_chests': fast_flag,
                         'shopsanity': 'all',
+                        'tokensanity': 'all',
                         'shuffle_enemy_spawns': 'bosses',
                         'multi_piece_forging': True,
                         'open_kakariko': 'open',
@@ -106,11 +123,13 @@ class ItemToastsIntegrationTests(unittest.TestCase):
                 manifest = generate(NUP, seed_dir, settings)
                 self.assertEqual(manifest['patch_revision'], PATCH_REVISION)
                 self.assertIn('item_toasts', manifest['skips'])
+                self.assertEqual(len(manifest['skips']['item_toasts']['mals']), 16)
                 self.assertNotIn('quick_chest', manifest['skips'])
                 self.assertNotIn('quick_small_chest', manifest['skips'])
                 rep = verify(NUP, seed_dir)
                 self.assertTrue(rep['beatable'])
                 self.assertEqual(rep['toast_flows'], 8)
+                self.assertEqual(rep['toast_mals'], 16)
 
 
 if __name__ == '__main__':

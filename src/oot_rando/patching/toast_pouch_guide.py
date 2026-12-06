@@ -2,6 +2,7 @@
 
 Replaces modal ``SystemTextNPC:EventTalk`` item-get dialogs in ``GetPouchContent``
 with ``UISystemActor:EventTriggerRequestOpenPickUpWindow`` +
+``UISystemActor:EventTriggerRequestOpenSimpleInfo`` (``SimpleInfo_00`` banner) +
 ``PouchSystemActor:EventTriggerSetHavePlayedGetEvent``, bypasses the 60-frame rupee
 close stall, and severs the vanilla ``ActionGuide`` / ``ActionGuideForShop`` modal
 tutorial tails (``Event44`` / ``Event88``) after all randomizer item-get hooks.
@@ -14,6 +15,7 @@ from oot_rando.patching.progressive import FlowEditor, link
 
 GET_POUCH_CONTENT_FLOW = 'Event/EventFlow/GetPouchContent.bfevfl.zs'
 ACTION_GUIDE_FLOW = 'Event/EventFlow/ActionGuide.bfevfl.zs'
+SIMPLE_INFO_TOAST_TYPE = 27  # CannotUseUnsupportedAmiibo in LayoutMsg/SimpleInfo_00.msbt
 
 POUCH_TOAST_ENTRIES = (
     'GetPouchContent', 'DisplayGetByActorName', 'DisplayRutoGetByActorName',
@@ -47,7 +49,7 @@ def patch_get_pouch_content(raw: bytes) -> tuple[bytes, dict]:
     chart = editor.chart
     entries = {e.name: e for e in chart.entry_points}
     events = {e.name: e for e in chart.events}
-    if any(e.name.startswith(('RandoToast_', 'RandoPlayed_')) for e in chart.events):
+    if any(e.name.startswith(('RandoToast_', 'RandoBanner_', 'RandoPlayed_')) for e in chart.events):
         raise ValueError('GetPouchContent toasts already applied.')
     if any(name not in entries for name in (*POUCH_TOAST_ENTRIES, 'OpenRupeeUIIfNeed', 'CloseRupeeUIIfNeed')):
         raise ValueError('Unexpected GetPouchContent entry points.')
@@ -70,25 +72,33 @@ def patch_get_pouch_content(raw: bytes) -> tuple[bytes, dict]:
     def add_toast_and_played(tag: str, after):
         toast = editor.action(f'RandoToast_{tag}', 'UISystemActor', 'EventTriggerRequestOpenPickUpWindow',
                               {'ActorName': Argument('ActorName')})
+        banner = editor.action(f'RandoBanner_{tag}', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
+                               {'Type': SIMPLE_INFO_TOAST_TYPE})
         played = editor.action(f'RandoPlayed_{tag}', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
-        link(toast, played)
+        link(toast, banner)
+        link(banner, played)
         link(played, after)
         return toast
 
-    # Actor-named gets/displays: toast + HavePlayedGetEvent, preserving Event82 -> Event0 -> Event83 -> Event67.
+    # Actor-named gets/displays: Event11/15/31 already set UI_MessageTargetActorName -> PickUpWindow + SimpleInfo + Played.
     link(events['Event11'], add_toast_and_played('GetPouchContent', events['Event82']))
     link(events['Event15'], add_toast_and_played('DisplayGet', None))
     link(events['Event31'], add_toast_and_played('DisplayRuto', None))
 
-    # Bottle refills pass enum int Argument('Item'), not an actor string: skip modal dialog cleanly
-    # while marking HavePlayedGetEvent and preserving Event3 (EventTriggerPushToEmptyBottle).
+    # Bottle refills: Event12/20 already ran EventTriggerSetBottleForGetWindow -> SimpleInfo + Played -> Event3 / None.
+    banner_empty = editor.action('RandoBanner_PushEmptyBottle', 'UISystemActor',
+                                 'EventTriggerRequestOpenSimpleInfo', {'Type': SIMPLE_INFO_TOAST_TYPE})
     played_empty = editor.action('RandoPlayed_PushEmptyBottle', 'PouchSystemActor',
                                  'EventTriggerSetHavePlayedGetEvent', None)
-    link(events['Event12'], played_empty)
+    link(events['Event12'], banner_empty)
+    link(banner_empty, played_empty)
     link(played_empty, events['Event3'])
+    banner_sel = editor.action('RandoBanner_PushSelectedBottle', 'UISystemActor',
+                               'EventTriggerRequestOpenSimpleInfo', {'Type': SIMPLE_INFO_TOAST_TYPE})
     played_sel = editor.action('RandoPlayed_PushSelectedBottle', 'PouchSystemActor',
                                'EventTriggerSetHavePlayedGetEvent', None)
-    link(events['Event20'], played_sel)
+    link(events['Event20'], banner_sel)
+    link(banner_sel, played_sel)
 
     # CloseRupeeUIIfNeed: bypass 60-frame Event100 wait to the existing 1-frame Event61 -> Event81.
     rupee_sw, wait_60, wait_1 = events.get('Event99'), events.get('Event100'), events.get('Event61')

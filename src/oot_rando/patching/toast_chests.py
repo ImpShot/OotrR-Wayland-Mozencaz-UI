@@ -124,16 +124,27 @@ def patch_big_chest_toasts(raw: bytes) -> tuple[bytes, dict]:
     if (not isinstance(add_switch.data, SwitchEvent) or display_dungeon.data.entry_point_name != 'DisplayGetByActorName'
             or not isinstance(dungeon_switch.data, SwitchEvent)):
         raise ValueError('Unexpected big chest Success_AddContent dungeon branch.')
-    for key in (0, 1, 2, 3):
-        add_switch.data.cases[key] = make_index(dungeon_switch)
+    map_get = dungeon_switch.data.cases[0].v
+    compass_get = dungeon_switch.data.cases[1].v
     boss_key_ui = dungeon_switch.data.cases[2].v.data.nxt.v
     boss_key_wait = boss_key_ui.data.nxt.v
     pickup_toast = boss_key_wait.data.nxt.v
-    if (boss_key_ui.data.actor_action.v.v != 'EventTriggerSetDisplayBossKey'
+    small_key_get = dungeon_switch.data.cases[3].v
+    map_dup_toast = map_get.data.nxt.v
+    if (map_get.data.actor_action.v.v != 'EventGetDungeonMap'
+            or compass_get.data.actor_action.v.v != 'EventGetDungeonCompass'
+            or small_key_get.data.actor_action.v.v != 'EventGetDungeonSmallKey'
+            or map_dup_toast.data.actor_action.v.v != 'EventTriggerRequestOpenPickUpWindow'
+            or boss_key_ui.data.actor_action.v.v != 'EventTriggerSetDisplayBossKey'
             or boss_key_wait.data.actor_action.v.v != 'EventWait'
             or pickup_toast.data.actor_action.v.v != 'EventTriggerRequestOpenPickUpWindow'):
-        raise ValueError('Unexpected big chest boss-key branch.')
-    boss_key_ui.data.nxt = make_index(pickup_toast)
+        raise ValueError('Unexpected big chest dungeon item branches.')
+    # Keep display_dungeon (DisplayGetByActorName -> non-blocking SimpleInfo + PickUpWindow toast)
+    # and drop the 50f wait + duplicate trailing PickUpWindow calls on cases 0..3.
+    map_get.data.nxt = Index()
+    compass_get.data.nxt = Index()
+    boss_key_ui.data.nxt = Index()
+    small_key_get.data.nxt = Index()
 
     mini_switch = add_switch.data.cases[4].v.data.cases[0].v
     tbox_get, pickup_get = mini_switch.data.cases[0].v, mini_switch.data.cases[1].v
@@ -158,7 +169,7 @@ def patch_big_chest_toasts(raw: bytes) -> tuple[bytes, dict]:
         'entry': 'Success_', 'replaced': 'Success_PlayerPerform',
         'skipped_waits': [wait.name, boss_key_wait.name], 'fanfare_without_intro': fanfare.name,
         'lid_not_awaited': sorted(e.name for e in lids),
-        'bypassed_modals': [display_dungeon.name, map_guide.name], 'deduped_toast': pickup_toast.name,
+        'bypassed_modals': [map_guide.name], 'deduped_toasts': [pickup_toast.name, map_dup_toast.name],
     }
 
 

@@ -49,9 +49,10 @@ def generate_qol_files(nup_path, intro_skip=True, fast_chests=True, progress=Non
             skips['intro'] = ['Dm_Kokiri_0000']
         if fast_chests:
             report('Non-blocking HUD item toasts…')
-            from oot_rando.patching.item_toasts import apply_item_toasts
+            from oot_rando.patching.item_toasts import apply_item_toasts, apply_toast_mals
             current_flow = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
             skips['item_toasts'] = apply_item_toasts(extra_raw, current_flow)
+            skips['item_toasts']['mals'] = apply_toast_mals(extra_raw, members, current_flow)
             skips.update(complete_event_info(extra_raw, nup, members, d, read))
         growths = {}
         compress_changed(extra_raw, files, growths, read, d)

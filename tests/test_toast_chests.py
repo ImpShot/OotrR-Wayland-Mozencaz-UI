@@ -165,9 +165,8 @@ class ToastChestsTests(unittest.TestCase):
         self.assertIn(('TreasureBox_EventStarter', 'EventTriggerTreasureBoxOpened'), actions)
         self.assertIn(('UISystemActor', 'EventTriggerSetCurrentMenuCategory'), actions)
         self.assertIn(('GameSystemActor', 'EventTriggerRequestAutoSave'), actions)
-        toast_params = next(p for k, a, b, p in map_trace if k == 'action' and b == 'EventTriggerRequestOpenPickUpWindow')
-        self.assertIsInstance(toast_params['ActorName'], Argument)
-        self.assertEqual(toast_params['ActorName'], 'ContentName')
+        map_subs = [(r, ep, p) for k, r, ep, p in map_trace if k == 'subflow']
+        self.assertIn(('GetPouchContent', 'DisplayGetByActorName', {'ActorName': Argument('ContentName')}), map_subs)
 
         # 2. Native Boss Key (case 2): grants boss key + UI, 0-frame wait, 1 toast, CheckHeart, ActionGuide, autosave.
         bk_trace = _simulate(chart, 'Success', {

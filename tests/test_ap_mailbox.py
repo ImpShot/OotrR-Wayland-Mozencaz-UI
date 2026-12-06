@@ -57,10 +57,17 @@ class MailboxSimulator:
                     if current_recv_flag is not None:
                         self.recv_during_give[entry_name] = self.flags.get(current_recv_flag)
                     self.add_pouch(params['Actor'], params['Num'])
+                elif (actor_id, action) == ('PouchSystemActor', 'EventTriggerSetForGetWindow'):
+                    self.flags['UI_MessageTargetActorName'] = params['Actor']
                 elif (actor_id, action) == ('UISystemActor', 'EventTriggerRequestOpenPickUpWindow'):
                     if current_recv_flag is not None and entry_name not in self.recv_during_give:
                         self.recv_during_give[entry_name] = self.flags.get(current_recv_flag)
-                    self.toasts.append(params['ActorName'])
+                    if self.flags.get('UI_MessageTargetActorName') != params['ActorName']:
+                        raise AssertionError('PickUpWindow called without matching UI_MessageTargetActorName')
+                elif (actor_id, action) == ('UISystemActor', 'EventTriggerRequestOpenSimpleInfo'):
+                    if params != {'Type': 27}:
+                        raise AssertionError(f'Unexpected SimpleInfo params: {params}')
+                    self.toasts.append(self.flags['UI_MessageTargetActorName'])
                 elif (actor_id, action) == ('GameDataActor', 'EventTriggerSetGameDataBool'):
                     self.flags[params['GameDataName']] = bool(params['Value'])
                 else:

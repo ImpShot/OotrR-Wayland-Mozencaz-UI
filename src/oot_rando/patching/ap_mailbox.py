@@ -58,7 +58,10 @@ MP_OPEN = 'MPOpen'
 CHECK_HEART = 'CheckHeart'
 ACTION_GUIDE = 'ActionGuide'
 POUCH_ADD_ACTION = 'EventTriggerAddOrRemovePouchContent'
+SET_TARGET_ACTION = 'EventTriggerSetForGetWindow'
 PICKUP_TOAST_ACTION = 'EventTriggerRequestOpenPickUpWindow'
+SIMPLE_INFO_ACTION = 'EventTriggerRequestOpenSimpleInfo'
+SIMPLE_INFO_TOAST_TYPE = 27
 
 
 def record_key(player, location):
@@ -112,6 +115,18 @@ def _is_action(event, actor_id, action, params):
     return (str(event.data.actor.v.identifier), event.data.actor_action.v.v, actual) == (actor_id, action, params)
 
 
+def _toast_tail(event, actor):
+    if not _is_action(event, 'PouchSystemActor', SET_TARGET_ACTION, {'Actor': actor}):
+        return None
+    show = _next_event(event)
+    if not _is_action(show, 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor}):
+        return None
+    banner = _next_event(show)
+    if not _is_action(banner, 'UISystemActor', SIMPLE_INFO_ACTION, {'Type': SIMPLE_INFO_TOAST_TYPE}):
+        return None
+    return _next_event(banner)
+
+
 def _given_chain(event, require_guide=False):
     if event is None or event.data.params is None:
         return None, None
@@ -122,10 +137,10 @@ def _given_chain(event, require_guide=False):
             return None, None
         if not _is_subflow(event, ACTION_GUIDE, ACTION_GUIDE, {'ActorName': actor}):
             return None, None
-        show = _next_event(event)
-        if not _is_action(show, 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor}):
+        after = _toast_tail(_next_event(event), actor)
+        if after is None:
             return None, None
-        return actor, _next_event(show)
+        return actor, after
     actor = params.get('Actor')
     if not actor or not _is_action(event, 'PouchSystemActor', POUCH_ADD_ACTION, {
             'Num': 1, 'IsEquipDIrect': False, 'IsSetMessageTargetActorName': False,
@@ -144,9 +159,10 @@ def _given_chain(event, require_guide=False):
         return None, None
     if has_guide:
         cur = _next_event(cur)
-    if not _is_action(cur, 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor}):
+    after = _toast_tail(cur, actor)
+    if after is None:
         return None, None
-    return actor, _next_event(cur)
+    return actor, after
 
 
 def given_actor(event):
@@ -209,13 +225,21 @@ def add_entries(raw, items):
             'Num': 1, 'IsEquipDIrect': False, 'IsSetMessageTargetActorName': False,
             'Actor': actor, 'IsGetEvent': False})
 
+    def add_toast_actions(name, actor):
+        target = editor.action(name + '_Target', 'PouchSystemActor', SET_TARGET_ACTION, {'Actor': actor})
+        show = editor.action(name + '_Show', 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor})
+        banner = editor.action(name + '_Banner', 'UISystemActor', SIMPLE_INFO_ACTION, {'Type': SIMPLE_INFO_TOAST_TYPE})
+        link(target, show)
+        link(show, banner)
+        return target, banner
+
     def give_events(name, actor, already_held=False):
         """(first event, last event, sub-flow events) granting ``actor`` with hooks + HUD toast."""
         if already_held and is_display_only(actor):
             guide = editor.subflow(name, ACTION_GUIDE, ACTION_GUIDE, {'ActorName': actor})
-            show = editor.action(name + '_Show', 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor})
-            link(guide, show)
-            return guide, show, [guide]
+            t_first, t_last = add_toast_actions(name, actor)
+            link(guide, t_first)
+            return guide, t_last, [guide]
         add = pouch_add(name, actor)
         prev, subs = add, []
         if actor in MAGIC_ACTORS:
@@ -229,9 +253,9 @@ def add_entries(raw, items):
         guide = editor.subflow(name + '_Guide', ACTION_GUIDE, ACTION_GUIDE, {'ActorName': actor})
         link(heart, guide)
         subs.append(guide)
-        show = editor.action(name + '_Show', 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor})
-        link(guide, show)
-        return add, show, subs
+        t_first, t_last = add_toast_actions(name, actor)
+        link(guide, t_first)
+        return add, t_last, subs
 
     def got_event(record):
         return editor.action(record['event'] + '_Got', 'GameDataActor', 'EventTriggerSetGameDataBool',
@@ -256,10 +280,10 @@ def add_entries(raw, items):
             actor = record['actor']
             first = pouch_add(name, actor)
             heart = editor.subflow(name + '_Heart', DM_SY_GET, CHECK_HEART, {'ActorName': actor})
-            show = editor.action(name + '_Show', 'UISystemActor', PICKUP_TOAST_ACTION, {'ActorName': actor})
+            t_first, t_last = add_toast_actions(name, actor)
             link(first, heart)
-            link(heart, show)
-            last, sub_flows = show, [heart]
+            link(heart, t_first)
+            last, sub_flows = t_last, [heart]
         else:
             first, last, sub_flows = give_events(name, record['actor'])
         link(last, got_event(record))
@@ -305,11 +329,11 @@ def add_entries(raw, items):
         name = record['event']
         actor = record['actor']
         if record['style'] == 'pickup':
-            wanted = [name, name + '_Heart', name + '_Show', name + '_Got']
+            wanted = [name, name + '_Heart', name + '_Target', name + '_Show', name + '_Banner', name + '_Got']
             parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=False)
         else:
             wanted = ([name] + ([name + '_MP'] if actor in MAGIC_ACTORS else [])
-                      + [name + '_Heart', name + '_Guide', name + '_Show', name + '_Got'])
+                      + [name + '_Heart', name + '_Guide', name + '_Target', name + '_Show', name + '_Banner', name + '_Got'])
             parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=True)
         if chain != wanted or parsed_actor != actor or after is None or after.name != name + '_Got':
             raise ValueError('Reception entry wrongly chained: ' + name)
