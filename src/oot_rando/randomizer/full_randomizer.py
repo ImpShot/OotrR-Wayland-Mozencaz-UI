@@ -242,6 +242,7 @@ def _standalone_junk_chests(matches, shuffled, logic, base, options, seed_key, c
         and entry.get('id') != TREASURE_GAME_REWARD
         and not (options.get('skip_child_zelda') and skipped_castle_check(entry))
         and not adult_start_check(entry, options)
+        and entry.get('vanilla') not in logic.referenced
         and entry.get('vanilla', '').startswith(STANDALONE_JUNK_PREFIXES)
     ]
     if forced is not None:
@@ -1047,8 +1048,43 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             pool.extend(r.components)
             base[f'Craft|{r.id}'] = r.ap_item
     if standalone_forging and crafted_recipes:
-        removable_existing = sum(1 for i in pool if removable(i))
-        needed_junk = max(0, len(pool) - len(shuffled) - removable_existing)
+        held_before = Counter(pool)
+        kept_before = Counter({CASTLE_JUNK: len(castle_junk)})
+        removable_existing = sum(
+            max(0, held_before[i] - kept_before[i])
+            for i in held_before if removable(i)
+        )
+        needed_for_balance = len(pool) - len(shuffled) - removable_existing
+        castle_set_pre = set(castle_junk)
+        song_mode_pre = options.get('shuffle_song_items', 'song')
+        castle_skip_pre = bool(options.get('skip_child_zelda'))
+        non_song_logic = sum(
+            1 for g in shuffled
+            if g not in castle_set_pre and vname(g) in logic.virtual and shuffled[g]['source'] != 'song'
+        )
+        song_logic = sum(
+            1 for g in shuffled
+            if g not in castle_set_pre and vname(g) in logic.virtual and shuffled[g]['source'] == 'song'
+        )
+        songs_confined = (
+            sum(
+                1 for i in pool
+                if i in SONG_ACTOR_ITEMS.values() and not (castle_skip_pre and i == CASTLE_SONG)
+            )
+            if song_mode_pre in ('shuffled', 'dungeon', 'any')
+            else 0
+        )
+        non_song_prog = sum(
+            1 for i in pool
+            if i in relevant and (
+                song_mode_pre not in ('shuffled', 'dungeon', 'any')
+                or i not in SONG_ACTOR_ITEMS.values()
+                or (castle_skip_pre and i == CASTLE_SONG)
+            )
+        )
+        free_song_for_prog = 0 if song_mode_pre == 'shuffled' else max(0, song_logic - songs_confined)
+        needed_for_logic = non_song_prog - (non_song_logic + free_song_for_prog)
+        needed_junk = max(0, needed_for_balance, needed_for_logic)
         if needed_junk or forced is not None:
             for gid in _standalone_junk_chests(
                 matches, shuffled, logic, base, options, seed_key, needed_junk, forced=forced,

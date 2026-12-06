@@ -368,6 +368,39 @@ class ForgingSeedIntegrationTests(unittest.TestCase):
         )
         self.assertTrue(rep_start['beatable'])
 
+    def test_standalone_forging_castle_junk_and_shuffled_songs(self):
+        from oot_rando.randomizer import full_randomizer
+        opts = rando_options.validate(
+            dict(
+                rando_options.defaults(),
+                **rando_options.standalone_forging_overrides(),
+                skip_child_zelda=True,
+                starting_age='adult',
+                shuffle_song_items='shuffled',
+                shuffle_remake_items=True,
+                shuffle_master_sword=True,
+                forging_bag_upgrades=False,
+                item_pool_value='plentiful',
+                start_inventory_from_pool={
+                    'Bolero of Fire': 1,
+                    'Ice Arrows': 1,
+                    'Minuet of Forest': 1,
+                    'Zeldas Lullaby': 1,
+                },
+            ),
+            supported_only=True,
+        )
+        res = full_randomizer.plan(
+            self.data, opts, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+            'standalone-castle-songs', True, extra=copy.deepcopy(self.extra),
+        )
+        rep = full_randomizer.replay(
+            self.data, opts, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+            {p['id']: p['item'] for p in res['placements']},
+            extra=copy.deepcopy(self.extra), seed_key='standalone-castle-songs',
+        )
+        self.assertTrue(rep['beatable'])
+
     def test_integrated_forging_intercepts_extra_and_plentiful(self):
         from oot_rando.randomizer import full_randomizer
         for pool_val in ('balanced', 'plentiful', 'minimal'):
