@@ -1514,17 +1514,25 @@ def verify(nup_path, seed_dir):
             'swim_packs': len(golden_scale_speed.PLAYER_PACKS),
             'adult_bunny_walk': adult_bunny_walk,
         }
-    if placed_trap_items:
-        # Fake item traps freeze child Link too (vanilla: adult only).
+    effect_users = (manifest.get('skips') or {}).get('item_effects') or []
+    if placed_trap_items or effect_users:
         from oot_rando.patching.fake_traps import CHILD_PACK, ELINK, child_ice_shell, enable_child_freeze
-        expected_child = enable_child_freeze(decompress(nup.read(members[CHILD_PACK]), d))
-        if 'golden_scale_speed' in manifest.get('skips', {}) or manifest.get('patch_revision', 0) >= 14:
-            expected_child = golden_scale_speed.patch_player_pack(expected_child, swim=True, adult_walk=False)
-        if out(CHILD_PACK) != expected_child:
-            raise ValueError('Child Link cannot be frozen by the fake item traps.')
-        if out(ELINK) != child_ice_shell(decompress(nup.read(members[ELINK]), d)):
-            raise ValueError('Child Link has no ice shell for the fake item traps.')
-        report['child_freeze'] = True
+        from oot_rando.patching.item_effects import patch_elink_table
+        expected_elink = decompress(nup.read(members[ELINK]), d)
+        if placed_trap_items:
+            # Fake item traps freeze child Link too (vanilla: adult only).
+            expected_child = enable_child_freeze(decompress(nup.read(members[CHILD_PACK]), d))
+            if 'golden_scale_speed' in manifest.get('skips', {}) or manifest.get('patch_revision', 0) >= 14:
+                expected_child = golden_scale_speed.patch_player_pack(expected_child, swim=True, adult_walk=False)
+            if out(CHILD_PACK) != expected_child:
+                raise ValueError('Child Link cannot be frozen by the fake item traps.')
+            expected_elink = child_ice_shell(expected_elink)
+            report['child_freeze'] = True
+        if effect_users:
+            expected_elink = patch_elink_table(expected_elink, effect_users)
+            report['item_effects'] = list(effect_users)
+        if out(ELINK) != expected_elink:
+            raise ValueError('Unexpected ELink table for fake traps or item effects.')
     multiworld = manifest.get('archipelago')
     if multiworld is not None:
         # Placed by Archipelago: victory may need items of other worlds (checked by

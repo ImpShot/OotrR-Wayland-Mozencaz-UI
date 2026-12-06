@@ -47,7 +47,7 @@ class SyntheticFillerRollUnitTests(unittest.TestCase):
     def test_extra_trap_actors_round_trip_without_touching_base_limits(self):
         extra = trap_cat.extra_trap_item('Shadow Medallion', 42)
         actor = trap_cat.trap_actor(extra)
-        self.assertEqual(actor, 'Item_Trap_X42_ShadowMedallion')
+        self.assertEqual(actor, 'Item_Trap_X42_ShadowMed')
         self.assertLessEqual(len(actor), 31)
         self.assertTrue(trap_cat.is_trap_item(extra))
         self.assertTrue(trap_cat.is_trap_actor(actor))

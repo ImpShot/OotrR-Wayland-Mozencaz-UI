@@ -75,6 +75,19 @@ EXTRA_PREFIX = ' (Extra #'
 EXTRA_SUFFIX = ')'
 EXTRA_ACTOR_PREFIX = 'Item_Trap_X'
 MAX_EXTRA_COPIES = 99
+# Compact <=11-char codes for extra copies (Item_Trap_X99_<code> <= 25 chars).
+EXTRA_SHORT_CODES = {
+    'MirrorShield': 'MirrorShld',
+    'KokiriEmerald': 'KokiriEmrld',
+    'ZoraSapphire': 'ZoraSapph',
+    'ForestMedallion': 'ForestMed',
+    'FireMedallion': 'FireMed',
+    'WaterMedallion': 'WaterMed',
+    'ShadowMedallion': 'ShadowMed',
+    'SpiritMedallion': 'SpiritMed',
+    'LightMedallion': 'LightMed',
+}
+SHORT_TO_CODE = {short: code for code, short in EXTRA_SHORT_CODES.items()}
 
 
 def trap_item(item, copy=1):
@@ -125,7 +138,8 @@ def trap_actor(trap):
     item, copy = _split(trap)
     code = ALL_TRAPPED[item][0]
     if isinstance(copy, tuple) and copy[0] == 'extra':
-        return f'{EXTRA_ACTOR_PREFIX}{copy[1]}_{code}'
+        short = EXTRA_SHORT_CODES.get(code, code)
+        return f'{EXTRA_ACTOR_PREFIX}{copy[1]}_{short}'
     return ACTOR_PREFIX + code + ('' if copy == 1 else str(copy))
 
 
@@ -138,7 +152,8 @@ def _extra_actor_trap(actor):
     if not isinstance(actor, str) or not actor.startswith(EXTRA_ACTOR_PREFIX):
         return None
     rest = actor[len(EXTRA_ACTOR_PREFIX):]
-    idx_str, sep, code = rest.partition('_')
+    idx_str, sep, raw_code = rest.partition('_')
+    code = SHORT_TO_CODE.get(raw_code, raw_code)
     if not sep or not idx_str.isdigit() or code not in ACTOR_CODE_ITEM:
         return None
     idx = int(idx_str)

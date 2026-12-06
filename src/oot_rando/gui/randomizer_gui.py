@@ -205,6 +205,10 @@ OPTION_TIPS = {
     'gossip_stall_minutes': 'Minutes of active unpaused gameplay without progression before a Gossip Stone unlocks the next hint (20 to 60).',
     'gossip_stall_followup': 'How long you wait on the same stuck step to escalate from Stage 1 to Stage 2 or Stage 3 (half or full stall timer).',
     'gossip_stall_mask': 'Choose whether Gossip Stones speak directly to Child and Adult Link without a mask, or require wearing the Mask of Truth.',
+    'seed_pacing': 'Shapes how deeply progression items are chained behind one another (sphere depth). '
+                   'Breezy / Open places key items broadly so several regions open at once with minimal backtracking. '
+                   'Balanced / Anti-slog keeps steady multi-step progression while blocking extreme marathon chains. '
+                   'Deep / Unrestricted keeps the classic deepest-first placement with no sphere ceiling.',
 }
 # Settings page layout: (card title, card note, [option names]). "game:" names are the
 # general settings of the application (Settings fields), the others complete-mode options.
@@ -215,7 +219,7 @@ SETTING_GROUPS = (
       'open_gerudo_valley_bridge', 'skip_child_zelda']),
     ('Goal', 'What opens the way to Ganon.', ['bridge', 'ganon_trials', 'trials', 'medallion_locked_trials']),
     ('Logic and accessibility', '',
-     ['accessibility', 'logic_no_night_tokens_without_suns_song', 'game:skulltulas_always_present']),
+     ['accessibility', 'seed_pacing', 'logic_no_night_tokens_without_suns_song', 'game:skulltulas_always_present']),
     ('Item pool', 'What is shuffled and what you start with.',
      ['item_pool_value', 'start_inventory_from_pool', 'shuffle_kokiri_sword',
       'shuffle_master_sword', 'shuffle_gerudo_card', 'shuffle_remake_items', 'blue_fire_arrows',

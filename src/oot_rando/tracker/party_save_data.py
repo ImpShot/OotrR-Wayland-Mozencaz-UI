@@ -186,16 +186,31 @@ def _apply_string_snapshot_items(snapshot, counts):
 def _list_party_saves(saves_dir):
     root = Path(saves_dir)
     search_roots = []
-    if root.is_dir():
+    if root.name == "saves":
+        for sub in ("save-work", "save"):
+            cand = root / sub
+            if cand.is_dir():
+                search_roots.append(cand)
+    elif root.name == "save":
+        if (root.parent / "save-work").is_dir():
+            search_roots.append(root.parent / "save-work")
+        if root.is_dir():
+            search_roots.append(root)
+    elif root.name == "save-work":
+        if root.is_dir():
+            search_roots.append(root)
+        if (root.parent / "save").is_dir():
+            search_roots.append(root.parent / "save")
+    elif root.is_dir():
         search_roots.append(root)
-    if root.name == "save" and (root.parent / "save-work").is_dir():
-        search_roots.append(root.parent / "save-work")
     if not search_roots:
         return []
     found = []
     seen = set()
     for sroot in search_roots:
         for sav in sroot.rglob("progress.sav"):
+            if "modstore" in sav.parts:
+                continue
             try:
                 rp = str(sav.resolve())
                 if rp in seen:
@@ -208,11 +223,15 @@ def _list_party_saves(saves_dir):
     found.sort(key=lambda item: item[0], reverse=True)
     return found
 
+
 def _sibling_save_mtime_ns(sav):
     """When Longshot bulk-copies save/ -> save-work/ on launch, use sibling save/ mtime to break ties."""
     parts = list(sav.parts)
     if "save-work" not in parts:
-        return 0
+        try:
+            return sav.stat().st_mtime_ns
+        except OSError:
+            return 0
     idx = parts.index("save-work")
     parts[idx] = "save"
     sib = Path(*parts)

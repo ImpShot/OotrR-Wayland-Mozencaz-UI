@@ -77,7 +77,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 19
+PATCH_REVISION = 21
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -943,6 +943,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 skips['key_items'] = {'records': full['key_items'], 'hook': key_hook}
             if full.get('fake_traps'):
                 skips['fake_traps'] = {'records': full['fake_traps'], 'hook': trap_hook}
+            if full.get('item_effects'):
+                skips['item_effects'] = full['item_effects']
             if full['progressive']['actors']:
                 skips['progressive'] = {'converter': progressive_converter, 'hooks': full['progressive']['hooks']}
             skips['sword_chest'] = sword_chest
@@ -1265,8 +1267,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         rest_raw = decompress(read(RESTBL), d)
         for path, (raw, template) in sorted(new_files.items()):
             compress(path, raw, read(template))
-            # A copy of a resource (model, texture) needs at least the original's allocation.
-            new_sizes[path] = max((len(raw) + 0x1000 + 4095) & ~4095, allocation(rest_raw, template) or 0)
+            # A copy of a resource (model, texture) needs at least the original's allocation,
+            # plus gsys::ModelResource runtime heap headroom for custom BFRES models.
+            headroom = max(0x40000, len(raw) // 8) if path.startswith('Model/') else 0x1000
+            new_sizes[path] = max((len(raw) + headroom + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
         if settings.skip_locked_cutscenes or auto_skip:
             report('Skippable cutscenes…')
@@ -1526,6 +1530,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             plan['souls']['items'], messages)
         modified.update(soul_modified)
         new.update(soul_new)
+        from oot_rando.patching import soul_models
+        smod_modified, smod_packs, smod_resources = soul_models.build_files(
+            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+            lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            plan['souls']['items'])
+        modified.update(smod_modified)
+        for pack_path, raw_sarc in smod_packs.items():
+            new[pack_path] = (raw_sarc, new[pack_path][1])
+        new.update(smod_resources)
         # Enemies with their own Presence read "soul AND vanilla condition" BoolExps.
         from oot_rando.patching.soul_adapter import GAMEDATA as _GAMEDATA, add_soul_expressions
         modified[_GAMEDATA] = add_soul_expressions(
@@ -1564,6 +1577,14 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         check_got_flags(key_modified[_GAMEDATA], plan['key_items'])
         modified.update(key_modified)
         new.update(key_new)
+        from oot_rando.patching import key_models
+        kmod_modified, kmod_packs, kmod_resources = key_models.build_files(
+            key_read, lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            [r['actor'] for r in plan['key_items']])
+        modified.update(kmod_modified)
+        for pack_path, raw_sarc in kmod_packs.items():
+            new[pack_path] = (raw_sarc, new[pack_path][1])
+        new.update(kmod_resources)
     if settings.archipelago is not None:
         from oot_rando.archipelago.bridge import foreign_items
         from oot_rando.patching.ap_item import build_ap_files
@@ -1600,11 +1621,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
 
     def _harp_song(placement):
         reward = _reward(placement)
-        if reward in song_models.SONG_COLOURS:
+        if reward in song_models.SONG_HARPS:
             return reward
         if is_trap_actor(reward):
             lender = model_actor(actor_trap(reward))
-            if lender in song_models.SONG_COLOURS:
+            if lender in song_models.SONG_HARPS:
                 return lender
         return None
 
@@ -1612,7 +1633,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                          for s in (_harp_song(p),) if s is not None})
     plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
     if harp_songs:
-        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
+        report(f'Building {len(harp_songs)} song harps (custom emblem per song)…')
         harp_modified, harp_new = song_models.build_files(
             lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
         modified.update(harp_modified)
@@ -1826,6 +1847,23 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             plan['matches'][r['id']]['tracking_flag'] = r['flag']
         plan['cows'] = cow_records
 
+    from oot_rando.patching import item_effects
+    from oot_rando.catalog.souls import soul_actor as _soul_actor
+    from oot_rando.catalog.ap_items import ap_actor as _ap_actor
+    pouch_effect_actors = (
+        [_soul_actor(i) for i in plan['souls']['items']]
+        + [r['actor'] for r in plan['key_items']]
+        + ([_ap_actor(i) for i in ap_items] if settings.archipelago is not None and ap_items else [])
+        + list(tokens)
+        + [f'Item_Held_{el}' for el in bow_gated_arrows.ELEMENTS]
+        + (list(plan['forging']['parts']) if plan.get('forging') else [])
+        + [s for s in harp_songs if any(_reward(p) == s and p['form'] in ('chest', 'world') for p in plan['placements'])]
+        + ([MASTER_SWORD_ACTOR] if settings.full.get('shuffle_master_sword') else [])
+    )
+    effect_users = item_effects.apply_pouch_effects(
+        lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+        modified, new, pouch_effect_actors)
+
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
     from oot_rando.patching.source_textures import (
         build_files as build_source_texture_files,
@@ -1860,6 +1898,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
+        effect_users |= item_effects.apply_world_major_effects(
+            new, tables['ActorInfo'], derived, repeatables)
         report('Building unchecked source textures…')
         new.update(build_source_texture_files(
             repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
@@ -1867,6 +1907,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
+    if effect_users:
+        modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(
+            modified.get(item_effects.ELINK_PATH) or decompress(read(item_effects.ELINK_PATH), dictionaries_),
+            effect_users)
+        plan['item_effects'] = sorted(effect_users)
     plan['skulltula_sources'] = gs_source_records
     if repeatables or gs_source_records:
         raw = modified.get(GAMEDATA)

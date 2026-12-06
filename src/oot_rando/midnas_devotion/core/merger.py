@@ -1145,9 +1145,15 @@ def _run_thin_overlay_build(
                     log(f"   + 3-way merged RSDB/{rsdb_name} ({len(rsdb_entries)} layer(s), {applied_rows} row delta(s))")
             emit_progress(50)
 
-            # 4. 3-way Mals dialogue merge (.100 -> .110, USen <-> EUen, shop captions).
+            # 4. 3-way Mals dialogue merge (.100 -> .110, USen <-> EUen, shop captions, QoL toasts).
             merged_mals_sizes: Dict[str, int] = {}
-            target_mals = _discover_mals_archives(char_src, active_mods, rando_src, romfs_dir=cfg.romfs_dir)
+            qol_src: Optional[str] = None
+            if not rando_src and target_profile_dir is not None:
+                cand_qol = Path(target_profile_dir) / "mods" / "OoT_QoL"
+                if (cand_qol / "romfs" / "Mals").is_dir():
+                    qol_src = str(cand_qol)
+            eff_rando_for_mals = rando_src or qol_src
+            target_mals = _discover_mals_archives(char_src, active_mods, eff_rando_for_mals, romfs_dir=cfg.romfs_dir)
             actor_aliases = (
                 (_load_rando_actor_aliases(stage_dir, codecs) or _load_rando_actor_aliases(rando_src, codecs))
                 if rando_src
@@ -1181,7 +1187,7 @@ def _run_thin_overlay_build(
                     mod_entry = _resolve_mod_mal_for_target(m.source_path, mal_name, cfg.romfs_dir)
                     if mod_entry is not None:
                         layer_entries.append(mod_entry)
-                rand_entry = _resolve_mod_mal_for_target(rando_src, mal_name, cfg.romfs_dir)
+                rand_entry = _resolve_mod_mal_for_target(eff_rando_for_mals, mal_name, cfg.romfs_dir)
                 if rand_entry is not None:
                     layer_entries.append(rand_entry)
                 if not layer_entries:
@@ -1193,7 +1199,7 @@ def _run_thin_overlay_build(
                     promoted = (os.path.basename(single_src) != mal_name) or (single_base != base_mal_opt)
                     if not promoted:
                         raw_m, _ = read_maybe_zstd(single_src, codecs)
-                        if not rando_src:
+                        if not eff_rando_for_mals:
                             merged_mals_sizes[canon_mal] = len(raw_m) + 8192
                             continue
                         s_check = oead.Sarc(raw_m)
@@ -1403,11 +1409,20 @@ def _run_thin_overlay_build(
         c_folder = os.path.basename(os.path.normpath(char_src))
         _push_mount(c_folder, Path(char_src), True, "normal")
 
+    active_mod_names_set = {m.name for m in active_mods}
+    for mod in active_mods:
+        _push_mount(mod.name, Path(mod.source_path), True, "normal")
+
     if rando_src:
         r_src_path = Path(rando_src)
         r_raw_folder = os.path.basename(os.path.normpath(rando_src))
-        is_impshot_seed = r_raw_folder.lower() == "impshot_seed" or (
-            r_raw_folder.lower() == "seed" and r_src_path.parent.name.lower() == "impshot"
+        in_live_mods = _norm_path_key(str(r_src_path.parent)) in {
+            _norm_path_key(str(target_mods_path)),
+            _norm_path_key(cfg.live_mods_dir) if cfg.live_mods_dir else "",
+        }
+        is_impshot_seed = (
+            r_raw_folder.lower() in ("impshot_seed", "seed")
+            or (not in_live_mods and is_randomizer_seed(r_src_path))
         )
         r_folder = "ImpShot_Seed" if is_impshot_seed else r_raw_folder
         # Ensure seed mod.toml uses `order = "normal"` while Thin Overlay sits at `order = "last"`
@@ -1423,10 +1438,6 @@ def _run_thin_overlay_build(
             with contextlib.suppress(OSError):
                 write_mod_toml(rando_src, mod_id=r_id, name=r_title, order="normal")
         _push_mount(r_folder, r_src_path, True, "normal")
-
-    active_mod_names_set = {m.name for m in active_mods}
-    for mod in active_mods:
-        _push_mount(mod.name, Path(mod.source_path), True, "normal")
 
     # Keep unchecked / skeleton-conflicting mods in place with `on: false` (zero disabled_mods/ moves!)
     for mod in all_list_mods:
@@ -1935,7 +1946,9 @@ def run_build(
                     raw_m, _ = read_maybe_zstd(l_entries[0][0], codecs)
                     s_check = oead.Sarc(raw_m)
                     p_entry = s_check.get_file("ActorMsg/PouchContent.msbt")
-                    if p_entry is not None and b"TBox_Rupee_Green_ShopCaption" in bytes(p_entry.data):
+                    si_entry = s_check.get_file("LayoutMsg/SimpleInfo_00.msbt")
+                    si_ok = si_entry is not None and b"UI_MessageTargetActorName" in bytes(si_entry.data)
+                    if p_entry is not None and b"TBox_Rupee_Green_ShopCaption" in bytes(p_entry.data) and si_ok:
                         if os.path.abspath(l_entries[0][0]) != os.path.abspath(o_mal):
                             shutil.copy2(l_entries[0][0], o_mal)
                         return c_mal, len(raw_m) + 8192, 0, 0

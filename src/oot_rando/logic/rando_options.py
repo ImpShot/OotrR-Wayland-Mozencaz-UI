@@ -95,6 +95,13 @@ OPTIONS = [
            (('full', 'Every location reachable', OK),
             ('minimal', 'Only victory guaranteed', OK)), 'full',
            'Always checked by a second, independent solver after placement.'),
+    Option('seed_pacing', 'Logic', 'Seed pacing',
+           (('breezy', 'Breezy / Open (broad early access, low backtracking)', OK),
+            ('balanced', 'Balanced / Anti-slog (steady progression, blocks marathon chains)', OK),
+            ('deep', 'Deep / Unrestricted (classic full-depth chains)', OK)), 'balanced',
+           'Controls progression sphere depth and backtracking across Hyrule: Breezy places progression '
+           'items broadly for fast open routing, Balanced prevents extreme marathon dependency chains, '
+           'and Deep preserves classic unrestricted deep-chain placement.'),
     Option('logic_no_night_tokens_without_suns_song', 'Logic',
            'Night skulltulas without Sun\'s Song out of logic',
            ((False, OK), (True, OK)), False, "Night skulltulas count only with the Ocarina and Sun's Song.",
@@ -410,7 +417,8 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none',
               'multi_piece_forging': False, 'forging_bag_upgrades': True, 'forging_scales': True,
               'forging_core_items': True, 'forging_fairy_spells': True, 'forging_elemental_arrows': True,
-              'forging_membership_card': True, 'forging_cost_tier': 'normal'}
+              'forging_membership_card': True, 'forging_cost_tier': 'normal',
+              'seed_pacing': 'balanced'}
 
 
 def recorded(values):
@@ -635,7 +643,7 @@ REMAKE_ONLY = ('shuffle_chests', 'shuffle_remake_items',
                'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask',
                'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
                'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card',
-               'forging_cost_tier')
+               'forging_cost_tier', 'seed_pacing')
 
 
 STANDALONE_FORGING_OVERRIDES = {

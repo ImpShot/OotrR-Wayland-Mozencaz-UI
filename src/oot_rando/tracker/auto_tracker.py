@@ -1020,8 +1020,15 @@ def save_roots(hookshot_root=None, mods=None):
         root = Path(hookshot_root)
         if root.name.lower() == 'mods':
             root = root.parent
+        roots.append(root / 'saves' / 'save-work')
+        roots.append(root / 'saves' / 'save')
         roots.append(root / 'user' / 'save')
         roots.append(root / 'user' / 'save-work')
+        if (root / 'profiles').is_dir():
+            for prof in sorted((root / 'profiles').iterdir()):
+                if prof.is_dir():
+                    roots.append(prof / 'saves' / 'save-work')
+                    roots.append(prof / 'saves' / 'save')
         try:
             from oot_rando import pc_port
             layout = pc_port.longshot_layout_root(root)
@@ -1103,25 +1110,30 @@ def newest_save(hookshot_root=None, title=None, mods=None):
 def default_port_save_roots():
     """Standard OS save folders for known PC ports across Windows, Linux, and macOS."""
     roots = []
-    names = port_appdata_names(Path("."))
+    names = list(dict.fromkeys(port_appdata_names(Path(".")) + ['ImpShot', 'impshot']))
+    def _add_base_roots(base_path, dir_names):
+        for name in dir_names:
+            p = Path(base_path) / name
+            roots.append(p / 'save')
+            roots.append(p / 'save-work')
+            profs = p / 'profiles'
+            if profs.is_dir():
+                for prof in sorted(profs.iterdir()):
+                    if prof.is_dir():
+                        roots.append(prof / 'saves' / 'save-work')
+                        roots.append(prof / 'saves' / 'save')
     for env_key in ('APPDATA', 'LOCALAPPDATA'):
         base = os.environ.get(env_key)
         if base:
-            for name in names:
-                roots.append(Path(base) / name / 'save')
-                roots.append(Path(base) / name / 'save-work')
+            _add_base_roots(base, names)
     data = linux_data_home()
     if data:
         all_names = list(dict.fromkeys([n.lower() for n in names] + list(names)))
-        for name in all_names:
-            roots.append(data / name / 'save')
-            roots.append(data / name / 'save-work')
+        _add_base_roots(data, all_names)
     mac = macos_app_support()
     if mac:
         all_names = list(dict.fromkeys(list(names) + [n.lower() for n in names]))
-        for name in all_names:
-            roots.append(mac / name / 'save')
-            roots.append(mac / name / 'save-work')
+        _add_base_roots(mac, all_names)
     unique = []
     for root in roots:
         if root not in unique:

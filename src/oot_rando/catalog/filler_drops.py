@@ -83,12 +83,18 @@ def is_synthetic_source_entry(entry: dict) -> bool:
     return False
 
 
+def _variant_source_age(variants) -> str | None:
+    ages = {
+        ('child' if '_Child_' in v['resource'] else 'adult' if '_Adult_' in v['resource'] else None)
+        if v.get('resource', '').startswith('Banc/') else None
+        for v in variants
+    }
+    return ages.pop() if len(ages) == 1 else None
+
+
 def check_collection_age(entry: dict, logic=None, everything_state=None, vname_str: str | None = None) -> str | None:
     """Return ``'child'``, ``'adult'``, or ``None`` (reachable by both ages)."""
-    from oot_rando.game.remake_world import source_age
-    from oot_rando.logic.rules import age_member
-
-    age = source_age(entry.get('variants', ()))
+    age = _variant_source_age(entry.get('variants', ()))
     if age in ('child', 'adult'):
         return age
     folder = entry.get('folder', '')
@@ -103,13 +109,24 @@ def check_collection_age(entry: dict, logic=None, everything_state=None, vname_s
                 return 'child'
             if any(m.startswith('Adult|') for m in members) and not any(m.startswith('Child|') for m in members):
                 return 'adult'
-            c_ok = all(logic.accessible(everything_state, age_member('child', m)) for m in members)
-            a_ok = all(logic.accessible(everything_state, age_member('adult', m)) for m in members)
+            c_ok = all(logic.accessible(everything_state, 'Child|' + m) for m in members)
+            a_ok = all(logic.accessible(everything_state, 'Adult|' + m) for m in members)
             if c_ok and not a_ok:
                 return 'child'
             if a_ok and not c_ok:
                 return 'adult'
     return None
+
+
+# Optional thread/process-local override hook used ONLY by Chaos Seed Studio's
+# 6-Step Drop Lab when testing experimental drop distributions (None in normal gameplay!).
+_ACTIVE_DROP_TUNING = None
+
+
+def set_active_drop_tuning(tuning) -> None:
+    """Set or clear (``None``) an experimental ``DropTuningConfig`` for Chaos Studio runs."""
+    global _ACTIVE_DROP_TUNING
+    _ACTIVE_DROP_TUNING = tuning
 
 
 def roll_synthetic_filler_item(
@@ -121,6 +138,50 @@ def roll_synthetic_filler_item(
     next_trap_fn=None,
 ) -> str:
     """Roll one synthetic filler reward using the 6-step probability chain."""
+    if _ACTIVE_DROP_TUNING is not None and getattr(_ACTIVE_DROP_TUNING, 'enabled', False):
+        cfg = _ACTIVE_DROP_TUNING
+        t_ppm = int(round(cfg.step1_trap_pct * 100))
+        if ice_traps_enabled and t_ppm > 0 and rng.below(10000) < t_ppm:
+            if next_trap_fn is None:
+                raise ValueError('next_trap_fn is required when ice_traps_enabled is True.')
+            return next_trap_fn(rng)
+        r_ppm = int(round(cfg.step2_rupee_pct * 100))
+        h_ppm = int(round(cfg.step3_heart_cond_pct * 100))
+        m_ppm = int(round(cfg.step4_magic_cond_pct * 100))
+        ml_ppm = int(round(cfg.magic_large_share_pct * 100))
+        n_ppm = int(round(cfg.step6_nothing_pct * 100))
+        if r_ppm > 0 and rng.below(10000) < r_ppm:
+            u = rng.below(1000)
+            g_cut = int(round(cfg.rupee_gold_200_pct * 10))
+            p_cut = g_cut + int(round(cfg.rupee_purple_50_pct * 10))
+            red_cut = p_cut + int(round(cfg.rupee_red_20_pct * 10))
+            if u < g_cut:
+                item = 'Rupees (200)'
+            elif u < p_cut:
+                item = 'Rupees (50)'
+            elif u < red_cut:
+                item = 'Rupees (20)'
+            else:
+                item = 'Rupees (5)'
+        elif rng.below(10000) < h_ppm:
+            item = 'Recovery Heart'
+        elif rng.below(10000) < m_ppm:
+            item = LARGE_MAGIC_JAR if rng.below(10000) < ml_ppm else SMALL_MAGIC_JAR
+        else:
+            if form == 'shop':
+                choices = CHILD_SHOP_AMMO if age == 'child' else SHARED_SHOP_AMMO
+                item = rng.choice(choices)
+            elif age == 'child':
+                item = rng.choice(CHILD_AMMO)
+            elif age == 'adult':
+                ammo = rng.choice(ADULT_AMMO_TYPES)
+                item = rng.choice(ARROW_BUNDLES) if ammo == 'Arrows' else ammo
+            else:
+                item = rng.choice(SHARED_AMMO)
+        if n_ppm > 0 and rng.below(10000) < n_ppm:
+            return NOTHING_ITEM
+        return item
+
     # Step 1: 1 in 20 (5%) chance of Ice Trap if ice traps are enabled; proceed only if not ice trap.
     if ice_traps_enabled and rng.below(20) == 0:
         if next_trap_fn is None:

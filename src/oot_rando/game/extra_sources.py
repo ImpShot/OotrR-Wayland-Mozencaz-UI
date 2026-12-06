@@ -36,7 +36,13 @@ from oot_rando.game.item_forms import WORLD_CANONICAL
 from oot_rando.game.randomizer_categories import candidate_category
 from oot_rando.game.remake_world import (FOLDER_AREAS, FOLDER_DUNGEON, actor_item, map_age,
                                         inaccessible_child_actor, source_age)
-from oot_rando.logic.rules import split_age_member
+
+
+def _split_age_member(member):
+    for age, prefix in (('child', 'Child|'), ('adult', 'Adult|')):
+        if member.startswith(prefix):
+            return age, member[len(prefix):]
+    return None, member
 
 GIVE_PARAMS = ('ActorName', 'ReveiveItem', 'ReceiveItem', 'TakenRewardActor', 'Actor')
 ENVIRONMENT = ('pots', 'bushes', 'rocks', 'crates', 'beehives', 'trees')
@@ -1200,7 +1206,7 @@ def _normalize_exact_guards(entry, guards):
             ev = g.split('|', 1)[1]
             out.append(_aged_guard(entry, ev) if ev in _AGED_EVENTS else g)
             continue
-        only, inner = split_age_member(g)
+        only, inner = _split_age_member(g)
         # Strip explicit age prefix when source_age matches so full_randomizer.prepare
         # validates the member and re-attaches the age prefix cleanly.
         out.append(inner if (only and only == s_age) else g)

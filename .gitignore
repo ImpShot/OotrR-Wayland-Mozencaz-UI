@@ -18,6 +18,8 @@ dist/
 data/
 Parties/
 backups/
+chaos_reports/
+src/oot_rando/chaos_tester/libchaos_cuda_bundled.so
 *.spec.bak
 
 # Local game data and dumps (never commit game assets)

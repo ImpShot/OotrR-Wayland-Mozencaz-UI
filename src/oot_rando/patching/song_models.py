@@ -1,4 +1,4 @@
-"""Songs drawn as Sheik's harp, one colour per song (songs shuffled everywhere).
+"""Songs drawn as Sheik's harp, one custom emblem and frame colour per song.
 
 A song pouch actor (``Item_Melody_<song>``) has a rupee as its model
 (``Component/ModelInfo/Item_Melody_<song>``: ``Obj_Rupee``): nothing shows it when
@@ -8,44 +8,49 @@ mode each song gets the model of Sheik's harp (``Dm_Item_Sheik_Harp``,
 ``Model/Item_Harp_Sheik.Item_Harp_Sheik.bfres``) under a project of its own:
 
 * ``Model/Item_Harp_<song>.Item_Harp_Sheik.bfres``: a copy of the harp whose
-  material ``Mt_Harp_Sheik`` has its six colour parameters (``ns_param_color0``
-  to ``5``, white in the game) set to the song's colour of the ocarina menu;
+  three surface textures (``Mt_Harp_Sheik_Item_Harp_Sheik_{Alb,Nrm,Rgh}``) are
+  remapped in place to the song's custom harp textures (``Harp_<stem>_v3_*``,
+  padded to 33 characters so every BFRES offset stays intact), preserving the
+  native strings/ribbon white and adding the embossed ocarina emblem on both
+  faces;
+* ``Tex/Harp_<stem>_v3_{Alb,Nrm,Rgh}.bntx.zs``: the song's bundled BNTX
+  textures (albedo BC1_SRGB, normal ASTC_5x5_UNORM, roughness BC4_UNORM);
 * the song's ModelInfo names ``Item_Harp_Sheik`` (model) and its project; its
   ActorInfo row takes the harp's model name, box and the song's project.
 
 The derived pickups of a song (``Obj_Rando_Item_Melody_*``) copy the song's
 ModelInfo and ActorInfo model keys (``item_forms``): they show the same harp.
-
-BFRES v10 layout read here (little endian, 64-bit offsets from the file start):
-the file header holds the model array at 0x28 and the model count (u16) at 0xdc;
-a model (``FMDL``, 0x78 bytes) its material array at +0x38 and material
-dictionary at +0x40 (count: u32 at +4); a material (``FMAT``, 0xb0 bytes) its
-name at +0x08 (u16 length, then the text), a pointer to its shader assign
-pointer at +0x10 and its parameter values at +0x58. The shader assign holds its
-parameter array at +0x20 and their count (u16) at +0x4a; a parameter (0x18
-bytes) holds its name key (u64) at +0x08, its value offset (u16) at +0x10 and
-its type (u16, 15: float4) at +0x12. Parameter names are keys of the shared
-``Shader/ExternalBinaryString.bfres``: key array at 0xb8, name dictionary at 0xc0
-(count: u32 at +4, entries of 16 bytes from +0x18, name at +8 of each).
-
-Not validated in game: the colour parameters are taken as multipliers of the
-harp's albedo.
 """
 import struct
 from oot_rando.formats import byml_codec as codec
-from oot_rando.formats.inspect_resources import sarc
+from oot_rando.formats.inspect_resources import decompress, sarc
+from oot_rando.paths import resource
 
+ASSETS = resource('patching', 'song_textures')
 HARP_ACTOR = 'Dm_Item_Sheik_Harp'
 HARP_FMDB = 'Item_Harp_Sheik'
 HARP_MODEL = f'Model/{HARP_FMDB}.{HARP_FMDB}.bfres.zs'
 SHADER_NAMES = 'Shader/ExternalBinaryString.bfres.zs'
 MATERIAL = 'Mt_Harp_Sheik'
+NATIVE_TEX_PREFIX = 'Mt_Harp_Sheik_Item_Harp_Sheik'
+REPLACED_SUFFIXES = ('Alb', 'Nrm', 'Rgh')
+TEX_NAME_LEN = 33
 COLOUR_PARAMS = tuple(f'ns_param_color{i}' for i in range(6))
 FLOAT4 = 15
 ACTOR_INFO = 'RSDB/ActorInfo.Product.111.rstbl.byml.zs'
 ROW_MODEL_KEYS = ('FmdbName', 'ModelAabbMax', 'ModelAabbMin')
 
-# Song actor -> colour (sRGB) of its notes on the ocarina menu.
+# Song actor -> custom harp v3 texture stem (12 shuffled melodies + Scarecrow's Song).
+SONG_HARPS = {
+    'Item_Melody_ZeldaLullaby': 'Lullaby', 'Item_Melody_EponaSong': 'Epona',
+    'Item_Melody_SariaSong': 'Saria', 'Item_Melody_SunSong': 'Sun',
+    'Item_Melody_TimeSong': 'Time', 'Item_Melody_StormSong': 'Storms',
+    'Item_Melody_ForestMinuet': 'Forest', 'Item_Melody_FireBolero': 'Fire',
+    'Item_Melody_WaterSerenade': 'Water', 'Item_Melody_SpiritRequiem': 'Spirit',
+    'Item_Melody_ShadowNocturne': 'Shadow', 'Item_Melody_LightPrelude': 'Light',
+    'Item_Melody_ScarecrowSong': 'Scarecrow',
+}
+# Song actor -> colour (sRGB) of its notes on the ocarina menu (12 shuffled songs).
 SONG_COLOURS = {
     'Item_Melody_ZeldaLullaby': (255, 120, 200), 'Item_Melody_EponaSong': (240, 95, 40),
     'Item_Melody_SariaSong': (90, 205, 90), 'Item_Melody_SunSong': (255, 215, 60),
@@ -59,9 +64,17 @@ MELODY_PREFIX = 'Item_Melody_'
 
 def project_of(actor):
     """Model project of a song's harp: ``Item_Harp_<song>``."""
-    if actor not in SONG_COLOURS:
-        raise ValueError('Not a shuffled song: ' + actor)
+    if actor not in SONG_HARPS:
+        raise ValueError('Not a supported song harp: ' + actor)
     return 'Item_Harp_' + actor[len(MELODY_PREFIX):]
+
+
+def harp_texture_name(stem, suffix):
+    """33-character BNTX name matching ``Mt_Harp_Sheik_Item_Harp_Sheik_<suffix>``."""
+    name = f'Harp_{stem}_v3_{suffix}'.ljust(TEX_NAME_LEN, '_')
+    if len(name) != TEX_NAME_LEN:
+        raise ValueError('Unexpected harp texture name length: ' + name)
+    return name
 
 
 def model_path(actor):
@@ -162,6 +175,21 @@ def tinted_harp(model, keys, rgb):
     return bytes(out)
 
 
+def emblem_harp(model, stem):
+    """Copy of the native harp model with its Alb/Nrm/Rgh textures remapped in place."""
+    _check(model, 0, b'FRES')
+    out = bytearray(model)
+    for suffix in REPLACED_SUFFIXES:
+        old = f'{NATIVE_TEX_PREFIX}_{suffix}'
+        new = harp_texture_name(stem, suffix)
+        needle = struct.pack('<H', len(old)) + old.encode('ascii') + b'\0'
+        offset = out.find(needle)
+        if offset < 0 or out.find(needle, offset + 1) >= 0:
+            raise ValueError('Unexpected harp texture string: ' + old)
+        out[offset:offset + len(needle)] = struct.pack('<H', len(new)) + new.encode('ascii') + b'\0'
+    return bytes(out)
+
+
 # ------------------------------------------------------------------ actors
 def repoint_pack(pack, actor, codec):
     """Song pack bytes whose ModelInfo names the song's harp."""
@@ -194,15 +222,19 @@ def repoint_rows(rows, actors):
 
 
 def build_files(read_raw, actors=tuple(SONG_COLOURS)):
-    """``(modified, new)`` raw resources drawing ``actors`` as coloured harps.
+    """``(modified, new)`` raw resources drawing ``actors`` as custom emblem harps.
 
     ``read_raw(path)`` returns decompressed bytes (modified ones first); ``new``
     values are ``(raw, compression and size template path)``."""
-    keys = shader_keys(read_raw(SHADER_NAMES))
     harp = read_raw(HARP_MODEL)
     modified, new = {}, {}
     for actor in sorted(actors):
-        new[model_path(actor)] = (tinted_harp(harp, keys, SONG_COLOURS[actor]), HARP_MODEL)
+        stem = SONG_HARPS[actor]
+        new[model_path(actor)] = (emblem_harp(harp, stem), HARP_MODEL)
+        for suffix in REPLACED_SUFFIXES:
+            tex = harp_texture_name(stem, suffix)
+            new[f'Tex/{tex}.bntx.zs'] = (decompress((ASSETS / f'{tex}.bntx.zstd').read_bytes(), {}),
+                                         f'Tex/{NATIVE_TEX_PREFIX}_{suffix}.bntx.zs')
         modified[pack_path(actor)] = repoint_pack(read_raw(pack_path(actor)), actor, codec)
     table = codec.load(read_raw(ACTOR_INFO))
     repoint_rows(table['root'], sorted(actors))

@@ -30,6 +30,7 @@ from oot_rando.patching.key_adapter import ring_item
 from oot_rando.patching.key_adapter import small_key_item
 from oot_rando.patching.key_adapter import small_key_item as _small_key
 from oot_rando.patching.key_adapter import start_logic_items
+from oot_rando.catalog import filler_drops as _filler_drops
 from oot_rando.catalog.filler_drops import (
     LARGE_MAGIC_JAR,
     NOTHING_ITEM,
@@ -277,13 +278,64 @@ def _standalone_junk_chests(matches, shuffled, logic, base, options, seed_key, c
     return ordered[:count]
 
 
+_ACTIVE_SPHERE_TUNING = None
+
+
+@dataclass(frozen=True)
+class _PacingSteering:
+    deep_bias_pct: int = 100
+    routing_mode: int = 0
+    witness_mode: int = 0
+    sphere0_prog_cap: int = 0
+
+
+def seed_pacing_wave_cap(pacing: str, prog_count: int, forging_on: bool = False) -> int | None:
+    """Target ceiling on shuffled progression waves for ``seed_pacing`` (``None`` = uncapped)."""
+    if pacing == 'deep' or prog_count <= 0:
+        return None
+    scale = min(8, max(0, (prog_count - 25) // 32))
+    if pacing == 'breezy':
+        return 11 + (scale * 5) // 8 + (3 if forging_on else 0)
+    return 15 + scale + (5 if forging_on else 0)
+
+
+def _resolve_pacing_steering(options, prog_count: int, valid_seen: int = 0):
+    """Return ``(steering_or_None, max_shuffled_waves_or_None, max_valid_candidates, raw_target)``."""
+    if _ACTIVE_SPHERE_TUNING is not None:
+        bok = max(1, min(4, int(getattr(_ACTIVE_SPHERE_TUNING, 'best_of_k', 1))))
+        tgt = max(0, int(getattr(_ACTIVE_SPHERE_TUNING, 'target_spheres', 0)))
+        return _ACTIVE_SPHERE_TUNING, None, (bok if tgt > 0 else 1), (tgt if bok > 1 else 0)
+    pacing = options.get('seed_pacing', 'balanced')
+    if pacing == 'deep' or prog_count <= 0 or rando_options.is_standalone_forging(options):
+        return None, None, 1, 0
+    forging_on = bool(options.get('multi_piece_forging'))
+    wave_cap = seed_pacing_wave_cap(pacing, prog_count, forging_on=forging_on)
+    if pacing == 'breezy':
+        return _PacingSteering(deep_bias_pct=85, routing_mode=1, witness_mode=2), wave_cap, 2, 0
+    bias = max(20, 55 - 20 * valid_seen)
+    wm = 3 if valid_seen >= 2 else 2
+    return _PacingSteering(deep_bias_pct=bias, routing_mode=0, witness_mode=wm), wave_cap, 3, 0
+
+
+def set_active_sphere_tuning(tuning) -> None:
+    """Install or clear an optional SphereTuningConfig for Chaos Studio experiments."""
+    global _ACTIVE_SPHERE_TUNING
+    _ACTIVE_SPHERE_TUNING = tuning if (tuning is not None and getattr(tuning, 'enabled', False)) else None
+
+
 def _upgrade_forging_rupees(pool, options, seed_key, keep_green=0):
     """Upgrade remaining low-value 1r/5r Rupee filler slots when Multi-Piece Forging is active."""
     if not options.get('multi_piece_forging') or rando_options.is_standalone_forging(options):
         return pool
     rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v1').encode('utf-8')).digest())
+    dt = getattr(_filler_drops, '_ACTIVE_DROP_TUNING', None)
     if options.get('item_pool_value') in ('scarce', 'minimal'):
         table = ('Rupees (20)',) * 4 + ('Rupees (50)',)
+    elif dt is not None and getattr(dt, 'enabled', False):
+        w20 = max(0, int(getattr(dt, 'forging_20r_weight', 11)))
+        w50 = max(0, int(getattr(dt, 'forging_50r_weight', 7)))
+        w200 = max(0, int(getattr(dt, 'forging_200r_weight', 2)))
+        table = (('Rupees (20)',) * w20 + ('Rupees (50)',) * w50 + ('Rupees (200)',) * w200) or ('Rupees (20)',)
     else:
         table = ('Rupees (20)',) * 11 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 2
     reserved = keep_green
@@ -1603,9 +1655,16 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         if i not in relevant and is_trap_item(i)
     )
     _, base_collected, _ = sweep({})
+    prog_item_set = logic.referenced | set(souls['items']) | set(logic.bundles)
+    solver_failures = 0
+    valid_seen = 0
+    best_valid = None
 
     last_error = 'no attempt'
     for attempt in range(MAX_ATTEMPTS):
+        st, wave_cap, max_cands, raw_target = _resolve_pacing_steering(
+            options, len(progression), valid_seen
+        )
         placed = {gid: CASTLE_JUNK for gid in c.castle_junk}
         failed = False
         syn_pool_counter = Counter(c._synthetic_pool_items)
@@ -1624,19 +1683,32 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             placed[rng.choice(junk_free or deep_free or free)] = item
             rest_counter[item] -= 1
         if failed:
+            solver_failures += 1
             continue
 
-        if attempt % 4 == 3 and progression:
+        if best_valid is None and attempt % 4 == 3 and progression:
             if not _forward_bootstrap_fill(c, placed, rng, elig_sets, witness_sets, trap_locs, total_traps):
                 last_error = 'no forward bootstrap placement'
+                solver_failures += 1
                 continue
         else:
             sign = -1 if attempt % 2 == 1 else 1
+            flat_witness = False
+            if st is not None:
+                wm = int(getattr(st, 'witness_mode', 0))
+                if wm == 1:
+                    sign = 1
+                elif wm == 2:
+                    sign = -1
+                elif wm == 3:
+                    flat_witness = True
             by_bucket = defaultdict(list)
             for item in progression:
                 e_len = len(elig_sets[item])
                 w_len = len(witness_sets[item])
-                if item in restricted_dungeon:
+                if flat_witness:
+                    b = (0, e_len // 4, 0) if item in restricted_dungeon else (1, 0, 0)
+                elif item in restricted_dungeon:
                     b = (0, e_len // 4, sign * (w_len // 2))
                 elif e_len < max_elig - 2:
                     b = (1, e_len // 8, sign * (w_len // 6))
@@ -1655,7 +1727,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             while todo:
                 item = todo.popleft()
                 remaining[item] -= 1
-                state, collected, _ = sweep(placed, +remaining)
+                state, collected, spheres_rem = sweep(placed, +remaining)
                 options_here = [g for g in logic_locations if g not in placed and g in elig_sets[item]
                                 and vname(g) in collected]
                 if total_traps and options_here and not (elig_sets[item] <= trap_locs):
@@ -1720,13 +1792,52 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                     break
                 # Keep early chests for the last items: prefer chests that need
                 # some of the still unplaced items, unless swaps have occurred.
-                if sum(remaining.values()) and swaps == 0:
-                    _, early, _ = sweep(placed)
-                    deep = [g for g in options_here if vname(g) not in early]
-                    if deep:
-                        options_here = deep
+                if st is None:
+                    if sum(remaining.values()) and swaps == 0:
+                        _, early, _ = sweep(placed)
+                        deep = [g for g in options_here if vname(g) not in early]
+                        if deep:
+                            options_here = deep
+                elif swaps == 0 and len(options_here) > 1:
+                    s0_cap = int(getattr(st, 'sphere0_prog_cap', 0))
+                    if s0_cap > 0 and sum(remaining.values()) > 0:
+                        s0_used = sum(
+                            1 for g0, it0 in placed.items()
+                            if g0 not in castle_junk_set and it0 in relevant and vname(g0) in base_collected
+                        )
+                        if s0_used >= s0_cap:
+                            non_s0 = [g for g in options_here if vname(g) not in base_collected]
+                            if non_s0:
+                                options_here = non_s0
+                    bias = int(getattr(st, 'deep_bias_pct', 100))
+                    if len(options_here) > 1 and (bias >= 100 or (bias > 0 and rng.below(100) < bias)):
+                        rm = int(getattr(st, 'routing_mode', 0))
+                        sp_map = {loc: idx for idx, sp_set in enumerate(spheres_rem) for loc in sp_set}
+                        if rm == 1:
+                            s0_free = sum(1 for g0 in logic_locations if g0 not in placed and vname(g0) in base_collected)
+                            cand_pool = [g for g in options_here if s0_free > 6 or vname(g) not in base_collected] or options_here
+                            min_sp = min((sp_map.get(vname(g), 999) for g in cand_pool), default=999)
+                            flat_c = [g for g in cand_pool if sp_map.get(vname(g), 999) <= min_sp + 1]
+                            if flat_c:
+                                options_here = flat_c
+                        elif rm == 2:
+                            if sum(remaining.values()):
+                                _, early, _ = sweep(placed)
+                                deep = [g for g in options_here if vname(g) not in early]
+                                if deep:
+                                    options_here = deep
+                            max_sp = max((sp_map.get(vname(g), 0) for g in options_here), default=0)
+                            tip_c = [g for g in options_here if sp_map.get(vname(g), 0) >= max(0, max_sp - 1)]
+                            if tip_c:
+                                options_here = tip_c
+                        elif sum(remaining.values()):
+                            _, early, _ = sweep(placed)
+                            deep = [g for g in options_here if vname(g) not in early]
+                            if deep:
+                                options_here = deep
                 placed[rng.choice(options_here)] = item
             if failed:
+                solver_failures += 1
                 continue
 
         # Fake item traps (chests and ground checks, item_forms.can_take): placed
@@ -1740,6 +1851,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             placed[rng.choice(free)] = item
             rest_counter[item] -= 1
         if failed:
+            solver_failures += 1
             continue
         free_list = rng.shuffle([g for g in shuffled if g not in placed])
         vanilla_filler = rng.shuffle(sorted((+rest_counter).elements()))
@@ -1808,25 +1920,47 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         child_missing = child_door_missing(c, placed)
         if child_missing:
             last_error = 'Door of Time items unavailable before adulthood: ' + ', '.join(child_missing)
+            solver_failures += 1
             continue
         state, collected, spheres = sweep(placed)
         if not state.has('Triforce'):
             last_error = 'victory not guaranteed'
+            solver_failures += 1
             continue
         soul_missing = sorted(item for item in souls['items'] if not state.has(item))
         if soul_missing:
             last_error = 'Unreachable enemy souls: ' + ', '.join(soul_missing)
+            solver_failures += 1
             continue
         if options['accessibility'] == 'full':
             missing = [g for g in logic_locations if vname(g) not in collected]
             if missing:
                 last_error = f'{len(missing)} unreachable chests: ' + ', '.join(
                     str(shuffled[g]['ap'][:1]) for g in missing[:3])
+                solver_failures += 1
                 continue
-        sphere_of = {loc: index for index, sphere in enumerate(spheres) for loc in sphere}
-        report(f'Beatable seed found (attempt {attempt + 1}, {len(spheres)} spheres).')
-        result = _result(data, logic, options, matches, shuffled, placed, c.natives, sphere_of, spheres, souls,
-                         unmatched_ap, attempt + 1, base)
+        shuffled_waves = sum(
+            1 for sphere in spheres
+            if any(loc.startswith('Remake|') and placed.get(loc[7:]) in prog_item_set for loc in sphere)
+        )
+        valid_seen += 1
+        rep_attempts = solver_failures + 1
+        if raw_target > 0:
+            score = (abs(len(spheres) - raw_target), shuffled_waves)
+            satisfied = score[0] == 0 or valid_seen >= max_cands
+        else:
+            score = (shuffled_waves, len(spheres))
+            satisfied = wave_cap is None or shuffled_waves <= wave_cap or valid_seen >= max_cands
+        if best_valid is None or score < best_valid[0]:
+            best_valid = (score, dict(placed), spheres, rep_attempts)
+        if satisfied:
+            break
+    if best_valid is not None:
+        _, best_placed, best_spheres, best_attempts = best_valid
+        sphere_of = {loc: index for index, sphere in enumerate(best_spheres) for loc in sphere}
+        report(f'Beatable seed found (attempt {best_attempts}, {len(best_spheres)} spheres).')
+        result = _result(data, logic, options, matches, shuffled, best_placed, c.natives, sphere_of,
+                         best_spheres, souls, unmatched_ap, best_attempts, base)
         result['starting'] = [{'item': item, 'actor': actor} for item, actor in zip(c.start_items, c.start_actors)]
         return result
     raise FillError('No beatable seed in ' + str(MAX_ATTEMPTS) + ' attempts (' + last_error

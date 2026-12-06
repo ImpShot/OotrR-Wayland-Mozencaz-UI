@@ -62,6 +62,19 @@ def resolve_hos_control_endpoint(explicit: Optional[str | Path] = None) -> str:
         raw = str(explicit).strip()
     else:
         raw = (os.environ.get("IMPSHOT_HOS_CONTROL") or os.environ.get("HOS_CONTROL") or "").strip()
+        if not raw:
+            for env_prof in ("IMPSHOT_PROFILE_DIR", "LONGSHOT_PROFILE"):
+                pdir = (os.environ.get(env_prof) or "").strip()
+                if pdir:
+                    marker = Path(pdir) / ".impshot_hos_control"
+                    try:
+                        if marker.is_file():
+                            cand = marker.read_text(encoding="utf-8", errors="replace").strip()
+                            if cand:
+                                raw = cand
+                                break
+                    except OSError:
+                        pass
     if not raw:
         return ""
     if os.name == "nt" and not raw.startswith("\\\\.\\pipe\\") and "\\" not in raw and "/" not in raw:
@@ -678,3 +691,4 @@ def write_companion_bridge_state(
         with contextlib.suppress(HosControlError):
             client.option_set("impshot_bridge_seq", seq)
     return target, seq
+

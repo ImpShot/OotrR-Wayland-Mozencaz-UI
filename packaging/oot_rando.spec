@@ -21,6 +21,9 @@ datas = [
     # Title screen badge image (patching/title_badge.py).
     (str(PKG / 'patching' / 'title_badge.rgba.zlib'), 'oot_rando/patching'),
     (str(PKG / 'patching' / 'source_textures'), 'oot_rando/patching/source_textures'),
+    (str(PKG / 'patching' / 'song_textures'), 'oot_rando/patching/song_textures'),
+    (str(PKG / 'patching' / 'key_assets'), 'oot_rando/patching/key_assets'),
+    (str(PKG / 'patching' / 'soul_assets'), 'oot_rando/patching/soul_assets'),
     # Icon extraction: in process (Pillow and texture2ddecoder are bundled), or by path with
     # HookshotBuilder's Python.
     (str(PKG / 'tracker' / 'icon_extract.py'), 'oot_rando/tracker'),
