@@ -241,6 +241,33 @@ class ForgingRuleUnitTests(unittest.TestCase):
         self.assertIn('Craft|adult_bunny_hood', col_b)
         self.assertEqual(st_b.count('Bunny Hood'), 1)
 
+        # Bow Gemstone Sockets (Fire, Ice, Light) require Base Bow (Bow >= 1) + 1 Gemstone each
+        fire_sock = forging.recipe_by_id('fire_arrows')
+        ice_sock = forging.recipe_by_id('ice_arrows')
+        light_sock = forging.recipe_by_id('light_arrows')
+        sock_placements = {
+            'Craft|fire_arrows': fire_sock.ap_item,
+            'Craft|ice_arrows': ice_sock.ap_item,
+            'Craft|light_arrows': light_sock.ap_item,
+        }
+        no_bow_state = _reach_goron_city_items({
+            'Bomb Bag': 1, 'Progressive Wallet': 2,
+            **{c: 1 for c in fire_sock.components + ice_sock.components + light_sock.components},
+        })
+        _, col_nb, _ = logic.sweep(sock_placements, logic.new_state(no_bow_state))
+        self.assertNotIn('Craft|fire_arrows', col_nb)
+        self.assertNotIn('Craft|ice_arrows', col_nb)
+        self.assertNotIn('Craft|light_arrows', col_nb)
+
+        with_bow_state = dict(no_bow_state, Bow=1)
+        st_wb, col_wb, _ = logic.sweep(sock_placements, logic.new_state(with_bow_state))
+        self.assertIn('Craft|fire_arrows', col_wb)
+        self.assertIn('Craft|ice_arrows', col_wb)
+        self.assertIn('Craft|light_arrows', col_wb)
+        self.assertEqual(st_wb.count('Fire Arrows'), 1)
+        self.assertEqual(st_wb.count('Ice Arrows'), 1)
+        self.assertEqual(st_wb.count('Light Arrows'), 1)
+
 
 @unittest.skipUnless(NUP, 'OOT_NUP absent')
 class ForgingSeedIntegrationTests(unittest.TestCase):
@@ -277,7 +304,7 @@ class ForgingSeedIntegrationTests(unittest.TestCase):
                     self.data, opts, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
                     f'standalone-{tier}', True, extra=copy.deepcopy(self.extra),
                 )
-                self.assertEqual(len(result['placements']), 69)
+                self.assertEqual(len(result['placements']), 84)
                 self._check_no_leaked_craftables(opts, result, forging.active_recipes(opts))
                 items = {p['id']: p['item'] for p in result['placements']}
                 rep = full_randomizer.replay(
@@ -306,7 +333,7 @@ class ForgingSeedIntegrationTests(unittest.TestCase):
             self.data, scales_opts, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
             'standalone-scales', True, extra=copy.deepcopy(self.extra),
         )
-        self.assertEqual(len(res_scales['placements']), 5)
+        self.assertEqual(len(res_scales['placements']), 6)
         rep = full_randomizer.replay(
             self.data, scales_opts, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
             {p['id']: p['item'] for p in res_scales['placements']},

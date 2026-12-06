@@ -307,6 +307,21 @@ class _TrackerRefreshThread(QThread):
             self.finished_refresh.emit(self._session, None, str(exc))
 
 
+def _smithing_qicon(tokens: Any, owned: bool = True, size: int = 20) -> QIcon:
+    try:
+        from oot_rando.gui.party_save_card import _icon_search_dirs
+        from oot_rando.gui_qt.game_overlay_qt import _resolve_hud_icon_candidates
+        from oot_rando.paths import state_dir
+
+        dirs = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
+        pm = _resolve_hud_icon_candidates(tokens, dirs, size, owned=owned, ghost_unowned=not owned)
+        if not pm.isNull():
+            return QIcon(pm)
+    except Exception:
+        pass
+    return QIcon()
+
+
 def _populate_smithing_tree(
     tree: QTreeWidget,
     summary: Dict[str, Any],
@@ -315,9 +330,13 @@ def _populate_smithing_tree(
     incomplete_only: bool = False,
 ) -> None:
     """Populate a 4-column Smithing QTreeWidget from ``forging_overlay_summary`` output."""
+    from oot_rando.tracker import game_overlay
+
     tree.clear()
     if not isinstance(summary, dict) or not summary.get("enabled"):
         return
+    from PySide6.QtCore import QSize
+    tree.setIconSize(QSize(22, 22))
     q = (query or "").strip()
     ready_brush = QBrush(QColor(STATE_COLORS["available"]))
     wait_brush = QBrush(QColor(STATE_COLORS.get("partial", COLORS["gold"])))
@@ -367,6 +386,10 @@ def _populate_smithing_tree(
             st_txt = f"0/{total_c} parts"
             brush = muted_brush
         r_item = QTreeWidgetItem([str(row.get("label") or ""), st_txt, fee_txt, req_txt])
+        rec_cands = row.get("icon_candidates") or game_overlay.forging_recipe_icons(str(row.get("id") or ""))
+        r_icon = _smithing_qicon(rec_cands, owned=bool(row.get("forged") or row.get("all_parts") or owned_c > 0), size=22)
+        if not r_icon.isNull():
+            r_item.setIcon(0, r_icon)
         for col in range(4):
             r_item.setForeground(col, brush)
         parent.addChild(r_item)
@@ -381,6 +404,10 @@ def _populate_smithing_tree(
                     str(comp.get("actor") or ""),
                 ]
             )
+            c_tok = comp.get("icon") or game_overlay.forging_component_icon(str(comp.get("actor") or comp.get("name") or ""))
+            c_icon = _smithing_qicon((c_tok,), owned=c_owned, size=20)
+            if not c_icon.isNull():
+                c_item.setIcon(0, c_icon)
             c_brush = ready_brush if c_owned else muted_brush
             for col in range(4):
                 c_item.setForeground(col, c_brush)
@@ -390,16 +417,20 @@ def _populate_smithing_tree(
     ready_rows = [r for r in (summary.get("ready_to_forge") or []) if _matches_row(r, str(r.get("smithy_label") or ""))]
     if ready_rows:
         r_grp = QTreeWidgetItem([f"Ready to Forge ({len(ready_rows)})", "Collect fee & visit smithy", "", ""])
-        ready_now_n = sum(1 for r in ready_rows if r.get("ready_now"))
-        r_grp.setIcon(0, _zone_bar_icon(ready_now_n, len(ready_rows)))
+        r_ic = _smithing_qicon(("Forge_DamascusWedge",), owned=True, size=22)
+        if not r_ic.isNull():
+            r_grp.setIcon(0, r_ic)
+        else:
+            ready_now_n = sum(1 for r in ready_rows if r.get("ready_now"))
+            r_grp.setIcon(0, _zone_bar_icon(ready_now_n, len(ready_rows)))
         tree.addTopLevelItem(r_grp)
         r_grp.setExpanded(True)
         for r in ready_rows:
             _add_recipe_node(r_grp, r)
 
-    for grp_key, grp_title in (
-        ("medigoron_recipes", "Medigoron's Smithy (Goron City — Child & Adult)"),
-        ("biggoron_recipes", "Biggoron's Forge (Death Mountain Summit — Adult)"),
+    for grp_key, grp_title, sm_tok in (
+        ("medigoron_recipes", "Medigoron's Smithy (Goron City — Child & Adult)", "Forge_Medigoron"),
+        ("biggoron_recipes", "Biggoron's Forge (Death Mountain Summit — Adult)", "Forge_Biggoron"),
     ):
         all_rows = list(summary.get(grp_key) or [])
         shown = [r for r in all_rows if _matches_row(r, grp_title)]
@@ -407,7 +438,8 @@ def _populate_smithing_tree(
             continue
         forged_n = sum(1 for r in all_rows if r.get("forged"))
         grp = QTreeWidgetItem([grp_title, f"{forged_n} / {len(all_rows)} forged", "", ""])
-        grp.setIcon(0, _zone_bar_icon(forged_n, len(all_rows)))
+        sm_ic = _smithing_qicon((sm_tok,), owned=True, size=22)
+        grp.setIcon(0, sm_ic if not sm_ic.isNull() else _zone_bar_icon(forged_n, len(all_rows)))
         tree.addTopLevelItem(grp)
         grp.setExpanded(True)
         for r in shown:
@@ -438,11 +470,21 @@ class SmithingTrackerWindow(QDialog):
         lay.setSpacing(10)
 
         top = QHBoxLayout()
-        top.setSpacing(10)
+        top.setSpacing(8)
+        self.header_icon_lbl = QLabel(self)
+        hdr_pm = _smithing_qicon(("Forge_Biggoron",), owned=True, size=24).pixmap(24, 24)
+        if not hdr_pm.isNull():
+            self.header_icon_lbl.setPixmap(hdr_pm)
+            top.addWidget(self.header_icon_lbl)
         self.header_lbl = QLabel("Smithing Tracker", self)
         self.header_lbl.setObjectName("CardHeading")
         top.addWidget(self.header_lbl, 1)
 
+        self.card_icon_lbl = QLabel(self)
+        c_pm = _smithing_qicon(("Item_ClaimCheck", "Forge_MembershipCard"), owned=True, size=20).pixmap(20, 20)
+        if not c_pm.isNull():
+            self.card_icon_lbl.setPixmap(c_pm)
+            top.addWidget(self.card_icon_lbl)
         self.card_badge_lbl = QLabel("Membership Card: —", self)
         self.card_badge_lbl.setObjectName("SmallLabel")
         top.addWidget(self.card_badge_lbl)

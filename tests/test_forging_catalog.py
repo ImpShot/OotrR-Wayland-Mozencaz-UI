@@ -20,7 +20,13 @@ NUP = os.environ.get('OOT_NUP')
 class ForgingCatalogTests(unittest.TestCase):
     def test_recipe_and_component_counts_and_uniqueness(self):
         self.assertEqual(len(forging.RECIPES), 30)
-        self.assertEqual(len(forging.COMPONENTS), 69)
+        self.assertEqual(len(forging.COMPONENTS), 84)
+        for r in forging.RECIPES:
+            expected_parts = 1 if r.id in forging.BOW_SOCKET_RECIPE_IDS else 3
+            self.assertEqual(len(r.parts), expected_parts, r.id)
+            if r.id in forging.BOW_SOCKET_RECIPE_IDS:
+                self.assertEqual(r.prereq, ('Bow', 1), r.id)
+                self.assertEqual(r.prereq_actor, 'Weapon_Range_Bow', r.id)
         recipe_ids = [r.id for r in forging.RECIPES]
         self.assertEqual(len(recipe_ids), len(set(recipe_ids)))
         comp_names = [c.name for c in forging.COMPONENTS]
@@ -50,7 +56,17 @@ class ForgingCatalogTests(unittest.TestCase):
         self.assertTrue(bunny.additive)
         self.assertEqual(bunny.smithy, 'biggoron')
         self.assertEqual(bunny.output_actor, 'Item_Mask_Bunny')
-        self.assertEqual(bunny.component_actors, ('Item_Part_BunnyA', 'Item_Part_BunnyB'))
+        self.assertEqual(bunny.component_actors, ('Item_Part_BunnyA', 'Item_Part_BunnyB', 'Item_Part_BunnyC'))
+
+        from oot_rando.paths import resource
+        from oot_rando.tracker import game_overlay
+        icons_dir = resource('gui', 'icons')
+        for r in forging.RECIPES:
+            cands = game_overlay.forging_recipe_icons(r.id)
+            self.assertTrue(any((icons_dir / f'{tok}.png').is_file() for tok in cands), (r.id, cands))
+        for c in forging.COMPONENTS:
+            tok = game_overlay.forging_component_icon(c.actor)
+            self.assertTrue((icons_dir / f'{tok}.png').is_file(), (c.actor, tok))
 
     def test_pouch_prereq_actors_g1_fix(self):
         bow_2 = forging.recipe_by_id('bow_2')
@@ -104,7 +120,7 @@ class ForgingCatalogTests(unittest.TestCase):
 
         all_on = dict(opts, multi_piece_forging=True)
         self.assertEqual(len(forging.active_recipes(all_on)), 30)
-        self.assertEqual(len(forging.active_components(all_on)), 69)
+        self.assertEqual(len(forging.active_components(all_on)), 84)
 
         scales_only = dict(
             opts,
@@ -116,7 +132,7 @@ class ForgingCatalogTests(unittest.TestCase):
             forging_elemental_arrows=False,
         )
         self.assertEqual([r.id for r in forging.active_recipes(scales_only)], ['silver_scale', 'golden_scale'])
-        self.assertEqual(len(forging.active_components(scales_only)), 5)
+        self.assertEqual(len(forging.active_components(scales_only)), 6)
 
     def test_remake_world_actor_item_mapping(self):
         for comp in forging.COMPONENTS:

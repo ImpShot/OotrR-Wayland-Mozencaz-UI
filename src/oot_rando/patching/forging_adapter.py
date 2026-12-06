@@ -58,24 +58,35 @@ def part_event_name(actor: str) -> str:
 
 def part_messages(component: forging.ForgingComponent, recipe: forging.ForgingRecipe, language: str) -> dict[str, str]:
     is_fr = language.endswith('fr')
+    is_bow_socket = recipe.id in getattr(forging, 'BOW_SOCKET_RECIPE_IDS', ())
     if is_fr:
         smithy = 'Biggoron' if component.smithy == 'biggoron' else 'Médigoron'
-        caption = f'Pièce de forge pour « {recipe.label} » chez {smithy}.'
+        if is_bow_socket:
+            caption = f'Gemme élémentaire à sertir sur votre Arc des Fées chez {smithy} ({recipe.ap_item}).'
+            get_caption = f'Apportez cette gemme à {smithy} pour l\'enchâsser sur votre Arc et débloquer : {recipe.ap_item}.'
+        else:
+            caption = f'Pièce de forge pour « {recipe.label} » chez {smithy}.'
+            get_caption = f'Apportez toutes les pièces à {smithy} pour forger : {recipe.label}.'
         return {
             'Name': component.name,
             'Caption': caption,
             'ShopCaption': caption,
             'GetMessage': f'Vous avez obtenu : {component.name} !',
-            'GetCaption': f'Apportez toutes les pièces à {smithy} pour forger : {recipe.label}.',
+            'GetCaption': get_caption,
         }
     smithy = 'Biggoron' if component.smithy == 'biggoron' else 'Medigoron'
-    caption = f'Forging component for {recipe.label} at {smithy}.'
+    if is_bow_socket:
+        caption = f'Elemental socket gemstone for your Fairy Bow at {smithy} (unlocks {recipe.ap_item}).'
+        get_caption = f'Bring this gemstone to {smithy} once you have the Fairy Bow to socket it and unlock {recipe.ap_item}.'
+    else:
+        caption = f'Forging component for {recipe.label} at {smithy}.'
+        get_caption = f'Bring all 3 components to {smithy} to forge {recipe.label}.'
     return {
         'Name': component.name,
         'Caption': caption,
         'ShopCaption': caption,
         'GetMessage': f'You got {component.name}!',
-        'GetCaption': f'Bring all components to {smithy} to forge {recipe.label}.',
+        'GetCaption': get_caption,
     }
 
 

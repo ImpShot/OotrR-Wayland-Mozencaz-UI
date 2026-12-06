@@ -18,10 +18,10 @@ NUP = os.environ.get('OOT_NUP')
 
 
 class ForgingPatchingUnitTests(unittest.TestCase):
-    def test_all_69_components_map_via_remote_actor_and_item_forms(self):
-        self.assertEqual(len(forging.COMPONENTS), 69)
+    def test_all_84_components_map_via_remote_actor_and_item_forms(self):
+        self.assertEqual(len(forging.COMPONENTS), 84)
         specs = forging_adapter.part_specs(forging.RECIPES)
-        self.assertEqual(len(specs), 69)
+        self.assertEqual(len(specs), 84)
 
         seen_actors = set()
         for part in forging.COMPONENTS:

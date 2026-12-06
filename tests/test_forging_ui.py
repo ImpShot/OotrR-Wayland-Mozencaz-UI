@@ -51,12 +51,12 @@ class ForgingUiHelpersTests(unittest.TestCase):
         standalone = dict(defaults, **rando_options.standalone_forging_overrides())
         self.assertEqual(forging_mode(standalone), "standalone")
         self.assertEqual(forging_mode_label(standalone), "Standalone (Vanilla World)")
-        self.assertEqual(forging_summary_counts(standalone), (30, 69))
+        self.assertEqual(forging_summary_counts(standalone), (30, 84))
 
         integrated = dict(defaults, multi_piece_forging=True, shuffle_chests=True)
         self.assertEqual(forging_mode(integrated), "integrated")
         self.assertEqual(forging_mode_label(integrated), "Integrated with Randomizer")
-        self.assertEqual(forging_summary_counts(integrated), (30, 69))
+        self.assertEqual(forging_summary_counts(integrated), (30, 84))
 
         medi = forging_digest_rows(integrated, smithy="medigoron")
         big = forging_digest_rows(integrated, smithy="biggoron")
@@ -120,7 +120,7 @@ class ForgingQtWidgetTests(unittest.TestCase):
         # Enable master toggle -> Integrated (default shuffle_chests=True)
         page.master_cb.setChecked(True)
         self.assertEqual(page.mode_pill.text(), "Integrated with Randomizer")
-        self.assertIn("30 recipes / 69 components active", page.counts_lbl.text())
+        self.assertIn("30 recipes / 84 components active", page.counts_lbl.text())
         self.assertEqual(len(page._medigoron_rows) + len(page._biggoron_rows), 30)
 
         # Switch to Standalone -> applies standalone_forging_overrides
@@ -131,7 +131,7 @@ class ForgingQtWidgetTests(unittest.TestCase):
 
         # Toggle a category off -> counts update live
         page.category_cbs["forging_scales"].setChecked(False)
-        self.assertIn("28 recipes / 64 components active", page.counts_lbl.text())
+        self.assertIn("28 recipes / 78 components active", page.counts_lbl.text())
 
         # Cost tier high & Membership Card off
         idx_high = page.cost_tier_combo.findData("high")
@@ -246,6 +246,7 @@ class ForgingTrackerOverlayDebuggerTests(unittest.TestCase):
             "bool": {
                 murmur3("IsGet.Item_Part_SilverScA"): True,
                 murmur3("IsGet.Item_Part_SilverScB"): True,
+                murmur3("IsGet.Item_Part_SilverScC"): True,
                 murmur3("IsGet.Item_Part_BombBag2A"): True,  # consumed after craft (StockNum=0)
                 murmur3("RandoCraft.bomb_bag_2"): True,
                 murmur3("IsGet.Item_ClaimCheck"): True,
@@ -253,6 +254,7 @@ class ForgingTrackerOverlayDebuggerTests(unittest.TestCase):
             "int": {
                 murmur3("PouchData.Item_Part_SilverScA.StockNum"): 1,
                 murmur3("PouchData.Item_Part_SilverScB.StockNum"): 1,
+                murmur3("PouchData.Item_Part_SilverScC.StockNum"): 1,
                 murmur3("PouchData.Item_Part_BombBag2A.StockNum"): 0,
             },
         }
@@ -276,7 +278,7 @@ class ForgingTrackerOverlayDebuggerTests(unittest.TestCase):
         tracked = {c.name for c in forging.COMPONENTS} | {f"RandoCraft.{r.id}" for r in forging.RECIPES}
         model = game_overlay.overlay_model(counts, known, tracked, [], {})
         self.assertTrue(model["forging"]["enabled"])
-        self.assertEqual(model["forging"]["held_count"], 2)
+        self.assertEqual(model["forging"]["held_count"], 3)
         self.assertEqual(model["forging"]["crafted_count"], 1)
         self.assertEqual(model["forging"]["total_recipes"], 30)
         self.assertIn(silver.label, model["forging"]["ready_recipes"])
@@ -343,9 +345,10 @@ class ForgingTrackerOverlayDebuggerTests(unittest.TestCase):
             forging_cost_tier="high",
         )
         counts = {
-            # Medigoron: Silver Scale ready_now (cost high = 200 -> Child Wallet 0 OK)
+            # Medigoron: Silver Scale ready_now (cost high = 180 -> Child Wallet 0 OK)
             silver.components[0]: 1,
             silver.components[1]: 1,
+            silver.components[2]: 1,
             # Biggoron: Giant Bomb Bag (bomb_bag_3) has all parts, needs prereq + Membership Card + Adult Wallet
             bomb3.components[0]: 1,
             bomb3.components[1]: 1,
@@ -413,6 +416,7 @@ class ForgingTrackerOverlayDebuggerTests(unittest.TestCase):
         counts = {
             silver.components[0]: 1,
             silver.components[1]: 1,
+            silver.components[2]: 1,
             gold.components[0]: 1,
             "RandoCraft.bomb_bag_2": 1,
             "Claim Check": 1,

@@ -112,8 +112,171 @@ def icon_name(item, level):
     return names[min(max(level, 1), len(names)) - 1]
 
 
+FORGING_ROMFS_ICONS = (
+    'Item_ClaimCheck',
+    'Item_StickBag_Medium',
+    'Item_StickBag_Large',
+    'Item_NutBag_Medium',
+    'Item_NutBag_Large',
+    'Armor_Child_Mask_Bunny',
+    'Item_Wallet_Small',
+)
+
+SMITHY_ICONS = {
+    'medigoron': 'Forge_Medigoron',
+    'biggoron': 'Forge_Biggoron',
+}
+
+MEMBERSHIP_CARD_ICONS = ('Item_ClaimCheck', 'Forge_MembershipCard')
+
+RECIPE_ICONS = {
+    'bomb_bag_1': ('Item_BombBag_Small', 'Forge_HidePouch'),
+    'bomb_bag_2': ('Item_BombBag_Medium', 'Forge_HidePouch'),
+    'bomb_bag_3': ('Item_BombBag_Large', 'Forge_BlastPowder'),
+    'bow_1': ('Weapon_Range_Bow', 'Forge_BowStave'),
+    'bow_2': ('Item_Quiver_Medium', 'Forge_QuiverTube'),
+    'bow_3': ('Item_Quiver_Large', 'Forge_ForestLeather'),
+    'slingshot_1': ('Weapon_Range_SlingShot', 'Forge_SlingshotYoke'),
+    'slingshot_2': ('Item_BulletBag_Medium', 'Forge_WovenSack'),
+    'slingshot_3': ('Item_BulletBag_Large', 'Forge_GoldScalePlate'),
+    'stick_2': ('Item_StickBag_Medium', 'Forge_SlingshotYoke'),
+    'stick_3': ('Item_StickBag_Large', 'Forge_IronwoodHaft'),
+    'nut_2': ('Item_NutBag_Medium', 'Forge_WovenSack'),
+    'nut_3': ('Item_NutBag_Large', 'Forge_ObsidianClasp'),
+    'silver_scale': ('Item_Scale_Silver', 'Forge_SilverScalePlate'),
+    'golden_scale': ('Item_Scale_Gold', 'Forge_GoldScalePlate'),
+    'boomerang': ('Item_Boomerang', 'Forge_CrescentWing'),
+    'hookshot_1': ('Item_Hookshot', 'Forge_GrappleClaw'),
+    'longshot': ('Item_Longshot', 'Forge_GrappleClaw'),
+    'lens': ('Armor_GlassTruth', 'Forge_CrystalLens'),
+    'hammer': ('Item_Hammer', 'Forge_MeteoriteHead'),
+    'mirror_shield': ('Weapon_Shield_Mirror', 'Forge_MirrorGlass'),
+    'iron_boots': ('Armor_Adult_HeavyBoot', 'Forge_IronBootsPlate'),
+    'hover_boots': ('Armor_Adult_HoverBoot', 'Forge_WingedAnklet'),
+    'adult_bunny_hood': ('Armor_Child_Mask_Bunny', 'Forge_BunnyEars'),
+    'dins_fire': ('Item_DinFire', 'Forge_FairyCore_Fire'),
+    'farores_wind': ('Item_FaroreWind', 'Forge_FairyCore_Wind'),
+    'nayrus_love': ('Item_NayruLove', 'Forge_FairyCore_Water'),
+    'fire_arrows': ('Item_Arrow_Fire', 'Forge_BowGem_Fire'),
+    'ice_arrows': ('Item_Arrow_Ice', 'Forge_BowGem_Ice'),
+    'light_arrows': ('Item_Arrow_Light', 'Forge_BowGem_Light'),
+}
+
+COMPONENT_ICONS = {
+    # Bag & Quiver capacity upgrades
+    'Item_Part_BombBag2A': 'Forge_HidePouch',
+    'Item_Part_BombBag2B': 'Forge_BlastPowder',
+    'Item_Part_BombBag2C': 'Forge_BrassBuckle',
+    'Item_Part_BombBag3A': 'Forge_HidePouch',
+    'Item_Part_BombBag3B': 'Forge_BlastPowder',
+    'Item_Part_BombBag3C': 'Forge_RubyClasp',
+    'Item_Part_Quiver2A': 'Forge_QuiverTube',
+    'Item_Part_Quiver2B': 'Forge_LeatherStrap',
+    'Item_Part_Quiver2C': 'Forge_BrassBuckle',
+    'Item_Part_Quiver3A': 'Forge_ForestLeather',
+    'Item_Part_Quiver3B': 'Forge_QuiverTube',
+    'Item_Part_Quiver3C': 'Forge_SageFeather',
+    'Item_Part_Bullet2A': 'Forge_WovenSack',
+    'Item_Part_Bullet2B': 'Forge_SinewCord',
+    'Item_Part_Bullet2C': 'Forge_LeatherStrap',
+    'Item_Part_Bullet3A': 'Forge_GoldScalePlate',
+    'Item_Part_Bullet3B': 'Forge_ElvenSilk',
+    'Item_Part_Bullet3C': 'Forge_BalanceGem',
+    'Item_Part_Stick2A': 'Forge_SlingshotYoke',
+    'Item_Part_Stick2B': 'Forge_LeatherStrap',
+    'Item_Part_Stick2C': 'Forge_BrassBuckle',
+    'Item_Part_Stick3A': 'Forge_IronwoodHaft',
+    'Item_Part_Stick3B': 'Forge_SinewCord',
+    'Item_Part_Stick3C': 'Forge_HidePouch',
+    'Item_Part_Nut2A': 'Forge_WovenSack',
+    'Item_Part_Nut2B': 'Forge_BrassBuckle',
+    'Item_Part_Nut2C': 'Forge_SinewCord',
+    'Item_Part_Nut3A': 'Forge_WovenSack',
+    'Item_Part_Nut3B': 'Forge_ObsidianClasp',
+    'Item_Part_Nut3C': 'Forge_ElvenSilk',
+    # Zora Scales
+    'Item_Part_SilverScA': 'Forge_SilverScalePlate',
+    'Item_Part_SilverScB': 'Forge_FinBacking',
+    'Item_Part_SilverScC': 'Forge_ZoraPearl',
+    'Item_Part_GoldScA': 'Forge_GoldScalePlate',
+    'Item_Part_GoldScB': 'Forge_ZoraPearl',
+    'Item_Part_GoldScC': 'Forge_FairyCore_Water',
+    # Core progression gear
+    'Item_Part_Sling1A': 'Forge_SlingshotYoke',
+    'Item_Part_Sling1B': 'Forge_SinewCord',
+    'Item_Part_Sling1C': 'Forge_WovenSack',
+    'Item_Part_BoomA': 'Forge_CrescentWing',
+    'Item_Part_BoomB': 'Forge_BalanceGem',
+    'Item_Part_BoomC': 'Forge_BrassBuckle',
+    'Item_Part_BombBag1A': 'Forge_HidePouch',
+    'Item_Part_BombBag1B': 'Forge_BlastPowder',
+    'Item_Part_BombBag1C': 'Forge_SinewCord',
+    'Item_Part_Bow1A': 'Forge_BowStave',
+    'Item_Part_Bow1B': 'Forge_SinewCord',
+    'Item_Part_Bow1C': 'Forge_BowSight',
+    'Item_Part_Hook1A': 'Forge_GrappleClaw',
+    'Item_Part_Hook1B': 'Forge_ChainCoil',
+    'Item_Part_Hook1C': 'Forge_RecoilSpring',
+    'Item_Part_LensA': 'Forge_CrystalLens',
+    'Item_Part_LensB': 'Forge_SpellSeal_Ruby',
+    'Item_Part_LensC': 'Forge_IronwoodHaft',
+    'Item_Part_Hook2A': 'Forge_GrappleClaw',
+    'Item_Part_Hook2B': 'Forge_ChainCoil',
+    'Item_Part_Hook2C': 'Forge_RecoilSpring',
+    'Item_Part_HammerA': 'Forge_MeteoriteHead',
+    'Item_Part_HammerB': 'Forge_IronwoodHaft',
+    'Item_Part_HammerC': 'Forge_DamascusWedge',
+    'Item_Part_MirrorA': 'Forge_MirrorGlass',
+    'Item_Part_MirrorB': 'Forge_RubyClasp',
+    'Item_Part_MirrorC': 'Forge_LeatherStrap',
+    'Item_Part_IronBtA': 'Forge_IronBootsPlate',
+    'Item_Part_IronBtB': 'Forge_LeadSole',
+    'Item_Part_IronBtC': 'Forge_BrassBuckle',
+    'Item_Part_HoverBtA': 'Forge_HoverInsole',
+    'Item_Part_HoverBtB': 'Forge_WingedAnklet',
+    'Item_Part_HoverBtC': 'Forge_HoverHeel',
+    'Item_Part_BunnyA': 'Forge_BunnyEars',
+    'Item_Part_BunnyB': 'Forge_ObsidianClasp',
+    'Item_Part_BunnyC': 'Forge_ElvenSilk',
+    # Fairy spells
+    'Item_Part_DinFireA': 'Forge_FairyCore_Fire',
+    'Item_Part_DinFireB': 'Forge_SpellSeal_Ruby',
+    'Item_Part_DinFireC': 'Forge_FireOilVial',
+    'Item_Part_FaroreA': 'Forge_FairyCore_Wind',
+    'Item_Part_FaroreB': 'Forge_SpellSeal_Emerald',
+    'Item_Part_FaroreC': 'Forge_SageFeather',
+    'Item_Part_NayruA': 'Forge_FairyCore_Water',
+    'Item_Part_NayruB': 'Forge_SpellSeal_Sapphire',
+    'Item_Part_NayruC': 'Forge_CrystalLens',
+    # Bow elemental socket gemstones
+    'Item_Part_BowGemF': 'Forge_BowGem_Fire',
+    'Item_Part_BowGemI': 'Forge_BowGem_Ice',
+    'Item_Part_BowGemL': 'Forge_BowGem_Light',
+}
+
+
+def forging_recipe_icons(recipe_id: str) -> tuple[str, ...]:
+    """Return ordered icon token candidates ``(romfs_icon, bundled_fallback, ...)`` for ``recipe_id``."""
+    return RECIPE_ICONS.get(str(recipe_id), ('Forge_Medigoron',))
+
+
+def forging_component_icon(actor_or_name: str) -> str:
+    """Return bundled custom icon token ``Forge_*`` for a component actor or display name."""
+    key = str(actor_or_name or '').strip()
+    if key in COMPONENT_ICONS:
+        return COMPONENT_ICONS[key]
+    comp = forging.component_by_name(key)
+    if comp is not None and comp.actor in COMPONENT_ICONS:
+        return COMPONENT_ICONS[comp.actor]
+    return 'Forge_DamascusWedge'
+
+
 def all_icon_names():
-    return sorted({name for names in ICONS.values() for name in names} | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
+    return sorted(
+        {name for names in ICONS.values() for name in names}
+        | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'}
+        | set(FORGING_ROMFS_ICONS)
+    )
 
 
 def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
@@ -934,6 +1097,7 @@ def forging_overlay_summary(counts, tracked, options=None):
                 'name': part.name,
                 'actor': part.actor,
                 'owned': owned,
+                'icon': forging_component_icon(part.actor),
             })
         total_count = len(comp_rows)
         all_parts = (total_count > 0 and owned_count >= total_count)
@@ -976,6 +1140,7 @@ def forging_overlay_summary(counts, tracked, options=None):
             status = 'unstarted'
             status_note = f'0/{total_count} parts'
 
+        rec_icons = forging_recipe_icons(recipe.id)
         row = {
             'id': recipe.id,
             'label': recipe.label,
@@ -983,6 +1148,9 @@ def forging_overlay_summary(counts, tracked, options=None):
             'category': recipe.category,
             'smithy': recipe.smithy,
             'smithy_label': _SMITHY_LABELS.get(recipe.smithy, recipe.smithy.title()),
+            'smithy_icon': SMITHY_ICONS.get(recipe.smithy, 'Forge_Medigoron'),
+            'icon': rec_icons[0] if rec_icons else '',
+            'icon_candidates': rec_icons,
             'cost': cost,
             'wallet_tier': w_tier,
             'wallet_label': w_label,
@@ -1049,6 +1217,8 @@ def forging_overlay_summary(counts, tracked, options=None):
         'biggoron_recipes': biggoron_recipes,
         'membership_card': membership_card,
         'membership_required': membership_required,
+        'membership_icon_candidates': MEMBERSHIP_CARD_ICONS,
+        'smithy_icons': dict(SMITHY_ICONS),
         'wallet_tier': wallet_level,
         'wallet_label': _WALLET_LABELS.get(min(2, wallet_level), f'Wallet {wallet_level}'),
         'rupees': rupees,

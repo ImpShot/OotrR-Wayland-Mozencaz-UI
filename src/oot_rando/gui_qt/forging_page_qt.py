@@ -1,4 +1,5 @@
 # Dedicated Multi-Piece Smithy Forging tab for OoT Randomizer Qt shell.
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
@@ -16,6 +17,10 @@ from PySide6.QtWidgets import (
 )
 
 from oot_rando.catalog import forging
+from oot_rando.gui.party_save_card import _icon_search_dirs
+from oot_rando.gui_qt.game_overlay_qt import _resolve_hud_icon_candidates
+from oot_rando.paths import state_dir
+from oot_rando.tracker import game_overlay
 from oot_rando.gui_qt.state import QtAppState
 from oot_rando.gui_qt.theme_qt import COLORS
 from oot_rando.logic import rando_options
@@ -107,6 +112,9 @@ def forging_digest_rows(options: Dict[str, Any], smithy: Optional[str] = None) -
                 "wallet_tier": w_tier,
                 "wallet_badge": WALLET_BADGES.get(w_tier, "Giant's Wallet (1000)"),
                 "components": recipe.components,
+                "component_actors": recipe.component_actors,
+                "icon_candidates": game_overlay.forging_recipe_icons(recipe.id),
+                "part_icons": tuple(game_overlay.forging_component_icon(a) for a in recipe.component_actors),
                 "bonus_badges": list(BONUS_BADGES.get(recipe.id, ())),
                 "active": master_on and cat_on,
             }
@@ -298,6 +306,12 @@ class ForgingPageQt(QWidget):
         medi_lay.setSpacing(8)
 
         medi_hdr_row = QHBoxLayout()
+        medi_hdr_row.setSpacing(8)
+        medi_ic = QLabel(medi_card)
+        medi_pm = _resolve_hud_icon_candidates(("Forge_Medigoron",), [Path(d) for d in _icon_search_dirs(state_dir() / "icons")], 26, owned=True)
+        if not medi_pm.isNull():
+            medi_ic.setPixmap(medi_pm)
+            medi_hdr_row.addWidget(medi_ic)
         medi_title = QLabel("Medigoron's Smithy", medi_card)
         medi_title.setObjectName("CardHeading")
         medi_hdr_row.addWidget(medi_title, 1)
@@ -335,6 +349,12 @@ class ForgingPageQt(QWidget):
         big_lay.setSpacing(8)
 
         big_hdr_row = QHBoxLayout()
+        big_hdr_row.setSpacing(8)
+        big_ic = QLabel(big_card)
+        big_pm = _resolve_hud_icon_candidates(("Forge_Biggoron",), [Path(d) for d in _icon_search_dirs(state_dir() / "icons")], 26, owned=True)
+        if not big_pm.isNull():
+            big_ic.setPixmap(big_pm)
+            big_hdr_row.addWidget(big_ic)
         big_title = QLabel("Biggoron's Forge", big_card)
         big_title.setObjectName("CardHeading")
         big_hdr_row.addWidget(big_title, 1)
@@ -447,6 +467,7 @@ class ForgingPageQt(QWidget):
             lay.addWidget(empty)
             return
 
+        dirs = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
         for row in rows:
             active = bool(row["active"])
             card = QFrame(host)
@@ -461,6 +482,12 @@ class ForgingPageQt(QWidget):
 
             top = QHBoxLayout()
             top.setSpacing(6)
+            rec_pm = _resolve_hud_icon_candidates(row.get("icon_candidates") or (), dirs, 22, owned=active, ghost_unowned=not active)
+            if not rec_pm.isNull():
+                ic_lbl = QLabel(card)
+                ic_lbl.setPixmap(rec_pm)
+                ic_lbl.setStyleSheet("background: transparent; border: none;")
+                top.addWidget(ic_lbl)
             name_lbl = QLabel(row["label"], card)
             name_lbl.setStyleSheet(
                 f"font-weight: 700; color: {COLORS['text'] if active else COLORS['muted']}; background: transparent; border: none;"
@@ -488,12 +515,23 @@ class ForgingPageQt(QWidget):
             prereq_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-size: 8.5pt; background: transparent; border: none;")
             c_lay.addWidget(prereq_lbl)
 
-            comps_lbl = QLabel("Components: " + ", ".join(row["components"]), card)
-            comps_lbl.setWordWrap(True)
-            comps_lbl.setStyleSheet(
-                f"color: {COLORS['text'] if active else COLORS['muted']}; font-size: 9pt; background: transparent; border: none;"
-            )
-            c_lay.addWidget(comps_lbl)
+            comps_row = QHBoxLayout()
+            comps_row.setSpacing(6)
+            for c_name, p_tok in zip(row["components"], row.get("part_icons") or ()):
+                p_pm = _resolve_hud_icon_candidates((p_tok,), dirs, 18, owned=active, ghost_unowned=not active)
+                if not p_pm.isNull():
+                    p_ic = QLabel(card)
+                    p_ic.setPixmap(p_pm)
+                    p_ic.setToolTip(c_name)
+                    p_ic.setStyleSheet("background: transparent; border: none;")
+                    comps_row.addWidget(p_ic)
+                p_lbl = QLabel(c_name, card)
+                p_lbl.setStyleSheet(
+                    f"color: {COLORS['text'] if active else COLORS['muted']}; font-size: 8.8pt; background: transparent; border: none;"
+                )
+                comps_row.addWidget(p_lbl)
+            comps_row.addStretch(1)
+            c_lay.addLayout(comps_row)
 
             if row["bonus_badges"]:
                 b_row = QHBoxLayout()

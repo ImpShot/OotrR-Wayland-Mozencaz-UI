@@ -68,7 +68,7 @@ class ForgingToggleAndCatalogAcceptanceTests(unittest.TestCase):
 
     def test_recipe_catalog_smithy_tiers_categories_and_safety(self):
         self.assertEqual(len(forging.RECIPES), 30)
-        self.assertEqual(len(forging.COMPONENTS), 69)
+        self.assertEqual(len(forging.COMPONENTS), 84)
 
         # 2nd-tier bag upgrades @ Medigoron, 3rd/final-tier bag upgrades @ Biggoron
         bag_medigoron = {'bomb_bag_2', 'bow_2', 'slingshot_2', 'stick_2', 'nut_2'}
@@ -216,6 +216,7 @@ class ForgingLogicAcceptanceTests(unittest.TestCase):
         # Adult with Death Mountain Summit access unlocks Biggoron recipes (once prereqs met)
         adult_summit = _adult_summit_access(**{
             'Bomb Bag': 2,
+            'Bow': 1,
             'Progressive Scale': 1,
             'Progressive Wallet': 2,
             **all_parts,
@@ -242,7 +243,7 @@ class ForgingLogicAcceptanceTests(unittest.TestCase):
                 self.assertEqual(forging.wallet_tier(forging.recipe_cost(r, tier)), needed_wallets)
                 placements = {f'Craft|{rid}': r.ap_item}
                 base = _adult_summit_access(
-                    **{'Progressive Strength Upgrade': 1, 'Progressive Scale': 1, **{c: 1 for c in r.components}}
+                    **{'Bow': 1, 'Progressive Strength Upgrade': 1, 'Progressive Scale': 1, **{c: 1 for c in r.components}}
                 )
                 if needed_wallets > 0:
                     low_state = dict(base, **{'Progressive Wallet': needed_wallets - 1})
@@ -423,7 +424,7 @@ class ForgingSeedGenerationAcceptanceTests(unittest.TestCase):
                     self.world, opts, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
                     f'acc-standalone-{tier}', True, extra=copy.deepcopy(self.extra),
                 )
-                self.assertEqual(len(res['placements']), 69)
+                self.assertEqual(len(res['placements']), 84)
                 self._check_no_unsplit_leaks(opts, res, prep.base)
 
                 # Every shuffled entry in Standalone mode must be either an intercepted craftable or a vanilla junk chest
@@ -825,6 +826,7 @@ class ForgingTrackerUiBridgeAcceptanceTests(unittest.TestCase):
         counts = {
             'Tarnished Silver Scale': 1,
             'Polished Fin Backing': 1,
+            'River Shell Core': 1,
             'Gilded Scale Plate': 1,
             'Zora River Pearl': 1,
             'Abyssal Buoyancy Core': 1,
@@ -859,11 +861,13 @@ class ForgingTrackerUiBridgeAcceptanceTests(unittest.TestCase):
         stick_rec = forging.RECIPES_BY_ID['stick_2']
         bomb1_a = forging.COMPONENTS_BY_ACTOR['Item_Part_BombBag1A']
         bomb1_b = forging.COMPONENTS_BY_ACTOR['Item_Part_BombBag1B']
+        bomb1_c = forging.COMPONENTS_BY_ACTOR['Item_Part_BombBag1C']
         snap = {
             'bool': {auto_tracker._FORGING_CRAFT_HASHES[stick_rec]: True},
             'int': {
                 auto_tracker._FORGING_STOCK_HASHES[bomb1_a]: 1,
                 auto_tracker._FORGING_STOCK_HASHES[bomb1_b]: 1,
+                auto_tracker._FORGING_STOCK_HASHES[bomb1_c]: 1,
             },
         }
         prog = auto_tracker.resolve_forging_progress(
@@ -873,7 +877,10 @@ class ForgingTrackerUiBridgeAcceptanceTests(unittest.TestCase):
         )
         self.assertTrue(prog['enabled'])
         self.assertEqual(prog['crafted_recipes'], ['stick_2'])
-        self.assertEqual(prog['held_components'], {'Dodongo Hide Pouch': 1, 'Sulfur Igniter': 1})
+        self.assertEqual(
+            prog['held_components'],
+            {'Dodongo Hide Pouch': 1, 'Sulfur Igniter': 1, 'Braided Fuse Cord': 1},
+        )
         self.assertEqual([r['id'] for r in prog['ready_to_forge']], ['bomb_bag_1'])
         self.assertTrue(prog['ready_to_forge'][0]['ready_now'])
 
@@ -903,6 +910,7 @@ class ForgingTrackerUiBridgeAcceptanceTests(unittest.TestCase):
                     {
                         'Tarnished Silver Scale': 1,
                         'Polished Fin Backing': 1,
+                        'River Shell Core': 1,
                         'Goron Meteorite Head': 1,
                         'RandoCraft.stick_2': 1,
                     },
@@ -990,12 +998,14 @@ class ForgingTrackerUiBridgeAcceptanceTests(unittest.TestCase):
                 stick_rec = forging.RECIPES_BY_ID['stick_2']
                 bomb1_a = forging.COMPONENTS_BY_ACTOR['Item_Part_BombBag1A']
                 bomb1_b = forging.COMPONENTS_BY_ACTOR['Item_Part_BombBag1B']
+                bomb1_c = forging.COMPONENTS_BY_ACTOR['Item_Part_BombBag1C']
                 gold_a = forging.COMPONENTS_BY_ACTOR['Item_Part_GoldScA']
                 snap = {
                     'bool': {auto_tracker._FORGING_CRAFT_HASHES[stick_rec]: True},
                     'int': {
                         auto_tracker._FORGING_STOCK_HASHES[bomb1_a]: 1,
                         auto_tracker._FORGING_STOCK_HASHES[bomb1_b]: 1,
+                        auto_tracker._FORGING_STOCK_HASHES[bomb1_c]: 1,
                         auto_tracker._FORGING_STOCK_HASHES[gold_a]: 1,
                     },
                 }

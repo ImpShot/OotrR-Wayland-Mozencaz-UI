@@ -38,7 +38,7 @@ from oot_rando.randomizer.full_randomizer import starting_unsupported
 from oot_rando.randomizer.full_randomizer import vname
 
 GAME = 'OoT Remake'
-CATALOG_VERSION = 4   # 4: multi-piece smithy forging catalog items & options
+CATALOG_VERSION = 5   # 5: 3-ingredient forging recipes & 4-version Bow gemstone sockets
 PATCH_FORMAT = 'oot-remake-archipelago'
 PATCH_VERSION = 1
 PATCH_SUFFIX = '.aprmk'

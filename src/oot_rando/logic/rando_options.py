@@ -380,8 +380,9 @@ OPTIONS = [
     Option('forging_fairy_spells', 'Forging', 'Forge Great Fairy spells', ((False, OK), (True, OK)), True,
            'Splits Din\'s Fire, Farore\'s Wind (Medigoron), and Nayru\'s Love (Biggoron) into forging components.',
            kind='bool'),
-    Option('forging_elemental_arrows', 'Forging', 'Forge elemental arrows', ((False, OK), (True, OK)), True,
-           'Splits Fire Arrows (Medigoron), Ice Arrows, and Light Arrows (Biggoron) into forging components.',
+    Option('forging_elemental_arrows', 'Forging', 'Socket Bow elemental gemstones', ((False, OK), (True, OK)), True,
+           'Upgrades the Fairy Bow up to 3 times by socketing a single gemstone per element — Fire Gem (Medigoron), '
+           'Ice Gem, and Light Gem (Biggoron) — unlocking and granting Fire, Ice, and Light Arrows.',
            kind='bool'),
     Option('forging_membership_card', 'Forging', 'Biggoron Membership Card (Claim Check)',
            ((False, OK), (True, OK)), True,
