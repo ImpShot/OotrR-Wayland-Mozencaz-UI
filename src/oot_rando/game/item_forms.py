@@ -57,7 +57,8 @@ NATIVE_WORLD = {
     'TBox_DekuNutBundle': 'Obj_DekuNut', 'TBox_DekuSeedBundle': 'Obj_DekuSeed',
     'TBox_ArrowBundle_Small': 'Obj_ArrowBundle_Small', 'TBox_ArrowBundle_Medium': 'Obj_ArrowBundle_Medium',
     'TBox_ArrowBundle_Large': 'Obj_ArrowBundle_Large', 'Item_BombchuBundle_Small': 'Obj_Bombchu',
-    'Tbox_MagicJar_Large': 'Obj_MagicJar_Large', 'Item_ScrubBusinessSeed': 'Obj_ScrubBusinessSeed',
+    'Tbox_MagicJar_Large': 'Obj_MagicJar_Large', 'Obj_MagicJar_Small': 'Obj_MagicJar_Small',
+    'Item_ScrubBusinessSeed': 'Obj_ScrubBusinessSeed',
 }
 # Native world pickups found in maps or drop fields → canonical actor.
 WORLD_CANONICAL = {world: canonical for canonical, world in NATIVE_WORLD.items()}
@@ -111,6 +112,7 @@ MODEL_BOTTOM = {
 # boss keys, maps and compasses with the native dungeon items, songs with Sheik's
 # harp (patching/song_models.py: placed in a chest or as a pickup).
 MODEL_PREFIXES = (('Item_Soul_', 'Obj_Spirit_Poe'), ('Item_Part_', 'Obj_Spirit_Poe'),
+                  ('Item_Rando_Nothing', 'Obj_Spirit_Poe'),
                   ('Item_AP_', 'Item_Medal_Fire'),
                   ('Item_KeyRing_', 'Item_Dungeon_SmallKey'), ('Item_BossKey_', 'Item_Dungeon_BossKey'),
                   ('Item_Map_', 'Item_Dungeon_Map'), ('Item_Compass_', 'Item_Dungeon_Compass'),

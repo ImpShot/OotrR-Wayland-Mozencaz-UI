@@ -17,6 +17,7 @@ from collections import Counter
 import copy
 import hashlib
 import json
+from oot_rando.catalog.filler_drops import SYNTHETIC_CATALOG_ITEMS
 from oot_rando.game.extra_sources import area_locations
 from oot_rando.game.remake_world import PROGRESSIVE
 from oot_rando.game.remake_world import source_age
@@ -197,7 +198,7 @@ def _catalog_variants():
 def build_catalog(data, groups, enemies, extra, game_build, progress=None):
     """Catalog shipped in the apworld. ``data`` is a :class:`World`."""
     report = progress or (lambda message: None)
-    names, items = {}, set(data.item_table)
+    names, items = {}, set(data.item_table) | set(SYNTHETIC_CATALOG_ITEMS)
     for index, options in enumerate(_catalog_variants()):
         report(f'Catalog: option set {index + 1}/8')
         c = prepare(data, options, copy.deepcopy(groups), copy.deepcopy(enemies), 'catalog', True,

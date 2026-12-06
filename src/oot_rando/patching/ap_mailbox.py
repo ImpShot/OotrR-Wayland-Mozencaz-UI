@@ -199,7 +199,8 @@ def key_items(items):
 
 CONSUMABLE_PREFIXES = ('Rupee (', 'Rupees (', 'Deku Nuts (', 'Deku Stick (', 'Deku Seeds (', 'Bombs (',
                        'Bombchus (', 'Arrows (')
-CONSUMABLES = ('Recovery Heart', 'Remake: Magic Jar', 'Remake: Scrub Seed')
+CONSUMABLES = ('Recovery Heart', 'Remake: Magic Jar', 'Remake: Small Magic Jar',
+               'Remake: Scrub Seed', 'Remake: Nothing')
 
 
 def is_consumable(item):

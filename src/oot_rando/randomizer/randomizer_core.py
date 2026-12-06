@@ -77,7 +77,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 16
+PATCH_REVISION = 17
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -1403,9 +1403,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     for resource, edits in presence_changes(plan['souls']['edits'] + plan['souls'].get('door_edits', []),
                                             {path: maps[path]['root'] for path in maps}).items():
         changes[resource].extend(edits)
+    from oot_rando.catalog.filler_drops import NOTHING_ACTOR
     actors = {p['after'] for p in plan['placements'] + natives} - {p['before'] for p in plan['placements']}
     for actor in sorted(actors):
-        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_', 'Item_Part_')) or is_derived(actor) or actor in repeatable_actors
+        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_', 'Item_Part_')) or actor == NOTHING_ACTOR
+                or is_derived(actor) or actor in repeatable_actors
                 or _is_key_actor(actor) or is_token(actor)
                 or (settings.full.get('shuffle_master_sword') and actor == MASTER_SWORD_ACTOR)):
             continue
@@ -1489,6 +1491,21 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             ap_modified, ap_new = build_ap_files(ap_read, ap_items, messages)
             modified.update(ap_modified)
             new.update(ap_new)
+    has_nothing = (
+        any(_reward(p) == NOTHING_ACTOR for p in plan['placements'])
+        or any(r.get('actor') == NOTHING_ACTOR for r in ap_records(settings))
+    )
+    if has_nothing:
+        from oot_rando.patching.nothing_item import build_nothing_files
+        report('Building Nothing dummy reward actor…')
+        messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+        def nothing_read(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        nothing_modified, nothing_new = build_nothing_files(nothing_read, messages)
+        modified.update(nothing_modified)
+        new.update(nothing_new)
     # Songs in chests or as pickups (and song fake traps): drawn as Sheik's harp in their colour
     # (patching/song_models.py). Built before fake_traps so song traps inherit the tinted harp model.
     from oot_rando.catalog.traps import actor_trap, is_trap_actor, model_actor

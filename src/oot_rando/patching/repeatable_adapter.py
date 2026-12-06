@@ -61,7 +61,7 @@ MINOR_LARGE_PREFIXES = ('Item_BombchuBundle_',)
 MINOR_PREFIXES = ('TBox_Rupee_', 'TBox_ArrowBundle_', 'TBox_DekuNutBundle', 'TBox_DekuSeedBundle',
                   'Item_BombBundle_', 'Item_DekuStickBundle_', 'Item_BombchuBundle_', 'Tbox_MagicJar_',
                   'Item_ScrubBusinessSeed')
-MINOR_ACTORS = frozenset(('Obj_Heart',))   # recovery heart (not a piece nor a container)
+MINOR_ACTORS = frozenset(('Obj_Heart', 'Obj_MagicJar_Small'))   # recovery heart / small magic jar
 SHOP_ONCE_PREFIX = 'Shop_RandoOnce_'
 SHOP_AI_MEMBER = 'AI/Shop_Item_Base.root.ainb'
 SHOP_EVENT_MEMBER = 'AI/NpcCommon.event.root.ainb'

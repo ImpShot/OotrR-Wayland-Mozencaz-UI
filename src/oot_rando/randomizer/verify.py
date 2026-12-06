@@ -1297,17 +1297,20 @@ def verify(nup_path, seed_dir):
     # Actors.
     derived = set()
     master_actors = {MASTER_SWORD_ACTOR} if manifest['settings']['full'].get('shuffle_master_sword') else set()
+    from oot_rando.catalog.filler_drops import NOTHING_ACTOR
     once_actors = {r['actor']: r for r in tracking.get('repeatables', [])}
     for placement in full:
         actor = placement['actor']
         if actor in once_actors:
             derived.add(actor)
             canonical = once_actors[actor]['canonical']
-            if canonical.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_key_actor(canonical) or is_token(canonical):
+            if (canonical.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or canonical == NOTHING_ACTOR
+                    or is_key_actor(canonical) or is_token(canonical)):
                 soul_actors.add(canonical)
             elif canonical.startswith('Item_Part_') and canonical not in expected_part_actors:
                 raise ValueError('Unexpected forging part actor: ' + canonical)
-        elif actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_key_actor(actor) or is_token(actor):
+        elif (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or actor == NOTHING_ACTOR
+                or is_key_actor(actor) or is_token(actor)):
             soul_actors.add(actor)
         elif actor.startswith('Item_Part_'):
             if actor not in expected_part_actors:
@@ -1315,12 +1318,15 @@ def verify(nup_path, seed_dir):
         elif is_derived(actor):
             derived.add(actor)
             canonical = canonical_of(actor)
-            if canonical.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_key_actor(canonical) or is_token(canonical):
+            if (canonical.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or canonical == NOTHING_ACTOR
+                    or is_key_actor(canonical) or is_token(canonical)):
                 soul_actors.add(canonical)  # derived soul/key/token: the generated item must exist too
             elif canonical.startswith('Item_Part_') and canonical not in expected_part_actors:
                 raise ValueError('Unexpected derived forging part actor: ' + canonical)
         elif actor not in master_actors and 'Pack/Actor/' + actor + '.pack.zs' not in members:
             raise ValueError('Actor missing: ' + actor)
+    if any(r.get('actor') == NOTHING_ACTOR for r in ((manifest.get('skips', {}).get('ap_mailbox') or {}).get('items') or ())):
+        soul_actors.add(NOTHING_ACTOR)
     for native in natives:
         soul_actors.add(native['token'])
         if is_derived(native['after']):
@@ -1380,6 +1386,15 @@ def verify(nup_path, seed_dir):
                     raise ValueError('Missing forging component save flag: ' + actor)
                 if murmur3(f'PouchData.{actor}.StockNum') not in int_hashes:
                     raise ValueError('Missing forging component PouchData StockNum: ' + actor)
+        if NOTHING_ACTOR in soul_actors:
+            pouch_rows_nothing = {
+                row['__RowId']: row
+                for row in byml_codec.load(out(RSDB_FILES['PouchActorInfo']))['root']
+                if isinstance(row, dict) and '__RowId' in row
+            }
+            nothing_row = pouch_rows_nothing.get(NOTHING_ACTOR, {})
+            if nothing_row.get('PouchSpecialDeal') != 'NotPushToPouch' or nothing_row.get('PouchTabCategory') != 'None':
+                raise ValueError('Nothing actor missing NotPushToPouch / None tab in PouchActorInfo.')
         if forging_enabled:
             for r in forging.RECIPES:
                 rflag = forging_adapter.forge_flag(r)

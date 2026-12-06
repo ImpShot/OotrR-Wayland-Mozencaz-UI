@@ -30,11 +30,21 @@ from oot_rando.patching.key_adapter import ring_item
 from oot_rando.patching.key_adapter import small_key_item
 from oot_rando.patching.key_adapter import small_key_item as _small_key
 from oot_rando.patching.key_adapter import start_logic_items
-from oot_rando.catalog.traps import is_trap_item, planned_traps
+from oot_rando.catalog.filler_drops import (
+    LARGE_MAGIC_JAR,
+    NOTHING_ITEM,
+    SMALL_MAGIC_JAR,
+    SYNTHETIC_FILLER,
+    check_collection_age,
+    is_synthetic_source_entry,
+    roll_synthetic_filler_item,
+)
+from oot_rando.catalog.traps import is_trap_item, next_extra_trap, planned_traps
 
-FILLER_PRIORITY = ('Rupee (1)', 'Rupees (5)', 'Deku Nuts (5)', 'Deku Stick (1)', 'Arrows (5)', 'Bombs (5)',
-                   'Rupees (20)', 'Arrows (10)', 'Deku Seeds (30)', 'Bombchus (5)', 'Arrows (30)',
-                   'Remake: Scrub Seed', 'Rupees (50)', 'Remake: Magic Jar', 'Rupees (200)')
+FILLER_PRIORITY = ('Rupee (1)', 'Rupees (5)', NOTHING_ITEM, 'Deku Nuts (5)', 'Deku Stick (1)',
+                   'Arrows (5)', 'Bombs (5)', SMALL_MAGIC_JAR, 'Rupees (20)', 'Arrows (10)',
+                   'Deku Seeds (30)', 'Bombchus (5)', 'Arrows (30)', 'Remake: Scrub Seed',
+                   'Rupees (50)', LARGE_MAGIC_JAR, 'Rupees (200)')
 MAX_ATTEMPTS = int(__import__("os").environ.get("OOT_MAX_ATTEMPTS", "25"))
 # A crate deep under water (``underwater.mark_deep``): adult Link walks to it with
 # the Iron Boots and breaks it with the Hookshot (AP's "LH GS Lab Crate" rule).
@@ -50,21 +60,24 @@ HEARTS = ('Heart Container', 'Piece of Heart')
 MINIMAL_REMOVED = HEARTS + ('Double Defense', 'Deku Nut Capacity', 'Deku Stick Capacity')
 
 
-def apply_item_pool(pool, value, relevant, never_extra=(), never_remove=()):
+def apply_item_pool(pool, value, relevant, never_extra=(), never_remove=(), filler_replacement=POOL_FILLER):
     """OoTR-style item pool on the shuffled locations (their number never changes).
 
     * plentiful: one extra copy of each major non-progressive item, replacing filler;
     * scarce: at most 3 empty bottles, half the hearts;
     * minimal: one empty bottle, no hearts, no double defense or capacity upgrades.
-    Removed copies become rupees.
+    Removed copies become ``filler_replacement``.
     """
     pool = list(pool)
     if value == 'plentiful':
+        def _filler_rank(item):
+            return -1 if item == SYNTHETIC_FILLER else FILLER_PRIORITY.index(item)
+
         for item in sorted(set(i for i in pool if i in relevant and i not in PROGRESSIVE and i not in never_extra)):
-            fillers = [i for i in pool if i in FILLER_PRIORITY]
+            fillers = [i for i in pool if i == SYNTHETIC_FILLER or i in FILLER_PRIORITY]
             if not fillers:
                 break
-            pool.remove(min(fillers, key=FILLER_PRIORITY.index))
+            pool.remove(min(fillers, key=_filler_rank))
             pool.append(item)
         return pool
 
@@ -74,7 +87,7 @@ def apply_item_pool(pool, value, relevant, never_extra=(), never_remove=()):
             if item in items:
                 held += 1
                 if held > limit:
-                    pool[index] = POOL_FILLER
+                    pool[index] = filler_replacement
 
     if value == 'scarce':
         keep_at_most(EMPTY_BOTTLES, 3)
@@ -96,7 +109,7 @@ def add_fake_traps(pool, spare, level='some'):
     logic ignores them.
     """
     pool, spare = list(pool), Counter(spare)
-    rank = {name: index for index, name in enumerate((GREEN_RUPEE,) + FILLER_PRIORITY)}
+    rank = {name: index for index, name in enumerate((SYNTHETIC_FILLER, GREEN_RUPEE) + FILLER_PRIORITY)}
     for trap in planned_traps(pool, level):   # most important first, when filler runs out
         fillers = sorted(+spare, key=lambda i: (rank.get(i, len(rank)), i))
         if not fillers:
@@ -111,13 +124,13 @@ def add_fake_traps(pool, spare, level='some'):
 GREEN_RUPEE = 'Rupee (1)'
 
 
-def balance_pool(pool, slots, removable, keep=None):
+def balance_pool(pool, slots, removable, keep=None, fill=GREEN_RUPEE):
     """Make the pool exactly ``slots`` items long (one per shuffled check).
 
-    Too many items: green rupees leave the pool first, then the other filler
-    (``removable(item)``), lowest value first (FILLER_PRIORITY). Too few: green
-    rupees fill the free checks. ``keep``: item → copies that must stay (the
-    green rupees reserved for the skipped castle checks).
+    Too many items: synthetic filler and green rupees leave the pool first, then
+    the other filler (``removable(item)``), lowest value first (FILLER_PRIORITY).
+    Too few: ``fill`` items pad the free checks. ``keep``: item → copies that must
+    stay (the green rupees reserved for the skipped castle checks).
     """
     pool = list(pool)
     keep = Counter(keep or {})
@@ -126,6 +139,8 @@ def balance_pool(pool, slots, removable, keep=None):
         held = Counter(pool)
 
         def rank(item):
+            if item == SYNTHETIC_FILLER:
+                return -2
             if item == GREEN_RUPEE:
                 return -1
             return FILLER_PRIORITY.index(item) if item in FILLER_PRIORITY else len(FILLER_PRIORITY)
@@ -150,7 +165,7 @@ def balance_pool(pool, slots, removable, keep=None):
                 kept.append(item)
         pool = kept[::-1]
     elif excess < 0:
-        pool.extend([GREEN_RUPEE] * -excess)
+        pool.extend([fill] * -excess)
     return pool
 
 
@@ -444,6 +459,9 @@ class FillContext:
     is_mapcompass: Callable
     _pruned_elig: dict | None = None
     _witness_elig: dict | None = None
+    _synthetic_filler_count: int = 0
+    _synthetic_pool_items: tuple = ()
+    _check_ages: dict | None = None
 
 
 def _override_location_rule(logic, region_name, location, new_rule):
@@ -945,37 +963,39 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     pool = []
     for gid, entry in shuffled.items():
         item = entry['vanilla']
+        if is_synthetic_source_entry(entry):
+            item = SYNTHETIC_FILLER
         if is_mapcompass(item) and options['shuffle_mapcompass'] in ('remove', 'startwith'):
-            item = 'Rupees (5)'
+            item = SYNTHETIC_FILLER
         if item in removed_keys:
-            item = 'Rupees (5)'
+            item = SYNTHETIC_FILLER
         if entry['source'] == 'shop':
-            item = SHOP_FILLER  # the displaced purchase stays sold in other slots
+            item = SYNTHETIC_FILLER  # the displaced purchase stays sold in other slots
             # Full shopsanity removes even the last tunic shelf. Move those
             # equipment items into the pool instead of deleting their copies.
             if options['shopsanity'] == 'all':
                 item = {'Buy Goron Tunic': 'Goron Tunic',
-                        'Buy Zora Tunic': 'Zora Tunic'}.get(entry['vanilla'], SHOP_FILLER)
+                        'Buy Zora Tunic': 'Zora Tunic'}.get(entry['vanilla'], SYNTHETIC_FILLER)
         if item in ring_keys:
-            item = 'Rupees (5)'
+            item = SYNTHETIC_FILLER
         if item == 'Zeldas Letter' and letter_removed(options):
-            item = POOL_FILLER
+            item = SYNTHETIC_FILLER
         if item == 'Rutos Letter' and ruto_letter_removed(options):
             item = 'Bottle'
         if item == 'Master Sword' and adult_start_check(entry, options) and not options.get('shuffle_master_sword'):
-            item = POOL_FILLER   # held from the start (randomizer_core.starting_pouch_items)
+            item = SYNTHETIC_FILLER   # held from the start (randomizer_core.starting_pouch_items)
         pool.append(item)
 
     def removable(item):
         return item not in relevant and not is_mapcompass(item) and not is_key(item)
 
-    # Key rings and souls are added on top; balance_pool (below) takes green rupees
-    # (then other filler) out so that the pool matches the shuffled checks.
+    # Key rings and souls are added on top; balance_pool (below) takes synthetic
+    # filler / green rupees (then other filler) out so that the pool matches the shuffled checks.
     pool.extend(sorted(ring_keys.values()))
     pool.extend(souls['items'])
     standalone_forging = rando_options.is_standalone_forging(options)
     if not standalone_forging:
-        pool = balance_pool(pool, len(shuffled), removable)
+        pool = balance_pool(pool, len(shuffled), removable, fill=SYNTHETIC_FILLER)
     from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
     craftable_ap_items = {r.ap_item for r in active_forging}
     never_extra = (set(ring_keys.values()) | set(souls['items']) | craftable_ap_items
@@ -983,7 +1003,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     if options.get('shuffle_song_items', 'song') != 'everywhere':
         never_extra |= set(SONG_ACTOR_ITEMS.values())
     pool = apply_item_pool(pool, options['item_pool_value'], relevant,
-                           never_extra=never_extra, never_remove=craftable_ap_items)
+                           never_extra=never_extra, never_remove=craftable_ap_items,
+                           filler_replacement=SYNTHETIC_FILLER)
     # Starting inventory: each copy found in the pool is taken out of it (OoTR /
     # AP start_inventory_from_pool); progressive copies take the lowest levels.
     crafted_need = Counter(r.ap_item for r in crafted_recipes if not r.additive)
@@ -993,7 +1014,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         for _ in range(count):
             start_items.append(item)
             if pool.count(item) > crafted_need[item]:
-                pool[pool.index(item)] = POOL_FILLER
+                pool[pool.index(item)] = SYNTHETIC_FILLER
                 from_pool[item] += 1
     castle_junk = []
     if options.get('skip_child_zelda'):
@@ -1037,7 +1058,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 pool.append(entry['vanilla'])
                 base.pop(vname(gid), None)
     # Whatever was added or replaced above: exactly one item per shuffled check.
-    pool = balance_pool(pool, len(shuffled), removable, keep={CASTLE_JUNK: len(castle_junk)})
+    pool = balance_pool(pool, len(shuffled), removable, keep={CASTLE_JUNK: len(castle_junk)},
+                        fill=SYNTHETIC_FILLER)
     pool = _upgrade_forging_rupees(pool, options, seed_key, keep_green=len(castle_junk))
     logic_locations = sorted(g for g in shuffled if vname(g) in logic.virtual)
     restricted_dungeon = {}   # item -> (zone rule, dungeon)
@@ -1107,9 +1129,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 forced_rd_in_logic[item] = cnt - non_logic_slots
 
     if options.get('fake_item_traps', 'none') != 'none':
-        # Only plain filler (rupees, ammunition…) leaves; the castle junk stays reserved,
+        # Only plain filler (synthetic filler, rupees, ammunition…) leaves; the castle junk stays reserved,
         # and traps never exceed the free chest/world slots left after mandatory items.
-        junk = {GREEN_RUPEE, *FILLER_PRIORITY}
+        junk = {SYNTHETIC_FILLER, GREEN_RUPEE, *FILLER_PRIORITY}
         spare = Counter(i for i in pool if i in junk and removable(i)) - Counter({CASTLE_JUNK: len(castle_junk)})
         trap_locs = {g for g in shuffled if g not in castle_junk_set
                      and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'}
@@ -1126,7 +1148,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         effective_prog_in_trap = max(trap_only_prog, len(progression) + rd_in_other_logic - other_logic_locs)
         max_traps = max(0, len(trap_locs) - trap_only_non_prog - effective_prog_in_trap)
         if sum(spare.values()) > max_traps:
-            rank = {name: idx for idx, name in enumerate((GREEN_RUPEE,) + FILLER_PRIORITY)}
+            rank = {name: idx for idx, name in enumerate((SYNTHETIC_FILLER, GREEN_RUPEE) + FILLER_PRIORITY)}
             capped, budget = Counter(), max_traps
             for name in sorted(+spare, key=lambda i: (rank.get(i, len(rank)), i)):
                 take = min(budget, spare[name])
@@ -1137,6 +1159,52 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                     break
             spare = capped
         pool = add_fake_traps(pool, spare, options['fake_item_traps'])
+    check_ages = {
+        gid: check_collection_age(entry, logic, everything_state, vname(gid))
+        for gid, entry in shuffled.items()
+    }
+    synthetic_filler_count = pool.count(SYNTHETIC_FILLER)
+    synthetic_pool_items = []
+    if synthetic_filler_count:
+        pool_rng = DetRandom(hashlib.sha256((seed_key + '\0synthetic-filler-pool-v1').encode()).digest())
+        age_Pool = [check_ages[g] for g in sorted(shuffled) if g not in castle_junk_set] or [None]
+        ice_level = options.get('fake_item_traps', 'none')
+        ice_on = ice_level != 'none'
+        used_pool_traps = {i for i in pool if is_trap_item(i)}
+        trap_locs_pool = {g for g in shuffled if g not in castle_junk_set
+                          and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'}
+        trap_cap = max(
+            0,
+            len(trap_locs_pool)
+            - sum(1 for i in pool if is_trap_item(i))
+            - sum(1 for i in progression if all(g in trap_locs_pool for g in logic_locations if allowed(i, g))),
+        )
+        extra_traps_rolled = 0
+        resolved_pool = []
+        for item in pool:
+            if item != SYNTHETIC_FILLER:
+                resolved_pool.append(item)
+                continue
+            allow_trap_here = ice_on and extra_traps_rolled < trap_cap
+            sampled_age = pool_rng.choice(age_Pool)
+            rolled = roll_synthetic_filler_item(
+                pool_rng,
+                ice_traps_enabled=allow_trap_here,
+                age=sampled_age,
+                form='world',
+                next_trap_fn=lambda r: next_extra_trap(r, used_pool_traps, ice_level),
+            )
+            if is_trap_item(rolled):
+                extra_traps_rolled += 1
+            synthetic_pool_items.append(rolled)
+            resolved_pool.append(rolled)
+        if options.get('multi_piece_forging') and not standalone_forging:
+            upgraded_syn = _upgrade_forging_rupees(synthetic_pool_items, options, seed_key + '\0syn')
+            it_up = iter(upgraded_syn)
+            resolved_pool = [next(it_up) if orig == SYNTHETIC_FILLER else cur
+                             for orig, cur in zip(pool, resolved_pool)]
+            synthetic_pool_items = list(upgraded_syn)
+        pool = resolved_pool
     start_actors = starting_actors(start_items)
 
     # OoTR/AP vanilla-key compensation: with vanilla Fire Temple keys the logic
@@ -1282,7 +1350,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         restricted_dungeon=restricted_dungeon, allowed=allowed, sweep=sweep, base=base, souls=souls,
         unmatched_ap=unmatched_ap, natives=natives, starting=starting, report=report,
         start_items=start_items, start_actors=start_actors, castle_junk=castle_junk,
-        is_key=is_key, is_mapcompass=is_mapcompass, _pruned_elig=pruned_elig, _witness_elig=witness_elig)
+        is_key=is_key, is_mapcompass=is_mapcompass, _pruned_elig=pruned_elig, _witness_elig=witness_elig,
+        _synthetic_filler_count=synthetic_filler_count, _synthetic_pool_items=tuple(synthetic_pool_items),
+        _check_ages=check_ages)
 
 
 def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total_traps):
@@ -1478,16 +1548,20 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         g for g in shuffled
         if g not in castle_junk_set and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'
     )
-    total_traps = sum(1 for i in pool if i not in relevant and is_trap_item(i))
+    total_traps = sum(
+        1 for i in (Counter(pool) - Counter(c._synthetic_pool_items)).elements()
+        if i not in relevant and is_trap_item(i)
+    )
     _, base_collected, _ = sweep({})
 
     last_error = 'no attempt'
     for attempt in range(MAX_ATTEMPTS):
         placed = {gid: CASTLE_JUNK for gid in c.castle_junk}
         failed = False
-        rest = [i for i in pool if i not in relevant]
-        rest_counter = Counter(rest)
+        syn_pool_counter = Counter(c._synthetic_pool_items)
+        rest_counter = Counter(i for i in pool if i not in relevant) - syn_pool_counter
         rest_counter[CASTLE_JUNK] -= len(c.castle_junk)
+        rest = list((+rest_counter).elements())
         # Dungeon-bound items outside the logic (maps, compasses) first, in
         # chests the logic cannot use (or deep chests) whenever possible.
         for item in rng.shuffle([i for i in rest if i in restricted_dungeon]):
@@ -1618,21 +1692,68 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         if failed:
             continue
         free_list = rng.shuffle([g for g in shuffled if g not in placed])
-        filler = rng.shuffle(sorted((+rest_counter).elements()))
-        if len(free_list) != len(filler):
+        vanilla_filler = rng.shuffle(sorted((+rest_counter).elements()))
+        syn_count = c._synthetic_filler_count
+        if len(free_list) != len(vanilla_filler) + syn_count:
             raise FillError('Item and chest counts do not match.')
-        if any(shuffled[g]['form'] == 'shop' for g in free_list):
-            constrained_f = [i for i in filler if not all(allowed(i, g) for g in free_list)]
-            universal_f = [i for i in filler if all(allowed(i, g) for g in free_list)]
-            rem_free = list(free_list)
-            for item in constrained_f:
-                valid_g = [g for g in rem_free if allowed(item, g)]
-                pick = valid_g[0] if valid_g else rem_free[0]
-                placed[pick] = item
-                rem_free.remove(pick)
-            placed.update(zip(rem_free, universal_f))
-        else:
-            placed.update(zip(free_list, filler))
+        rem_free = list(free_list)
+        if vanilla_filler:
+            if any(shuffled[g]['form'] == 'shop' for g in rem_free):
+                constrained_f = [i for i in vanilla_filler if not all(allowed(i, g) for g in rem_free)]
+                universal_f = [i for i in vanilla_filler if all(allowed(i, g) for g in rem_free)]
+                for item in constrained_f:
+                    valid_g = [g for g in rem_free if allowed(item, g)]
+                    pick = valid_g[0] if valid_g else rem_free[0]
+                    placed[pick] = item
+                    rem_free.remove(pick)
+                for item in universal_f:
+                    pick = rem_free.pop(0)
+                    placed[pick] = item
+            else:
+                for item in vanilla_filler:
+                    pick = rem_free.pop(0)
+                    placed[pick] = item
+        if rem_free:
+            filler_rng = DetRandom(
+                hashlib.sha256((seed_key + f'\0synthetic-filler-v1\0{attempt}').encode()).digest()
+            )
+            ice_level = options.get('fake_item_traps', 'none')
+            ice_on = ice_level != 'none'
+            used_traps = {i for i in placed.values() if is_trap_item(i)}
+            check_ages = c._check_ages or {}
+            # Step 1: 1 in 20 chance of extra Ice Trap per synthetic filler slot when enabled.
+            trap_flags = [ice_on and filler_rng.below(20) == 0 for _ in rem_free]
+            if any(trap_flags):
+                non_trap_cap_indices = [
+                    idx for idx, g in enumerate(rem_free)
+                    if not trap_flags[idx] and g in trap_locs
+                ]
+                filler_rng.shuffle(non_trap_cap_indices)
+                for idx, g in enumerate(rem_free):
+                    if trap_flags[idx] and g not in trap_locs:
+                        if non_trap_cap_indices:
+                            swap_idx = non_trap_cap_indices.pop()
+                            trap_flags[idx] = False
+                            trap_flags[swap_idx] = True
+                        else:
+                            trap_flags[idx] = False
+            syn_items = []
+            for idx, g in enumerate(rem_free):
+                if trap_flags[idx]:
+                    syn_items.append(next_extra_trap(filler_rng, used_traps, ice_level))
+                else:
+                    syn_items.append(
+                        roll_synthetic_filler_item(
+                            filler_rng,
+                            ice_traps_enabled=False,
+                            age=check_ages.get(g),
+                            form=shuffled[g]['form'],
+                        )
+                    )
+            if options.get('multi_piece_forging') and not rando_options.is_standalone_forging(options):
+                syn_items = _upgrade_forging_rupees(syn_items, options, seed_key + f'\0syn-{attempt}')
+            for g, item in zip(rem_free, syn_items):
+                placed[g] = item
         # --- independent verification -----------------------------------------
         child_missing = child_door_missing(c, placed)
         if child_missing:

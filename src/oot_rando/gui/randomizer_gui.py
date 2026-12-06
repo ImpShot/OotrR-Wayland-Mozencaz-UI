@@ -2949,7 +2949,7 @@ class Application(PartiesPage):
     # ------------------------------------------------------------ spoiler
     MINOR_ITEMS = ('Green Rupee', 'Blue Rupee', 'Red Rupee', 'Purple Rupee', 'Gold Rupee', 'Recovery Heart',
                    'Gold Skulltula Token', 'Bombs (', 'Bombchus (', 'Arrows (', 'Deku Nuts', 'Deku Seeds',
-                   'Business Scrub Seed', 'Magic Jar')
+                   'Business Scrub Seed', 'Magic Jar', 'Large Magic Jar', 'Small Magic Jar', 'Nothing')
 
     def spoiler_roots(self):
         return [seeds_dir(), ARCHIVE]
