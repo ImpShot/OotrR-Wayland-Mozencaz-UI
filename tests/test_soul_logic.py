@@ -75,6 +75,31 @@ class DungeonEntryTests(unittest.TestCase):
         plan = plan_souls('all', [enemy('2', 'Enemy_Keese', 'InsideGanonCastle')], REGIONS)
         self.assertEqual(plan['exit_requirements'], {('Outside', 'Lobby'): {'Soul (Keese)'}})
 
+    def test_deku_tree_entrance_is_not_gated_by_interior_souls(self):
+        from oot_rando.logic.world import World
+        w = World()
+        enemies = [
+            enemy('1', 'Enemy_Scrub_Deku_Brothers', 'InsideTheDekuTree', ['Scrub_Deku_Brothers_Manager']),
+            enemy('2', 'Enemy_Skulltula', 'InsideTheDekuTree', ['Obj_MovableBox_A_01']),
+            enemy('3', 'Enemy_DungeonBoss_Gohma', 'InsideTheDekuTree', []),
+        ]
+        plan = plan_souls('all', enemies, w.regions)
+        self.assertNotIn(('KF Outside Deku Tree', 'Deku Tree Lobby'), plan['exit_requirements'])
+        self.assertEqual(
+            plan['exit_requirements'].get(('Deku Tree Before Boss', 'Deku Tree Boss Door')),
+            {'Soul (DekuScrub)'},
+        )
+        self.assertEqual(
+            plan['exit_requirements'].get(('Deku Tree Boss Door', 'Queen Gohma Boss Room')),
+            {'Soul (Gohma)'},
+        )
+        regional = plan_souls('regional', enemies, w.regions)
+        self.assertNotIn(('KF Outside Deku Tree', 'Deku Tree Lobby'), regional['exit_requirements'])
+        self.assertEqual(
+            regional['exit_requirements'].get(('Deku Tree Before Boss', 'Deku Tree Boss Door')),
+            {'Soul (Region:InsideTheDekuTree)'},
+        )
+
     def test_mechanics_stay_out_of_the_scan_fingerprint(self):
         from oot_rando.archipelago.bridge import scan_fingerprint
         before = [{'hash': '1', 'locks': []}]

@@ -73,7 +73,7 @@ REGION_LABELS = {
     'LakeHylia': 'Lac Hylia', 'KakarikoVillage': 'Cocorico', 'GoronCity': 'Village Goron', 'ZoraDomain': 'Domaine Zora',
 }
 LOCATION_KEYWORDS = {'Wolfos': 'Wolfos', 'Redead': 'ReDead', 'Moblin': 'Moblin', 'Octorok': 'Octorok',
-                     'Tektite': 'Tektite', 'Deku Baba': 'DekuBaba', 'Dodongo': 'Dodongo', 'Peahat': 'Peahat',
+                     'Tektite': 'Tektite', 'Deku Baba': 'DekuBaba', 'Peahat': 'Peahat',
                      'Target in Woods': 'DekuScrub'}
 FLAG_PREFIX = 'IsGet.'
 # Exceptions to EXCLUDED_MARKERS: Phantom Ganon himself carries the 'Ganon' marker

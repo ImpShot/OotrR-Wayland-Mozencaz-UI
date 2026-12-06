@@ -88,6 +88,22 @@ class Units(unittest.TestCase):
         for price in ('low', 'regular', 'random'):
             rando_options.validate(dict(values, shuffle_scrubs=price), supported_only=True)
 
+    def test_every_ring_dungeon_has_verified_key_free_spots(self):
+        from oot_rando.game.remake_world import FOLDER_AP_DUNGEON
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer.full_randomizer import KEY_FREE_SPOTS
+        world = World()
+        by_dungeon = {}
+        for region in world.regions:
+            dungeon = region.get('dungeon')
+            if dungeon:
+                for loc in region.get('locations', {}):
+                    if loc in KEY_FREE_SPOTS:
+                        by_dungeon.setdefault(dungeon, set()).add(loc)
+        for folder in k.RING_DUNGEONS:
+            ap_dungeon = FOLDER_AP_DUNGEON[folder]
+            self.assertTrue(by_dungeon.get(ap_dungeon), f'No KEY_FREE_SPOTS entry in {ap_dungeon}')
+
     def test_scrub_prices(self):
         from oot_rando.game.extra_sources import scrub_price
         entry = {'id': 'scrub#HF Deku Scrub Grotto', 'price': 100}
@@ -182,6 +198,37 @@ class NupTests(unittest.TestCase):
         self.assertEqual({v['param'] for v in bridge['variants']}, {'ActorName'})
         self.assertEqual(entries['scrub#HF Deku Scrub Grotto']['price'], 100)
         self.assertEqual(bridge['native_flag'], 'LostWood_Enemy_Scrub_Business_DekuStickPouch_01')
+
+    def test_dungeon_restricted_key_rings_solve_for_all_and_chosen_dungeons(self):
+        from oot_rando.game.extra_sources import scan_world
+        from oot_rando.game.remake_world import FOLDER_DUNGEON
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer import full_randomizer
+        world = World()
+        _, groups, enemies, extra = scan_world(self.nup, self.dictionaries, self.members)
+
+        all_opts = dict(rando_options.preset('ap_defaults'), shuffle_smallkeys='dungeon', key_rings='all')
+        res_all = full_randomizer.plan(world, all_opts, groups, enemies, 'c7a11a2e56d2a5e1', extra=extra)
+        for folder in k.RING_DUNGEONS:
+            placed = [p for p in res_all['placements'] if p['item'] == k.ring_item(folder)]
+            self.assertEqual(len(placed), 1)
+            self.assertEqual(placed[0]['folder'], folder)
+            self.assertTrue(all(loc in full_randomizer.KEY_FREE_SPOTS for loc in placed[0]['ap_locations']))
+
+        # Chosen single-dungeon key ring must keep non-chosen dungeons (e.g. Fire Temple) vanilla-beatable.
+        choose_opts = dict(rando_options.preset('ap_defaults'), shuffle_smallkeys='dungeon',
+                           key_rings='choose', key_rings_list=('Forest Temple',))
+        res_choose = full_randomizer.plan(world, choose_opts, groups, enemies, 'choose-forest', extra=extra)
+        self.assertTrue(any(p['item'] == 'Small Key Ring (Forest Temple)' and p['folder'] == 'ForestTemple'
+                            for p in res_choose['placements']))
+
+        # Vanilla Maps/Compasses + dungeon Small Keys must still have a key-free chest in Water Temple.
+        vanilla_mc = dict(rando_options.preset('ap_defaults'), shuffle_mapcompass='vanilla',
+                          shuffle_smallkeys='dungeon', key_rings='choose',
+                          key_rings_list=(FOLDER_DUNGEON['WaterTemple'],))
+        res_water = full_randomizer.plan(world, vanilla_mc, groups, enemies, 'water-vanilla-mc', extra=extra)
+        self.assertTrue(any(p['item'] == 'Small Key Ring (Water Temple)' and p['folder'] == 'WaterTemple'
+                            for p in res_water['placements']))
 
 
 if __name__ == '__main__':

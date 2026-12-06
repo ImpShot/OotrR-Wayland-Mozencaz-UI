@@ -40,7 +40,7 @@ import copy
 import io
 
 from oot_rando.catalog.traps import (ACTOR_PREFIX, SENSOR_ACTOR, actor_trap, model_actor, sprung_flag,
-                                     trap_actor)
+                                     trap_actor, trap_event_ain, trap_event_member, trap_event_name)
 from oot_rando.formats import byml_codec, xlink
 from oot_rando.formats.evfl_tools import params_by_event, parse_flow
 from oot_rando.formats.inspect_resources import sarc
@@ -123,9 +123,8 @@ def trap_specs(read_raw, traps):
     specs = []
     for trap in sorted(traps):
         actor, lender = trap_actor(trap), model_actor(trap)
-        name = HOOK_PREFIX + '_' + actor[len(ACTOR_PREFIX):] + '.event.root'
-        spec = {'actor': actor, 'model': model_lender(read_raw, lender), 'event_name': name,
-                'event_member': 'AI/' + name + '.ainb', 'event_ain': 'Work/AI/Root/Event/' + name + '.ain',
+        spec = {'actor': actor, 'model': model_lender(read_raw, lender), 'event_name': trap_event_name(actor),
+                'event_member': trap_event_member(actor), 'event_ain': trap_event_ain(actor),
                 'texts': None}
         pose = actor_pose_parts(read_raw, lender)
         if pose is not None:
