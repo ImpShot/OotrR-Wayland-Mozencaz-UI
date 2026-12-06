@@ -62,8 +62,14 @@ def part_messages(component: forging.ForgingComponent, recipe: forging.ForgingRe
     if is_fr:
         smithy = 'Biggoron' if component.smithy == 'biggoron' else 'Médigoron'
         if is_bow_socket:
-            caption = f'Gemme élémentaire à sertir sur votre Arc des Fées chez {smithy} ({recipe.ap_item}).'
-            get_caption = f'Apportez cette gemme à {smithy} pour l\'enchâsser sur votre Arc et débloquer : {recipe.ap_item}.'
+            caption = (
+                f"Gemme élémentaire à forger chez {smithy} "
+                f"({recipe.ap_item} ; utilisable dès que vous possédez l'Arc des Fées)."
+            )
+            get_caption = (
+                f"Apportez cette gemme à {smithy} pour forger {recipe.ap_item} "
+                f"(placées dans l'inventaire utilisable dès que vous avez l'Arc des Fées)."
+            )
         else:
             caption = f'Pièce de forge pour « {recipe.label} » chez {smithy}.'
             get_caption = f'Apportez toutes les pièces à {smithy} pour forger : {recipe.label}.'
@@ -76,8 +82,14 @@ def part_messages(component: forging.ForgingComponent, recipe: forging.ForgingRe
         }
     smithy = 'Biggoron' if component.smithy == 'biggoron' else 'Medigoron'
     if is_bow_socket:
-        caption = f'Elemental socket gemstone for your Fairy Bow at {smithy} (unlocks {recipe.ap_item}).'
-        get_caption = f'Bring this gemstone to {smithy} once you have the Fairy Bow to socket it and unlock {recipe.ap_item}.'
+        caption = (
+            f'Elemental socket gemstone for {smithy} '
+            f'(forges {recipe.ap_item}; usable once you own the Fairy Bow).'
+        )
+        get_caption = (
+            f'Bring this gemstone to {smithy} to forge {recipe.ap_item} '
+            f'(placed into usable inventory once you own the Fairy Bow).'
+        )
     else:
         caption = f'Forging component for {recipe.label} at {smithy}.'
         get_caption = f'Bring all 3 components to {smithy} to forge {recipe.label}.'
@@ -396,10 +408,12 @@ def smithy_msbt_entries(
             'Your Bunny Hood is now fitted for an adult and enchanted for swift footing, gorrro!'
         )
 
+    bow_socket_ids = getattr(forging, 'BOW_SOCKET_RECIPE_IDS', ())
     for r_idx, recipe in enumerate(smithy_recipes):
         cost = forging.recipe_cost(recipe, cost_tier)
         parts_str = ', '.join(recipe.components)
         prereq_str = _prereq_display_name(recipe, is_fr)
+        is_bow_socket = recipe.id in bow_socket_ids
         entries[f'{CHOICE_RECIPE_BASE + r_idx:04d}'] = f'{recipe.label} ({cost}r)'
         if is_fr:
             entries[f'RandoForge_Held_{recipe.id}'] = (
@@ -417,9 +431,18 @@ def smithy_msbt_entries(
             entries[f'RandoForge_NoRupees_{recipe.id}'] = (
                 f"Désolé, goro... Il te faut {cost} Rubis pour forger {recipe.label} !"
             )
-            entries[f'RandoForge_Done_{recipe.id}'] = (
-                f'Et voilà ! Fais bon usage de : {recipe.label}, goro !'
-            )
+            if is_bow_socket:
+                entries[f'RandoForge_Done_{recipe.id}'] = (
+                    f"Et voilà ! Tes {recipe.ap_item} sont forgées et prêtes dans l'inventaire de ton Arc des Fées, goro !"
+                )
+                entries[f'RandoForge_DoneNoBow_{recipe.id}'] = (
+                    f"{recipe.ap_item} forgées ! Elles sont acquises, mais n'entreront dans ton inventaire utilisable "
+                    f"que lorsque tu posséderas l'Arc des Fées, goro !"
+                )
+            else:
+                entries[f'RandoForge_Done_{recipe.id}'] = (
+                    f'Et voilà ! Fais bon usage de : {recipe.label}, goro !'
+                )
         else:
             entries[f'RandoForge_Held_{recipe.id}'] = (
                 f'You already hold {recipe.label} or a superior piece, goro!'
@@ -436,9 +459,18 @@ def smithy_msbt_entries(
             entries[f'RandoForge_NoRupees_{recipe.id}'] = (
                 f'Sorry, goro... You need {cost} Rupees to forge {recipe.label}!'
             )
-            entries[f'RandoForge_Done_{recipe.id}'] = (
-                f'There you go! Put that {recipe.label} to good use, goro!'
-            )
+            if is_bow_socket:
+                entries[f'RandoForge_Done_{recipe.id}'] = (
+                    f'There you go! Your {recipe.ap_item} are forged and ready in your Fairy Bow inventory, goro!'
+                )
+                entries[f'RandoForge_DoneNoBow_{recipe.id}'] = (
+                    f'Forged {recipe.ap_item}! They have been acquired, and are not placed in your usable inventory '
+                    f'unless you own the Fairy Bow, goro!'
+                )
+            else:
+                entries[f'RandoForge_Done_{recipe.id}'] = (
+                    f'There you go! Put that {recipe.label} to good use, goro!'
+                )
     return entries
 
 
@@ -511,6 +543,8 @@ def _build_recipe_transaction(
     )
     link(close_poor, no_rupees_msg)
 
+    is_bow_socket = recipe.id in getattr(forging, 'BOW_SOCKET_RECIPE_IDS', ())
+
     # Grant step
     if recipe.id == 'adult_bunny_hood':
         bunny_done = editor.action(
@@ -527,6 +561,29 @@ def _build_recipe_transaction(
             true=bunny_done,
             false=bunny_give,
         )
+    elif is_bow_socket:
+        done_msg = editor.action(
+            fresh(f'RF_DoneMsg_{recipe.id}'), speaker, 'EventTalk',
+            _talk_params(msg_prefix + f'RandoForge_Done_{recipe.id}'),
+        )
+        done_no_bow_msg = editor.action(
+            fresh(f'RF_DoneNoBowMsg_{recipe.id}'), speaker, 'EventTalk',
+            _talk_params(msg_prefix + f'RandoForge_DoneNoBow_{recipe.id}'),
+        )
+        has_bow_after = editor.switch(
+            fresh(f'RF_HasBowAfter_{recipe.id}'), 'PouchSystemActor', 'EventQueryIsExistInPouch',
+            {'Actor': 'Weapon_Range_Bow', 'Num': 1},
+            true=done_msg,
+            false=done_no_bow_msg,
+        )
+        bow_gate = editor.subflow(
+            fresh(f'RF_BowGate_{recipe.id}'), 'ActionGuide', 'RandoBowGate', None,
+        )
+        link(bow_gate, has_bow_after)
+        grant_head = editor.subflow(
+            fresh(f'RF_Give_{recipe.id}'), GET_FLOW, GET_ENTRY, {'ActorName': recipe.output_actor},
+        )
+        link(grant_head, bow_gate)
     else:
         done_msg = editor.action(
             fresh(f'RF_DoneMsg_{recipe.id}'), speaker, 'EventTalk',
@@ -607,9 +664,10 @@ def _build_recipe_transaction(
             false=missing_msg,
         )
 
-    # Tier prerequisite check
+    # Tier prerequisite check (Elemental Arrows can be forged before owning Fairy Bow;
+    # ActionGuide:RandoBowGate parks them until Weapon_Range_Bow is acquired).
     tx_head = comp_head
-    if recipe.prereq_actor:
+    if recipe.prereq_actor and not is_bow_socket:
         tx_head = editor.switch(
             fresh(f'RF_Prereq_{recipe.id}'), 'GameDataActor', 'EventQueryIsGameDataBool',
             {'GameDataName': f'IsGet.{pouch_name(recipe.prereq_actor)}', 'Index': -1},

@@ -60,15 +60,89 @@ HELD_ACTORS = {elem: f'Item_Held_{elem}' for elem in ELEMENTS}
 HELD_FLAGS = {elem: f'RandoHeldArrow.{elem}' for elem in ELEMENTS}
 
 ENGLISH_LABELS = {
-    'Fire': ('Fire Arrows (Unstrung)', 'Magical arrows of fire. Find the Fairy Bow to equip and shoot them.'),
-    'Ice': ('Ice Arrows (Unstrung)', 'Magical arrows of ice. Find the Fairy Bow to equip and shoot them.'),
-    'Light': ('Light Arrows (Unstrung)', 'Sacred arrows of light. Find the Fairy Bow to equip and shoot them.'),
+    'Fire': (
+        'Fire Arrows (Unstrung)',
+        'Magical arrows of fire. Acquired, and held here until you own the Fairy Bow to equip them.',
+    ),
+    'Ice': (
+        'Ice Arrows (Unstrung)',
+        'Magical arrows of ice. Acquired, and held here until you own the Fairy Bow to equip them.',
+    ),
+    'Light': (
+        'Light Arrows (Unstrung)',
+        'Sacred arrows of light. Acquired, and held here until you own the Fairy Bow to equip them.',
+    ),
 }
 FRENCH_LABELS = {
-    'Fire': ('Flèches de Feu (sans arc)', "Des flèches magiques de feu. Trouvez l'Arc des Fées pour les équiper."),
-    'Ice': ('Flèches de Glace (sans arc)', "Des flèches magiques de glace. Trouvez l'Arc des Fées pour les équiper."),
-    'Light': ('Flèches de Lumière (sans arc)', "Des flèches sacrées de lumière. Trouvez l'Arc des Fées pour les équiper."),
+    'Fire': (
+        'Flèches de Feu (sans arc)',
+        "Des flèches magiques de feu. Acquises et conservées ici jusqu'à l'obtention de l'Arc des Fées.",
+    ),
+    'Ice': (
+        'Flèches de Glace (sans arc)',
+        "Des flèches magiques de glace. Acquises et conservées ici jusqu'à l'obtention de l'Arc des Fées.",
+    ),
+    'Light': (
+        'Flèches de Lumière (sans arc)',
+        "Des flèches sacrées de lumière. Acquises et conservées ici jusqu'à l'obtention de l'Arc des Fées.",
+    ),
 }
+
+ELEMENTAL_ARROW_POUCH_EN = {
+    'Fire': (
+        'You acquired the Fire Arrows!',
+        'Enchant arrows with fire! Acquired, and not placed in usable inventory unless you own the Fairy Bow.',
+    ),
+    'Ice': (
+        'You acquired the Ice Arrows!',
+        'Enchant arrows with ice! Acquired, and not placed in usable inventory unless you own the Fairy Bow.',
+    ),
+    'Light': (
+        'You acquired the Light Arrows!',
+        'Enchant arrows with sacred light! Acquired, and not placed in usable inventory unless you own the Fairy Bow.',
+    ),
+}
+ELEMENTAL_ARROW_POUCH_FR = {
+    'Fire': (
+        'Vous avez acquis les Flèches de Feu !',
+        "Enflammez vos flèches ! Acquises, elles n'entrent dans l'inventaire utilisable que si vous possédez l'Arc des Fées.",
+    ),
+    'Ice': (
+        'Vous avez acquis les Flèches de Glace !',
+        "Glacez vos flèches ! Acquises, elles n'entrent dans l'inventaire utilisable que si vous possédez l'Arc des Fées.",
+    ),
+    'Light': (
+        'Vous avez acquis les Flèches de Lumière !',
+        "Imprégnez vos flèches de lumière sacrée ! Acquises, elles n'entrent dans l'inventaire utilisable que si vous possédez l'Arc des Fées.",
+    ),
+}
+
+
+def elemental_arrow_pouch_texts(element: str, language: str) -> dict[str, str]:
+    table = ELEMENTAL_ARROW_POUCH_FR if language.endswith('fr') else ELEMENTAL_ARROW_POUCH_EN
+    get_msg, get_cap = table[element]
+    return {
+        'GetMessage': get_msg,
+        'GetCaption': get_cap,
+    }
+
+
+def patch_elemental_arrow_pouch_msbt(raw_archive: bytes, language: str) -> bytes:
+    """Update native ``Item_Arrow_{Fire,Ice,Light}`` pickup messages in ``ActorMsg/PouchContent.msbt``."""
+    from oot_rando.formats import msbt
+    from oot_rando.formats.inspect_resources import sarc
+    from oot_rando.patching.soul_adapter import MESSAGE_FILE
+
+    files = dict(sarc(raw_archive))
+    if MESSAGE_FILE not in files:
+        return raw_archive
+    message = msbt.load(files[MESSAGE_FILE])
+    for elem in ELEMENTS:
+        actor = ARROW_ACTORS[elem]
+        for suffix, text in elemental_arrow_pouch_texts(elem, language).items():
+            message.set_raw(f'{actor}_{suffix}', text.encode('utf-8') + b'\0')
+    files[MESSAGE_FILE] = msbt.dump(message)
+    return byml_codec.build_sarc(files)
 
 
 def held_arrow_texts(element: str, language: str) -> dict[str, str]:
@@ -174,6 +248,10 @@ def build_held_arrow_files(read_raw, message_archives=()):
     from oot_rando.patching.soul_adapter import GAMEDATA, build_item_files
 
     modified, new = build_item_files(read_raw, held_arrow_specs(read_raw), message_archives)
+    for m_path in message_archives:
+        lang = m_path.split('/')[-1].split('.')[0]
+        cur_mal = modified[m_path] if m_path in modified else read_raw(m_path)
+        modified[m_path] = patch_elemental_arrow_pouch_msbt(cur_mal, lang)
     raw = modified.get(GAMEDATA)
     raw = add_pouch_stock_entries(
         raw if raw is not None else read_raw(GAMEDATA),

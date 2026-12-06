@@ -34,6 +34,7 @@ from oot_rando.gui_qt.starting_items_dialog_qt import StartingItemsDialog
 from oot_rando.gui_qt.state import ARCHIVE, QtAppState
 from oot_rando.gui_qt.theme_qt import COLORS
 from oot_rando.logic import rando_options
+from oot_rando.patching.item_toasts import TOAST_PLACEMENT_LABELS, normalize_toast_placement
 from oot_rando.randomizer import mods_folder as randomizer_services, settings_string
 from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION, Settings
 from oot_rando.seed_loadouts import (
@@ -108,6 +109,7 @@ SKIP_OPTIONS = [
     ("skip_auto_dialogues", "Skippable automatic dialogues with + (owl, Navi, and minigames)"),
     ("skip_chest_cutscenes", "Fast chest animations (items granted immediately)"),
     ("auto_skip_cutscenes", "Auto-skip all cutscenes and story dialogues (zero mashing)"),
+    ("in_game_toasts", "In-game item toasts (non-blocking HUD notifications offline & online)"),
 ]
 
 QT_OPTION_LABELS = {
@@ -1051,7 +1053,11 @@ class NewSeedPageQt(QWidget):
             cb = QCheckBox("", q_row)
             cb.setObjectName("RightCheckBox")
             cb.setAccessibleName(label)
-            cb.setChecked(key != "auto_skip_cutscenes")
+            if key == "in_game_toasts":
+                cb.setChecked(self.state.in_game_toasts)
+                cb.toggled.connect(self.state.set_in_game_toasts)
+            else:
+                cb.setChecked(key != "auto_skip_cutscenes")
             self._skip_cbs[key] = cb
             q_row.bind_checkbox(cb, q_lbl)
             qr_lay.addWidget(q_lbl)
@@ -1064,6 +1070,38 @@ class NewSeedPageQt(QWidget):
                 "search": label.casefold(),
                 "changed_wrap": None,
             }
+        tp_label = "Toast placement on screen"
+        tp_row = _SettingRowFrame(qol_card)
+        tpr_lay = QHBoxLayout(tp_row)
+        tpr_lay.setContentsMargins(10, 6, 10, 6)
+        tpr_lay.setSpacing(8)
+        tp_lbl = QLabel(tp_label, tp_row)
+        tp_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        tp_leader = _RowLeader(tp_row)
+        tp_row.add_leader(tp_leader)
+        self.toast_placement_combo = QComboBox(tp_row)
+        for p_val, p_title in TOAST_PLACEMENT_LABELS:
+            self.toast_placement_combo.addItem(p_title, p_val)
+        cur_tp_idx = self.toast_placement_combo.findData(self.state.toast_placement)
+        if cur_tp_idx >= 0:
+            self.toast_placement_combo.setCurrentIndex(cur_tp_idx)
+        self.toast_placement_combo.setEnabled(self.state.in_game_toasts)
+        self.toast_placement_combo.currentIndexChanged.connect(
+            lambda _idx: self.state.set_toast_placement(str(self.toast_placement_combo.currentData() or "top_right"))
+        )
+        if "in_game_toasts" in self._skip_cbs:
+            self._skip_cbs["in_game_toasts"].toggled.connect(self.toast_placement_combo.setEnabled)
+        self.state.state_changed.connect(self._sync_toast_qol)
+        tpr_lay.addWidget(tp_lbl)
+        tpr_lay.addWidget(tp_leader, 1)
+        tpr_lay.addWidget(self.toast_placement_combo)
+        q_lay.addWidget(tp_row)
+        self._setting_rows["qol:toast_placement"] = {
+            "group": qol_title,
+            "widget": tp_row,
+            "search": "toast placement screen position top bottom left right center",
+            "changed_wrap": None,
+        }
         turbo_tip = "While the app is open, holding A advances dialogue rapidly and pressing X skips cutscenes."
         turbo_label = "Turbo A: hold A in a dialogue"
         turbo_row = _SettingRowFrame(qol_card)
@@ -1679,6 +1717,9 @@ class NewSeedPageQt(QWidget):
         full = dict(rando_options.validate(self._full_values))
         auto_skip_cb = self._skip_cbs["auto_skip_cutscenes"].isChecked() if "auto_skip_cutscenes" in self._skip_cbs else False
         full["auto_skip_cutscenes"] = bool(auto_skip_cb)
+        in_game_toasts_cb = (
+            self._skip_cbs["in_game_toasts"].isChecked() if "in_game_toasts" in self._skip_cbs else True
+        )
         return Settings(
             seed=seed_text,
             randomize_chests=False,
@@ -1689,6 +1730,7 @@ class NewSeedPageQt(QWidget):
             skip_chest_cutscenes=self._skip_cbs["skip_chest_cutscenes"].isChecked(),
             auto_skip_cutscenes=bool(auto_skip_cb),
             skulltulas_always_present=self._game_cbs["skulltulas_always_present"].isChecked() if "skulltulas_always_present" in self._game_cbs else False,
+            in_game_toasts=bool(in_game_toasts_cb),
             full=full,
         )
 
@@ -1815,6 +1857,7 @@ class NewSeedPageQt(QWidget):
             "skip_auto_dialogues": self._skip_cbs["skip_auto_dialogues"].isChecked(),
             "skip_chest_cutscenes": self._skip_cbs["skip_chest_cutscenes"].isChecked(),
             "auto_skip_cutscenes": self._skip_cbs["auto_skip_cutscenes"].isChecked() if "auto_skip_cutscenes" in self._skip_cbs else False,
+            "in_game_toasts": self._skip_cbs["in_game_toasts"].isChecked() if "in_game_toasts" in self._skip_cbs else True,
             "full_values": coerced,
         }
 
@@ -1864,7 +1907,7 @@ class NewSeedPageQt(QWidget):
             self._game_cbs["open_forest"].setChecked(bool(payload["open_forest"]))
         if "skulltulas_always_present" in self._game_cbs:
             self._game_cbs["skulltulas_always_present"].setChecked(bool(payload["skulltulas_always_present"]))
-        for k in ("skip_locked_cutscenes", "skip_auto_dialogues", "skip_chest_cutscenes", "auto_skip_cutscenes"):
+        for k in ("skip_locked_cutscenes", "skip_auto_dialogues", "skip_chest_cutscenes", "auto_skip_cutscenes", "in_game_toasts"):
             if k in self._skip_cbs:
                 self._skip_cbs[k].setChecked(bool(payload.get(k, k != "auto_skip_cutscenes")))
         self._apply_full_dict(payload["full"])
@@ -2283,3 +2326,18 @@ class NewSeedPageQt(QWidget):
             self.turbo_qol_cb.blockSignals(True)
             self.turbo_qol_cb.setChecked(self.state.turbo_enabled)
             self.turbo_qol_cb.blockSignals(False)
+
+    def _sync_toast_qol(self) -> None:
+        if "in_game_toasts" in self._skip_cbs and self._skip_cbs["in_game_toasts"].isChecked() != self.state.in_game_toasts:
+            cb = self._skip_cbs["in_game_toasts"]
+            cb.blockSignals(True)
+            cb.setChecked(self.state.in_game_toasts)
+            cb.blockSignals(False)
+        if hasattr(self, "toast_placement_combo"):
+            self.toast_placement_combo.setEnabled(self.state.in_game_toasts)
+            want_tp = normalize_toast_placement(self.state.toast_placement)
+            idx = self.toast_placement_combo.findData(want_tp)
+            if idx >= 0 and self.toast_placement_combo.currentIndex() != idx:
+                self.toast_placement_combo.blockSignals(True)
+                self.toast_placement_combo.setCurrentIndex(idx)
+                self.toast_placement_combo.blockSignals(False)

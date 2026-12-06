@@ -10,6 +10,11 @@ from PySide6.QtCore import QObject, Signal
 
 from oot_rando import pc_port
 from oot_rando.logic import rando_options
+from oot_rando.patching.item_toasts import (
+    TOAST_PLACEMENT_LABELS,
+    TOAST_PLACEMENTS,
+    normalize_toast_placement,
+)
 from oot_rando.patching.randomize_kokiri import TITLE
 from oot_rando.paths import data_dir, state_dir
 from oot_rando.tracker import auto_tracker
@@ -210,6 +215,9 @@ class QtAppState(QObject):
 
         self.qol_intro_skip: bool = self.app_state.get("qol_intro_skip", True) is not False
         self.qol_fast_chests: bool = self.app_state.get("qol_fast_chests", True) is not False
+        self.qol_in_game_toasts: bool = self.app_state.get("qol_in_game_toasts", True) is not False
+        self.in_game_toasts: bool = self.app_state.get("in_game_toasts", True) is not False
+        self.toast_placement: str = normalize_toast_placement(self.app_state.get("toast_placement", "top_right"))
         self.full_options: Dict[str, Any] = dict(rando_options.defaults())
         self._pre_standalone_shuffles: Optional[Dict[str, Any]] = None
 
@@ -491,6 +499,8 @@ class QtAppState(QObject):
         theme_border_color: Optional[str] = None,
         theme_accent_color: Optional[str] = None,
         theme_text_color: Optional[str] = None,
+        in_game_toasts: Optional[bool] = None,
+        toast_placement: Optional[str] = None,
     ) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
@@ -604,6 +614,16 @@ class QtAppState(QObject):
                 updates["hud_theme_border_color"] = new_bd
                 updates["hud_theme_accent_color"] = new_ac
                 updates["hud_theme_text_color"] = new_tx
+        if in_game_toasts is not None:
+            igt = bool(in_game_toasts)
+            if igt != self.in_game_toasts:
+                self.in_game_toasts = igt
+                updates["in_game_toasts"] = igt
+        if toast_placement is not None:
+            tpl = normalize_toast_placement(toast_placement)
+            if tpl != self.toast_placement:
+                self.toast_placement = tpl
+                updates["toast_placement"] = tpl
         if updates:
             self.write_app_state(**updates)
             self.hud_sections_changed.emit()
@@ -772,6 +792,24 @@ class QtAppState(QObject):
         self.hud_show_smithing = val
         self.write_app_state(hud_show_smithing=val)
         self.hud_sections_changed.emit()
+
+    def set_in_game_toasts(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.in_game_toasts:
+            return
+        self.in_game_toasts = val
+        self.write_app_state(in_game_toasts=val)
+        self.hud_sections_changed.emit()
+        self.state_changed.emit()
+
+    def set_toast_placement(self, placement: str) -> None:
+        val = normalize_toast_placement(placement)
+        if val == self.toast_placement:
+            return
+        self.toast_placement = val
+        self.write_app_state(toast_placement=val)
+        self.hud_sections_changed.emit()
+        self.state_changed.emit()
 
     def sticky_notes_file(self) -> Path:
         return STATE / "sticky_notes.json"

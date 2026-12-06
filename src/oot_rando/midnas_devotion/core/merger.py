@@ -960,6 +960,19 @@ def _run_thin_overlay_build(
             merged_mals_sizes: Dict[str, int] = {}
             target_mals = _discover_mals_archives(char_src, active_mods, rando_src, romfs_dir=cfg.romfs_dir)
             actor_aliases = _load_rando_actor_aliases(rando_src, codecs) if rando_src else {}
+            rando_sample_derived = [
+                k for k in sorted(actor_aliases)
+                if k.startswith(("Obj_RandoOnce_", "Shop_RandoOnce_", "Obj_Rando_", "Shop_Rando_"))
+            ][:3]
+            rando_wants_toasts = False
+            if rando_src and os.path.isfile(os.path.join(rando_src, "manifest.json")):
+                try:
+                    with open(os.path.join(rando_src, "manifest.json"), "r", encoding="utf-8") as _mfh:
+                        _mdoc = json.load(_mfh)
+                    if isinstance(_mdoc, dict):
+                        rando_wants_toasts = bool((_mdoc.get("skips") or {}).get("item_toasts"))
+                except Exception:
+                    rando_wants_toasts = False
             dialogue_conflicts: Dict[str, List[str]] = {}
             synthesized_mals = 0
 
@@ -992,7 +1005,16 @@ def _run_thin_overlay_build(
                             continue
                         s_check = oead.Sarc(raw_m)
                         p_entry = s_check.get_file("ActorMsg/PouchContent.msbt")
-                        if p_entry is not None and b"TBox_Rupee_Green_ShopCaption" in bytes(p_entry.data):
+                        p_bytes = bytes(p_entry.data) if p_entry is not None else b""
+                        has_shop_caps = b"TBox_Rupee_Green_ShopCaption" in p_bytes
+                        has_derived_names = all(
+                            f"{d_act}_Name".encode("utf-8") in p_bytes for d_act in rando_sample_derived
+                        )
+                        si_ok = True
+                        if rando_wants_toasts:
+                            si_entry = s_check.get_file("LayoutMsg/SimpleInfo_00.msbt")
+                            si_ok = si_entry is not None and b"UI_MessageTargetActorName" in bytes(si_entry.data)
+                        if has_shop_caps and has_derived_names and si_ok:
                             merged_mals_sizes[canon_mal] = len(raw_m) + 8192
                             continue
 

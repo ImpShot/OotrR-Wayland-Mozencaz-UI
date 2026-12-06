@@ -708,6 +708,9 @@ def verify(nup_path, seed_dir):
     if expected_smithy_flows - set(manifest['files']):
         raise ValueError('Missing patched smithy EVFL in manifest.')
     toast_cfg = manifest.get('skips', {}).get('item_toasts')
+    expected_in_game_toasts = manifest.get('settings', {}).get('in_game_toasts', True) is not False
+    if manifest.get('patch_revision', 0) >= 19 and bool(toast_cfg) != expected_in_game_toasts:
+        raise ValueError('Item toast patch metadata does not match seed settings.')
     expected_shop_extra = sorted({
         c
         for p in full
@@ -717,6 +720,10 @@ def verify(nup_path, seed_dir):
     })
     if toast_cfg is not None:
         from oot_rando.patching.item_toasts import (
+            BIG_CHEST_EVENT_COMPONENT_LIST,
+            BIG_CHEST_EVENT_ROW_ID,
+            FIRST_PICKUP_SUPPRESSED_FLAGS,
+            POUCH_CONTENT_MSBT,
             SIMPLE_INFO_MSBT,
             SIMPLE_INFO_TOAST_LABELS,
             TOAST_FLOWS,
@@ -726,9 +733,24 @@ def verify(nup_path, seed_dir):
             raise ValueError('Missing patched item toast EVFL in manifest.')
         if (toast_cfg.get('dm_sy_shop_get') or {}).get('extra_actors') != expected_shop_extra:
             raise ValueError('Shop toast extra actors differ from the spoiler.')
+        if toast_cfg.get('suppressed_first_pickups') is not None:
+            if (toast_cfg['suppressed_first_pickups'] != FIRST_PICKUP_SUPPRESSED_FLAGS
+                    or game_defaults.read_defaults(out(GAMEDATA), FIRST_PICKUP_SUPPRESSED_FLAGS) != FIRST_PICKUP_SUPPRESSED_FLAGS):
+                raise ValueError('First-pickup heart/magic suppression defaults missing from GameData.')
+            report['suppressed_first_pickups'] = len(FIRST_PICKUP_SUPPRESSED_FLAGS)
+        if toast_cfg.get('big_chest_event_setting'):
+            ev_rows = {row['__RowId']: row for row in Byml(out(EVENT_SETTINGS_PATH)).root}
+            if ev_rows.get(BIG_CHEST_EVENT_ROW_ID, {}).get('EventSettingComponentList') != BIG_CHEST_EVENT_COMPONENT_LIST:
+                raise ValueError('Big chest EventSetting row still uses blocking AllHideEvent.')
+            for rec in chest_records:
+                if rec.get('base') == BIG_CHEST_EVENT_ROW_ID:
+                    if ev_rows.get(rec['event'], {}).get('EventSettingComponentList') != BIG_CHEST_EVENT_COMPONENT_LIST:
+                        raise ValueError('Copied big chest EventSetting row missing FellingInGameFlowchartEvent: ' + rec['event'])
+            report['big_chest_event_setting'] = True
         expected_toast_mals = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
         if list(toast_cfg.get('mals') or ()) != expected_toast_mals:
             raise ValueError('Item toast Mals archive list differs from game archives.')
+        sample_repeat_actors = [r['actor'] for r in tracking.get('repeatables', ())[:5]]
         for m_path in expected_toast_mals:
             if m_path not in manifest['files']:
                 raise ValueError(f'Missing patched item toast Mals archive: {m_path}')
@@ -739,7 +761,24 @@ def verify(nup_path, seed_dir):
             for lbl in SIMPLE_INFO_TOAST_LABELS:
                 if simple_msgs.get(lbl) != want_bytes:
                     raise ValueError(f'Missing or mismatched SimpleInfo toast {lbl} in {m_path}')
+            if manifest.get('patch_revision', 0) >= 19 and sample_repeat_actors:
+                pouch_msgs = msbt.read_messages(m_files[POUCH_CONTENT_MSBT])
+                for r_actor in sample_repeat_actors:
+                    if pouch_msgs.get(f'{r_actor}_Name') is None:
+                        raise ValueError(f'Missing derived toast Name label {r_actor}_Name in {m_path}')
         report['toast_mals'] = len(expected_toast_mals)
+    if manifest.get('skips', {}).get('bow_gated_arrows') and manifest.get('patch_revision', 0) >= 19:
+        from oot_rando.patching import bow_gated_arrows as _bga_verify
+        for m_path in ('Mals/USen.Product.110.sarc.zs', 'Mals/EUfr.Product.110.sarc.zs'):
+            if m_path not in members or m_path not in manifest['files']:
+                continue
+            lang = m_path.split('/', 1)[1].split('.', 1)[0]
+            pouch_msgs = msbt.read_messages(dict(sarc(out(m_path)))['ActorMsg/PouchContent.msbt'])
+            for elem in _bga_verify.ELEMENTS:
+                actor = _bga_verify.ARROW_ACTORS[elem]
+                for suffix, text in _bga_verify.elemental_arrow_pouch_texts(elem, lang).items():
+                    if pouch_msgs.get(f'{actor}_{suffix}') != text.encode('utf-8') + b'\0':
+                        raise ValueError(f'Missing bow-gated arrow text {actor}_{suffix} in {m_path}')
     window_context = [None, None]
     auto_skip_context = [None, None]
     for path in sorted(manifest['files']):
@@ -982,7 +1021,11 @@ def verify(nup_path, seed_dir):
             from oot_rando.patching import ap_mailbox
             if path == ap_mailbox.FLOW_PATH and skips.get('ap_mailbox'):
                 # Archipelago reception: the item-get entry the global sequence starts.
-                original = ap_mailbox.add_entries(original, skips['ap_mailbox']['items'])
+                original = ap_mailbox.add_entries(
+                    original,
+                    skips['ap_mailbox']['items'],
+                    toasts=bool(skips['ap_mailbox'].get('toasts', True)),
+                )
             if skips.get('big_poes'):
                 from oot_rando.patching import big_poes
                 if path in {f'Event/EventFlow/{big_poes.FLOW}.bfevfl.zs', f'Event/EventFlow/{big_poes.FLOW}.110.bfevfl.zs'}:

@@ -55,12 +55,15 @@ class _QolInstallThread(QThread):
         intro_skip: bool,
         fast_chests: bool,
         parent: Optional[QWidget] = None,
+        *,
+        in_game_toasts: Optional[bool] = None,
     ) -> None:
         super().__init__(parent)
         self._nup = nup
         self._mods = mods
         self._intro_skip = bool(intro_skip)
         self._fast_chests = bool(fast_chests)
+        self._in_game_toasts = in_game_toasts
 
     def run(self) -> None:
         try:
@@ -71,6 +74,7 @@ class _QolInstallThread(QThread):
                 intro_skip=self._intro_skip,
                 fast_chests=self._fast_chests,
                 progress=lambda msg: self.progress.emit(str(msg)),
+                in_game_toasts=self._in_game_toasts,
             )
             self.finished_ok.emit(res)
         except Exception as exc:
@@ -844,15 +848,21 @@ class RandomizerWindow(QMainWindow):
         self._midna_host_lay.addWidget(win)
         win.show()
 
-    def _install_qol_only(self, intro_skip: bool, fast_chests: bool) -> None:
+    def _install_qol_only(
+        self,
+        intro_skip: bool,
+        fast_chests: bool,
+        in_game_toasts: Optional[bool] = None,
+    ) -> None:
         if self._qol_worker is not None and self._qol_worker.isRunning():
             return
+        use_toasts = bool(fast_chests) if in_game_toasts is None else bool(in_game_toasts)
         try:
             if not self.state.nup or not Path(self.state.nup).is_file():
                 raise ValueError("Select your local .nup file in Setup first.")
             from oot_rando.randomizer.mods_folder import validate_mod_directory
             mods = validate_mod_directory(self.state.mods)
-            if not (intro_skip or fast_chests):
+            if not (intro_skip or fast_chests or use_toasts):
                 raise ValueError("Tick at least one quality-of-life option.")
         except Exception as exc:
             QMessageBox.warning(self, "Quality of life", str(exc))
@@ -861,7 +871,14 @@ class RandomizerWindow(QMainWindow):
         self.setup_page.qol_btn.setEnabled(False)
         self.state.busy_changed.emit(True)
         self.state.status_changed.emit("Installing OoT_QoL…")
-        worker = _QolInstallThread(Path(self.state.nup), mods, intro_skip, fast_chests, self)
+        worker = _QolInstallThread(
+            Path(self.state.nup),
+            mods,
+            intro_skip,
+            fast_chests,
+            self,
+            in_game_toasts=in_game_toasts,
+        )
         self._qol_worker = worker
         worker.progress.connect(self.state.status_changed.emit)
         worker.finished_ok.connect(self._on_qol_installed)

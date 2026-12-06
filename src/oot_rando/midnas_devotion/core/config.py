@@ -1730,20 +1730,31 @@ class AppConfig:
         auto_merge_bars: bool = True,
         seed_id: str = "",
         thin_overlay: bool = False,
+        in_game_toasts: Optional[bool] = None,
     ) -> str:
         """Compute a deterministic SHA-256 signature of all inputs affecting Midna's build."""
         is_vanilla = bool(vanilla_playthrough) or not bool(rando_path)
         char_norm = _norm_path_key(char_path) if char_path else ""
         rando_norm = "" if is_vanilla else (_norm_path_key(rando_path) if rando_path else "")
         eff_seed_id = "" if is_vanilla else str(seed_id or "").strip()
-        if not eff_seed_id and not is_vanilla and rando_path:
+        eff_patch_rev: Optional[int] = None
+        eff_toasts: Optional[bool] = None if in_game_toasts is None else bool(in_game_toasts)
+        if not is_vanilla and rando_path:
             mf = os.path.join(rando_path, "manifest.json")
             if os.path.isfile(mf):
                 try:
                     with open(mf, "r", encoding="utf-8") as fh:
                         doc = json.load(fh)
                     if isinstance(doc, dict):
-                        eff_seed_id = str(doc.get("seed_id") or "").strip()
+                        if not eff_seed_id:
+                            eff_seed_id = str(doc.get("seed_id") or "").strip()
+                        if doc.get("patch_revision") is not None:
+                            eff_patch_rev = int(doc["patch_revision"])
+                        if eff_toasts is None:
+                            if isinstance(doc.get("skips"), dict):
+                                eff_toasts = bool(doc["skips"].get("item_toasts"))
+                            elif isinstance(doc.get("settings"), dict):
+                                eff_toasts = doc["settings"].get("in_game_toasts", True) is not False
                 except Exception:
                     pass
         raw_names: List[str] = list(enabled_standalone_names)
@@ -1756,7 +1767,7 @@ class AppConfig:
             if clean_n and clean_n not in seen_names:
                 seen_names.add(clean_n)
                 ordered_clean.append(clean_n)
-        payload = {
+        payload: Dict[str, object] = {
             "schema": MIDNA_MERGE_SCHEMA_VERSION,
             "vanilla": is_vanilla,
             "seed_id": eff_seed_id,
@@ -1766,6 +1777,10 @@ class AppConfig:
             "prefer_rando_logo": bool(prefer_rando_logo),
             "auto_merge_bars": bool(auto_merge_bars),
         }
+        if eff_patch_rev is not None:
+            payload["patch_revision"] = eff_patch_rev
+        if eff_toasts is not None:
+            payload["in_game_toasts"] = eff_toasts
         if thin_overlay:
             payload["thin_overlay"] = True
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")

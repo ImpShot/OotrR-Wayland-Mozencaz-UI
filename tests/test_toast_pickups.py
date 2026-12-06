@@ -99,11 +99,20 @@ class ToastPickupsTests(unittest.TestCase):
         entries = {e.name: e for e in chart.entry_points}
         for keep in ('CheckHeart', 'CheckHeart_Shop', 'MPOpen'):
             self.assertIn(keep, entries)
-        for ep_name in ('Dm_SY_Get', 'PouchAddItem'):
+        for ep_name in ('Dm_SY_Get', 'PouchAddItem', 'CheckHeart', 'CheckHeart_Shop', 'MPOpen'):
             _assert_clean_subflow_indices(self, chart, entries[ep_name])
 
-        # Walk Dm_SY_Get + PouchAddItem (excluding internal CheckHeart/MPOpen gauge waits).
+        # Walk Dm_SY_Get + PouchAddItem + CheckHeart + CheckHeart_Shop + MPOpen: ZERO EventWait freezes anywhere!
         main_events = event_info.reachable(entries['Dm_SY_Get'].main_event.v) + event_info.reachable(entries['PouchAddItem'].main_event.v)
+        for sub_ep in ('CheckHeart', 'CheckHeart_Shop', 'MPOpen'):
+            sub_reached = event_info.reachable(entries[sub_ep].main_event.v)
+            self.assertFalse(
+                any(act == 'EventWait' for _, act, _ in _actions_of(sub_reached)),
+                f'Unexpected blocking EventWait in {sub_ep}',
+            )
+            for _, act, params in _actions_of(sub_reached):
+                if act in ('EventStartRecoverOrAddHeartGauge', 'EventTriggerStartCreateMPGauge'):
+                    self.assertIs(params.get('IsWaitEnd'), False, f'{sub_ep}:{act} must be non-blocking')
         actors_used = {a for a, _, _ in _actions_of(main_events)}
         self.assertNotIn('Player_Event', actors_used)
         self.assertNotIn('EventCamera', actors_used)
@@ -121,6 +130,7 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertIn(('GameSystemActor', 'EventTriggerRequestAutoSave', None), actions)
 
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
+        self.assertIn(('PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None), actions)
         toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
         self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
         banners = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenSimpleInfo']
@@ -150,6 +160,7 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertNotIn(('GetPouchContent', 'OpenGetWindow', None), subs)
 
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
+        self.assertIn(('PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None), actions)
         toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
         self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
         banners = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenSimpleInfo']

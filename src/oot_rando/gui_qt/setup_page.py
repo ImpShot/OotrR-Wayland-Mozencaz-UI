@@ -48,7 +48,7 @@ class SetupPage(QWidget):
         state: QtAppState,
         *,
         on_reload_tracker: Optional[Callable[[], None]] = None,
-        on_install_qol: Optional[Callable[[bool, bool], None]] = None,
+        on_install_qol: Optional[Callable[..., None]] = None,
         normalize_mods_dir: Optional[Callable[[str], str]] = None,
         on_toggle_parties: Optional[Callable[[bool], None]] = None,
         parent: Optional[QWidget] = None,
@@ -137,6 +137,14 @@ class SetupPage(QWidget):
         self.qol_chests_cb.setChecked(self.state.qol_fast_chests)
         self.qol_chests_cb.toggled.connect(self._on_qol_toggled)
         q_lay.addWidget(self.qol_chests_cb)
+
+        self.qol_toasts_cb = QCheckBox(
+            "In-game item toasts (non-blocking HUD notifications && heart/magic freeze fix)",
+            qol_card,
+        )
+        self.qol_toasts_cb.setChecked(self.state.qol_in_game_toasts)
+        self.qol_toasts_cb.toggled.connect(self._on_qol_toggled)
+        q_lay.addWidget(self.qol_toasts_cb)
 
         qol_row = QHBoxLayout()
         qol_row.setContentsMargins(0, 6, 0, 0)
@@ -423,9 +431,11 @@ class SetupPage(QWidget):
     def _on_qol_toggled(self) -> None:
         self.state.qol_intro_skip = bool(self.qol_intro_cb.isChecked())
         self.state.qol_fast_chests = bool(self.qol_chests_cb.isChecked())
+        self.state.qol_in_game_toasts = bool(self.qol_toasts_cb.isChecked())
         self.state.write_app_state(
             qol_intro_skip=self.state.qol_intro_skip,
             qol_fast_chests=self.state.qol_fast_chests,
+            qol_in_game_toasts=self.state.qol_in_game_toasts,
         )
 
     def _choose_mods(self) -> None:
@@ -460,7 +470,11 @@ class SetupPage(QWidget):
 
     def _handle_qol_click(self) -> None:
         if self._on_install_qol is not None:
-            self._on_install_qol(self.qol_intro_cb.isChecked(), self.qol_chests_cb.isChecked())
+            self._on_install_qol(
+                self.qol_intro_cb.isChecked(),
+                self.qol_chests_cb.isChecked(),
+                self.qol_toasts_cb.isChecked(),
+            )
 
     def _handle_parties_toggled(self, checked: bool) -> None:
         if self._on_toggle_parties is not None:

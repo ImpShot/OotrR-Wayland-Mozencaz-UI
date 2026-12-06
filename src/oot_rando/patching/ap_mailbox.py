@@ -127,7 +127,7 @@ def _toast_tail(event, actor):
     return _next_event(banner)
 
 
-def _given_chain(event, require_guide=False):
+def _given_chain(event, require_guide=False, toasts=True):
     if event is None or event.data.params is None:
         return None, None
     params = dict(event.data.params.data)
@@ -137,7 +137,7 @@ def _given_chain(event, require_guide=False):
             return None, None
         if not _is_subflow(event, ACTION_GUIDE, ACTION_GUIDE, {'ActorName': actor}):
             return None, None
-        after = _toast_tail(_next_event(event), actor)
+        after = _toast_tail(_next_event(event), actor) if toasts else _next_event(event)
         if after is None:
             return None, None
         return actor, after
@@ -159,15 +159,15 @@ def _given_chain(event, require_guide=False):
         return None, None
     if has_guide:
         cur = _next_event(cur)
-    after = _toast_tail(cur, actor)
+    after = _toast_tail(cur, actor) if toasts else cur
     if after is None:
         return None, None
     return actor, after
 
 
-def given_actor(event):
+def given_actor(event, toasts=True):
     """(actor, event after the hand-over) of a toast hand-over written by add_entries, or (None, None)."""
-    return _given_chain(event, require_guide=False)
+    return _given_chain(event, require_guide=False, toasts=toasts)
 
 
 def remote_actor(item):
@@ -207,13 +207,14 @@ def is_consumable(item):
     return item.startswith(CONSUMABLE_PREFIXES) or item in CONSUMABLES
 
 
-def add_entries(raw, items):
-    """Non-blocking toast entries per record + shared ``RandoAP_Dispatch`` in Dm_SY_GetInEvent."""
+def add_entries(raw, items, *, toasts=True):
+    """Non-blocking entries per record + shared ``RandoAP_Dispatch`` in Dm_SY_GetInEvent."""
     from evfl.entry_point import EntryPoint
     from evfl.event import SubFlowEvent
     from evfl.util import make_index
     from oot_rando.patching.event_info import reachable
     from oot_rando.patching.progressive import FlowEditor, add_tier_chain, link
+    toasts = bool(toasts)
     editor = FlowEditor(raw, FLOW)
     chart = editor.chart
     entries = {e.name for e in chart.entry_points}
@@ -235,9 +236,11 @@ def add_entries(raw, items):
         return target, banner
 
     def give_events(name, actor, already_held=False):
-        """(first event, last event, sub-flow events) granting ``actor`` with hooks + HUD toast."""
+        """(first event, last event, sub-flow events) granting ``actor`` with hooks (+ HUD toast when enabled)."""
         if already_held and is_display_only(actor):
             guide = editor.subflow(name, ACTION_GUIDE, ACTION_GUIDE, {'ActorName': actor})
+            if not toasts:
+                return guide, guide, [guide]
             t_first, t_last = add_toast_actions(name, actor)
             link(guide, t_first)
             return guide, t_last, [guide]
@@ -254,6 +257,8 @@ def add_entries(raw, items):
         guide = editor.subflow(name + '_Guide', ACTION_GUIDE, ACTION_GUIDE, {'ActorName': actor})
         link(heart, guide)
         subs.append(guide)
+        if not toasts:
+            return add, guide, subs
         t_first, t_last = add_toast_actions(name, actor)
         link(guide, t_first)
         return add, t_last, subs
@@ -281,10 +286,14 @@ def add_entries(raw, items):
             actor = record['actor']
             first = pouch_add(name, actor)
             heart = editor.subflow(name + '_Heart', DM_SY_GET, CHECK_HEART, {'ActorName': actor})
-            t_first, t_last = add_toast_actions(name, actor)
             link(first, heart)
-            link(heart, t_first)
-            last, sub_flows = t_last, [heart]
+            if toasts:
+                t_first, t_last = add_toast_actions(name, actor)
+                link(heart, t_first)
+                last = t_last
+            else:
+                last = heart
+            sub_flows = [heart]
         else:
             first, last, sub_flows = give_events(name, record['actor'])
         link(last, got_event(record))
@@ -319,9 +328,10 @@ def add_entries(raw, items):
                         for ev in reachable(ep.main_event.v) if isinstance(ev.data, SubFlowEvent))
         if sorted(ep._sub_flow_event_indices) != direct:
             raise ValueError('Sub-flow event indices mismatch on reception entry: ' + entry_name)
+    toast_names = lambda base: ([base + '_Target', base + '_Show', base + '_Banner'] if toasts else [])
     for record in items:
         if record['style'] == 'progressive':
-            _check_tiers(written[record['event']], record)
+            _check_tiers(written[record['event']], record, toasts=toasts)
             continue
         chain, event = [], written[record['event']].main_event.v
         while event is not None:
@@ -330,12 +340,12 @@ def add_entries(raw, items):
         name = record['event']
         actor = record['actor']
         if record['style'] == 'pickup':
-            wanted = [name, name + '_Heart', name + '_Target', name + '_Show', name + '_Banner', name + '_Got']
-            parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=False)
+            wanted = [name, name + '_Heart'] + toast_names(name) + [name + '_Got']
+            parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=False, toasts=toasts)
         else:
             wanted = ([name] + ([name + '_MP'] if actor in MAGIC_ACTORS else [])
-                      + [name + '_Heart', name + '_Guide', name + '_Target', name + '_Show', name + '_Banner', name + '_Got'])
-            parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=True)
+                      + [name + '_Heart', name + '_Guide'] + toast_names(name) + [name + '_Got'])
+            parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=True, toasts=toasts)
         if chain != wanted or parsed_actor != actor or after is None or after.name != name + '_Got':
             raise ValueError('Reception entry wrongly chained: ' + name)
     if items:
@@ -343,12 +353,12 @@ def add_entries(raw, items):
     return result
 
 
-def _check_tiers(entry, record):
+def _check_tiers(entry, record, *, toasts=True):
     """The written chain of a progressive record: each check, the tier it gives, then Got."""
     from oot_rando.patching.progressive import check_tier_chain
     name = record['event']
     check_tier_chain(entry.main_event.v, name, record['tiers'],
-                     lambda ev: _given_chain(ev, require_guide=True), name + '_Got')
+                     lambda ev: _given_chain(ev, require_guide=True, toasts=toasts), name + '_Got')
 
 
 def _check_dispatch(entry, items):
