@@ -1,0 +1,221 @@
+"""Non-blocking HUD toast item pickups across freestanding, event, and shop gets.
+
+Replaces Link's blocking item-hold poses, event camera hijacks, modal ``OpenGetWindow``
+calls, and long waits in ``Dm_SY_Get``, ``Dm_SY_Get_WithoutPlayer``,
+``Dm_SY_GetInEvent``, and ``Dm_SY_ShopGet`` with immediate pouch grants and single
+HUD toasts while preserving ``MPOpen``, ``CheckHeart`` / ``CheckHeart_Shop``,
+``ActionGuide``, actor cleanup, autosave, and all randomizer / Archipelago hooks.
+"""
+from evfl.common import Argument
+from evfl.event import SubFlowEvent
+from evfl.util import make_index
+
+from oot_rando.game.remake_world import ACTOR_ITEMS
+from oot_rando.patching.event_info import reachable
+from oot_rando.patching.progressive import FlowEditor, link
+
+DM_SY_GET_FLOW = 'Event/EventFlow/Dm_SY_Get.bfevfl.zs'
+DM_SY_GET_WITHOUT_PLAYER_FLOW = 'Event/EventFlow/Dm_SY_Get_WithoutPlayer.bfevfl.zs'
+DM_SY_GET_IN_EVENT_FLOW = 'Event/EventFlow/Dm_SY_GetInEvent.bfevfl.zs'
+DM_SY_SHOP_GET_FLOW = 'Event/EventFlow/Dm_SY_ShopGet.bfevfl.zs'
+
+PREFIX = 'RandoToast_'
+MAGIC_ACTORS = ('Item_FairyBless_MP', 'Item_FairyBless_MPDouble')
+NATIVE_SHOP_ACTORS = (
+    'Armor_Adult_Goron', 'Armor_Adult_Zora', 'Armor_Child_Mask_Bunny', 'Armor_Child_Mask_Gerudo',
+    'Armor_Child_Mask_Goron', 'Armor_Child_Mask_Keaton', 'Armor_Child_Mask_Skull', 'Armor_Child_Mask_Spooky',
+    'Armor_Child_Mask_Truth', 'Armor_Child_Mask_Zora', 'Item_Bottle_BlueFire', 'Item_Bottle_BluePotion',
+    'Item_Bottle_Bug', 'Item_Bottle_Fairy', 'Item_Bottle_Fish', 'Item_Bottle_GreenPotion',
+    'Item_Bottle_HalfMilk', 'Item_Bottle_Poe', 'Item_Bottle_RedPotion', 'Item_DekuStick',
+    'Obj_MagicJar_Small', 'Weapon_Shield_Deku', 'Weapon_Shield_Hylian', 'Weapon_Sword_Giant',
+)
+SHOP_TOAST_ACTORS = tuple(sorted(set(ACTOR_ITEMS) | set(NATIVE_SHOP_ACTORS)))
+
+
+def _maps(chart):
+    return {e.name: e for e in chart.entry_points}, {e.name: e for e in chart.events}
+
+
+def _chain(events, *names):
+    objs = [events[n] for n in names]
+    for cur, nxt in zip(objs, objs[1:]):
+        cur.data.nxt = make_index(nxt)
+    objs[-1].data.nxt = make_index(None)
+    return objs[0]
+
+
+def _set_param(editor, event, key, value):
+    if event.data.params is None or key not in event.data.params.data:
+        raise ValueError(f'Missing parameter {event.name}.{key}')
+    event.data.params.data[key] = value
+    editor.expected[event.name][key] = value
+
+
+def _sync_subflows(chart, entry):
+    entry._sub_flow_event_indices = sorted({
+        chart.events.index(ev)
+        for ev in reachable(entry.main_event.v)
+        if isinstance(ev.data, SubFlowEvent) or type(ev.data).__name__ == 'SubFlowSwitchEvent'
+    })
+
+
+def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
+    """Bypass Link's hold-up pose and modal window in ``Dm_SY_Get`` while keeping single HUD toast."""
+    editor = FlowEditor(raw, 'Dm_SY_Get')
+    chart = editor.chart
+    entries, events = _maps(chart)
+    if entries['Dm_SY_Get'].main_event.v is not events.get('Event158'):
+        raise ValueError('Dm_SY_Get toast patch already applied or unexpected entry.')
+    for required in ('CheckHeart', 'CheckHeart_Shop', 'MPOpen', 'PouchAddItem'):
+        if required not in entries:
+            raise ValueError('Missing Dm_SY_Get entry point: ' + required)
+
+    entries['PouchAddItem'].main_event = make_index(events['Event43'])
+    events['Event45'].data.nxt = make_index(events['Event123'])
+    _sync_subflows(chart, entries['PouchAddItem'])
+
+    entries['Dm_SY_Get'].main_event = make_index(events['Event118'])
+    events['Event118'].data.nxt = make_index(events['Event55'])
+    events['Event55'].data.nxt = make_index(events['Event36'])
+    events['Event36'].data.nxt = make_index(events['Event177'])
+    events['Event177'].data.cases = {0: make_index(events['Event175']), 1: make_index(events['Event115'])}
+    events['Event175'].data.nxt = make_index(events['Event115'])
+    events['Event115'].data.cases = {k: make_index(events['Event44' if k == 1 else 'Event100']) for k in range(5)}
+    events['Event44'].data.nxt = make_index(events['Event100'])
+    events['Event100'].data.nxt = make_index(events['Event42'])
+    events['Event42'].data.nxt = make_index(events['Event124'])
+    events['Event124'].data.nxt = make_index(events['Event65'])
+    _sync_subflows(chart, entries['Dm_SY_Get'])
+
+    result, _ = editor.write('Dm_SY_Get toast patch')
+    return result, {'flow': 'Dm_SY_Get', 'entries': ['Dm_SY_Get', 'PouchAddItem']}
+
+
+def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
+    """Bypass camera hijack and OpenGetWindow in ``Dm_SY_Get_WithoutPlayer``."""
+    editor = FlowEditor(raw, 'Dm_SY_Get_WithoutPlayer')
+    chart = editor.chart
+    entries, events = _maps(chart)
+    if PREFIX + 'MPOpen' in events or events['Event15'].data.nxt.v is not events.get('Event18'):
+        raise ValueError('Dm_SY_Get_WithoutPlayer toast patch already applied or unexpected flow.')
+
+    mp_open = editor.subflow(PREFIX + 'MPOpen', 'Dm_SY_Get', 'MPOpen', None)
+    death = editor.action(PREFIX + 'Death', 'PouchContentGuestPerformer', 'EventTriggerRequestDeath', {'DeathReason': 10})
+    events['Event15'].data.nxt = make_index(events['Event12'])
+    events['Event12'].data.nxt = make_index(events['Event9'])
+    events['Event9'].data.cases = {0: make_index(events['Event7']), 1: make_index(events['Event10']),
+                                    2: make_index(events['Event3']), 3: make_index(events['Event3']), 4: make_index(events['Event3'])}
+    events['Event10'].data.nxt = make_index(mp_open)
+    mp_open.data.nxt = make_index(events['Event3'])
+    events['Event0'].data.nxt = make_index(events['Event17'])
+    events['Event17'].data.nxt = make_index(events['Event11'])
+    events['Event11'].data.nxt = make_index(events['Event6'])
+    _set_param(editor, events['Event6'], 'IsWaitEnd', False)
+    events['Event6'].data.nxt = make_index(death)
+    death.data.nxt = make_index(events['Event8'])
+    _sync_subflows(chart, entries['Dm_SY_Get_WithoutPlayer'])
+
+    result, _ = editor.write('Dm_SY_Get_WithoutPlayer toast patch')
+    return result, {'flow': 'Dm_SY_Get_WithoutPlayer', 'entries': ['Dm_SY_Get_WithoutPlayer']}
+
+
+def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:
+    """Bypass Link poses, cameras, and waits across ``Dm_SY_GetInEvent`` entry points."""
+    editor = FlowEditor(raw, 'Dm_SY_GetInEvent')
+    chart = editor.chart
+    entries, events = _maps(chart)
+    if entries['GetInEvent_NotTurn_NotNpc'].main_event.v is not events.get('Event280'):
+        raise ValueError('Dm_SY_GetInEvent toast patch already applied or unexpected flow.')
+
+    actor_arg = {'ActorName': Argument('ActorName')}
+    give_arg = {'IsGetInEvent': False, 'ActorName': Argument('ActorName')}
+    for suffix, flow, ep, params in (
+        ('BiggoronHeart', 'Dm_SY_Get', 'CheckHeart', actor_arg),
+        ('MaskHeart', 'Dm_SY_Get', 'CheckHeart', actor_arg),
+        ('DemoHeart', 'Dm_SY_Get', 'CheckHeart', actor_arg),
+        ('GoronGive', 'GetPouchContent', 'GetPouchContentByActorName_ForGetInEvent', give_arg),
+        ('GoronHeart', 'Dm_SY_Get', 'CheckHeart', actor_arg),
+        ('GoronGuide', 'ActionGuide', 'ActionGuide', actor_arg),
+        ('LetterGive', 'GetPouchContent', 'GetPouchContentByActorName_ForGetInEvent', give_arg),
+        ('LetterHeart', 'Dm_SY_Get', 'CheckHeart', actor_arg),
+        ('LetterGuide', 'ActionGuide', 'ActionGuide', actor_arg),
+    ):
+        events[PREFIX + suffix] = editor.subflow(PREFIX + suffix, flow, ep, params)
+    for suffix in ('BottleToast', 'EquipBottleToast', 'CuccoBottleToast', 'ShopBottleToast', 'BlueBottleToast'):
+        events[PREFIX + suffix] = editor.action(PREFIX + suffix, 'UISystemActor', 'EventTriggerRequestOpenPickUpWindow', actor_arg)
+
+    direct_chains = {
+        'GetInEvent': ('Event29', 'Event342', 'Event19'),
+        'GetInEvent_NotTurn': ('Event90', 'Event386', 'Event96'),
+        'GetInEventItemSwordMedigoron': ('Event90', 'Event386', 'Event96'),
+        'GetInEvent_NotTurn_Fado': ('Event90', 'Event386', 'Event96'),
+        'GetInEvent_NotTurn_NotNpc': ('Event313', 'Event385', 'Event281'),
+        'GetInEvent_NotTurn_NotNpc_Dampe': ('Event571', 'Event551', 'Event281'),
+        'GetInEvent_NotTurn_PosCamera': ('Event505', 'Event504', 'Event281'),
+        'GetInEvent_NotTurnForPosCamera': ('Event57', 'Event31', 'Event281'),
+        'GetInEvent_NotTurnForPosCamera_BigGoron': ('Event57', 'Event31', 'Event281'),
+        'GetInEvent_NotTurn_PosCam_InvNPC': ('Event754', 'Event753', 'Event281'),
+        'GetInEvent_NotTurn_BombBag': ('Event471', 'Event486', 'Event472'),
+        'GetInEvent_NotTurn_FixedCamera_WarpLink': ('Event159', 'Event530', 'Event515'),
+        'GetInEvent_Poeshop': ('Event779', 'Event786', 'Event787'),
+        'GetInEventItemSwordBiggoron': ('Event334', PREFIX + 'BiggoronHeart', 'Event281'),
+        'GetInEvent_Mask': ('Event373', PREFIX + 'MaskHeart', 'Event774'),
+        'GetInEvent_NotTurn_DisplayGet': ('Event146', 'Event656', 'Event96'),
+        'GetInEvent_NotTurn_2DShop': ('Event193', 'Event194', 'Event20', 'Event430', 'Event152', 'Event160', 'Event153', 'Event166'),
+        'GetInEvent_FishingRod': ('Event192',),
+        'GetInEvent_DemoNotLookAtTurnOff': ('Event3', PREFIX + 'DemoHeart'),
+        'GetInEvent_Demo_NotLookatObjectEntry': ('Event118', 'Event111'),
+        'GetInEvent_NotLookatObjectTurnOff': ('Event118', 'Event111'),
+        'GetInEvent_Goron': (PREFIX + 'GoronGive', PREFIX + 'GoronHeart', PREFIX + 'GoronGuide', 'Event121', 'Event404', 'Event403'),
+        'GetInEvent_Zeldaletter': ('Event335', PREFIX + 'LetterGive', PREFIX + 'LetterHeart', PREFIX + 'LetterGuide', 'Event405'),
+        'GetInEventInBottle': ('Event34', PREFIX + 'BottleToast', 'Event35'),
+        'GetInEventInEquipedBottle': ('Event4', PREFIX + 'EquipBottleToast', 'Event140', 'Event148'),
+        'GetInEventInBottle_FindOutCucco': ('Event458', PREFIX + 'CuccoBottleToast', 'Event35'),
+        'GetInEventInBottle_2DShop': ('Event433', PREFIX + 'ShopBottleToast', 'Event436', 'Event437', 'Event432', 'Event439', 'Event434', 'Event440'),
+        'GetInEventInBottle_BlueBottleShop': ('Event646', PREFIX + 'BlueBottleToast', 'Event657', 'Event683', 'Event432', 'Event439', 'Event434', 'Event440'),
+    }
+    _set_param(editor, events['Event335'], 'IsWaitEnd', False)
+    for ep_name, names in direct_chains.items():
+        entries[ep_name].main_event = make_index(_chain(events, *names))
+
+    for src, dst in (('Event110', 'Event554'), ('Event173', 'Event245'), ('Event46', 'Event50')):
+        events[src].data.nxt = make_index(events[dst])
+    for gauge in ('Event116', 'Event245', 'Event50'):
+        _set_param(editor, events[gauge], 'IsWaitEnd', False)
+        events[gauge].data.nxt = make_index(events['Event111'])
+    events['Event111'].data.nxt = make_index(None)
+
+    touched = list(direct_chains) + ['GetInEvent_GreatFairyDin', 'GetInEvent_GreatFairyCourge', 'GetInEvent_GreatFairyWisdom']
+    for ep_name in touched:
+        _sync_subflows(chart, entries[ep_name])
+
+    result, _ = editor.write('Dm_SY_GetInEvent toast patch')
+    return result, {'flow': 'Dm_SY_GetInEvent', 'entries': touched}
+
+
+def patch_dm_sy_shop_get(raw: bytes) -> tuple[bytes, dict]:
+    """Bypass Link's shop pose, zoom camera, and modal OpenGetWindow in ``Dm_SY_ShopGet``."""
+    editor = FlowEditor(raw, 'Dm_SY_ShopGet')
+    chart = editor.chart
+    entries, events = _maps(chart)
+    if entries['ShopGet_Common'].main_event.v is not events.get('Event42'):
+        raise ValueError('Dm_SY_ShopGet toast patch already applied or unexpected flow.')
+
+    mp_open = editor.subflow(PREFIX + 'ShopMPOpen', 'Dm_SY_Get', 'MPOpen', None)
+    fallback = editor.action(PREFIX + 'ShopPlayed', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
+    dispatch = fallback
+    for actor in reversed(SHOP_TOAST_ACTORS):
+        show = editor.subflow(f'{PREFIX}ShopShow_{actor}', 'GetPouchContent', 'DisplayGetByActorName', {'ActorName': actor})
+        if actor in MAGIC_ACTORS:
+            link(show, mp_open)
+        dispatch = editor.switch(
+            f'{PREFIX}IsShop_{actor}', 'GameDataActor', 'EventQueryIsGameDataString64',
+            {'GameDataName': 'Shop_SelectItemName', 'Index': -1, 'Value': actor}, show, dispatch,
+        )
+    entries['ShopGet_Common'].main_event = make_index(events['Event6'])
+    events['Event6'].data.nxt = make_index(events['Event72'])
+    events['Event72'].data.nxt = make_index(dispatch)
+    _sync_subflows(chart, entries['ShopGet_Common'])
+
+    result, _ = editor.write('Dm_SY_ShopGet toast patch')
+    return result, {'flow': 'Dm_SY_ShopGet', 'entries': ['ShopGet_Common']}
