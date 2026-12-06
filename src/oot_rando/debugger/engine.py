@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from oot_rando.catalog import forging
 from oot_rando.catalog.hashing import murmur3
 from oot_rando.formats import byml_codec
 from oot_rando.formats.inspect_nup import Nup
@@ -56,6 +57,7 @@ from oot_rando.tracker.auto_tracker import (
     is_trap_check,
     played_age,
     resolve_current_area,
+    resolve_forging_progress,
     resolve_snapshot_inventory,
 )
 from oot_rando.tracker.live_memory import LiveEventState, LiveGameData, LiveUnavailable
@@ -554,8 +556,14 @@ class WorldDebugIndex:
             "RandoHint.Stage",
             "Goto_HyruleCastle_IsCompleted_Exp",
             "DoorOfTime_IsAfter_Step05_Exp",
+            "IsGet.Item_ClaimCheck",
+            "PouchData.Item_ClaimCheck.StockNum",
+            "IsGet.Armor_Child_Mask_Bunny",
             *(f"RandoHint.Seen.{i}" for i in range(1, 160)),
             *(f"IsGet.RandoCow_{re.sub(r'[^A-Za-z0-9]+', '_', cs[0]).strip('_')}" for cs in COW_SPOTS),
+            *(f"IsGet.{comp.actor}" for comp in forging.COMPONENTS),
+            *(f"PouchData.{comp.actor}.StockNum" for comp in forging.COMPONENTS),
+            *(f"RandoCraft.{recipe.id}" for recipe in forging.RECIPES),
         ):
             self.flag_names.setdefault(murmur3(known_flag), known_flag)
 
@@ -1230,6 +1238,7 @@ class LogicDebuggerEngine:
         self.current_rupees: int = 0
         self.wallet_cap: int = CHILD_WALLET
         self.current_inventory: dict[str, int] = {}
+        self.forging_progress: dict[str, Any] = {}
         self.parked_arrows: list[str] = []
         self.last_check_states: dict[str, dict[str, Any]] = {}
         self._prev_snap: dict[str, Any] | None = None
@@ -1256,6 +1265,15 @@ class LogicDebuggerEngine:
                 severity="WARN",
                 summary=f"TrackerSession init note: {self._emit_init_error}",
             )
+
+    def _seed_options(self) -> dict[str, Any]:
+        opts: dict[str, Any] = {}
+        if isinstance(self.index.manifest, dict):
+            opts.update(self.index.manifest.get("options") or {})
+            full = (self.index.manifest.get("settings") or {}).get("full") or {}
+            if isinstance(full, dict):
+                opts.update(full)
+        return opts
 
     def reload_context(self, seed_dir: Path | None, nup_path: Path | None) -> None:
         self.index = WorldDebugIndex(seed_dir=seed_dir, nup_path=nup_path)
@@ -1526,6 +1544,7 @@ class LogicDebuggerEngine:
         wallet_lvl = int(cur_inv.get("Progressive Wallet", 0))
         self.wallet_cap = wallet_capacity_for_level(wallet_lvl)
         self.current_inventory = cur_inv
+        self.forging_progress = resolve_forging_progress(snap, options=self._seed_options(), counts=cur_inv)
         has_bow_now = (
             int(cur_inv.get("Bow", 0)) > 0
             or bool(bools_map.get(0x69EC28BE))
@@ -1939,7 +1958,21 @@ class LogicDebuggerEngine:
                         details={"spent": spent, "rupees_before": prev_rupees, "rupees_after": new_rupees},
                     )
 
-        # 5) Inventory & Rupee Deltas
+        # 5) Inventory, Forging & Rupee Deltas
+        for recipe in forging.RECIPES:
+            craft_h = murmur3(f"RandoCraft.{recipe.id}")
+            if bools_map.get(craft_h) is True and prev_bools.get(craft_h) is not True:
+                self._record_event(
+                    kind="ITEM",
+                    severity="OK",
+                    summary=f"[FORGED] {recipe.label} at {recipe.smithy.title()} ({recipe.ap_item})",
+                    details={
+                        "recipe_id": recipe.id,
+                        "smithy": recipe.smithy,
+                        "crafted_item": recipe.ap_item,
+                        "forging_progress": dict(self.forging_progress),
+                    },
+                )
         if tick_inv_deltas:
             parts = []
             for k, (b, a) in tick_inv_deltas.items():
@@ -2394,6 +2427,13 @@ class LogicDebuggerEngine:
             f"Area: {self.current_area or self.current_banc or 'N/A'} ({self.current_age or '?'}) | Checks: {self.checks_collected_count} | Pots: {self.pots_broken_count} | Crates/Env: {self.crates_env_broken_count} | Shops: {self.shop_purchases_count}",
             f"Runtime Logic Anomalies: {len(self.anomalies)} | Static Seed Warnings: {len(self.index.static_issues)}",
         ]
+        if self.forging_progress.get("enabled"):
+            fp = self.forging_progress
+            lines.append(
+                f"Forging: {len(fp.get('crafted_recipes', ()))}/{fp.get('total_recipes', 0)} crafted | "
+                f"{len(fp.get('held_components', {}))} components held | "
+                f"Membership Card: {'Yes' if fp.get('membership_card') else 'No'}"
+            )
         if self.anomalies:
             lines.append("--- Caught Runtime Anomalies ---")
             for a in self.anomalies[-8:]:
@@ -2430,6 +2470,15 @@ class LogicDebuggerEngine:
             f"- **Session JSONL Trace:** `{self.session_jsonl_path}`",
             f"- **Current State:** Area `{self.current_area}` (`{self.current_banc}`), Age `{self.current_age}`, Rupees `{self.current_rupees}/{self.wallet_cap}`",
             f"- **Totals Observed:** `{self.checks_collected_count}` checks, `{self.pots_broken_count}` pots, `{self.crates_env_broken_count}` crates/env, `{self.shop_purchases_count}` shop/scrub purchases",
+            *(
+                [
+                    f"- **Forging Progress:** `{len(self.forging_progress.get('crafted_recipes', ()))}/{self.forging_progress.get('total_recipes', 0)}` crafted, "
+                    f"`{len(self.forging_progress.get('held_components', {}))}` components held, "
+                    f"Membership Card `{'Yes' if self.forging_progress.get('membership_card') else 'No'}`"
+                ]
+                if self.forging_progress.get("enabled")
+                else []
+            ),
             "",
             f"## 1. Runtime Logic Anomalies ({len(self.anomalies)})",
             "",

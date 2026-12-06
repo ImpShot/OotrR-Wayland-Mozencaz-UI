@@ -37,7 +37,7 @@ from oot_rando.randomizer.full_randomizer import starting_unsupported
 from oot_rando.randomizer.full_randomizer import vname
 
 GAME = 'OoT Remake'
-CATALOG_VERSION = 3   # 3: native AI combat dependencies for soul progression
+CATALOG_VERSION = 4   # 4: multi-piece smithy forging catalog items & options
 PATCH_FORMAT = 'oot-remake-archipelago'
 PATCH_VERSION = 1
 PATCH_SUFFIX = '.aprmk'
@@ -186,7 +186,7 @@ def _catalog_variants():
                       shuffle_master_sword=True, shuffle_gerudo_card=True,
                       shuffle_bushes=True, shuffle_rocks=True, shuffle_trees=True, shuffle_mapcompass='dungeon',
                       shuffle_smallkeys='keysanity', shuffle_bosskeys='keysanity',
-                      shuffle_song_items='any')
+                      shuffle_song_items='any', multi_piece_forging=True)
     for spawns in ('off', 'bosses', 'regional', 'all'):
         for rings in ('off', 'all'):
             # Remake small keys are generic: out of their dungeon only as key rings.

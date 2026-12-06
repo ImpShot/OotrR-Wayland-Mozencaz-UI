@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import threading
 
+from oot_rando.catalog import forging
+from oot_rando.catalog.hashing import murmur3
 from oot_rando.logic.rules import split_age_member
 from oot_rando.randomizer.artifact import read_artifact
 from oot_rando.tracker.manual_tracker import ManualTracker
@@ -592,6 +594,81 @@ def apply_pouch_int_items(snapshot, counts, known=None):
         known.add("Bottle")
 
 
+_FORGING_STOCK_HASHES = {comp: murmur3(f"PouchData.{comp.actor}.StockNum") for comp in forging.COMPONENTS}
+_FORGING_ISGET_HASHES = {comp: murmur3(f"IsGet.{comp.actor}") for comp in forging.COMPONENTS}
+_FORGING_CRAFT_HASHES = {recipe: murmur3(f"RandoCraft.{recipe.id}") for recipe in forging.RECIPES}
+_CLAIM_CHECK_ISGET_HASH = murmur3("IsGet.Item_ClaimCheck")
+_CLAIM_CHECK_STOCK_HASH = murmur3("PouchData.Item_ClaimCheck.StockNum")
+
+
+def apply_forging_snapshot_items(snapshot, counts, known=None, options=None):
+    """Overlay ``Item_Part_*`` pouch stocks, ``IsGet`` flags, Claim Check, and ``RandoCraft.*`` flags."""
+    if not isinstance(snapshot, dict):
+        return
+    ints_map = snapshot.get("int")
+    bools_map = snapshot.get("bool")
+    has_ints = isinstance(ints_map, dict)
+    has_bools = isinstance(bools_map, dict)
+    for comp in forging.COMPONENTS:
+        stock_h = _FORGING_STOCK_HASHES[comp]
+        isget_h = _FORGING_ISGET_HASHES[comp]
+        if has_ints and stock_h in ints_map:
+            if known is not None:
+                known.add(comp.name)
+            qty = max(0, int(ints_map.get(stock_h, 0) or 0))
+            if qty > 0:
+                counts[comp.name] = max(int(counts.get(comp.name, 0)), qty)
+            else:
+                counts.pop(comp.name, None)
+        elif has_bools and isget_h in bools_map:
+            if known is not None:
+                known.add(comp.name)
+            if bools_map.get(isget_h) is True:
+                counts[comp.name] = max(int(counts.get(comp.name, 0)), 1)
+    if (has_bools and _CLAIM_CHECK_ISGET_HASH in bools_map) or (has_ints and _CLAIM_CHECK_STOCK_HASH in ints_map):
+        if known is not None:
+            known.add("Claim Check")
+        held_claim = (
+            (has_bools and bools_map.get(_CLAIM_CHECK_ISGET_HASH) is True)
+            or (has_ints and int(ints_map.get(_CLAIM_CHECK_STOCK_HASH, 0) or 0) > 0)
+        )
+        if held_claim:
+            counts["Claim Check"] = max(int(counts.get("Claim Check", 0)), 1)
+            if options and options.get("forging_membership_card", True):
+                counts["Biggoron Membership Card"] = max(int(counts.get("Biggoron Membership Card", 0)), 1)
+                if known is not None:
+                    known.add("Biggoron Membership Card")
+    if has_bools:
+        for recipe, craft_h in _FORGING_CRAFT_HASHES.items():
+            if craft_h in bools_map:
+                flag_key = f"RandoCraft.{recipe.id}"
+                if known is not None:
+                    known.add(flag_key)
+                if bools_map.get(craft_h) is True:
+                    counts[flag_key] = 1
+
+
+def resolve_forging_progress(snapshot=None, options=None, counts=None, tracked=None):
+    """Return structured Multi-Piece Forging progress from a save/RAM snapshot and/or inventory counts."""
+    from oot_rando.tracker.game_overlay import forging_overlay_summary
+
+    merged_counts = dict(counts or {})
+    if isinstance(snapshot, dict):
+        apply_forging_snapshot_items(snapshot, merged_counts, options=options)
+    held_components = {}
+    held_actors = {}
+    for comp in forging.COMPONENTS:
+        qty = int(merged_counts.get(comp.name, 0) or merged_counts.get(comp.actor, 0) or 0)
+        if qty > 0:
+            held_components[comp.name] = qty
+            held_actors[comp.actor] = qty
+    summary = forging_overlay_summary(merged_counts, tracked or (), options=options)
+    result = dict(summary)
+    result["held_components"] = held_components
+    result["held_actors"] = held_actors
+    return result
+
+
 def normalize_item_aliases(counts, known=None):
     for src_name, canonical in ITEM_ALIASES.items():
         val = int(counts.get(src_name, 0) or 0)
@@ -785,6 +862,7 @@ def resolve_snapshot_inventory(
     if total_hp > 0:
         counts["Piece of Heart"] = max(int(counts.get("Piece of Heart", 0)), total_hp)
     opts = _extract_seed_options(manifest, metadata)
+    apply_forging_snapshot_items(snapshot, counts, known, options=opts)
     _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks, options=opts)
     b_cnt = resolve_bottle_count(
         snapshot,
@@ -1232,7 +1310,14 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
     valid_tokens = known_items | known_events
 
     def _valid_item_token(tok):
-        return tok.startswith('Soul (') or (not valid_tokens) or (tok in valid_tokens)
+        return (
+            tok.startswith('Soul (')
+            or tok.startswith('Item_Part_')
+            or forging.is_forging_component(tok)
+            or forging.is_forging_actor(tok)
+            or (not valid_tokens)
+            or (tok in valid_tokens)
+        )
 
     exits = {}
     for row in (graph.get('exits') or ()):
@@ -1307,7 +1392,7 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
     raw_loc_reqs = graph.get('locations') or {}
     if isinstance(raw_loc_reqs, dict):
         for loc_name, reqs in raw_loc_reqs.items():
-            if loc_name not in known_locations:
+            if loc_name not in known_locations and not str(loc_name).startswith('Craft|'):
                 continue
             kept = [
                 str(it)
@@ -1323,6 +1408,7 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
         for vkey, members in raw_virtual.items():
             if not isinstance(members, list):
                 continue
+            is_craft_node = str(vkey).startswith('Craft|')
             kept_m = []
             for m in members:
                 ms = str(m)
@@ -1335,9 +1421,16 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                 if base_loc.startswith('Region|'):
                     if base_loc[len('Region|'):] in known_regions:
                         kept_m.append(ms)
-                elif base_loc in known_locations or base_loc in valid_tokens or (base_loc.startswith('Soul (') and base_loc.endswith(')')):
+                elif (
+                    base_loc.startswith(('Craft|', 'Item_Part_'))
+                    or forging.is_forging_component(base_loc)
+                    or forging.is_forging_actor(base_loc)
+                    or base_loc in known_locations
+                    or base_loc in valid_tokens
+                    or (base_loc.startswith('Soul (') and base_loc.endswith(')'))
+                ):
                     kept_m.append(ms)
-            if kept_m or not members:
+            if is_craft_node or kept_m or not members:
                 clean_virtual[str(vkey)] = kept_m
     return exits, clean_locs, clean_virtual
 
@@ -1559,6 +1652,9 @@ class TrackerSession:
             built = Logic(data, graph.get('settings'), exits, clean_locs)
             built.virtual = clean_virtual
             built.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
+            if opts.get('multi_piece_forging'):
+                from oot_rando.logic.rules import register_forging_rules
+                register_forging_rules(built, opts)
             from oot_rando.tracker.logic_upgrader import upgrade_tracker_logic
             upgrade_tracker_logic(getattr(self, 'checks', None), self.metadata, built)
             self._logic = built
@@ -1570,7 +1666,7 @@ class TrackerSession:
                 options=opts,
                 active_ring_sk=active_ring_sk,
             )
-            self._earned = self.earned_items(data, self._fixed)
+            self._earned = self.earned_items(data, {k: v for k, v in self._fixed.items() if not str(k).startswith('Craft|')})
         except (OSError, ValueError, KeyError, ImportError) as error:
             self._logic_error = str(error)
         return self._logic
@@ -1666,6 +1762,10 @@ class TrackerSession:
             counts, known = self._inventory
             tracked = {rule['item'] for rule in (self.metadata or {}).get('inventory', [])}
             tracked |= (set(known) & set(POUCH_ITEM_INT_LEVELS.keys()))
+            opts = self._dungeon_options()
+            if opts.get('multi_piece_forging'):
+                tracked.update(comp.name for comp in forging.active_components(opts))
+                tracked.update(f'RandoCraft.{r.id}' for r in forging.active_recipes(opts))
             return dict(counts), set(known), tracked
 
     def keys(self):
@@ -1790,6 +1890,9 @@ class TrackerSession:
                 if not item or item.startswith('Remake:') or item in ring_sk:
                     continue
                 fixed[uloc] = item
+        if (options or {}).get('multi_piece_forging'):
+            for rec in forging.active_recipes(options):
+                fixed.setdefault(f'Craft|{rec.id}', rec.ap_item)
         return fixed
 
     @staticmethod
@@ -1927,8 +2030,10 @@ class TrackerSession:
         if total_hp > 0:
             counts['Piece of Heart'] = max(counts['Piece of Heart'], total_hp)
         self.saved_counts(snapshot, metadata, logic.referenced, counts, known)
-        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts, options=self._dungeon_options())
+        opts_cur = self._dungeon_options()
+        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts, options=opts_cur)
         apply_pouch_int_items(snapshot, counts, known)
+        apply_forging_snapshot_items(snapshot, counts, known, options=opts_cur)
         ints_map = snapshot.get("int") if isinstance(snapshot, dict) else None
         if isinstance(ints_map, dict):
             pouch_gs = max(0, int(ints_map.get(GOLD_TOKEN_INT_HASH, 0) or 0))

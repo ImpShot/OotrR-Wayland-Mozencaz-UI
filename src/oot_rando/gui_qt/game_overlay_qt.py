@@ -2221,6 +2221,9 @@ def _vitals_section_height(model: Dict[str, Any], sections: Dict[str, bool], sca
         h += line
     if sections.get("checks", True):
         h += line
+    fg = model.get("forging") if isinstance(model, dict) else None
+    if isinstance(fg, dict) and fg.get("enabled"):
+        h += line
     return h
 
 
@@ -2274,6 +2277,24 @@ def _paint_vitals_section(
         _draw_count("Souls", int(souls[0]), int(souls[1]))
     if sections.get("checks", True):
         _draw_count("Checks", int(model.get("done") or 0), int(model.get("total") or 0))
+    fg = model.get("forging") if isinstance(model, dict) else None
+    if isinstance(fg, dict) and fg.get("enabled"):
+        crafted_n = int(fg.get("crafted_count") or 0)
+        total_n = int(fg.get("total_recipes") or 0)
+        ready_now_n = int(fg.get("ready_now_count") or 0)
+        waiting_n = int(fg.get("waiting_ready_count") or 0)
+        held_n = int(fg.get("held_count") or 0)
+        row_r = QRectF(x0, y, avail_w, line)
+        if ready_now_n > 0:
+            draw_text_fn(p, row_r, "Forge Ready", QColor("#4ade80"), shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            draw_text_fn(p, row_r, f"{ready_now_n} ready · {crafted_n}/{total_n}", QColor("#4ade80"), shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        elif waiting_n > 0:
+            draw_text_fn(p, row_r, "Forge Wait", QColor("#fcd34d"), shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            draw_text_fn(p, row_r, f"{waiting_n} need fee/card · {crafted_n}/{total_n}", QColor("#fcd34d"), shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        else:
+            draw_text_fn(p, row_r, "Forge", text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            draw_text_fn(p, row_r, f"{crafted_n}/{total_n} · {held_n}p", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        y += line
     return y - y0
 
 
@@ -4569,6 +4590,294 @@ class QtStickyNotesHud(QtGameHud):
             disk_txt = self.state.load_sticky_note(self._active_note_key)
             if disk_txt != self.canvas.text():
                 self.canvas.set_text(disk_txt)
+        eff_sc = self._effective_scale()
+        if hasattr(self.canvas, "scale_factor") and abs(self.canvas.scale_factor - eff_sc) >= 0.005:
+            self.canvas.set_data(self.canvas.model, eff_sc, getattr(self.canvas, "search_dirs", []))
+        _apply_panel_hover_theme(self)
+        self._refresh_hud_geometry()
+        if self.isVisible():
+            self._ensure_within_screen_bounds()
+
+
+def _smithing_hud_lines(fg: Dict[str, Any]) -> List[Tuple[str, str, str]]:
+    """Build compact structured lines ``(left_text, right_text, tone)`` for ``_SmithingCanvas``."""
+    lines: List[Tuple[str, str, str]] = []
+    if not isinstance(fg, dict) or not fg.get("enabled"):
+        lines.append(("Smithy crafting inactive", "", "muted"))
+        return lines
+
+    ready_rows = list(fg.get("ready_to_forge") or [])
+    if ready_rows:
+        lines.append((f"READY TO FORGE ({len(ready_rows)})", "Go craft!", "ready_hdr"))
+        for r in ready_rows[:5]:
+            smithy = str(r.get("smithy_label") or r.get("smithy") or "").strip()
+            cost = int(r.get("cost") or 0)
+            note = "READY" if r.get("ready_now") else str(r.get("status_note") or "Waiting")
+            tone = "ready" if r.get("ready_now") else "wait"
+            lines.append((f"★ {r.get('label', '')}", f"{smithy} · {cost}R · {note}", tone))
+        if len(ready_rows) > 5:
+            lines.append((f"  +{len(ready_rows) - 5} more ready", "", "muted"))
+
+    in_prog = fg.get("in_progress") if isinstance(fg.get("in_progress"), dict) else {}
+    med_ip = list(in_prog.get("medigoron") or [])
+    big_ip = list(in_prog.get("biggoron") or [])
+    for grp_title, grp_rows in (("Medigoron (Goron City)", med_ip), ("Biggoron (Summit)", big_ip)):
+        if not grp_rows:
+            continue
+        lines.append((grp_title, f"{len(grp_rows)} active", "section"))
+        for r in grp_rows[:4]:
+            owned_c = int(r.get("owned_count") or 0)
+            total_c = int(r.get("total_count") or 0)
+            cost = int(r.get("cost") or 0)
+            prereq = str(r.get("prereq_label") or "").strip()
+            meta = f"{owned_c}/{total_c} · {cost}R"
+            if prereq:
+                meta = f"{meta} · {prereq}"
+            lines.append((str(r.get("label") or ""), meta, "recipe"))
+            for comp in (r.get("components") or ()):
+                c_owned = bool(comp.get("owned"))
+                mark = "✔" if c_owned else "○"
+                lines.append((f"  {mark} {comp.get('name', '')}", "", "comp_ok" if c_owned else "comp_miss"))
+        if len(grp_rows) > 4:
+            lines.append((f"  +{len(grp_rows) - 4} more active recipes", "", "muted"))
+
+    if not ready_rows and not med_ip and not big_ip:
+        med_all = list(fg.get("medigoron_recipes") or [])
+        big_all = list(fg.get("biggoron_recipes") or [])
+        med_done = sum(1 for r in med_all if r.get("forged"))
+        big_done = sum(1 for r in big_all if r.get("forged"))
+        lines.append(("Medigoron", f"{med_done}/{len(med_all)} forged", "recipe"))
+        lines.append(("Biggoron", f"{big_done}/{len(big_all)} forged", "recipe"))
+        lines.append(("Collect parts to track recipe checklists", "", "muted"))
+    return lines
+
+
+class _SmithingCanvas(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.model: Dict[str, Any] = game_overlay.overlay_model({}, set(), set(), [], {})
+        self.scale_factor: float = 1.0
+        self.search_dirs: List[Path] = []
+        self.bg_opacity: int = 0
+        self.theme_bg: QColor = QColor("#11161d")
+        self.theme_border: QColor = QColor("#2b3748")
+        self.theme_accent: QColor = QColor("#4fd1c5")
+        self.theme_text: QColor = QColor("#f3f6fa")
+        self._logical_draw_spec: Optional[Tuple[int, int, float, float]] = None
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._recompute_size()
+
+    def set_data(self, model: Dict[str, Any], scale: float, search_dirs: List[Path]) -> None:
+        self.model = model
+        self.scale_factor = scale
+        self.search_dirs = search_dirs
+        self._recompute_size()
+        self.update()
+
+    def set_bg_opacity(self, pct: int) -> None:
+        val = max(0, min(90, int(pct)))
+        if val != self.bg_opacity:
+            self.bg_opacity = val
+            self.update()
+
+    def _recompute_size(self) -> None:
+        s = max(0.25, min(3.50, float(self.scale_factor or 1.0)))
+        base_s = max(0.95, s)
+        ratio = s / base_s
+        pad = max(6, int(round(7 * base_s)))
+        hdr = max(16, int(round(19 * base_s)))
+        sub_h = max(13, int(round(15 * base_s)))
+        line = max(13, int(round(15 * base_s)))
+        fg = (self.model or {}).get("forging") if isinstance(self.model, dict) else {}
+        lines = _smithing_hud_lines(fg if isinstance(fg, dict) else {})
+        longest = max([len(l) + len(r) + 4 for l, r, _t in lines] + [28])
+        lw = max(258, min(380, int(round(max(258, longest * 5.6) * base_s))))
+        lh = 2 * pad + hdr + sub_h + max(4, int(round(5 * base_s))) + len(lines) * line
+        self._logical_draw_spec = (lw, lh, base_s, ratio)
+        self.setFixedSize(max(120, int(round(lw * ratio))), max(44, int(round(lh * ratio))))
+
+    def paintEvent(self, _event) -> None:
+        spec = self._logical_draw_spec
+        if spec is None:
+            self._recompute_size()
+            spec = self._logical_draw_spec or (self.width(), self.height(), self.scale_factor, 1.0)
+        lw, _lh, base_s, ratio = spec
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.bg_opacity > 0:
+            bg_alpha = int(round(self.bg_opacity * 2.55))
+            bd_alpha = min(145, int(round(self.bg_opacity * 1.75)))
+            rad = max(3.5, 7.0 * float(self.scale_factor))
+            p.setBrush(QColor(self.theme_bg.red(), self.theme_bg.green(), self.theme_bg.blue(), bg_alpha))
+            p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), bd_alpha), 1.0))
+            p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
+        if ratio < 0.999:
+            p.scale(ratio, ratio)
+        pad = max(6, int(round(7 * base_s)))
+        hdr = max(16, int(round(19 * base_s)))
+        sub_h = max(13, int(round(15 * base_s)))
+        line = max(13, int(round(15 * base_s)))
+        avail_w = lw - 2 * pad
+        text_c = self.theme_text
+        shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+        accent_c = self.theme_accent
+        avail_c = QColor("#4ade80")
+        amber_c = QColor("#fcd34d")
+        gold_c = QColor("#f2d06b")
+        missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+
+        hdr_font = QFont()
+        hdr_font.setPointSizeF(max(7.8, 9.4 * base_s))
+        hdr_font.setBold(True)
+        sub_font = QFont()
+        sub_font.setPointSizeF(max(6.8, 8.0 * base_s))
+        sub_font.setBold(True)
+        row_font = QFont()
+        row_font.setPointSizeF(max(7.0, 8.2 * base_s))
+        row_font.setBold(True)
+        comp_font = QFont()
+        comp_font.setPointSizeF(max(6.6, 7.8 * base_s))
+
+        fg = (self.model or {}).get("forging") if isinstance(self.model, dict) else {}
+        fg_d = fg if isinstance(fg, dict) else {}
+        crafted_n = int(fg_d.get("crafted_count") or 0)
+        total_n = int(fg_d.get("total_recipes") or 0)
+        held_n = int(fg_d.get("held_count") or 0)
+        has_card = bool(fg_d.get("membership_card"))
+        need_card = bool(fg_d.get("membership_required", True))
+        wallet_lbl = str(fg_d.get("wallet_label") or "Child Wallet (200)")
+
+        y = pad
+        _HudCanvas._draw_outlined_text(
+            p,
+            QRectF(pad, y, avail_w * 0.52, hdr),
+            "Smithing Tracker",
+            gold_c if fg_d.get("enabled") else missing_c,
+            shadow_c,
+            hdr_font,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
+        prog_str = f"{crafted_n}/{total_n} forged · {held_n} parts" if fg_d.get("enabled") else "Off"
+        _HudCanvas._draw_outlined_text(
+            p,
+            QRectF(pad + avail_w * 0.45, y, avail_w * 0.55, hdr),
+            prog_str,
+            accent_c if fg_d.get("enabled") else missing_c,
+            shadow_c,
+            sub_font,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
+        y += hdr
+
+        card_txt = "Card ✔" if has_card else ("Card ○" if need_card else "Card: Free")
+        card_c = avail_c if (has_card or not need_card) else amber_c
+        _HudCanvas._draw_outlined_text(
+            p,
+            QRectF(pad, y, avail_w * 0.55, sub_h),
+            wallet_lbl,
+            text_c,
+            shadow_c,
+            sub_font,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+        )
+        _HudCanvas._draw_outlined_text(
+            p,
+            QRectF(pad + avail_w * 0.55, y, avail_w * 0.45, sub_h),
+            card_txt,
+            card_c,
+            shadow_c,
+            sub_font,
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+        )
+        y += sub_h
+        p.save()
+        p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), 145), 1.0))
+        p.drawLine(QPointF(pad, y + 1.0), QPointF(lw - pad, y + 1.0))
+        p.restore()
+        y += max(4, int(round(5 * base_s)))
+
+        for left_txt, right_txt, tone in _smithing_hud_lines(fg_d):
+            if tone == "ready_hdr":
+                l_col, r_col, use_f = avail_c, avail_c, sub_font
+            elif tone == "ready":
+                l_col, r_col, use_f = avail_c, avail_c, row_font
+            elif tone == "wait":
+                l_col, r_col, use_f = amber_c, amber_c, row_font
+            elif tone == "section":
+                l_col, r_col, use_f = gold_c, accent_c, sub_font
+            elif tone == "recipe":
+                l_col, r_col, use_f = text_c, accent_c, row_font
+            elif tone == "comp_ok":
+                l_col, r_col, use_f = avail_c, missing_c, comp_font
+            elif tone == "comp_miss":
+                l_col, r_col, use_f = missing_c, missing_c, comp_font
+            else:
+                l_col, r_col, use_f = missing_c, missing_c, comp_font
+
+            if right_txt:
+                _HudCanvas._draw_outlined_text(
+                    p,
+                    QRectF(pad, y, avail_w * 0.56, line),
+                    left_txt,
+                    l_col,
+                    shadow_c,
+                    use_f,
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                )
+                _HudCanvas._draw_outlined_text(
+                    p,
+                    QRectF(pad + avail_w * 0.46, y, avail_w * 0.54, line),
+                    right_txt,
+                    r_col,
+                    shadow_c,
+                    use_f,
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                )
+            else:
+                _HudCanvas._draw_outlined_text(
+                    p,
+                    QRectF(pad, y, avail_w, line),
+                    left_txt,
+                    l_col,
+                    shadow_c,
+                    use_f,
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                )
+            y += line
+        p.end()
+
+
+class QtSmithingHud(QtGameHud):
+    """Dedicated translucent in-game HUD window showing Ready-to-Forge, In-Progress, and Forged progress."""
+
+    def __init__(self, state: QtAppState, fonts: FontsQt, position_file: Optional[Path] = None) -> None:
+        pos_f = Path(position_file) if position_file else (state_dir() / "smithing_pos.json")
+        super().__init__(state, fonts, position_file=pos_f)
+        self.setWindowTitle("OoT Randomizer Smithing HUD")
+        self._opacity_key: str = "smithing"
+        self._default_norm_pos: Tuple[float, float] = (0.04, 0.48)
+        self.panel.layout().removeWidget(self.canvas)
+        self.canvas.deleteLater()
+        self.canvas = _SmithingCanvas(self.panel)
+        self.panel.layout().addWidget(self.canvas)
+        self._configure_aux_hover_bar("Hide Smithing HUD window")
+        self._sync_sections_from_state()
+        self._set_controls_hovered(False)
+
+    def _sync_sections_from_state(self) -> None:
+        bg_op = (
+            self.state.effective_hud_opacity("smithing")
+            if (self.state is not None and hasattr(self.state, "effective_hud_opacity"))
+            else (max(0, min(90, int(getattr(self.state, "hud_bg_opacity", 0) or 0))) if self.state is not None else 0)
+        )
+        self.opacity_slider.blockSignals(True)
+        self.opacity_slider.setValue(bg_op)
+        self.opacity_slider.blockSignals(False)
+        self.canvas.set_bg_opacity(bg_op)
+        tb, tbd, ta, tt = _resolve_theme_colors(self.state)
+        if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
+            self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt
+            self.canvas.update()
         eff_sc = self._effective_scale()
         if hasattr(self.canvas, "scale_factor") and abs(self.canvas.scale_factor - eff_sc) >= 0.005:
             self.canvas.set_data(self.canvas.model, eff_sc, getattr(self.canvas, "search_dirs", []))

@@ -80,7 +80,18 @@ SETTING_GROUPS = (
      ["gossip_stall_hints", "gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"]),
 )
 
-HIDDEN_OPTIONS = ("fast_chests", "auto_skip_cutscenes")
+HIDDEN_OPTIONS = (
+    "fast_chests",
+    "auto_skip_cutscenes",
+    "multi_piece_forging",
+    "forging_bag_upgrades",
+    "forging_scales",
+    "forging_core_items",
+    "forging_fairy_spells",
+    "forging_elemental_arrows",
+    "forging_membership_card",
+    "forging_cost_tier",
+)
 
 GAME_OPTION_COPY = {
     "open_forest": "Open the way from Kokiri Forest to Hyrule Field",
@@ -643,6 +654,7 @@ class NewSeedPageQt(QWidget):
         self._on_pause_services = on_pause_services
         self._worker: Optional[_GenerateThread] = None
         self._updating = False
+        self._syncing_state = False
         self._is_generating = False
         self._base_preset: str = "ap_defaults"
         self._active_group: Optional[str] = None
@@ -867,6 +879,8 @@ class NewSeedPageQt(QWidget):
             self._show_setting_group(self._group_order[0])
         self._refresh_seed_loadout_pills()
         self._update_action_bar()
+        self.state.set_full_options(self._full_values)
+        self.state.full_options_changed.connect(self._on_state_full_options_changed)
 
     def _focus_setting_search(self) -> None:
         fw = QApplication.focusWidget()
@@ -1385,6 +1399,7 @@ class NewSeedPageQt(QWidget):
             self._full_values["start_inventory_from_pool"] = chosen
             self._refresh_starting_items_preview()
             self._update_changes_and_presets()
+            self._push_full_options_to_state()
 
     def _remove_starting_item(self, item_name: str) -> None:
         items = dict(self._full_values.get("start_inventory_from_pool") or {})
@@ -1392,6 +1407,7 @@ class NewSeedPageQt(QWidget):
         self._full_values["start_inventory_from_pool"] = items
         self._refresh_starting_items_preview()
         self._update_changes_and_presets()
+        self._push_full_options_to_state()
 
     def _refresh_starting_items_preview(self) -> None:
         entry = self._option_widgets.get("start_inventory_from_pool")
@@ -1491,6 +1507,25 @@ class NewSeedPageQt(QWidget):
 
     _set_widget_value = _sync_single_option_widget
 
+    def _push_full_options_to_state(self) -> None:
+        if self._syncing_state:
+            return
+        self._syncing_state = True
+        try:
+            self.state.set_full_options(self._full_values)
+        finally:
+            self._syncing_state = False
+
+    def _on_state_full_options_changed(self, values: Dict[str, Any]) -> None:
+        if self._syncing_state:
+            return
+        self._syncing_state = True
+        try:
+            if values != self._full_values:
+                self._apply_full_dict(values)
+        finally:
+            self._syncing_state = False
+
     def _on_option_changed(self, name: str, value: Any) -> None:
         if self._updating:
             return
@@ -1499,6 +1534,7 @@ class NewSeedPageQt(QWidget):
         if name in ("key_rings", "ganon_trials", "gossip_stall_hints"):
             self._sync_key_rings_visibility()
         self._update_changes_and_presets()
+        self._push_full_options_to_state()
 
     def _on_list_changed(self, name: str) -> None:
         if self._updating:
@@ -1509,6 +1545,7 @@ class NewSeedPageQt(QWidget):
         cbs = entry[1]
         self._full_values[name] = tuple(val for val, cb in cbs.items() if cb.isChecked())
         self._update_changes_and_presets()
+        self._push_full_options_to_state()
 
     def _apply_preset(self, key: str) -> None:
         self._base_preset = key
@@ -1578,6 +1615,7 @@ class NewSeedPageQt(QWidget):
             self._updating = False
         self._sync_key_rings_visibility()
         self._update_changes_and_presets()
+        self._push_full_options_to_state()
 
     def _update_preset_highlight(self) -> None:
         self._update_changes_and_presets()

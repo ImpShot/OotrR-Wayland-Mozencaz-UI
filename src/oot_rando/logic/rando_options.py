@@ -362,6 +362,35 @@ OPTIONS = [
     Option('chicken_count', 'Quality of life', 'Cuccos to bring back', None, 7,
            'How many Cuccos Anju in Kakariko Village requires for her reward (vanilla: 7).',
            kind='int', minimum=0, maximum=7, supported_ints=tuple(range(1, 8))),
+    # ---------------------------------------------------------------- Forging
+    Option('multi_piece_forging', 'Forging', 'Multi-piece smithy forging', ((False, OK), (True, OK)), False,
+           'Splits craftable gear, bag upgrades, scales, fairy spells, elemental arrows, and the Adult Bunny Hood '
+           'into distinct named components forged at Medigoron and Biggoron for tiered Rupee costs.',
+           kind='bool'),
+    Option('forging_bag_upgrades', 'Forging', 'Forge bag capacity upgrades', ((False, OK), (True, OK)), True,
+           'Splits progressive bag capacity upgrades (Tier 2 at Medigoron, Tier 3 at Biggoron) into forging components.',
+           kind='bool'),
+    Option('forging_scales', 'Forging', 'Forge Silver & Golden Scales', ((False, OK), (True, OK)), True,
+           'Splits the Silver Scale (Medigoron) and Golden Scale (Biggoron, with swim speed) into forging components.',
+           kind='bool'),
+    Option('forging_core_items', 'Forging', 'Forge core progression items', ((False, OK), (True, OK)), True,
+           'Splits core progression items (Slingshot, Boomerang, Bomb Bag, Bow, Hookshot/Longshot, Lens of Truth, '
+           'Megaton Hammer, Mirror Shield, Iron/Hover Boots, and Adult Bunny Hood) into forging components.',
+           kind='bool'),
+    Option('forging_fairy_spells', 'Forging', 'Forge Great Fairy spells', ((False, OK), (True, OK)), True,
+           'Splits Din\'s Fire, Farore\'s Wind (Medigoron), and Nayru\'s Love (Biggoron) into forging components.',
+           kind='bool'),
+    Option('forging_elemental_arrows', 'Forging', 'Forge elemental arrows', ((False, OK), (True, OK)), True,
+           'Splits Fire Arrows (Medigoron), Ice Arrows, and Light Arrows (Biggoron) into forging components.',
+           kind='bool'),
+    Option('forging_membership_card', 'Forging', 'Biggoron Membership Card (Claim Check)',
+           ((False, OK), (True, OK)), True,
+           'Keeps the vanilla Adult Trade Quest intact and repurposes Claim Check into a persistent Biggoron '
+           'Membership Card required both to claim Biggoron\'s Sword and to unlock Biggoron\'s final-tier upgrades.',
+           kind='bool'),
+    Option('forging_cost_tier', 'Forging', 'Forging Rupee cost tier',
+           (('low', 'Low', OK), ('normal', 'Normal', OK), ('high', 'High', OK)), 'normal',
+           'Tiered Rupee crafting cost schedule (Medigoron lower-tier costs, Biggoron higher-tier costs).'),
 ]
 BY_NAME = {option.name: option for option in OPTIONS}
 TABS = ('Logic', 'World', 'Goal', 'Items', 'Dungeons', 'Souls', 'Quality of life')
@@ -377,7 +406,10 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'auto_skip_cutscenes': False,
               'shuffle_npc_souls': 'off', 'shuffle_languages': 'off',
               'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
-              'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none'}
+              'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none',
+              'multi_piece_forging': False, 'forging_bag_upgrades': True, 'forging_scales': True,
+              'forging_core_items': True, 'forging_fairy_spells': True, 'forging_elemental_arrows': True,
+              'forging_membership_card': True, 'forging_cost_tier': 'normal'}
 
 
 def recorded(values):
@@ -599,7 +631,48 @@ REMAKE_ONLY = ('shuffle_chests', 'shuffle_remake_items',
                'shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages',
                'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
                'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards',
-               'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask')
+               'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask',
+               'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
+               'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card',
+               'forging_cost_tier')
+
+
+STANDALONE_FORGING_OVERRIDES = {
+    'multi_piece_forging': True,
+    'shuffle_chests': False,
+    'shuffle_npc_gifts': False,
+    'shuffle_great_fairies': False,
+    'shuffle_quest_rewards': False,
+    'shuffle_boss_rewards': False,
+    'tokensanity': 'off',
+    'shopsanity': 'off',
+    'shuffle_scrubs': 'off',
+    'shuffle_cows': False,
+    'shuffle_freestanding_items': 'off',
+    'shuffle_pots': 'off',
+    'shuffle_crates': 'off',
+    'shuffle_beehives': False,
+    'shuffle_bushes': False,
+    'shuffle_rocks': False,
+    'shuffle_trees': False,
+    'shuffle_mapcompass': 'vanilla',
+    'shuffle_smallkeys': 'vanilla',
+    'key_rings': 'off',
+    'shuffle_bosskeys': 'vanilla',
+    'shuffle_enemy_spawns': 'off',
+    'shuffle_npc_souls': 'off',
+    'shuffle_languages': 'off',
+}
+
+
+def is_standalone_forging(options):
+    """True when Multi-Piece Forging runs standalone with chest shuffling disabled."""
+    return bool(options.get('multi_piece_forging')) and not options.get('shuffle_chests', True)
+
+
+def standalone_forging_overrides():
+    """Return a fresh dict of option overrides for Standalone Forging mode."""
+    return dict(STANDALONE_FORGING_OVERRIDES)
 
 
 AP_GAME = 'OoT Remake'

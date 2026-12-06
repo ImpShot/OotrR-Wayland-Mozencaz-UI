@@ -50,7 +50,7 @@ HEARTS = ('Heart Container', 'Piece of Heart')
 MINIMAL_REMOVED = HEARTS + ('Double Defense', 'Deku Nut Capacity', 'Deku Stick Capacity')
 
 
-def apply_item_pool(pool, value, relevant, never_extra=()):
+def apply_item_pool(pool, value, relevant, never_extra=(), never_remove=()):
     """OoTR-style item pool on the shuffled locations (their number never changes).
 
     * plentiful: one extra copy of each major non-progressive item, replacing filler;
@@ -82,7 +82,8 @@ def apply_item_pool(pool, value, relevant, never_extra=()):
             keep_at_most((heart,), pool.count(heart) // 2)
     elif value == 'minimal':
         keep_at_most(EMPTY_BOTTLES, 1)
-        keep_at_most(MINIMAL_REMOVED, 0)
+        removed = tuple(item for item in MINIMAL_REMOVED if item not in never_remove)
+        keep_at_most(removed, 0)
     return pool
 
 
@@ -187,6 +188,99 @@ def source_in_scope(entry, sources):
     if scope == 'overworld':
         return entry['folder'] not in FOLDER_DUNGEON
     return True
+
+
+STANDALONE_JUNK_PREFIXES = ('Rupee', 'Rupees', 'Recovery Heart', 'Arrows', 'Bombs',
+                            'Deku Nuts', 'Deku Seeds', 'Deku Stick')
+STANDALONE_MID_DUNGEONS = frozenset(('BottomOfTheWell', 'ForestTemple', 'IceCavern'))
+STANDALONE_LATE_DUNGEONS = frozenset((
+    'FireTemple', 'WaterTemple', 'ShadowTemple', 'SpiritTemple',
+    'GerudoTrainingGround', 'InsideGanonCastle',
+))
+
+
+def forging_in_scope(entry, options, active=None):
+    """True when ``entry``'s vanilla reward is replaced by an active forging recipe."""
+    if active is None:
+        from oot_rando.catalog.forging import active_recipes
+        active = active_recipes(options)
+    if not active:
+        return False
+    item = entry.get('vanilla')
+    recipes = [r for r in active if not r.additive and r.ap_item == item]
+    if not recipes:
+        return False
+    if item in ('Bomb Bag', 'Bow', 'Slingshot'):
+        is_chest = entry.get('source', 'chest') == 'chest'
+        return any((r.tier == 1) == is_chest for r in recipes)
+    return True
+
+
+def _standalone_junk_chests(matches, shuffled, logic, base, options, seed_key, count, forced=None):
+    """Deterministically pick ``count`` in-logic vanilla junk chests, early-reachable first."""
+    candidates = [
+        gid for gid, entry in sorted(matches.items())
+        if gid not in shuffled
+        and entry.get('source', 'chest') == 'chest'
+        and entry.get('kind') != 'junk'
+        and vname(gid) in logic.virtual
+        and entry.get('id') != TREASURE_GAME_REWARD
+        and not (options.get('skip_child_zelda') and skipped_castle_check(entry))
+        and not adult_start_check(entry, options)
+        and entry.get('vanilla', '').startswith(STANDALONE_JUNK_PREFIXES)
+    ]
+    if forced is not None:
+        return [gid for gid in candidates if gid in forced]
+    if len(candidates) < count:
+        raise FillError(
+            f'Standalone forging needs {count} vanilla junk chests, only {len(candidates)} available.'
+        )
+    no_craft_base = {k: (None if k.startswith('Craft|') else v) for k, v in base.items()}
+    start_counts = Counter(options.get('start_inventory_from_pool', {}))
+    _, early_col, _ = logic.sweep(no_craft_base, logic.new_state(start_counts))
+    tier0a, tier0b, tier1, tier2 = [], [], [], []
+    for gid in candidates:
+        folder = matches[gid]['folder']
+        if folder in STANDALONE_LATE_DUNGEONS:
+            tier2.append(gid)
+        elif folder in STANDALONE_MID_DUNGEONS:
+            tier1.append(gid)
+        elif vname(gid) in early_col:
+            tier0a.append(gid)
+        else:
+            tier0b.append(gid)
+    rng = DetRandom(hashlib.sha256((seed_key + '\0standalone-forging-v1').encode('utf-8')).digest())
+
+    def _rupee_priority(gids):
+        low = [g for g in gids if matches[g].get('vanilla') in (GREEN_RUPEE, 'Rupees (5)')]
+        mid = [g for g in gids if matches[g].get('vanilla') not in (GREEN_RUPEE, 'Rupees (5)', 'Rupees (50)', 'Rupees (200)')]
+        high = [g for g in gids if matches[g].get('vanilla') in ('Rupees (50)', 'Rupees (200)')]
+        return rng.shuffle(low) + rng.shuffle(mid) + rng.shuffle(high)
+
+    ordered = _rupee_priority(tier0a) + _rupee_priority(tier0b) + _rupee_priority(tier1) + _rupee_priority(tier2)
+    return ordered[:count]
+
+
+def _upgrade_forging_rupees(pool, options, seed_key, keep_green=0):
+    """Upgrade remaining low-value 1r/5r Rupee filler slots when Multi-Piece Forging is active."""
+    if not options.get('multi_piece_forging') or rando_options.is_standalone_forging(options):
+        return pool
+    rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v1').encode('utf-8')).digest())
+    if options.get('item_pool_value') in ('scarce', 'minimal'):
+        table = ('Rupees (20)',) * 4 + ('Rupees (50)',)
+    else:
+        table = ('Rupees (20)',) * 11 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 2
+    reserved = keep_green
+    upgraded = []
+    for item in pool:
+        if item == GREEN_RUPEE and reserved > 0:
+            reserved -= 1
+            upgraded.append(item)
+        elif item in (GREEN_RUPEE, 'Rupees (5)'):
+            upgraded.append(rng.choice(table))
+        else:
+            upgraded.append(item)
+    return upgraded
 
 
 # Zelda's Letter takes the pouch slot of the Weird Egg and the Cucco: found before
@@ -520,10 +614,16 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     # Remake chests the matching left on the whole-area rule: their own rule, by label (01/12).
     from oot_rando.game.extra_sources import apply_label_rules
     apply_label_rules(matches, probe, unmatched=True)
+    from oot_rando.catalog.forging import active_recipes
+    active_forging = active_recipes(options)
+    start_counts = options.get('start_inventory_from_pool', {})
+    crafted_recipes = [r for r in active_forging if r.additive or start_counts.get(r.ap_item, 0) < r.tier]
     sources = enabled_sources(options)
     if extra:
         import copy as _copy
-        chosen = {gid: _copy.deepcopy(e) for gid, e in extra.items() if source_in_scope(e, sources) or adult_start_check(e, options)}
+        chosen = {gid: _copy.deepcopy(e) for gid, e in extra.items()
+                  if source_in_scope(e, sources) or adult_start_check(e, options)
+                  or forging_in_scope(e, options, active_forging)}
         used = {l for e in matches.values() if e['kind'] in ('exact', 'group') for l in e['ap']}
         match_sources(chosen, data, probe, used)
         for gid, entry in chosen.items():
@@ -564,11 +664,18 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     if options['shuffle_chests'] and not options.get('shuffle_npc_gifts'):
         # Unshuffled NPC upgrades outside STATIC_TIER_SOURCES (where progressive tokens
         # already handle tier 1) need the base item in the remake.
+        intercepted_locs = {
+            loc
+            for e in matches.values()
+            if e.get('source', 'chest') != 'chest' and forging_in_scope(e, options, active_forging)
+            for loc in e.get('ap', ())
+        }
         for family in BASE_REQUIRED:
             for location in sorted(probe.location_names()):
                 if (data.vanilla_item(location) == family
                         and data.location_type(location) != 'Chest'
-                        and location not in STATIC_TIER_SOURCES):
+                        and location not in STATIC_TIER_SOURCES
+                        and location not in intercepted_locs):
                     location_requirements.setdefault(location, set()).add(family)
     # A key ring may only land where its dungeon's doors cannot lock it in: the matching of
     # remake sources to AP locations never checked the remake's own chain locks, so every
@@ -583,6 +690,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                     if _location not in KEY_FREE_SPOTS:
                         location_requirements.setdefault(_location, set()).add(_small_key(_folder))
     logic = Logic(data, settings, souls['exit_requirements'], location_requirements)
+    if crafted_recipes:
+        from oot_rando.logic.rules import register_forging_rules
+        register_forging_rules(logic, options, recipes=crafted_recipes, soul_items=set(souls['items']))
 
     def is_key(item):
         return item.startswith(('Small Key (', 'Boss Key ('))
@@ -664,7 +774,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 return False
             return entry['kind'] != 'junk' or entry['reason'] in SAFE_JUNK
         if not options['shuffle_chests']:
-            return False
+            return forging_in_scope(entry, options, active_forging)
         if entry['id'] == TREASURE_GAME_REWARD:
             if forced is not None and entry['id'] in forced:
                 return True
@@ -863,21 +973,26 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     # (then other filler) out so that the pool matches the shuffled checks.
     pool.extend(sorted(ring_keys.values()))
     pool.extend(souls['items'])
-    pool = balance_pool(pool, len(shuffled), removable)
+    standalone_forging = rando_options.is_standalone_forging(options)
+    if not standalone_forging:
+        pool = balance_pool(pool, len(shuffled), removable)
     from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
-    never_extra = (set(ring_keys.values()) | set(souls['items'])
+    craftable_ap_items = {r.ap_item for r in active_forging}
+    never_extra = (set(ring_keys.values()) | set(souls['items']) | craftable_ap_items
                    | {i for i in pool if is_key(i)} | {'Gold Skulltula Token', 'Ocarina'})
     if options.get('shuffle_song_items', 'song') != 'everywhere':
         never_extra |= set(SONG_ACTOR_ITEMS.values())
-    pool = apply_item_pool(pool, options['item_pool_value'], relevant, never_extra=never_extra)
+    pool = apply_item_pool(pool, options['item_pool_value'], relevant,
+                           never_extra=never_extra, never_remove=craftable_ap_items)
     # Starting inventory: each copy found in the pool is taken out of it (OoTR /
     # AP start_inventory_from_pool); progressive copies take the lowest levels.
+    crafted_need = Counter(r.ap_item for r in crafted_recipes if not r.additive)
     start_items = []
     from_pool = Counter()
     for item, count in sorted(options['start_inventory_from_pool'].items()):
         for _ in range(count):
             start_items.append(item)
-            if item in pool:
+            if pool.count(item) > crafted_need[item]:
                 pool[pool.index(item)] = POOL_FILLER
                 from_pool[item] += 1
     castle_junk = []
@@ -904,8 +1019,26 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     adult_junk = sorted(g for g in shuffled if adult_start_check(shuffled[g], options))
     pool.extend([CASTLE_JUNK] * len(adult_junk))
     castle_junk = castle_junk + adult_junk
+    if crafted_recipes:
+        for r in crafted_recipes:
+            if not r.additive and r.ap_item in pool:
+                pool.remove(r.ap_item)
+            pool.extend(r.components)
+            base[f'Craft|{r.id}'] = r.ap_item
+    if standalone_forging and crafted_recipes:
+        removable_existing = sum(1 for i in pool if removable(i))
+        needed_junk = max(0, len(pool) - len(shuffled) - removable_existing)
+        if needed_junk or forced is not None:
+            for gid in _standalone_junk_chests(
+                matches, shuffled, logic, base, options, seed_key, needed_junk, forced=forced,
+            ):
+                entry = matches[gid]
+                shuffled[gid] = entry
+                pool.append(entry['vanilla'])
+                base.pop(vname(gid), None)
     # Whatever was added or replaced above: exactly one item per shuffled check.
     pool = balance_pool(pool, len(shuffled), removable, keep={CASTLE_JUNK: len(castle_junk)})
+    pool = _upgrade_forging_rupees(pool, options, seed_key, keep_green=len(castle_junk))
     logic_locations = sorted(g for g in shuffled if vname(g) in logic.virtual)
     restricted_dungeon = {}   # item -> (zone rule, dungeon)
     for item in set(pool):
@@ -1171,6 +1304,9 @@ def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total
         ('Progressive Strength Upgrade', 'Progressive Strength Upgrade', 'Progressive Strength Upgrade'),
         ('Progressive Scale', 'Progressive Scale'),
     ])
+    from oot_rando.catalog.forging import active_recipes
+    for recipe in active_recipes(c.options):
+        bundles.append(tuple(sorted(recipe.components)))
     bundles = sorted({b for b in bundles if all(i in unplaced for i in b)}, key=lambda b: (len(b), b))
 
     while sum(unplaced.values()) > 0:

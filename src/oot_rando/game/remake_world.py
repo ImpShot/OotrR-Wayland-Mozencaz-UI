@@ -158,6 +158,7 @@ ACTOR_ITEMS = {
     'Item_Sword_Biggoron': 'Biggoron Sword',
     'Weapon_Sword_Master': 'Master Sword', 'Item_Rando_MasterSword': 'Master Sword',
     'Item_Token_Gerudo': 'Gerudo Membership Card',
+    'Item_Mask_Bunny': 'Bunny Hood',
     # Songs (pouch actors given by the song cutscenes, see patching/song_adapter.py).
     'Item_Melody_ZeldaLullaby': 'Zeldas Lullaby', 'Item_Melody_EponaSong': 'Eponas Song',
     'Item_Melody_SariaSong': 'Sarias Song', 'Item_Melody_SunSong': 'Suns Song',
@@ -205,6 +206,11 @@ def actor_item(actor, folder):
         family = token_family(actor)
         if family:
             return family
+    if actor.startswith('Item_Part_'):
+        from oot_rando.catalog.forging import component_by_actor
+        comp = component_by_actor(actor)
+        if comp is not None:
+            return comp.name
     if actor.startswith(('Item_KeyRing_', 'Item_BossKey_', 'Item_Map_', 'Item_Compass_')):
         from oot_rando.catalog.keys import key_actor_item
         item = key_actor_item(actor)
@@ -248,6 +254,10 @@ def item_actor(item, folder):
     if item.startswith('Soul ('):
         from oot_rando.catalog.souls import soul_actor
         return soul_actor(item)
+    from oot_rando.catalog.forging import component_by_name
+    comp = component_by_name(item)
+    if comp is not None:
+        return comp.actor
     if item in PROGRESSIVE:
         return PROGRESSIVE[item][0]   # its first level (forms the family's copies may take)
     candidates = [a for a, i in ACTOR_ITEMS.items() if i == item]

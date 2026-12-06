@@ -15,6 +15,7 @@ try:
 except ImportError:
     tk = None
 from pathlib import Path
+from oot_rando.catalog import forging
 from oot_rando.paths import resource, state_dir
 
 # (AP item, abbreviation, label, levels shown, colour when owned)
@@ -596,7 +597,7 @@ class GameHud:
         cell, gap, pad, line = s(22), s(2), s(2), s(13)
         cols = max([len(row) for row in m['cells']] + [len(m.get('keys') or ())])
         width = 2 * pad + cols * cell + (cols - 1) * gap
-        text_lines = 1 + bool(m['souls'])   # only the soul and check counts are written
+        text_lines = 1 + bool(m['souls']) + bool((m.get('forging') or {}).get('enabled'))   # soul, forge, and check counts
         rows = len(m['cells']) + bool(m.get('keys'))
         height = 2 * pad + rows * (cell + gap) + s(4) + text_lines * line
         abbr_font = ('Segoe UI', -s(9), 'bold')
@@ -668,6 +669,9 @@ class GameHud:
             y += line
         if m['souls']:
             count('Souls', *m['souls'])
+        fg_info = m.get('forging') or {}
+        if fg_info.get('enabled'):
+            count('Forge', fg_info.get('crafted_count', 0), fg_info.get('total_recipes', 0) or len(forging.RECIPES))
         count('Checks', m['done'], m['total'])
         self._size = (width, height)
         return self._size
@@ -841,7 +845,219 @@ def compute_area_check_counts(checks, states, area_name: str | None, current_age
     return a_now, a_avail, a_done, a_total
 
 
-def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None):
+_SMITHY_LABELS = {
+    'medigoron': 'Medigoron',
+    'biggoron': 'Biggoron',
+}
+
+_WALLET_LABELS = {
+    0: 'Child Wallet (200)',
+    1: 'Adult Wallet (500)',
+    2: "Giant's Wallet (1000)",
+}
+
+_FORGING_BONUS_BADGES = {
+    'golden_scale': ('Golden Scale Swim Speed',),
+    'adult_bunny_hood': ('Adult Bunny Hood (+18% Land Speed)',),
+}
+
+
+def forging_overlay_summary(counts, tracked, options=None):
+    """Build live smithy forging progress for the HUD, Tracker Window, and ImpShot overlay.
+
+    Parameters
+    ----------
+    counts : dict | None
+        Inventory / save / flag counts mapping item names, actor names, and
+        ``RandoCraft.<recipe.id>`` keys to integer quantities.
+    tracked : iterable | None
+        Set or sequence of tracked item / flag names in the current seed.
+    options : dict | None
+        Optional randomizer seed options dict (reads ``multi_piece_forging``,
+        ``forging_cost_tier``, ``forging_membership_card``, and category flags).
+    """
+    counts = counts or {}
+    tracked_set = set(tracked or ())
+    opts = options if isinstance(options, dict) else {}
+
+    cost_tier = str(opts.get('forging_cost_tier') or 'normal').strip().lower()
+    if cost_tier not in forging.COST_TIERS:
+        cost_tier = 'normal'
+    membership_required = bool(opts.get('forging_membership_card', True))
+
+    held_components = []
+    tracked_components = 0
+    for comp in forging.COMPONENTS:
+        if comp.name in tracked_set or comp.actor in tracked_set:
+            tracked_components += 1
+        qty = int(counts.get(comp.name, 0) or counts.get(comp.actor, 0) or 0)
+        if qty > 0:
+            held_components.append((comp.name, qty))
+
+    tracked_recipes = [r for r in forging.RECIPES if f'RandoCraft.{r.id}' in tracked_set]
+    if opts.get('multi_piece_forging'):
+        target_recipes = list(forging.active_recipes(opts))
+    elif tracked_recipes:
+        target_recipes = tracked_recipes
+    else:
+        target_recipes = list(forging.RECIPES)
+
+    membership_card = bool(counts.get('Claim Check') or counts.get('Biggoron Membership Card'))
+    wallet_level = max(0, int(counts.get('Progressive Wallet', 0) or 0))
+    raw_rupees = counts.get('Rupees', counts.get('Rupee'))
+    has_rupees = isinstance(raw_rupees, (int, float)) and not isinstance(raw_rupees, bool)
+    rupees = max(0, int(raw_rupees or 0)) if has_rupees else 0
+    enabled = bool(opts.get('multi_piece_forging') or tracked_components or tracked_recipes or held_components or any(
+        counts.get(f'RandoCraft.{r.id}') for r in forging.RECIPES
+    ))
+
+    recipe_rows = []
+    medigoron_recipes = []
+    biggoron_recipes = []
+    ready_to_forge = []
+    in_progress_med = []
+    in_progress_big = []
+    in_progress_recipes = []
+    forged_recipes = []
+    crafted_recipes = []
+    ready_recipes = []
+
+    for recipe in target_recipes:
+        forged = bool(counts.get(f'RandoCraft.{recipe.id}'))
+        comp_rows = []
+        owned_count = 0
+        for part in recipe.parts:
+            owned = bool(int(counts.get(part.name, 0) or counts.get(part.actor, 0) or 0) > 0)
+            if owned:
+                owned_count += 1
+            comp_rows.append({
+                'name': part.name,
+                'actor': part.actor,
+                'owned': owned,
+            })
+        total_count = len(comp_rows)
+        all_parts = (total_count > 0 and owned_count >= total_count)
+        cost = forging.recipe_cost(recipe, cost_tier)
+        w_tier = forging.wallet_tier(cost)
+        w_label = _WALLET_LABELS.get(w_tier, f'Wallet {w_tier}')
+        wallet_ready = wallet_level >= w_tier
+        rupees_ready = (not has_rupees) or (rupees >= cost)
+        need_membership = (recipe.smithy == 'biggoron' and membership_required)
+        membership_ready = (not need_membership) or membership_card
+
+        prereq_label = None
+        prereq_met = True
+        if recipe.prereq is not None:
+            p_item, p_count = recipe.prereq
+            prereq_label = f'{p_item} x{p_count}' if p_count > 1 else str(p_item)
+            prereq_met = int(counts.get(p_item, 0) or 0) >= int(p_count)
+
+        waiting_reasons = []
+        if not wallet_ready:
+            waiting_reasons.append(w_label)
+        if not rupees_ready:
+            waiting_reasons.append(f'Need {cost}r (have {rupees}r)')
+        if not membership_ready:
+            waiting_reasons.append('Membership Card')
+        if not prereq_met and prereq_label:
+            waiting_reasons.append(prereq_label)
+
+        ready_now = (not forged) and all_parts and not waiting_reasons
+        if forged:
+            status = 'forged'
+            status_note = 'Forged'
+        elif all_parts:
+            status = 'ready'
+            status_note = 'Ready to forge!' if ready_now else ('Needs ' + ', '.join(waiting_reasons))
+        elif owned_count > 0:
+            status = 'in_progress'
+            status_note = f'{owned_count}/{total_count} parts'
+        else:
+            status = 'unstarted'
+            status_note = f'0/{total_count} parts'
+
+        row = {
+            'id': recipe.id,
+            'label': recipe.label,
+            'ap_item': recipe.ap_item,
+            'category': recipe.category,
+            'smithy': recipe.smithy,
+            'smithy_label': _SMITHY_LABELS.get(recipe.smithy, recipe.smithy.title()),
+            'cost': cost,
+            'wallet_tier': w_tier,
+            'wallet_label': w_label,
+            'wallet_ready': wallet_ready,
+            'membership_required': need_membership,
+            'membership_ready': membership_ready,
+            'prereq_label': prereq_label,
+            'prereq_met': prereq_met,
+            'owned_count': owned_count,
+            'total_count': total_count,
+            'components': comp_rows,
+            'all_parts': all_parts,
+            'forged': forged,
+            'ready_now': ready_now,
+            'waiting_reasons': waiting_reasons,
+            'status': status,
+            'status_note': status_note,
+            'bonus_badges': _FORGING_BONUS_BADGES.get(recipe.id, ()),
+        }
+        recipe_rows.append(row)
+        if recipe.smithy == 'medigoron':
+            medigoron_recipes.append(row)
+        else:
+            biggoron_recipes.append(row)
+
+        if forged:
+            crafted_recipes.append(recipe.id)
+            forged_recipes.append(row)
+        elif all_parts:
+            ready_recipes.append(recipe.label)
+            ready_to_forge.append(row)
+        elif owned_count > 0:
+            in_progress_recipes.append(row)
+            if recipe.smithy == 'medigoron':
+                in_progress_med.append(row)
+            else:
+                in_progress_big.append(row)
+
+    ready_to_forge.sort(key=lambda r: (0 if r['ready_now'] else 1, 0 if r['smithy'] == 'medigoron' else 1, r['label']))
+    in_progress_recipes.sort(key=lambda r: (-(r['owned_count'] / max(1, r['total_count'])), r['smithy'], r['label']))
+    ready_now_count = sum(1 for r in ready_to_forge if r['ready_now'])
+    waiting_ready_count = len(ready_to_forge) - ready_now_count
+
+    return {
+        'enabled': enabled,
+        'held_components': held_components,
+        'held_count': len(held_components),
+        'total_components': sum(len(r.parts) for r in target_recipes) if enabled else 0,
+        'tracked_components': tracked_components,
+        'crafted_recipes': crafted_recipes,
+        'crafted_count': len(crafted_recipes),
+        'total_recipes': len(target_recipes) if enabled else 0,
+        'ready_recipes': ready_recipes,
+        'ready_to_forge': ready_to_forge,
+        'ready_now_count': ready_now_count,
+        'waiting_ready_count': waiting_ready_count,
+        'in_progress': {
+            'medigoron': in_progress_med,
+            'biggoron': in_progress_big,
+        },
+        'in_progress_recipes': in_progress_recipes,
+        'forged_recipes': forged_recipes,
+        'medigoron_recipes': medigoron_recipes,
+        'biggoron_recipes': biggoron_recipes,
+        'membership_card': membership_card,
+        'membership_required': membership_required,
+        'wallet_tier': wallet_level,
+        'wallet_label': _WALLET_LABELS.get(min(2, wallet_level), f'Wallet {wallet_level}'),
+        'rupees': rupees,
+        'cost_tier': cost_tier,
+        'recipes': recipe_rows,
+    }
+
+
+def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None, options=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
         norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
@@ -879,6 +1095,9 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
         model["max_magic"] = max_mp
         model["magic_level"] = magic_lvl
         model["double_defense"] = bool((counts or {}).get("Double Defense", 0))
+        fg_summary = forging_overlay_summary(counts, tracked, options=options)
+        if fg_summary["enabled"]:
+            model["forging"] = fg_summary
         area_name = str(current_area or "").strip()
         age_clean = str(current_age or "").strip().casefold()
         if age_clean not in ("child", "adult"):

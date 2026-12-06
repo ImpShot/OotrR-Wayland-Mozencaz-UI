@@ -192,6 +192,15 @@ def build_tracking(seed_id, checks, full, read_raw):
     actors.update({actor: item for actor, item in TRADE_ACTORS.items() if actor not in actors})
     for item in (full or {}).get('souls', {}).get('items', []):
         actors[soul_actor(item)] = item
+    options = (full or {}).get('options') or {}
+    forging_components = ()
+    forging_recipes = ()
+    if options.get('multi_piece_forging'):
+        from oot_rando.catalog import forging
+        forging_components = forging.active_components(options)
+        forging_recipes = forging.active_recipes(options)
+        for comp in forging_components:
+            actors[comp.actor] = comp.name
 
     def pouch_actor(actor):
         """Follow real PouchContent inheritance, including shared component resources."""
@@ -259,6 +268,16 @@ def build_tracking(seed_id, checks, full, read_raw):
                 hkey = murmur3(held_flag)
                 if hkey in keys.get('Bool', set()):
                     inventory.append({'item': item, 'hash': str(hkey), 'count': 1})
+    if options.get('multi_piece_forging'):
+        for recipe in forging_recipes:
+            flag_name = f'RandoCraft.{recipe.id}'
+            ckey = murmur3(flag_name)
+            if ckey in keys.get('Bool', set()):
+                inventory.append({'item': flag_name, 'hash': str(ckey), 'count': 1})
+        if options.get('forging_membership_card', True):
+            cc_key = murmur3('IsGet.Item_ClaimCheck')
+            if cc_key in keys.get('Bool', set()):
+                inventory.append({'item': 'Biggoron Membership Card', 'hash': str(cc_key), 'count': 1})
     # Zones (map folders) where the enemies of each soul appear, for the tracker.
     families = (full or {}).get('souls', {}).get('families', {})
     souls = [{'item': soul_item(key), 'zones': list(folders)} for key, folders in sorted(families.items())]
@@ -266,6 +285,10 @@ def build_tracking(seed_id, checks, full, read_raw):
     dungeon_keys = key_tracking(full.get('options'), keys) if full else []
     counters = [{'item': item, 'hash': str(murmur3(name))} for item, name in COUNTERS.items()
                 if murmur3(name) in keys.get('Int', set())]
+    for comp in forging_components:
+        stock_hash = murmur3(f'PouchData.{comp.actor}.StockNum')
+        if stock_hash in keys.get('Int', set()):
+            counters.append({'item': comp.name, 'hash': str(stock_hash)})
     return {'schema_version': 1, 'seed_id': seed_id, 'checks': rows, 'inventory': inventory, 'souls': souls,
             'keys': dungeon_keys, 'counters': counters,
             'logic': (full or {}).get('tracking_logic'),

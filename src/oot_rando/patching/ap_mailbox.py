@@ -317,6 +317,13 @@ def add_analyzed_rows(info_raw, items, current, dispatch=False):
                                        'children': template.get('ChildEventList', [])}
 
 
+def __getattr__(name):
+    if name == 'ainb':
+        import ainb
+        return ainb
+    raise AttributeError(name)
+
+
 def ainb_to_binary(document):
     """Serialize with ``ainb`` 0.2.17, whose writer pads an empty blackboard to 0x30
     bytes (``AINB.write``) while format 0x408 needs 0x38, as its own offsets count:

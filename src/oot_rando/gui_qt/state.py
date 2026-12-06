@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from PySide6.QtCore import QObject, Signal
 
 from oot_rando import pc_port
+from oot_rando.logic import rando_options
 from oot_rando.patching.randomize_kokiri import TITLE
 from oot_rando.paths import data_dir, state_dir
 from oot_rando.tracker import auto_tracker
@@ -130,6 +131,7 @@ class QtAppState(QObject):
     busy_changed = Signal(bool)
     turbo_toggled = Signal(bool)
     hud_sections_changed = Signal()
+    full_options_changed = Signal(dict)
 
     def __init__(self, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
@@ -160,6 +162,8 @@ class QtAppState(QObject):
         self.hud_flyout_current_area_only: bool = bool(self.app_state.get("hud_flyout_current_area_only", False))
         self.hud_sticky_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_sticky_bg_opacity", self.hud_bg_opacity) or 0)))
         self.hud_show_sticky_notes: bool = bool(self.app_state.get("hud_show_sticky_notes", False))
+        self.hud_smithing_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_smithing_bg_opacity", self.hud_bg_opacity) or 0)))
+        self.hud_show_smithing: bool = self.app_state.get("hud_show_smithing", True) is not False
         _sp = str(self.app_state.get("hud_stats_placement", "embedded") or "embedded")
         self.hud_stats_placement: str = _sp if _sp in ("embedded", "separate") else "embedded"
         _so = str(self.app_state.get("hud_stats_orientation", "vertical") or "vertical")
@@ -206,6 +210,8 @@ class QtAppState(QObject):
 
         self.qol_intro_skip: bool = self.app_state.get("qol_intro_skip", True) is not False
         self.qol_fast_chests: bool = self.app_state.get("qol_fast_chests", True) is not False
+        self.full_options: Dict[str, Any] = dict(rando_options.defaults())
+        self._pre_standalone_shuffles: Optional[Dict[str, Any]] = None
 
         self.artifact: Optional[Path] = None
         self.artifact_manifest: Optional[Dict[str, Any]] = None
@@ -477,6 +483,8 @@ class QtAppState(QObject):
         area_bg_opacity: Optional[int] = None,
         show_sticky_notes: Optional[bool] = None,
         sticky_bg_opacity: Optional[int] = None,
+        show_smithing: Optional[bool] = None,
+        smithing_bg_opacity: Optional[int] = None,
         flyout_current_area_only: Optional[bool] = None,
         theme_preset: Optional[str] = None,
         theme_bg_color: Optional[str] = None,
@@ -552,6 +560,16 @@ class QtAppState(QObject):
             if stop != self.hud_sticky_bg_opacity:
                 self.hud_sticky_bg_opacity = stop
                 updates["hud_sticky_bg_opacity"] = stop
+        if show_smithing is not None:
+            ssm = bool(show_smithing)
+            if ssm != self.hud_show_smithing:
+                self.hud_show_smithing = ssm
+                updates["hud_show_smithing"] = ssm
+        if smithing_bg_opacity is not None:
+            smop = max(0, min(90, int(smithing_bg_opacity)))
+            if smop != self.hud_smithing_bg_opacity:
+                self.hud_smithing_bg_opacity = smop
+                updates["hud_smithing_bg_opacity"] = smop
         if flyout_current_area_only is not None:
             fcao = bool(flyout_current_area_only)
             if fcao != self.hud_flyout_current_area_only:
@@ -639,6 +657,8 @@ class QtAppState(QObject):
             return max(0, min(90, int(self.hud_area_bg_opacity)))
         if window_key == "sticky":
             return max(0, min(90, int(self.hud_sticky_bg_opacity)))
+        if window_key == "smithing":
+            return max(0, min(90, int(self.hud_smithing_bg_opacity)))
         return max(0, min(90, int(self.hud_bg_opacity)))
 
     def set_hud_sync_opacity(self, synced: bool) -> None:
@@ -656,6 +676,8 @@ class QtAppState(QObject):
             updates["hud_area_bg_opacity"] = self.hud_bg_opacity
             self.hud_sticky_bg_opacity = self.hud_bg_opacity
             updates["hud_sticky_bg_opacity"] = self.hud_bg_opacity
+            self.hud_smithing_bg_opacity = self.hud_bg_opacity
+            updates["hud_smithing_bg_opacity"] = self.hud_bg_opacity
         self.write_app_state(**updates)
         self.hud_sections_changed.emit()
 
@@ -712,6 +734,12 @@ class QtAppState(QObject):
             self.hud_sticky_bg_opacity = val
             self.write_app_state(hud_sticky_bg_opacity=val)
             self.hud_sections_changed.emit()
+        elif window_key == "smithing":
+            if val == self.hud_smithing_bg_opacity:
+                return
+            self.hud_smithing_bg_opacity = val
+            self.write_app_state(hud_smithing_bg_opacity=val)
+            self.hud_sections_changed.emit()
 
     def set_hud_show_area_checks(self, enabled: bool) -> None:
         val = bool(enabled)
@@ -735,6 +763,14 @@ class QtAppState(QObject):
             return
         self.hud_show_sticky_notes = val
         self.write_app_state(hud_show_sticky_notes=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_show_smithing(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.hud_show_smithing:
+            return
+        self.hud_show_smithing = val
+        self.write_app_state(hud_show_smithing=val)
         self.hud_sections_changed.emit()
 
     def sticky_notes_file(self) -> Path:
@@ -818,6 +854,9 @@ class QtAppState(QObject):
             if val != self.hud_sticky_bg_opacity:
                 self.hud_sticky_bg_opacity = val
                 updates["hud_sticky_bg_opacity"] = val
+            if val != self.hud_smithing_bg_opacity:
+                self.hud_smithing_bg_opacity = val
+                updates["hud_smithing_bg_opacity"] = val
         if not updates:
             return
         self.write_app_state(**updates)
@@ -885,6 +924,45 @@ class QtAppState(QObject):
         self.write_app_state(turbo_a=val)
         self.turbo_toggled.emit(val)
         self.state_changed.emit()
+
+    def get_full_options(self) -> Dict[str, Any]:
+        return dict(self.full_options)
+
+    def set_full_options(self, values: Dict[str, Any], *, emit: bool = True) -> Dict[str, Any]:
+        validated = dict(rando_options.validate(values))
+        if validated == self.full_options:
+            return dict(self.full_options)
+        self.full_options = validated
+        if emit:
+            self.full_options_changed.emit(dict(self.full_options))
+        return dict(self.full_options)
+
+    def update_forging_options(self, **updates: Any) -> Dict[str, Any]:
+        merged = dict(self.full_options)
+        merged.update(updates)
+        return self.set_full_options(merged)
+
+    def set_forging_standalone(self) -> Dict[str, Any]:
+        overrides = rando_options.standalone_forging_overrides()
+        if not rando_options.is_standalone_forging(self.full_options):
+            self._pre_standalone_shuffles = {
+                k: self.full_options[k]
+                for k in overrides
+                if k != "multi_piece_forging" and k in self.full_options
+            }
+        merged = dict(self.full_options)
+        merged.update(overrides)
+        return self.set_full_options(merged)
+
+    def set_forging_integrated(self) -> Dict[str, Any]:
+        merged = dict(self.full_options)
+        merged["multi_piece_forging"] = True
+        if not merged.get("shuffle_chests", True):
+            if self._pre_standalone_shuffles:
+                merged.update(self._pre_standalone_shuffles)
+            if not merged.get("shuffle_chests", True):
+                merged["shuffle_chests"] = True
+        return self.set_full_options(merged)
 
 
 def discover_parties_root(saved_root: str = "") -> Path:

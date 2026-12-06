@@ -110,7 +110,8 @@ MODEL_BOTTOM = {
 # with the Poe spirit, Archipelago items with a Fire Medallion copy, key rings,
 # boss keys, maps and compasses with the native dungeon items, songs with Sheik's
 # harp (patching/song_models.py: placed in a chest or as a pickup).
-MODEL_PREFIXES = (('Item_Soul_', 'Obj_Spirit_Poe'), ('Item_AP_', 'Item_Medal_Fire'),
+MODEL_PREFIXES = (('Item_Soul_', 'Obj_Spirit_Poe'), ('Item_Part_', 'Obj_Spirit_Poe'),
+                  ('Item_AP_', 'Item_Medal_Fire'),
                   ('Item_KeyRing_', 'Item_Dungeon_SmallKey'), ('Item_BossKey_', 'Item_Dungeon_BossKey'),
                   ('Item_Map_', 'Item_Dungeon_Map'), ('Item_Compass_', 'Item_Dungeon_Compass'),
                   ('Item_Melody_', 'Dm_Item_Sheik_Harp'))

@@ -79,7 +79,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 13
+PATCH_REVISION = 14
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -694,6 +694,23 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     )
             if ocarina_guards:
                 story['ocarina_guards'] = ocarina_guards
+            forging_skips = None
+            if full.get('forging'):
+                from oot_rando.catalog import forging as _forging_cat
+                from oot_rando.patching import forging_adapter
+                active_recipes = _forging_cat.active_recipes(settings.full)
+                forging_skips = forging_adapter.patch_smithy_files(
+                    extra_raw,
+                    members,
+                    lambda path: extra_raw.get(path) or decompress(read(path), d),
+                    active_recipes,
+                    cost_tier=full['forging']['cost_tier'],
+                    membership_card=full['forging']['membership_card'],
+                )
+                forging_skips.update({
+                    'parts': list(full['forging']['parts']),
+                    'adult_bunny_hood': full['forging']['adult_bunny_hood'],
+                })
             if full.get('souls', {}).get('languages'):
                 from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
                 active_lang_set = set(full['souls']['languages'])
@@ -931,6 +948,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 skips['songs'] = full['song_flows']
             if full.get('master_sword_flows'):
                 skips['master_sword_flows'] = full['master_sword_flows']
+            if forging_skips is not None:
+                skips['forging'] = forging_skips
             poe_first, poe_count = rando_options.big_poe_counts(settings.full, settings_identity(settings))
             if (poe_count, poe_first) != (10, 5):
                 skips['big_poes'] = [poe_count, poe_first]
@@ -1157,6 +1176,17 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for path, fix in blue_fire_arrows.resource_fixes():
                 extra_raw[path] = fix(extra_raw.get(path) or decompress(read(path), d))
             skips['blue_fire_arrows'] = True
+        if settings.full is not None:
+            from oot_rando.patching import golden_scale_speed
+            adult_bunny_hood = bool(
+                settings.full.get('multi_piece_forging')
+                and settings.full.get('forging_core_items', True)
+            )
+            skips['golden_scale_speed'] = golden_scale_speed.apply(
+                extra_raw,
+                lambda path: decompress(read(path), d),
+                adult_bunny_hood=adult_bunny_hood,
+            )
         from oot_rando.patching import magic_capacity
         skips['magic_capacity'] = magic_capacity.apply(
             extra_raw, new_files, lambda path: decompress(read(path), d))
@@ -1368,7 +1398,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         changes[resource].extend(edits)
     actors = {p['after'] for p in plan['placements'] + natives} - {p['before'] for p in plan['placements']}
     for actor in sorted(actors):
-        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_derived(actor) or actor in repeatable_actors
+        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_', 'Item_Part_')) or is_derived(actor) or actor in repeatable_actors
                 or _is_key_actor(actor) or is_token(actor)
                 or (settings.full.get('shuffle_master_sword') and actor == MASTER_SWORD_ACTOR)):
             continue
@@ -1511,6 +1541,34 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     bg_modified, bg_new = bow_gated_arrows.build_held_arrow_files(bow_gate_read, bg_messages)
     modified.update(bg_modified)
     new.update(bg_new)
+    if settings.full.get('multi_piece_forging'):
+        from oot_rando.catalog import forging as _forging_cat
+        from oot_rando.patching import forging_adapter
+        active_recipes = _forging_cat.active_recipes(settings.full)
+        membership_card = bool(settings.full.get('forging_membership_card', True))
+        adult_bunny_hood = bool(settings.full.get('forging_core_items', True))
+        part_specs = forging_adapter.part_specs(active_recipes)
+        report(f'Building {len(active_recipes)} forging recipes ({len(part_specs)} parts)…')
+
+        def forge_read(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        fg_modified, fg_new = forging_adapter.build_part_files(
+            forge_read,
+            active_recipes,
+            bg_messages,
+            membership_card=membership_card,
+            adult_bunny_hood=adult_bunny_hood,
+        )
+        modified.update(fg_modified)
+        new.update(fg_new)
+        plan['forging'] = {
+            'recipes': [r.id for r in active_recipes],
+            'parts': [p['actor'] for p in part_specs],
+            'cost_tier': settings.full.get('forging_cost_tier', 'normal'),
+            'membership_card': membership_card,
+            'adult_bunny_hood': adult_bunny_hood,
+        }
     for resource, edits in sorted(event_changes.items()):
         report('Event: ' + resource.split('/')[-1])
         modified[resource] = patch_event_params(decompress(read(resource), dictionaries_), edits)

@@ -28,6 +28,7 @@ from oot_rando.randomizer import spoiler_report
 from oot_rando.randomizer import settings_string
 from oot_rando.tracker import turbo_a
 from oot_rando.patching.randomize_kokiri import POOL, TITLE
+from oot_rando.catalog import forging
 from oot_rando.game.randomizer_categories import CATEGORIES
 from oot_rando.game.world_maps import SAFE_CATEGORIES
 from oot_rando.logic import rando_options
@@ -232,8 +233,12 @@ SETTING_GROUPS = (
     ('Gossip Stone hints', 'Dynamic progression hints when your run stalls.',
      ['gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask']),
 )
-# Kept in settings files (older seeds, AP YAML), but never shown.
-HIDDEN_OPTIONS = ('fast_chests', 'auto_skip_cutscenes')
+# Kept in settings files (older seeds, AP YAML), or shown on dedicated tabs (Forging).
+HIDDEN_OPTIONS = (
+    'fast_chests', 'auto_skip_cutscenes',
+    'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
+    'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card', 'forging_cost_tier',
+)
 GAME_OPTION_COPY = {'open_forest': 'Open the way from Kokiri Forest to Hyrule Field',
                     'skulltulas_always_present': 'Night-only gold skulltulas present day and night'}
 UNTESTED_WORDS = ('confirm', 'validated', 'pilot', 'experimental')
@@ -417,6 +422,7 @@ class Application(PartiesPage):
         self.parties_tab = self.tab('parties', 'My Games', 'My Games',
                                    'Find each adventure with its seed and its save.')
         self.settings_tab = self.tab('newseed', 'New seed', 'New seed', 'Pick an adventure, then generate it.')
+        self.forging_tab = self.tab('forging', 'Forging', 'Forging', 'Multi-piece smithy crafting at Medigoron and Biggoron.')
         self.tracker_tab = self.tab('tracker', 'Tracker', 'Tracker', 'What you found, and what you can reach now.')
         self.map_tab = self.tab('map', 'Map Tracker', 'Ocarina of Time Randomizer Map Tracker', '')
         self.map_view = None             # gui/map_view.py, built when the page is first shown
@@ -431,11 +437,13 @@ class Application(PartiesPage):
         self.home_body = self.scrollable(self.home_tab, locked=lambda: not self.artifact)
         self.build_action_bar()   # under the settings, never scrolled away
         self.settings_body = self.scrollable(self.settings_tab)
+        self.forging_body = self.scrollable(self.forging_tab)
         self.multiworld_body, self.setup_body = self.scrollable(self.multiworld_tab), self.scrollable(self.setup_tab)
         self.build_home()
         self.build_parties()
         self.build_setup()
         self.build_categories()
+        self.build_forging()
         self.build_tracker()
         self.build_multiworld()
         self.build_spoiler()
@@ -1344,6 +1352,220 @@ class Application(PartiesPage):
         self.keep_big_poes_apart()
         self.show_setting_group(groups[0][0])
         self.apply_full(rando_options.preset('ap_defaults'), enable=True)
+
+    def build_forging(self):
+        parent = self.forging_body
+        self._forging_syncing = False
+        self._pre_standalone_shuffles = None
+        self.forging_mode_var = tk.StringVar(value='Off')
+        self.forging_counts_var = tk.StringVar(value='0 recipes / 0 components active')
+        self.forging_note_var = tk.StringVar(value='')
+        self.forging_membership_badge_var = tk.StringVar(value='Membership Card Required')
+
+        mode_card = self.card(parent, 'Multi-Piece Smithy Forging',
+                              'Split major upgrades, scales, spells, arrows, and gear into named components forged at Medigoron and Biggoron.')
+        top = self.buttons(mode_card, pady=(0, 8))
+        ttk.Checkbutton(
+            top, text='Enable Multi-Piece Smithy Forging',
+            variable=self.full_vars['multi_piece_forging'],
+            command=self.update_presets,
+        ).pack(side='left')
+        ttk.Label(top, textvariable=self.forging_mode_var, style='Chip.TLabel').pack(side='left', padx=(12, 0))
+        ttk.Label(top, textvariable=self.forging_counts_var, style='Value.TLabel').pack(side='right')
+
+        sw = self.buttons(mode_card, pady=(0, 6))
+        ttk.Label(sw, text='PLAY MODE', style='Field.TLabel').pack(side='left', padx=(0, 10))
+        ttk.Button(sw, text='Standalone (Vanilla World)', command=self.apply_forging_standalone).pack(side='left')
+        ttk.Button(sw, text='Integrated with Randomizer', command=self.apply_forging_integrated).pack(side='left', padx=(8, 0))
+        ttk.Label(mode_card, textvariable=self.forging_note_var, style='Small.TLabel',
+                  wraplength=760, justify='left').pack(anchor='w', pady=(4, 0))
+
+        cfg_card = self.card(parent, 'Smithy Rules & Categories')
+        rules_row = self.buttons(cfg_card, pady=(0, 8))
+        ttk.Checkbutton(
+            rules_row,
+            text='Biggoron Membership Card (Adult Trade Claim Check)',
+            variable=self.full_vars['forging_membership_card'],
+            command=self.update_presets,
+        ).pack(side='left')
+        tier_box = ttk.Frame(rules_row)
+        tier_box.pack(side='right')
+        ttk.Label(tier_box, text='RUPEE COST TIER', style='Field.TLabel').pack(side='left', padx=(0, 8))
+        tier_var = self.full_vars['forging_cost_tier']
+        tier_combo = ttk.Combobox(
+            tier_box, state='readonly', width=12,
+            values=('Low', 'Normal', 'High'),
+            textvariable=tier_var.display,
+        )
+        tier_combo.pack(side='left')
+
+        def _tier_selected(_event=None):
+            mapping = {'Low': 'low', 'Normal': 'normal', 'High': 'high'}
+            self.set_full_value('forging_cost_tier', mapping.get(tier_var.display.get(), 'normal'))
+            self.update_presets()
+
+        tier_combo.bind('<<ComboboxSelected>>', _tier_selected)
+
+        ttk.Label(
+            cfg_card,
+            text='Keeps the vanilla Adult Trade Quest intact; persistent Membership Card unlocks claiming Biggoron\'s Sword and Biggoron\'s final-tier upgrades.',
+            style='Small.TLabel', wraplength=760, justify='left',
+        ).pack(anchor='w', pady=(0, 10))
+        theme.rule(cfg_card).pack(fill='x', pady=(0, 10))
+
+        cat_row = self.buttons(cfg_card)
+        cat_labels = (
+            ('forging_bag_upgrades', 'Bag Upgrades'),
+            ('forging_scales', 'Scales'),
+            ('forging_core_items', 'Core Gear'),
+            ('forging_fairy_spells', 'Fairy Spells'),
+            ('forging_elemental_arrows', 'Elemental Arrows'),
+        )
+        for idx, (opt_name, label) in enumerate(cat_labels):
+            ttk.Checkbutton(
+                cat_row, text=label, variable=self.full_vars[opt_name], command=self.update_presets,
+            ).pack(side='left', padx=(0 if idx == 0 else 14, 0))
+
+        digest = ttk.Frame(parent, style='Page.TFrame')
+        digest.pack(fill='x', pady=(0, 14))
+        digest.columnconfigure((0, 1), weight=1, uniform='forging_digest')
+
+        medi_box = ttk.Frame(digest, style='Card.TFrame', padding=theme.CARD_PADDING)
+        medi_box.grid(row=0, column=0, sticky='nsew', padx=(0, 7))
+        ttk.Label(medi_box, text="Medigoron's Smithy", style='Heading.TLabel').pack(anchor='w')
+        ttk.Label(medi_box, text='Goron City — Child & Adult', style='Small.TLabel').pack(anchor='w', pady=(0, 8))
+        self.forging_medi_list = ttk.Frame(medi_box)
+        self.forging_medi_list.pack(fill='both', expand=True)
+
+        big_box = ttk.Frame(digest, style='Card.TFrame', padding=theme.CARD_PADDING)
+        big_box.grid(row=0, column=1, sticky='nsew', padx=(7, 0))
+        big_hdr = ttk.Frame(big_box)
+        big_hdr.pack(fill='x')
+        ttk.Label(big_hdr, text="Biggoron's Forge", style='Heading.TLabel').pack(side='left')
+        ttk.Label(big_hdr, textvariable=self.forging_membership_badge_var, style='Chip.TLabel').pack(side='right')
+        ttk.Label(big_box, text='Death Mountain Summit — Adult only', style='Small.TLabel').pack(anchor='w', pady=(0, 8))
+        self.forging_big_list = ttk.Frame(big_box)
+        self.forging_big_list.pack(fill='both', expand=True)
+
+        cta_card = self.card(parent)
+        cta_row = self.buttons(cta_card)
+        self.forging_cta_lbl = ttk.Label(cta_row, text='', style='Small.TLabel')
+        self.forging_cta_lbl.pack(side='left', fill='x', expand=True)
+        ttk.Button(
+            cta_row, text='Generate Seed with These Forging Settings',
+            style='Accent.TButton', command=self.generate,
+        ).pack(side='right')
+
+        for watch_name in (
+            'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
+            'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card',
+            'forging_cost_tier', 'shuffle_chests',
+        ):
+            var = self.full_vars.get(watch_name)
+            if var is not None:
+                var.trace_add('write', lambda *_args: self.update_forging_view())
+        self.update_forging_view()
+
+    def apply_forging_standalone(self):
+        vals = self.full_values()
+        overrides = rando_options.standalone_forging_overrides()
+        if not rando_options.is_standalone_forging(vals):
+            self._pre_standalone_shuffles = {
+                k: vals[k] for k in overrides if k != 'multi_piece_forging' and k in vals
+            }
+        vals.update(overrides)
+        self.apply_full(vals, enable=True)
+
+    def apply_forging_integrated(self):
+        vals = self.full_values()
+        vals['multi_piece_forging'] = True
+        if not vals.get('shuffle_chests', True):
+            if getattr(self, '_pre_standalone_shuffles', None):
+                vals.update(self._pre_standalone_shuffles)
+            if not vals.get('shuffle_chests', True):
+                vals['shuffle_chests'] = True
+        self.apply_full(vals, enable=True)
+
+    def update_forging_view(self):
+        if not hasattr(self, 'forging_medi_list') or getattr(self, '_forging_syncing', False):
+            return
+        self._forging_syncing = True
+        try:
+            vals = self.full_values()
+            master_on = bool(vals.get('multi_piece_forging'))
+            standalone = rando_options.is_standalone_forging(vals)
+            mode = 'Standalone (Vanilla World)' if standalone else ('Integrated with Randomizer' if master_on else 'Off')
+            self.forging_mode_var.set(mode)
+            if standalone:
+                self.forging_note_var.set(
+                    'Standalone (Vanilla World): other shuffles are OFF; components are placed in safe early vanilla chests.'
+                )
+            elif master_on:
+                self.forging_note_var.set(
+                    'Integrated with Randomizer: forging components mix with active randomizer shuffles. '
+                    'Switching to Standalone will turn off chest/world shuffles.'
+                )
+            else:
+                self.forging_note_var.set(
+                    'Multi-Piece Smithy Forging is OFF. Toggle it on or click Standalone (Vanilla World) to configure.'
+                )
+
+            act_r = forging.active_recipes(vals)
+            act_c = forging.active_components(vals)
+            sel_r = [r for r in forging.RECIPES if vals.get(r.category, True)]
+            sel_c = sum(len(r.parts) for r in sel_r)
+            if master_on:
+                self.forging_counts_var.set(f'{len(act_r)} recipes / {len(act_c)} components active')
+            else:
+                self.forging_counts_var.set(f'0 recipes / 0 components active ({len(sel_r)} / {sel_c} selected)')
+
+            membership_on = bool(vals.get('forging_membership_card', True))
+            self.forging_membership_badge_var.set(
+                'Membership Card Required' if membership_on else 'Open (No Membership Card)'
+            )
+            tier = vals.get('forging_cost_tier', 'normal')
+            wallet_names = {0: 'Child Wallet (200)', 1: 'Adult Wallet (500)', 2: "Giant's Wallet (1000)"}
+            self.forging_cta_lbl.configure(
+                text=f'Mode: {mode} · Cost tier: {str(tier).title()}' if master_on else 'Forging is Off.'
+            )
+
+            for container, smithy in ((self.forging_medi_list, 'medigoron'), (self.forging_big_list, 'biggoron')):
+                for child in container.winfo_children():
+                    child.destroy()
+                rows = [r for r in forging.RECIPES if r.smithy == smithy and vals.get(r.category, True)]
+                if not rows:
+                    ttk.Label(container, text='No categories selected.', style='Small.TLabel').pack(anchor='w')
+                    continue
+                for idx, r in enumerate(rows):
+                    if idx:
+                        theme.rule(container).pack(fill='x', pady=5)
+                    cost = forging.recipe_cost(r, tier)
+                    w_lbl = wallet_names.get(forging.wallet_tier(cost), "Giant's Wallet (1000)")
+                    prereqs = []
+                    if r.prereq is not None:
+                        prereqs.append(f'{r.prereq[0]} >= {r.prereq[1]}')
+                    if smithy == 'biggoron' and membership_on:
+                        prereqs.append('Membership Card')
+                    badges = []
+                    if r.id == 'golden_scale':
+                        badges.append('Golden Scale Swim Speed')
+                    elif r.id == 'adult_bunny_hood':
+                        badges.append('Adult Bunny Hood (+18% Land Speed)')
+                    badge_txt = f' · [{", ".join(badges)}]' if badges else ''
+                    ttk.Label(
+                        container,
+                        text=f'{r.label} — {cost}r ({w_lbl}){badge_txt}',
+                        style='Value.TLabel' if master_on else 'Muted.TLabel',
+                        wraplength=360, justify='left',
+                    ).pack(anchor='w')
+                    ttk.Label(
+                        container,
+                        text=f'Prereq: {" + ".join(prereqs) if prereqs else "None"} | Parts: {", ".join(r.components)}',
+                        style='Small.TLabel',
+                        wraplength=360, justify='left',
+                    ).pack(anchor='w', pady=(1, 0))
+        finally:
+            self._forging_syncing = False
 
     def focus_setting_search(self, event):
         """/ jumps to the setting search, unless a field is being typed in."""

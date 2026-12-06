@@ -74,6 +74,16 @@ class _NavGlyph(QWidget):
             p.setPen(pen)
             p.drawLine(QPointF(9, 2), QPointF(9, 16))
             p.drawLine(QPointF(2, 9), QPointF(16, 9))
+        elif k == "forging":
+            pen.setWidthF(1.5)
+            p.setPen(pen)
+            p.drawPolygon(QPolygonF([
+                QPointF(2.0, 10.5), QPointF(15.0, 10.5), QPointF(12.5, 13.0),
+                QPointF(13.5, 16.0), QPointF(4.5, 16.0), QPointF(5.5, 13.0),
+                QPointF(3.5, 12.0),
+            ]))
+            p.drawRect(QRectF(5.0, 2.5, 6.5, 3.5))
+            p.drawLine(QPointF(8.2, 6.0), QPointF(13.5, 9.2))
         elif k == "tracker":
             pen.setWidthF(1.8)
             p.setPen(pen)
