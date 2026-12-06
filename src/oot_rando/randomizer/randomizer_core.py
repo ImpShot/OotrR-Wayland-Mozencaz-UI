@@ -19,8 +19,6 @@ from oot_rando.formats.inspect_resources import Byml, decompress, dictionaries, 
 from oot_rando.patching.randomize_kokiri import BUILD, TITLE, MAP, RESTBL, CHESTS, POOL, check_supported_game, patch_map
 from oot_rando.patching.qol_patches import (STATIC, STATIC_SOURCE_SHA256, DYNAMIC_SOURCE_SHA256, PHYSICS, EVENT_SETTINGS,
                          patch_forest, patch_baked_wall, sha256, cutscene_files, patch_dialogues,
-                         quick_chest, CHEST_FLOW,
-                         quick_small_chest, SMALL_CHEST_FLOW,
                          KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, open_kokiri_shop,
                          release_kokiri_shop_goods, BOMB_LIFT_PACKS, free_bomb_lift,
                          DC_BOULDER_MODULE, let_bombs_break_dc_boulder, SCRUB_FLOW, keep_one_scrub_good,
@@ -79,7 +77,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 14
+PATCH_REVISION = 15
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -965,10 +963,19 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         if settings.full is not None:
             from oot_rando.patching.area_presentations import start_values as presentation_start_values
             skips['presentation_flags'] = presentation_start_values()
-        if settings.skip_chest_cutscenes or (settings.full or {}).get('fast_chests'):
-            report('Chests without cutscene…')
-            extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
-            extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(current_flow(SMALL_CHEST_FLOW))
+        report('Non-blocking HUD item toasts…')
+        from oot_rando.patching.item_toasts import apply_item_toasts
+        shop_extra = [
+            r['canonical']
+            for r in (full or {}).get('repeatables', ())
+            if r.get('kind') == 'shop'
+        ]
+        skips['item_toasts'] = apply_item_toasts(
+            extra_raw,
+            current_flow,
+            extra_shop_actors=shop_extra,
+            prepatched={'dm_sy_get_in_event': (full or {}).get('dm_sy_get_in_event_toast')},
+        )
         auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
         if auto_skip:
             report('Auto-skipping cutscenes and story dialogues…')
@@ -1016,16 +1023,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             from oot_rando.patching import ap_mailbox
             from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO, flow_path as mailbox_flow_path
             current_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
-            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(current_raw(ap_mailbox.FLOW_PATH), mailbox_items,
-                                                                    dispatch=True)
+            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(current_raw(ap_mailbox.FLOW_PATH), mailbox_items)
             mailbox_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
                                           else current_raw(mailbox_flow_path(name))
                                           if mailbox_flow_path(name) in members else None)
-            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(current_raw(EVENT_SETTINGS), mailbox_items, dispatch=True)
+            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(current_raw(EVENT_SETTINGS), mailbox_items)
             extra_raw[GAME_ANALYZED_EVENT_INFO], mailbox_row = ap_mailbox.add_analyzed_rows(
-                current_raw(GAME_ANALYZED_EVENT_INFO), mailbox_items, mailbox_flows, dispatch=True)
+                current_raw(GAME_ANALYZED_EVENT_INFO), mailbox_items, mailbox_flows)
             plain_raw[ap_mailbox.MAIN_UPDATE] = ap_mailbox.patch_main_update(read(ap_mailbox.MAIN_UPDATE),
-                                                                             mailbox_items, dispatch=True)
+                                                                             mailbox_items)
             extra_raw[GAMEDATA] = add_saved_flags(extra_raw[GAMEDATA], {
                 ap_mailbox.SIGNAL: False,
                 **{flag: False for record in mailbox_items for flag in (record['recv'], record['got'])}})
@@ -1648,6 +1654,16 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         plan['gift_get'][resource] = {'event': spec['event'], 'actor': bypass['actor'], 'flag': bypass['flag'],
                                       'flow': target, 'after': spec['after'], 'call': given['call']}
     # Token gifts whose flow never reaches an item get convert their token themselves.
+
+    # Patch Dm_SY_GetInEvent before hook_sites so GetInEvent_Goron / GetInEvent_Zeldaletter
+    # already reach ActionGuide in both _build_full and verify().
+    from oot_rando.patching import toast_pickups
+    modified[toast_pickups.DM_SY_GET_IN_EVENT_FLOW], plan['dm_sy_get_in_event_toast'] = (
+        toast_pickups.patch_dm_sy_get_in_event(
+            modified.get(toast_pickups.DM_SY_GET_IN_EVENT_FLOW)
+            or decompress(read(toast_pickups.DM_SY_GET_IN_EVENT_FLOW), dictionaries_)
+        )
+    )
 
     def current_flow(name):
         path = flow_path(name)

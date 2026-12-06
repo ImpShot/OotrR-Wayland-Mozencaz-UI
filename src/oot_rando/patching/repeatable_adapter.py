@@ -424,6 +424,22 @@ def instrument_shop_ai(raw, flag, filename, shop_event_raw):
     native['Plugs'] = {'Generic': [{'Node Index': sold_out, 'Name': 'Input', 'Unknown 1': 0, 'Unknown 2': 0}],
                        'Child': [{'Node Index': hidden_index, 'Name': 'True'},
                                  {'Node Index': sequence_index, 'Name': 'False'}]}
+    # Non-blocking shop toasts (Dm_SY_ShopGet) hide the shelf via EventTriggerUnvisibleItemAtShop
+    # (message 1920073731) without running Rotate_GetDemo: mark the check bought there too.
+    msg_selectors = [n for n in nodes if n['Node Type'] == 'Element_S32Selector'
+                     and any(p.get('Condition') == 1920073731 for p in n.get('Plugs', {}).get('Child', []))]
+    if len(msg_selectors) != 1:
+        raise ValueError('Shop item AI: UnvisibleItemAtShop message branch ambiguous or missing.')
+    unvis_plug = next(p for p in msg_selectors[0]['Plugs']['Child'] if p.get('Condition') == 1920073731)
+    unvis_target = unvis_plug['Node Index']
+    unvis_sim_index = len(nodes)
+    unvis_sim = copy.deepcopy(parents[0])
+    unvis_sim.update({'Node Index': unvis_sim_index, 'GUID': stable_guid(flag + '/unvisible-bought'),
+                      'Queries': [], 'Attachments': [], 'Flags': [], 'XLink Actions': [],
+                      'Plugs': {'Child': [{'Node Index': unvis_target, 'Name': ''},
+                                          {'Node Index': setter_index, 'Name': ''}]}})
+    unvis_plug['Node Index'] = unvis_sim_index
+    nodes.append(unvis_sim)
     document['Filename'] = filename
     binary = build(document)
     result = ainb.AINB.from_binary(binary).as_dict()

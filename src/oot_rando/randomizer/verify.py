@@ -456,7 +456,7 @@ def verify(nup_path, seed_dir):
                 if msg.get(lbl) is None:
                     raise ValueError(f'Missing Gossip Stone hint label {lbl} in {mpath}')
         report['gossip_hints'] = len(expected_hint_steps)
-    mailbox =manifest.get('skips', {}).get('ap_mailbox')
+    mailbox = manifest.get('skips', {}).get('ap_mailbox')
     if mailbox is not None:
         # Archipelago reception: the global sequence's watcher and its event row.
         from oot_rando.patching import ap_mailbox
@@ -464,11 +464,9 @@ def verify(nup_path, seed_dir):
         expected = ap_mailbox.records((manifest.get('archipelago') or {}).get('remote', []))
         if expected != mailbox['items']:
             raise ValueError('Archipelago reception differs from the patch.')
-        dispatch = 'signal' in mailbox
-        if dispatch and mailbox['signal'] != ap_mailbox.SIGNAL:
+        if mailbox.get('signal') != ap_mailbox.SIGNAL:
             raise ValueError('Unexpected Archipelago mailbox signal.')
-        main_update = ap_mailbox.patch_main_update(nup.read(members[ap_mailbox.MAIN_UPDATE]), expected,
-                                                   dispatch=dispatch)
+        main_update = ap_mailbox.patch_main_update(nup.read(members[ap_mailbox.MAIN_UPDATE]), expected)
         watch = manifest.get('skips', {}).get('progressive_watch')
         if watch:
             from oot_rando.patching import progressive
@@ -482,14 +480,14 @@ def verify(nup_path, seed_dir):
             raise ValueError('Unexpected global sequence (Archipelago reception).')
         rows = {r['__RowId']: r for r in Byml(out(ap_mailbox.EVENT_SETTINGS)).root}
         flags = {entry['Hash'] for entry in byml_codec.load(out(GAMEDATA))['root']['Data']['Bool']}
-        if dispatch and murmur3(ap_mailbox.SIGNAL) not in flags:
+        if murmur3(ap_mailbox.SIGNAL) not in flags:
             raise ValueError('Missing Archipelago mailbox signal.')
+        row = rows.get(ap_mailbox.DISPATCH)
+        if (not row or row.get('EntryPointName') != ap_mailbox.DISPATCH
+                or not row.get('FlowchartFileName', '').endswith('/' + ap_mailbox.FLOW + '.evfc')
+                or 'NoPauseEventWithIgnoreDissentPlay' not in row.get('EventSettingComponentList', '')):
+            raise ValueError('Missing or blocking Archipelago dispatch event row.')
         for record in expected:
-            event = ap_mailbox.DISPATCH if dispatch else record['event']
-            row = rows.get(event)
-            if not row or row.get('EntryPointName') != event or not row.get(
-                    'FlowchartFileName', '').endswith('/' + ap_mailbox.FLOW + '.evfc'):
-                raise ValueError('Missing Archipelago reception event row: ' + record['event'])
             if murmur3(record['recv']) not in flags or murmur3(record['got']) not in flags:
                 raise ValueError('Missing Archipelago reception flag: ' + record['key'])
         report['ap_reception'] = len(expected)
@@ -707,6 +705,20 @@ def verify(nup_path, seed_dir):
         raise ValueError('Forging EVFL path list differs from settings.')
     if expected_smithy_flows - set(manifest['files']):
         raise ValueError('Missing patched smithy EVFL in manifest.')
+    toast_cfg = manifest.get('skips', {}).get('item_toasts')
+    expected_shop_extra = sorted({
+        c
+        for p in full
+        if p.get('source') == 'shop' and is_derived(p.get('reward_actor', p['actor']))
+        for c in (canonical_of(p.get('reward_actor', p['actor'])),)
+        if c and not is_token(c)
+    })
+    if toast_cfg is not None:
+        from oot_rando.patching.item_toasts import TOAST_FLOWS
+        if set(TOAST_FLOWS) - set(manifest['files']):
+            raise ValueError('Missing patched item toast EVFL in manifest.')
+        if (toast_cfg.get('dm_sy_shop_get') or {}).get('extra_actors') != expected_shop_extra:
+            raise ValueError('Shop toast extra actors differ from the spoiler.')
     window_context = [None, None]
     auto_skip_context = [None, None]
     for path in sorted(manifest['files']):
@@ -727,6 +739,25 @@ def verify(nup_path, seed_dir):
                 name = path[len('Event/EventFlow/'):-len('.bfevfl.zs')]
                 original = expected_flow(name, original, skips['area_presentations'][name])
                 report['comfort_flows'] = report.get('comfort_flows', 0) + 1
+            if toast_cfg is not None:
+                from oot_rando.patching import item_toasts
+                for t_key, t_flow, t_fn in (
+                    ('get_pouch_content', item_toasts.GET_POUCH_CONTENT_FLOW, item_toasts.patch_get_pouch_content),
+                    ('big_chest', item_toasts.BIG_CHEST_FLOW, item_toasts.patch_big_chest_toasts),
+                    ('small_chest', item_toasts.SMALL_CHEST_FLOW, item_toasts.patch_small_chest_toasts),
+                    ('dm_sy_get', item_toasts.DM_SY_GET_FLOW, item_toasts.patch_dm_sy_get),
+                    ('dm_sy_get_without_player', item_toasts.DM_SY_GET_WITHOUT_PLAYER_FLOW, item_toasts.patch_dm_sy_get_without_player),
+                ):
+                    if path == t_flow:
+                        original, t_rep = t_fn(original)
+                        if t_rep != toast_cfg.get(t_key):
+                            raise ValueError(f'Unexpected item toast report ({t_key}): {path}')
+                        report['toast_flows'] = report.get('toast_flows', 0) + 1
+                if path == item_toasts.DM_SY_SHOP_GET_FLOW:
+                    original, t_rep = item_toasts.patch_dm_sy_shop_get(original, extra_actors=expected_shop_extra)
+                    if t_rep != toast_cfg.get('dm_sy_shop_get'):
+                        raise ValueError('Unexpected shop toast report: ' + path)
+                    report['toast_flows'] = report.get('toast_flows', 0) + 1
             if path == CHEST_FLOW and skips.get('quick_chest'):
                 original = quick_chest(original)[0]
                 report['comfort_flows'] = report.get('comfort_flows', 0) + 1
@@ -793,6 +824,12 @@ def verify(nup_path, seed_dir):
                 from oot_rando.patching.story_fixes import zelda_escape_on_item_get
                 original = zelda_escape_on_item_get(original, stones)[0]
                 report['story_fixes'] = report.get('story_fixes', 0) + 1
+            if toast_cfg is not None and path == ACTION_GUIDE_FLOW:
+                from oot_rando.patching import item_toasts
+                original, t_rep = item_toasts.patch_action_guide_toasts(original)
+                if t_rep != toast_cfg.get('action_guide'):
+                    raise ValueError('Unexpected ActionGuide toast report: ' + path)
+                report['toast_flows'] = report.get('toast_flows', 0) + 1
             from oot_rando.patching.qol_patches import SWORD_CHEST_FLOW, skip_kokiri_sword_cutscene
             if path == SWORD_CHEST_FLOW and skips.get('sword_chest'):
                 original = skip_kokiri_sword_cutscene(original)[0]
@@ -914,11 +951,17 @@ def verify(nup_path, seed_dir):
             if path == SCRUB_FLOW and skips.get('scrub_goods'):
                 original = keep_one_scrub_good(original)[0]
                 report['comfort_flows'] = report.get('comfort_flows', 0) + 1
+            if toast_cfg is not None:
+                from oot_rando.patching import item_toasts
+                if path == item_toasts.DM_SY_GET_IN_EVENT_FLOW:
+                    original, t_rep = item_toasts.patch_dm_sy_get_in_event(original)
+                    if t_rep != toast_cfg.get('dm_sy_get_in_event'):
+                        raise ValueError('Unexpected Dm_SY_GetInEvent toast report: ' + path)
+                    report['toast_flows'] = report.get('toast_flows', 0) + 1
             from oot_rando.patching import ap_mailbox
             if path == ap_mailbox.FLOW_PATH and skips.get('ap_mailbox'):
                 # Archipelago reception: the item-get entry the global sequence starts.
-                original = ap_mailbox.add_entries(original, skips['ap_mailbox']['items'],
-                                                 dispatch='signal' in skips['ap_mailbox'])
+                original = ap_mailbox.add_entries(original, skips['ap_mailbox']['items'])
             if skips.get('big_poes'):
                 from oot_rando.patching import big_poes
                 if path in {f'Event/EventFlow/{big_poes.FLOW}.bfevfl.zs', f'Event/EventFlow/{big_poes.FLOW}.110.bfevfl.zs'}:

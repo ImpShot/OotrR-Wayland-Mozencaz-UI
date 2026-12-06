@@ -14,8 +14,7 @@ from typing import NamedTuple
 from oot_rando.formats.inspect_nup import Nup
 from oot_rando.formats.inspect_resources import decompress, dictionaries
 from oot_rando.game.world_maps import effective_members
-from oot_rando.patching.qol_patches import (CHEST_FLOW, INTRO, INTRO_PARENT, SMALL_CHEST_FLOW, patch_intro,
-                                            quick_chest, quick_small_chest, sha256)
+from oot_rando.patching.qol_patches import INTRO, INTRO_PARENT, patch_intro, sha256
 from oot_rando.patching.randomize_kokiri import BUILD, TITLE, check_supported_game
 from oot_rando.randomizer.randomizer_core import (GENERATOR_VERSION, compress_changed, complete_event_info,
                                                   grow_resource_table, json_document, publish_mod, source_reader)
@@ -49,10 +48,10 @@ def generate_qol_files(nup_path, intro_skip=True, fast_chests=True, progress=Non
             files[INTRO] = patch_intro(read(INTRO), read(INTRO_PARENT))
             skips['intro'] = ['Dm_Kokiri_0000']
         if fast_chests:
-            report('Chests without cutscene…')
-            extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(decompress(read(CHEST_FLOW), d))
-            extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(
-                decompress(read(SMALL_CHEST_FLOW), d))
+            report('Non-blocking HUD item toasts…')
+            from oot_rando.patching.item_toasts import apply_item_toasts
+            current_flow = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            skips['item_toasts'] = apply_item_toasts(extra_raw, current_flow)
             skips.update(complete_event_info(extra_raw, nup, members, d, read))
         growths = {}
         compress_changed(extra_raw, files, growths, read, d)
