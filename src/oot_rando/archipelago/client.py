@@ -26,6 +26,8 @@ VERSION = {'major': 0, 'minor': 6, 'build': 6, 'class': 'Version'}
 ITEMS_HANDLING = 0b111          # own-world, other-world and starting items: all listed
 CLIENT_GOAL = 30                # ClientStatus.CLIENT_GOAL
 RETRY_SECONDS = 5
+DELIVER_ACTIVE_SECONDS = 0.25
+DELIVER_IDLE_SECONDS = 1.0
 FATAL_REFUSALS = {'InvalidSlot', 'InvalidGame', 'IncompatibleVersion', 'InvalidPassword', 'InvalidItemsHandling'}
 # NetworkItem.flags
 PROGRESSION, USEFUL, TRAP = 0b001, 0b010, 0b100
@@ -133,6 +135,7 @@ class ArchipelagoClient:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._wake = threading.Event()
+        self._deliver_wake = threading.Event()
         self._thread = None
         self._outbox = deque()
         self._completed, self._goal, self._goal_sent = set(), False, False
@@ -164,8 +167,11 @@ class ArchipelagoClient:
     def stop(self):
         self._stop.set()
         self._wake.set()
+        self._deliver_wake.set()
         if self._thread is not None:
             self._thread.join(timeout=3)
+        if self._delivery_thread is not None:
+            self._delivery_thread.join(timeout=1)
 
     def update(self, completed_gids, goal):
         """Latest observed checks (tracker gids) and goal flag; sent at the next network turn."""
@@ -219,20 +225,34 @@ class ArchipelagoClient:
         return [k for k in received_keys(entries, slot, player, location) if k]
 
     def _deliver_loop(self):
-        while not self._stop.wait(1.0):
+        from oot_rando.archipelago.receive import ASIDE_SECONDS
+        last_signal_at = 0.0
+        while not self._stop.is_set():
+            active = self.connected and getattr(self.delivery, 'waiting', 0) > 0
+            timeout = DELIVER_ACTIVE_SECONDS if active else DELIVER_IDLE_SECONDS
+            self._deliver_wake.wait(timeout)
+            self._deliver_wake.clear()
+            if self._stop.is_set():
+                break
             if not self.connected:
                 continue
+            if last_signal_at:
+                gap = DELIVER_ACTIVE_SECONDS - (time.monotonic() - last_signal_at)
+                if gap > 0 and self._stop.wait(gap):
+                    break
             try:
                 record = self.delivery.step(self.received_keys())
             except Exception as error:  # noqa: BLE001 - never stop the client for the game side
                 self.delivery.status = 'item hand-over failed: ' + str(error)
                 record = None
+            if record is not None:
+                last_signal_at = time.monotonic()
             stuck = getattr(getattr(self.delivery, 'deliverer', None), 'take_stuck', lambda: [])()
             if record is not None or stuck:
                 with self._lock:
                     for item in stuck:
                         self._log(f'{item["item"]} (from {item["player"]}) was not taken by the game: '
-                                  'set aside, the next items go on; it is tried again in a minute.')
+                                  f'set aside, the next items go on; it is tried again in {int(ASIDE_SECONDS)}s.')
                     if record is not None:
                         self._log(f'Handing over {record["item"]} (from {record["player"]}) in game...')
             self.on_change()
@@ -308,6 +328,7 @@ class ArchipelagoClient:
                 pass
             with self._lock:
                 self.connected = False
+            self._deliver_wake.set()
 
     def _send(self, socket, *packets):
         socket.send(json.dumps(list(packets)))
@@ -381,6 +402,7 @@ class ArchipelagoClient:
                     elif item.get('player') != self.slot:
                         self._log(f'Received {self.item_name(item.get("item"))} from '
                                   f'{self._name("player", item.get("player"), None)}')
+                self._deliver_wake.set()
             self.on_change()
         elif cmd == 'RoomUpdate':
             with self._lock:
@@ -396,6 +418,9 @@ class ArchipelagoClient:
                     self.names[game] = {
                         'item': {v: k for k, v in (data.get('item_name_to_id') or {}).items()},
                         'location': {v: k for k, v in (data.get('location_name_to_id') or {}).items()}}
+                has_received = bool(self.received)
+            if has_received:
+                self._deliver_wake.set()
             self.on_change()
         elif cmd == 'PrintJSON':
             text = render(packet.get('data'), self._name)
@@ -438,6 +463,8 @@ class ArchipelagoClient:
             if fatal is not None:
                 self.fatal = fatal
             self._log(text)
+        if connected is not None:
+            self._deliver_wake.set()
         self.on_change()
 
 
