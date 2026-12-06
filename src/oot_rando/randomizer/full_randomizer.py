@@ -1088,6 +1088,15 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
 
     castle_junk_set = set(castle_junk)
     castle_skipped = bool(options.get('skip_child_zelda'))
+    song_loc_count = sum(1 for g in shuffled if g not in castle_junk_set and shuffled[g]['source'] == 'song')
+    songs_for_song_locs = sum(
+        1 for i in pool
+        if i in SONG_ACTOR_ITEMS.values() and not (castle_skipped and i == CASTLE_SONG)
+    )
+    surplus_song_locs = (
+        options.get('shuffle_song_items', 'song') == 'shuffled'
+        and songs_for_song_locs < song_loc_count
+    )
 
     def allowed(item, gid):
         if gid in castle_junk_set:
@@ -1105,6 +1114,11 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             # The castle skipped, Impa's song has no song location left: it goes
             # anywhere a song can be given, whatever the song mode.
             song_mode = 'everywhere'
+        elif (surplus_song_locs and song_mode == 'shuffled'
+                and shuffled[gid]['source'] == 'song' and not is_song_actor(actor)):
+            if item in relevant or item in restricted_dungeon:
+                return False
+            song_mode = 'any'
         if not song_allowed(song_mode, shuffled[gid]['source'], actor, shuffled[gid]['form']):
             return False
         if is_song_actor(actor) and set(shuffled[gid].get('ap', ())) & set(POSE_AFTER_CUTSCENE):

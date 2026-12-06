@@ -219,6 +219,20 @@ class SyntheticFillerSeedIntegrationTests(unittest.TestCase):
             self.assertTrue(rep['beatable'])
             self.assertEqual(rep['unreachable_logic_locations'], [])
 
+    def test_shuffled_songs_with_starting_song_allows_filler_in_surplus_song_slot(self):
+        from oot_rando.randomizer import full_randomizer
+
+        opts = dict(
+            rando_options.defaults(),
+            shuffle_chests=True,
+            shuffle_song_items='shuffled',
+            start_inventory_from_pool={'Eponas Song': 1},
+        )
+        c = full_randomizer.prepare(self.data, opts, self.groups, self.enemies, 'surplus-song-check', True, extra=self.extra)
+        res = full_randomizer.plan(self.data, opts, self.groups, self.enemies, 'surplus-song-check', True, extra=self.extra)
+        for p in res['placements']:
+            self.assertTrue(c.allowed(p['item'], p['id']), (p['id'], p['item']))
+
 
 if __name__ == '__main__':
     unittest.main()
