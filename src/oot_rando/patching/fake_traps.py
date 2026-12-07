@@ -57,11 +57,11 @@ SENSOR_PARAM = 'Phive/RigidBodySensorParam/{}_Atk.phive__RigidBodySensorParam.bg
 SHAPE_PARAM = 'Phive/ShapeParam/{}.phive__ShapeParam.bgyml'
 CONTROLLER_SET = 'Phive/ControllerSetParam/{}.phive__ControllerSetParam.bgyml'
 ELINK_PARAM = 'Component/ELink/{}.engine__component__ELinkParam.bgyml'
-# Around Link only (the Sun's Song sensor reaches 12 m around him).
-SENSOR_RADIUS, SENSOR_HALF_HEIGHT = 2.0, 1.5
-# The get event ends a few steps after ActionGuide (auto-save request, item effect
-# stop); Link is frozen only once he is back in play.
-SENSOR_WAIT_FRAMES, SENSOR_ATTACK_FRAMES = 30.0, 30.0
+# Wide enough to catch a running/rolling Link during non-blocking toasts (only hits player via HitToPlayer).
+SENSOR_RADIUS, SENSOR_HALF_HEIGHT = 8.0, 4.0
+# The get event ends a few frames after ActionGuide (auto-save request, actor death);
+# Link is frozen as soon as he is back in play without letting a moving player outrun the sensor.
+SENSOR_WAIT_FRAMES, SENSOR_ATTACK_FRAMES = 8.0, 30.0
 SENSOR_AI = 'AI/{}.root.ainb'
 SENSOR_AI_INFO = 'AI/AIInfo/{}.engine__actor__AIInfo.bgyml'
 TEMPLATE_AI = 'AI/ConditionSensorActor.root.ainb'
@@ -444,11 +444,13 @@ def build_trap_files(read_raw, traps, message_archives=()):
 
 
 def add_trap_hook(raw, records):
-    """Prepend the trap checks to ``ActionGuide/ActionGuide``. Returns (bytes, report).
+    """Prepend the trap checks to ``ActionGuide`` and ``ActionGuideForShop``. Returns (bytes, report).
 
     Bool switches: case 0 = true (as the vanilla flows)."""
-    from evfl.event import Event, ActionEvent, SwitchEvent
+    from evfl.entry_point import EntryPoint
+    from evfl.event import Event, ActionEvent, SubFlowEvent, SwitchEvent
     from evfl.util import make_index, make_rindex
+    from oot_rando.patching.event_info import reachable
     from oot_rando.patching.event_patch import GAMEDATA_ACTOR_PARAMS
     from oot_rando.patching.key_adapter import ACTION_GUIDE_ENTRY, got_flag
     flow = parse_flow(raw)
@@ -457,7 +459,7 @@ def add_trap_hook(raw, records):
     entries = {e.name: e for e in chart.entry_points}
     if ACTION_GUIDE_ENTRY not in entries or entries[ACTION_GUIDE_ENTRY].main_event.v is None:
         raise ValueError('Unexpected ActionGuide flow.')
-    if any(e.name.startswith(HOOK_PREFIX) for e in chart.events):
+    if any(e.name.startswith(HOOK_PREFIX) for e in chart.events) or 'RandoTraps' in entries:
         raise ValueError('ActionGuide flow already has the traps.')
 
     def system_actor(name):
@@ -501,12 +503,20 @@ def add_trap_hook(raw, records):
         data.actor, data.actor_query = make_rindex(gamedata), make_rindex(is_bool)
         data.params = Container()
         data.params.data = dict(params)
-        data.cases = {0: make_index(true), 1: make_index(false)}
+        data.cases = {k: make_index(v) for k, v in ((0, true), (1, false)) if v is not None}
         expected[name] = dict(params)
         return event(name, data)
 
-    entry = entries[ACTION_GUIDE_ENTRY]
-    following = entry.main_event.v
+    def subflow(name, target_ep, following):
+        data = SubFlowEvent()
+        data.res_flowchart_name = ''
+        data.entry_point_name = target_ep
+        data.params = None
+        data.nxt = make_index(following)
+        expected[name] = None
+        return event(name, data)
+
+    following = None
     report = []
     for record in reversed(records):
         stem = record['actor'][len(ACTOR_PREFIX):]
@@ -518,16 +528,34 @@ def add_trap_hook(raw, records):
                        done, following)
         report.append({'actor': record['actor'], 'start': first.name})
         following = first
-    entry.main_event = make_index(following)
+    if records:
+        trap_ep = EntryPoint('RandoTraps')
+        trap_ep.main_event = make_index(following)
+        chart.entry_points.append(trap_ep)
+        for ep_name in (ACTION_GUIDE_ENTRY, 'ActionGuideForShop'):
+            if ep_name not in entries or entries[ep_name].main_event.v is None:
+                continue
+            ep = entries[ep_name]
+            call = subflow(f'{HOOK_PREFIX}Run_{ep_name}', 'RandoTraps', ep.main_event.v)
+            ep.main_event = make_index(call)
+            ep._sub_flow_event_indices = sorted({
+                chart.events.index(ev)
+                for ev in reachable(ep.main_event.v)
+                if isinstance(ev.data, SubFlowEvent) or type(ev.data).__name__ == 'SubFlowSwitchEvent'
+            })
     stream = io.BytesIO()
     flow.write(stream)
     result = stream.getvalue()
     checked = parse_flow(result)
     if params_by_event(checked) != expected:
         raise ValueError('Fake item traps changed other parameters.')
-    start = {e.name: e for e in checked.flowchart.entry_points}[ACTION_GUIDE_ENTRY].main_event.v
-    if records and start.name != f"{HOOK_PREFIX}Got_{records[0]['actor'][len(ACTOR_PREFIX):]}":
-        raise ValueError('ActionGuide entry wrongly attached to the traps.')
+    c_entries = {e.name: e for e in checked.flowchart.entry_points}
+    if records:
+        start = c_entries['RandoTraps'].main_event.v
+        if start.name != f"{HOOK_PREFIX}Got_{records[0]['actor'][len(ACTOR_PREFIX):]}":
+            raise ValueError('RandoTraps entry wrongly attached to the traps.')
+        if c_entries[ACTION_GUIDE_ENTRY].main_event.v.name != f'{HOOK_PREFIX}Run_{ACTION_GUIDE_ENTRY}':
+            raise ValueError('ActionGuide entry wrongly attached to RandoTraps.')
     return result, list(reversed(report))
 
 

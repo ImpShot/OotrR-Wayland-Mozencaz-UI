@@ -6,11 +6,12 @@ from oot_rando.formats.byml_writer import lift_actors, patch_strings
 from oot_rando.formats.inspect_resources import Byml
 import os
 
-from oot_rando.game.item_forms import (DROP_BODY_SHAPE, DROP_CLEARANCE, DROP_PREFIX, DROP_TGT_SHAPE,
+from oot_rando.game.item_forms import (DROP_BODY_SHAPE, DROP_CLEARANCE, DROP_CONTROLLER_SET,
+                                       DROP_PHYSICS_PARAM, DROP_PREFIX, DROP_TGT_SHAPE,
                                        GROUND_LIFT, LIFT_MARGIN, MAX_WORLD_SCALE, MIN_WORLD_LIFT,
                                        MODEL_BOTTOM, RAW_BFRES_BOTTOM, SHELF_MARGIN, SHOP_PREFIX,
                                        SMALL_MODELS, WORLD_SIZE, build_pack, ground_lift, lifted,
-                                       model_bottom, world_scale)
+                                       model_bottom, pack_path, world_scale)
 
 
 def _map():
@@ -191,8 +192,26 @@ class WorldScaleTests(unittest.TestCase):
                         DROP_PREFIX + canonical, read_pack, byml_codec, actor_info_by_id=actor_info
                     )
                     files = sarc(raw_pack)
-                    body = byml_codec.load(files[DROP_BODY_SHAPE])['root']
-                    tgt = byml_codec.load(files[DROP_TGT_SHAPE])['root']
+                    # Unique PhysicsParam -> ControllerSetParam -> ShapeParam paths (no vanilla cache collision!).
+                    self.assertNotIn(DROP_BODY_SHAPE, files)
+                    self.assertNotIn(DROP_TGT_SHAPE, files)
+                    self.assertNotIn(DROP_CONTROLLER_SET, files)
+                    self.assertNotIn(DROP_PHYSICS_PARAM, files)
+                    actor_doc = byml_codec.load(
+                        files[f'Actor/{DROP_PREFIX}{canonical}.engine__actor__ActorParam.bgyml']
+                    )['root']
+                    phys_path = pack_path(actor_doc['Components']['PhysicsRef'])
+                    self.assertIn('RandoDrop_Lift', phys_path)
+                    ctrl_path = pack_path(byml_codec.load(files[phys_path])['root']['ControllerSetPath'])
+                    self.assertIn('RandoDrop_Lift', ctrl_path)
+                    shapes = {
+                        e['Name']: pack_path(e['FilePath'])
+                        for e in byml_codec.load(files[ctrl_path])['root']['ShapeNamePathAry']
+                    }
+                    self.assertIn('RandoDrop_Lift', shapes['Body_Body'])
+                    self.assertIn('RandoDrop_Lift', shapes['Tgt_TgtBody'])
+                    body = byml_codec.load(files[shapes['Body_Body']])['root']
+                    tgt = byml_codec.load(files[shapes['Tgt_TgtBody']])['root']
                     self.assertAlmostEqual(body['AutoCalc']['Min']['Y'], -expected_lift, places=3)
                     self.assertAlmostEqual(tgt['AutoCalc']['Min']['Y'], -expected_lift, places=3)
                     self.assertAlmostEqual(tgt['Cylinder'][0]['CenterA']['Y'], -expected_lift, places=3)

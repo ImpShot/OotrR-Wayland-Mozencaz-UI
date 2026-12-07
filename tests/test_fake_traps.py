@@ -446,6 +446,82 @@ class Game(unittest.TestCase):
             report = verify.verify(NUP, out)
             self.assertTrue(report['child_freeze'])
 
+    def test_ice_traps_reach_freeze_across_all_sources_with_and_without_toasts(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from oot_rando.formats.evfl_tools import parse_flow
+        from oot_rando.formats.inspect_resources import decompress, dictionaries
+        from oot_rando.patching import event_info, fake_traps as f
+        from oot_rando.randomizer.randomizer_core import Settings, generate
+
+        self.assertLessEqual(f.SENSOR_WAIT_FRAMES, 10.0)
+        self.assertGreaterEqual(f.SENSOR_RADIUS, 6.0)
+        self.assertGreaterEqual(f.SENSOR_HALF_HEIGHT, 3.0)
+
+        options = dict(
+            rando_options.defaults(),
+            fake_item_traps='plentiful',
+            shuffle_crates='all',
+            shuffle_freestanding_items='all',
+        )
+        dics = dictionaries(self.nup)
+        for toasts in (True, False):
+            with self.subTest(in_game_toasts=toasts):
+                with tempfile.TemporaryDirectory() as directory:
+                    out = Path(directory) / 'seed'
+                    generate(
+                        NUP,
+                        out,
+                        Settings(f'trap-all-sources-{toasts}', randomize_chests=False, in_game_toasts=toasts, full=options),
+                    )
+                    # ActionGuide AND ActionGuideForShop must both invoke RandoTraps -> RandoTrapFreeze_ForestMedallion.
+                    ag = parse_flow(decompress((out / 'romfs/Event/EventFlow/ActionGuide.bfevfl.zs').read_bytes(), dics))
+                    ag_eps = {e.name: e for e in ag.flowchart.entry_points}
+                    self.assertIn('RandoTraps', ag_eps)
+                    trap_names = {e.name for e in event_info.reachable(ag_eps['RandoTraps'].main_event.v)}
+                    self.assertIn('RandoTrapFreeze_ForestMedallion', trap_names)
+                    for guide_ep in ('ActionGuide', 'ActionGuideForShop'):
+                        sub_targets = {
+                            e.data.entry_point_name
+                            for e in event_info.reachable(ag_eps[guide_ep].main_event.v)
+                            if type(e.data).__name__ == 'SubFlowEvent'
+                        }
+                        self.assertIn('RandoTraps', sub_targets, f'{guide_ep} missing RandoTraps')
+
+                    # Chests (big + small), freestanding/Obj_RandoOnce drops (Dm_SY_Get + Dm_SY_Get_WithoutPlayer),
+                    # and shops (DisplayShop -> ActionGuideForShop) must all reach ActionGuide/ActionGuideForShop!
+                    flow_checks = (
+                        ('Dm_SY_Treasurebox.bfevfl.zs', 'Success_Leave', 'ActionGuide', 'ActionGuide'),
+                        ('Dm_SY_TreasureboxSmall.bfevfl.zs', 'Success_', 'ActionGuide', 'ActionGuide'),
+                        ('Dm_SY_Get.bfevfl.zs', 'Dm_SY_Get', 'ActionGuide', 'ActionGuide'),
+                        ('Dm_SY_Get_WithoutPlayer.bfevfl.zs', 'Dm_SY_Get_WithoutPlayer', 'ActionGuide', 'ActionGuide'),
+                        ('DisplayShop.bfevfl.zs', 'NormalFlow', 'ActionGuide', 'ActionGuideForShop'),
+                    )
+                    for fname, ep_name, target_flow, target_ep in flow_checks:
+                        fp = out / 'romfs/Event/EventFlow' / fname
+                        if fp.exists():
+                            fl = parse_flow(decompress(fp.read_bytes(), dics))
+                        else:
+                            fl = parse_flow(self.read('Event/EventFlow/' + fname))
+                        ep = {e.name: e for e in fl.flowchart.entry_points}[ep_name]
+                        reached = list(event_info.reachable(ep.main_event.v))
+                        called = {
+                            (e.data.res_flowchart_name, e.data.entry_point_name)
+                            for e in reached
+                            if type(e.data).__name__ == 'SubFlowEvent'
+                        }
+                        self.assertIn((target_flow, target_ep), called, f'{fname}:{ep_name} (toasts={toasts})')
+                        if toasts and fname in ('Dm_SY_Get.bfevfl.zs', 'Dm_SY_Get_WithoutPlayer.bfevfl.zs'):
+                            names = [e.name for e in reached]
+                            self.assertIn('RandoToast_WaitPouch', names, f'{fname} missing RandoToast_WaitPouch')
+                            wait_idx = names.index('RandoToast_WaitPouch')
+                            ag_idx = next(
+                                i for i, e in enumerate(reached)
+                                if type(e.data).__name__ == 'SubFlowEvent' and e.data.res_flowchart_name == 'ActionGuide'
+                            )
+                            self.assertLess(wait_idx, ag_idx, f'{fname} must wait before ActionGuide')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -127,6 +127,8 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
     _set_param(editor, events['Event174'], 'IsWaitEnd', False)
     events['Event174'].data.nxt = make_index(None)
 
+    wait_pouch = editor.action(PREFIX + 'WaitPouch', 'EventSystemActor', 'EventWait',
+                               {'Frames': 2, 'IsWaitEnd': True})
     entries['Dm_SY_Get'].main_event = make_index(events['Event118'])
     events['Event118'].data.nxt = make_index(events['Event55'])
     events['Event55'].data.nxt = make_index(events['Event36'])
@@ -135,7 +137,8 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
     events['Event175'].data.nxt = make_index(events['Event115'])
     events['Event115'].data.cases = {k: make_index(events['Event44' if k == 1 else 'Event100']) for k in range(5)}
     events['Event44'].data.nxt = make_index(events['Event100'])
-    events['Event100'].data.nxt = make_index(events['Event42'])
+    events['Event100'].data.nxt = make_index(wait_pouch)
+    wait_pouch.data.nxt = make_index(events['Event42'])
     events['Event42'].data.nxt = make_index(events['Event124'])
     events['Event124'].data.nxt = make_index(events['Event65'])
 
@@ -144,7 +147,7 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         _sync_subflows(chart, entries[ep_name])
 
     result, _ = editor.write('Dm_SY_Get toast patch')
-    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 2}
+    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 3}
 
 
 def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
@@ -159,7 +162,10 @@ def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
     played = editor.action(PREFIX + 'Played', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
     banner = editor.action(PREFIX + 'Banner', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
                            {'Type': SIMPLE_INFO_TOAST_TYPE})
+    wait_pouch = editor.action(PREFIX + 'WaitPouch', 'EventSystemActor', 'EventWait',
+                               {'Frames': 2, 'IsWaitEnd': True})
     death = editor.action(PREFIX + 'Death', 'PouchContentGuestPerformer', 'EventTriggerRequestDeath', {'DeathReason': 10})
+    after_guide = events['Event8'].data.nxt.v
     events['Event15'].data.nxt = make_index(events['Event12'])
     events['Event12'].data.nxt = make_index(events['Event2'])
     events['Event2'].data.nxt = make_index(events['Event9'])
@@ -171,14 +177,16 @@ def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
     events['Event17'].data.nxt = make_index(played)
     played.data.nxt = make_index(events['Event11'])
     events['Event11'].data.nxt = make_index(banner)
-    banner.data.nxt = make_index(events['Event6'])
+    banner.data.nxt = make_index(wait_pouch)
+    wait_pouch.data.nxt = make_index(events['Event8'])
+    events['Event8'].data.nxt = make_index(events['Event6'])
     _set_param(editor, events['Event6'], 'IsWaitEnd', False)
     events['Event6'].data.nxt = make_index(death)
-    death.data.nxt = make_index(events['Event8'])
+    death.data.nxt = make_index(after_guide)
     _sync_subflows(chart, entries['Dm_SY_Get_WithoutPlayer'])
 
     result, _ = editor.write('Dm_SY_Get_WithoutPlayer toast patch')
-    return result, {'flow': 'Dm_SY_Get_WithoutPlayer', 'entries': ['Dm_SY_Get_WithoutPlayer'], 'version': 2}
+    return result, {'flow': 'Dm_SY_Get_WithoutPlayer', 'entries': ['Dm_SY_Get_WithoutPlayer'], 'version': 3}
 
 
 def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:

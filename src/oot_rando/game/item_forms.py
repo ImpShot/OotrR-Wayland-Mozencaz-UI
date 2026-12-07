@@ -82,6 +82,8 @@ SHELF_MARGIN = 0.01
 DROP_CLEARANCE = 0.05
 DROP_BODY_SHAPE = 'Phive/ShapeParam/DropItem_Body_0.phive__ShapeParam.bgyml'
 DROP_TGT_SHAPE = 'Phive/ShapeParam/DropItem_Tgt_0.phive__ShapeParam.bgyml'
+DROP_CONTROLLER_SET = 'Phive/ControllerSetParam/DropItem.phive__ControllerSetParam.bgyml'
+DROP_PHYSICS_PARAM = f'Component/Physics/{DROP_TEMPLATE}.engine__component__PhysicsParam.bgyml'
 # Raw BFRES vertex min-Y overrides for models whose Skl_Root bind-pose offset is
 # dropped when rendered with Dummy AS / AnimationParam (e.g. Spiritual Stones,
 # Gold Skulltula Token, Small/Boss Keys).
@@ -484,12 +486,19 @@ def _merge_game_parameters(derived, source, source_components, files, components
     components['GameParameterTableRef'] = '?' + new_table
 
 
-def _patch_drop_shapes(files, canonical, codec, actor_info_by_id=None):
-    """Adjust ``DropItem_Body_0`` and ``DropItem_Tgt_0`` so falling drops land cleanly on top of floors."""
+def _patch_drop_shapes(files, canonical, codec, components=None, actor_info_by_id=None):
+    """Give falling drops unique lifted Physics/ControllerSet/ShapeParam paths so they never
+    collide with the globally-cached vanilla ``DropItem_Body_0`` (Min.Y=0) resource."""
     bottom = model_bottom(canonical, actor_info_by_id)
     drop_lift = round(max(0.0, -bottom) + DROP_CLEARANCE, 3)
+    tag = f'RandoDrop_Lift{int(round(drop_lift * 1000)):04d}'
+    body_path = f'Phive/ShapeParam/{tag}_Body_0.phive__ShapeParam.bgyml'
+    tgt_path = f'Phive/ShapeParam/{tag}_Tgt_0.phive__ShapeParam.bgyml'
+    ctrl_path = f'Phive/ControllerSetParam/{tag}.phive__ControllerSetParam.bgyml'
+    phys_path = f'Component/Physics/{tag}.engine__component__PhysicsParam.bgyml'
+
     if DROP_BODY_SHAPE in files:
-        body_doc = codec.load(files[DROP_BODY_SHAPE])
+        body_doc = codec.load(files.pop(DROP_BODY_SHAPE))
         root = body_doc['root']
         spheres = root.get('Sphere') or []
         radius = float(spheres[0].get('Radius', 0.20)) if spheres else 0.20
@@ -517,9 +526,9 @@ def _patch_drop_shapes(files, canonical, codec, actor_info_by_id=None):
         auto.setdefault('Min', {'X': -radius, 'Y': min_y, 'Z': -radius})['Y'] = min_y
         auto.setdefault('Max', {'X': radius, 'Y': max_y, 'Z': radius})['Y'] = max_y
         auto.setdefault('Center', {'X': 0.0, 'Y': 0.0, 'Z': 0.0})['Y'] = round((min_y + max_y) / 2.0, 6)
-        files[DROP_BODY_SHAPE] = codec.dump(body_doc)
+        files[body_path] = codec.dump(body_doc)
     if DROP_TGT_SHAPE in files:
-        tgt_doc = codec.load(files[DROP_TGT_SHAPE])
+        tgt_doc = codec.load(files.pop(DROP_TGT_SHAPE))
         root = tgt_doc['root']
         min_y = round(-drop_lift, 6)
         cylinders = root.get('Cylinder') or []
@@ -529,7 +538,23 @@ def _patch_drop_shapes(files, canonical, codec, actor_info_by_id=None):
         auto.setdefault('Min', {'X': -0.4, 'Y': min_y, 'Z': -0.4})['Y'] = min_y
         max_y = float(auto.get('Max', {}).get('Y', 0.62))
         auto.setdefault('Center', {'X': 0.0, 'Y': 0.0, 'Z': 0.0})['Y'] = round((min_y + max_y) / 2.0, 6)
-        files[DROP_TGT_SHAPE] = codec.dump(tgt_doc)
+        files[tgt_path] = codec.dump(tgt_doc)
+    if DROP_CONTROLLER_SET in files:
+        ctrl_doc = codec.load(files.pop(DROP_CONTROLLER_SET))
+        work_body = 'Work/' + body_path[:-len('.bgyml')] + '.gyml'
+        work_tgt = 'Work/' + tgt_path[:-len('.bgyml')] + '.gyml'
+        for entry in ctrl_doc['root'].get('ShapeNamePathAry', []):
+            if entry.get('Name') == 'Body_Body':
+                entry['FilePath'] = work_body
+            elif entry.get('Name') == 'Tgt_TgtBody':
+                entry['FilePath'] = work_tgt
+        files[ctrl_path] = codec.dump(ctrl_doc)
+    if DROP_PHYSICS_PARAM in files:
+        phys_doc = codec.load(files.pop(DROP_PHYSICS_PARAM))
+        phys_doc['root']['ControllerSetPath'] = 'Work/' + ctrl_path[:-len('.bgyml')] + '.gyml'
+        files[phys_path] = codec.dump(phys_doc)
+        if components is not None:
+            components['PhysicsRef'] = '?' + phys_path
 
 
 def build_pack(derived, read_pack, codec, actor_info_by_id=None):
@@ -549,7 +574,7 @@ def build_pack(derived, read_pack, codec, actor_info_by_id=None):
     if template_name == DROP_TEMPLATE:
         for key in DROP_TEMPLATE_DROPPED:
             components.pop(key, None)
-        _patch_drop_shapes(files, canonical, codec, actor_info_by_id=actor_info_by_id)
+        _patch_drop_shapes(files, canonical, codec, components=components, actor_info_by_id=actor_info_by_id)
     # Model, animations, name and animation states of the item; behaviour
     # (AI, physics, pickup, ASInfo autoplay) of the template.
     for key in ('ModelInfoRef', 'AnimationRef', 'ActorNameRef', 'ASRef'):

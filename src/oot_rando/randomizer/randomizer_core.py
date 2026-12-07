@@ -77,7 +77,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 25
+PATCH_REVISION = 26
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -1909,8 +1909,13 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                 res = variant['resource']
                 if res not in raw_maps and res in maps and 'compressed' in maps[res]:
                     sources[res] = sha256(maps[res]['compressed'])
+        skip_castle_tex = bool((settings.full or {}).get('skip_child_zelda'))
+        textured_repeatables = (
+            [r for r in repeatables if not str(r.get('id', '')).startswith('HyruleCastle#')]
+            if skip_castle_tex else repeatables
+        )
         new.update(build_source_texture_files(
-            repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
+            textured_repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
         if cow_records:
             new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():

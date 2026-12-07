@@ -284,7 +284,7 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
             isinstance(toast_cfg, Mapping)
             and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
             and toast_cfg.get('big_chest_event_setting') is True
-            and (toast_cfg.get('dm_sy_get') or {}).get('version') == 2
+            and (toast_cfg.get('dm_sy_get') or {}).get('version') == 3
         )
 
     settings_doc = manifest.get('settings') if isinstance(manifest.get('settings'), Mapping) else {}
@@ -300,7 +300,7 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
         isinstance(toast_cfg, Mapping)
         and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
         and toast_cfg.get('big_chest_event_setting') is True
-        and (toast_cfg.get('dm_sy_get') or {}).get('version') == 2
+        and (toast_cfg.get('dm_sy_get') or {}).get('version') == 3
     )
 
 

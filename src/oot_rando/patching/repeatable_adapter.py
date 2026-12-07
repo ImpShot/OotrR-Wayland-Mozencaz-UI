@@ -325,7 +325,7 @@ def _shop_stock_restore(raw, nodes, flag, seller, slot):
     return indices[action['Node Index']]
 
 
-def instrument_shop_ai(raw, flag, filename, shop_event_raw):
+def instrument_shop_ai(raw, flag, filename, shop_event_raw, also_set=()):
     """Clone the shop item AI so that a shelf is bought once.
 
     * the saved ``flag`` is set by a node added to the two branches a bought item
@@ -440,6 +440,11 @@ def instrument_shop_ai(raw, flag, filename, shop_event_raw):
                                           {'Node Index': setter_index, 'Name': ''}]}})
     unvis_plug['Node Index'] = unvis_sim_index
     nodes.append(unvis_sim)
+    for extra in also_set:
+        extra_idx = len(nodes)
+        nodes.append(_flag_setter(extra_idx, extra, stable_guid(flag + '/also/' + extra)))
+        for parent in (*parents, unvis_sim):
+            parent['Plugs']['Child'].append({'Node Index': extra_idx, 'Name': ''})
     document['Filename'] = filename
     binary = build(document)
     result = ainb.AINB.from_binary(binary).as_dict()
@@ -722,7 +727,14 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
             ai_info = f'AI/AIInfo/{record["actor"]}.engine__actor__AIInfo.bgyml'
             if shop_event is None:
                 shop_event = sarc(read_raw(EVENT_PACK))[SHOP_EVENT_MEMBER]
-            files['AI/' + root + '.ainb'] = instrument_shop_ai(files[SHOP_AI_MEMBER], record['flag'], root, shop_event)
+            shop_also = (
+                (SOUL_FLAG_PREFIX + record['canonical'],)
+                if (record['canonical'].startswith(('Item_Soul_', 'Item_Melody_')) or is_trap_actor(record['canonical']))
+                else ()
+            )
+            files['AI/' + root + '.ainb'] = instrument_shop_ai(
+                files[SHOP_AI_MEMBER], record['flag'], root, shop_event, also_set=shop_also,
+            )
             files[ai_info] = byml_codec.dump({'endian': '<', 'version': 7,
                                               'root': {'RootAIRef': 'Work/AI/Root/' + root + '.ain'}})
             document['root']['Components']['AIInfoRef'] = '?' + ai_info

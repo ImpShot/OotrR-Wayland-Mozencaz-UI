@@ -240,6 +240,31 @@ class NativeSourceTextureTests(unittest.TestCase):
             rep_all = verify(nup_path, out_all)
             self.assertTrue(rep_all['beatable'])
 
+            # 5. skip_child_zelda=True must NOT apply Triforce textures to HyruleCastle pots/crates/trees or HC GS Tree
+            skip_recs = textures.collect_skulltula_source_records(
+                {}, maps, {}, options={'tokensanity': 'off', 'shuffle_trees': True, 'skip_child_zelda': True}
+            )
+            self.assertFalse(
+                any('/HyruleCastle/' in v['resource'] for r in skip_recs for v in r['variants']),
+                'HyruleCastle GS Tree must not get Triforce banner when skip_child_zelda=True',
+            )
+            out_skip = Path(td) / 'seed_skip_zelda'
+            settings_skip = randomizer_core.Settings(
+                seed='SKIPZELDA1',
+                randomize_chests=False,
+                open_forest=True,
+                categories=dict.fromkeys(randomizer_core.CATEGORIES, False),
+                full={'tokensanity': 'off', 'shuffle_trees': True, 'shuffle_pots': 'all', 'skip_child_zelda': True},
+            )
+            randomizer_core.generate(nup_path, out_skip, settings_skip)
+            tracking_skip = json.loads((out_skip / 'tracking.json').read_text(encoding='utf-8'))
+            hc_textured = [
+                v for r in (tracking_skip.get('repeatables') or []) + (tracking_skip.get('skulltula_sources') or [])
+                for v in r.get('variants', ())
+                if '/HyruleCastle/' in v.get('resource', '') and v.get('textured_actor')
+            ]
+            self.assertEqual(hc_textured, [], 'No HyruleCastle source should get a Triforce texture under skip_child_zelda')
+
 
 if __name__ == '__main__':
     unittest.main()

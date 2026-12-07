@@ -305,10 +305,13 @@ def collect_skulltula_source_records(plan, maps, raw_maps, options=None):
     opts = options if isinstance(options, dict) else ((plan or {}).get('settings') or {})
     include_trees = not is_standalone_forging(opts)
     include_beans = opts.get('tokensanity', 'off') in ('overworld', 'all')
+    skip_castle = bool(opts.get('skip_child_zelda'))
     if not (include_trees or include_beans) or not maps:
         return []
     by_gs = {}
     for res in sorted(maps):
+        if skip_castle and '/HyruleCastle/' in res:
+            continue
         if res in raw_maps and raw_maps[res] is not None:
             root = codec.load(raw_maps[res])['root']
         else:

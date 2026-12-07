@@ -116,7 +116,10 @@ class ToastPickupsTests(unittest.TestCase):
         actors_used = {a for a, _, _ in _actions_of(main_events)}
         self.assertNotIn('Player_Event', actors_used)
         self.assertNotIn('EventCamera', actors_used)
-        self.assertFalse(any(act == 'EventWait' for _, act, _ in _actions_of(main_events)))
+        # Only the 2-frame RandoToast_WaitPouch settle wait before ActionGuide is allowed (no blocking waits).
+        waits = [(ev.name, dict(ev.data.params.data)) for ev in main_events
+                 if isinstance(ev.data, ActionEvent) and ev.data.actor_action.v.v == 'EventWait']
+        self.assertEqual(waits, [('RandoToast_WaitPouch', {'Frames': 2, 'IsWaitEnd': True})])
         self.assertFalse(any(act == 'EventTriggerModelBindForItemGetDemo' for _, act, _ in _actions_of(main_events)))
 
         actions = _actions_of(main_events)
@@ -156,7 +159,9 @@ class ToastPickupsTests(unittest.TestCase):
         actions = _actions_of(walked)
         subs = _subflows_of(walked)
         self.assertFalse(any(a == 'EventCamera' for a, _, _ in actions))
-        self.assertFalse(any(act == 'EventWait' for _, act, _ in actions))
+        waits = [(ev.name, dict(ev.data.params.data)) for ev in walked
+                 if isinstance(ev.data, ActionEvent) and ev.data.actor_action.v.v == 'EventWait']
+        self.assertEqual(waits, [('RandoToast_WaitPouch', {'Frames': 2, 'IsWaitEnd': True})])
         self.assertNotIn(('GetPouchContent', 'OpenGetWindow', None), subs)
 
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
