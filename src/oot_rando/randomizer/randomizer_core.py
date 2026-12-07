@@ -79,7 +79,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.27'  # Merge of main 0.8.6 (trials, Big Poes, map tracker) into dev
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 1
+PATCH_REVISION = 2
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -202,6 +202,8 @@ class Settings:
     skip_chest_cutscenes: bool = False
     # Night-only gold skulltulas present day and night (the logic stays unchanged).
     skulltulas_always_present: bool = False
+    # Non-blocking HUD item toasts & first-time heart/magic freeze suppression (omitted while True).
+    in_game_toasts: bool = True
     categories: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, False))
     full: dict | None = None
     # Archipelago patch (``.aprmk`` content): the placements come from a multiworld.
@@ -217,7 +219,7 @@ class Settings:
         """Raise ValueError unless the settings are consistent; returns ``self`` unchanged."""
         if not isinstance(self.seed, str) or not self.seed.strip() or len(self.seed) > 256:
             raise ValueError('The seed must be a non-empty text of at most 256 characters.')
-        for name in ('randomize_chests', 'avoid_vanilla', 'open_forest') + OPTIONAL_SKIPS:
+        for name in ('randomize_chests', 'avoid_vanilla', 'open_forest', 'in_game_toasts') + OPTIONAL_SKIPS:
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be a boolean.')
         for name, allowed in [('pool', set(POOL)), ('excluded_checks', {str(h) for h in CHESTS})]:
@@ -287,6 +289,8 @@ class Settings:
                 continue
             if f.name in OPTIONAL_SKIPS and not value:
                 continue
+            if f.name == 'in_game_toasts' and value is True:
+                continue
             if f.name in ('pool', 'excluded_checks'):
                 value = sorted(value)
             elif f.name == 'categories':
@@ -319,10 +323,10 @@ class Settings:
         return cls(**value).validate()
 
 
-def settings_from_patch(patch, skulltulas_always_present=False):
+def settings_from_patch(patch, skulltulas_always_present=False, in_game_toasts=True):
     """Application settings that build the mod of this patch (full randomizer only, skips on).
 
-    ``skulltulas_always_present`` only changes this game (no placement): a local choice.
+    ``skulltulas_always_present`` and ``in_game_toasts`` only change this game (no placement): local choices.
     """
     check_patch(patch)
     options = dict(patch['options'])
@@ -331,6 +335,7 @@ def settings_from_patch(patch, skulltulas_always_present=False):
     return Settings(seed=seed, randomize_chests=False, open_forest=bool(patch['open_forest']),
                     categories=dict.fromkeys(CATEGORIES, False), full=options,
                     archipelago=patch, skulltulas_always_present=bool(skulltulas_always_present),
+                    in_game_toasts=bool(in_game_toasts),
                     **dict.fromkeys(SKIP_OPTIONS, True)).validate()
 
 
@@ -339,8 +344,10 @@ def _canonical(value):
 
 
 def settings_identity(settings, generator_version=GENERATOR_VERSION, adapter_version=ADAPTER_VERSION):
+    recorded = settings.to_dict()
+    recorded.pop('in_game_toasts', None)
     return sha256(_canonical({'generator': generator_version, 'adapter': adapter_version,
-                              'settings': settings.to_dict()}))
+                              'settings': recorded}))
 
 
 def placements_for(settings):
@@ -906,7 +913,39 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         if settings.full is not None:
             from oot_rando.patching.area_presentations import start_values as presentation_start_values
             skips['presentation_flags'] = presentation_start_values()
-        if settings.skip_chest_cutscenes or (settings.full or {}).get('fast_chests'):
+        if settings.in_game_toasts:
+            report('Non-blocking HUD item toasts…')
+            from oot_rando.patching.item_toasts import (
+                FIRST_PICKUP_SUPPRESSED_FLAGS,
+                actor_aliases_from_actor_info,
+                apply_first_pickup_suppression,
+                apply_item_toasts,
+                apply_toast_mals,
+            )
+            shop_extra = [
+                r['canonical']
+                for r in (full or {}).get('repeatables', ())
+                if r.get('kind') == 'shop'
+            ]
+            skips['item_toasts'] = apply_item_toasts(
+                extra_raw,
+                current_flow,
+                extra_shop_actors=shop_extra,
+                prepatched={'dm_sy_get_in_event': (full or {}).get('dm_sy_get_in_event_toast')},
+            )
+            toast_aliases = None
+            if settings.full is not None:
+                actor_info_path = RSDB_FILES['ActorInfo']
+                toast_aliases = actor_aliases_from_actor_info(
+                    extra_raw.get(actor_info_path) or decompress(read(actor_info_path), d),
+                    extra_aliases={r['actor']: r['canonical'] for r in (full or {}).get('repeatables', ())},
+                )
+            skips['item_toasts']['mals'] = apply_toast_mals(
+                extra_raw, members, current_flow, actor_aliases=toast_aliases
+            )
+            extra_raw[GAMEDATA] = apply_first_pickup_suppression(extra_raw[GAMEDATA])
+            skips['item_toasts']['suppressed_first_pickups'] = dict(FIRST_PICKUP_SUPPRESSED_FLAGS)
+        elif settings.skip_chest_cutscenes or (settings.full or {}).get('fast_chests'):
             report('Chests without cutscene…')
             extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
             extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(current_flow(SMALL_CHEST_FLOW))
@@ -930,6 +969,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         report('Dialogues and area presentations skippable with + …')
         extra_raw[EVENT_SETTINGS], skips['dialogues'] = patch_dialogues(
             decompress(read(EVENT_SETTINGS), d), settings.skip_auto_dialogues, True)
+        if settings.in_game_toasts:
+            from oot_rando.patching.item_toasts import patch_big_chest_event_setting
+            extra_raw[EVENT_SETTINGS] = patch_big_chest_event_setting(extra_raw[EVENT_SETTINGS])
+            skips['item_toasts']['big_chest_event_setting'] = True
         plain_raw = {}
         mailbox_items = ap_records(settings)
         if mailbox_items:
@@ -940,20 +983,28 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             from oot_rando.patching import ap_mailbox
             from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO, flow_path as mailbox_flow_path
             current_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
-            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(current_raw(ap_mailbox.FLOW_PATH), mailbox_items,
-                                                                    dispatch=True)
+            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(
+                current_raw(ap_mailbox.FLOW_PATH),
+                mailbox_items,
+                toasts=bool(settings.in_game_toasts),
+            )
             mailbox_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
                                           else current_raw(mailbox_flow_path(name))
                                           if mailbox_flow_path(name) in members else None)
-            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(current_raw(EVENT_SETTINGS), mailbox_items, dispatch=True)
+            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(current_raw(EVENT_SETTINGS), mailbox_items)
             extra_raw[GAME_ANALYZED_EVENT_INFO], mailbox_row = ap_mailbox.add_analyzed_rows(
-                current_raw(GAME_ANALYZED_EVENT_INFO), mailbox_items, mailbox_flows, dispatch=True)
+                current_raw(GAME_ANALYZED_EVENT_INFO), mailbox_items, mailbox_flows)
             plain_raw[ap_mailbox.MAIN_UPDATE] = ap_mailbox.patch_main_update(read(ap_mailbox.MAIN_UPDATE),
-                                                                             mailbox_items, dispatch=True)
+                                                                             mailbox_items)
             extra_raw[GAMEDATA] = add_saved_flags(extra_raw[GAMEDATA], {
                 ap_mailbox.SIGNAL: False,
                 **{flag: False for record in mailbox_items for flag in (record['recv'], record['got'])}})
-            skips['ap_mailbox'] = {'items': mailbox_items, 'row': mailbox_row, 'signal': ap_mailbox.SIGNAL}
+            skips['ap_mailbox'] = {
+                'items': mailbox_items,
+                'row': mailbox_row,
+                'signal': ap_mailbox.SIGNAL,
+                'toasts': bool(settings.in_game_toasts),
+            }
         if full is not None and full['progressive']['actors']:
             # Safety net of the progressive tokens: the global sequence converts any token
             # got by a route that reaches no converter call (patching.progressive).
@@ -1152,12 +1203,59 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                                 'new_save_required': True, 'mode': 'save'}
         report('Writing the mod and its manifests atomically…')
         def write_spoiler_text(staging):
-            # Human-readable spoiler next to spoiler.json (not part of the manifest).
+            # Human-readable spoiler and Longshot 4.0.0 mod.toml next to spoiler.json (not part of manifest['files']).
+            from oot_rando.longshot_v4 import make_mod_id, write_mod_toml
             from oot_rando.randomizer.spoiler_report import SPOILER_TEXT, load_report, write_text
             write_text(load_report(staging), staging / SPOILER_TEXT)
+            seed_mod_id = make_mod_id(output.name, owner='local')
+            write_mod_toml(
+                staging,
+                mod_id=seed_mod_id,
+                name=f"OoT Randomizer ({manifest['seed_id'][:8]})",
+                version='1.0.0',
+                order='last',
+                description='Generated Ocarina of Time Remake Randomizer seed.',
+            )
         publish_mod(output, files, {'manifest.json': json_document(manifest), 'checks.json': json_document(checks),
                                     'spoiler.json': json_document(spoiler), 'tracking.json': tracking_bytes},
                     write_spoiler_text)
+        try:
+            from oot_rando.longshot_v4 import (
+                ensure_toast_companion_installed,
+                is_longshot_v4_port,
+                make_mod_id,
+                profile_dir_for_mods,
+                register_single_mod_in_profile,
+                write_toast_companion_seed_actors,
+            )
+            prof_dir = profile_dir_for_mods(output.parent)
+            if prof_dir is not None:
+                seed_mod_id = make_mod_id(output.name, owner='local')
+                register_single_mod_in_profile(
+                    output.parent,
+                    output.name,
+                    mod_id=seed_mod_id,
+                    name=f"OoT Randomizer ({manifest['seed_id'][:8]})",
+                    order='last',
+                    enabled=True,
+                    disable_other_seeds=True,
+                    nup_path=str(nup_path),
+                )
+                if is_longshot_v4_port(prof_dir):
+                    ensure_toast_companion_installed(prof_dir, enable=bool(settings.in_game_toasts))
+                    seed_actors = {}
+                    for rec in (full or {}).get('repeatables', ()):
+                        if rec.get('actor') and rec.get('canonical'):
+                            row = (tracking.get('checks') or {}).get(rec['id']) or {}
+                            entry = {'actor': rec['canonical']}
+                            lbl = str(row.get('reward') or row.get('item') or '').strip()
+                            if lbl:
+                                entry['label'] = lbl
+                            seed_actors[rec['actor']] = entry
+                    if seed_actors:
+                        write_toast_companion_seed_actors(prof_dir, seed_actors)
+        except Exception:
+            pass
         report('Generation done.')
         return manifest
     finally:
@@ -1223,10 +1321,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                 changes[patch['resource']].append({'path': tuple(patch['path']), 'before': patch['before'],
                                                    'after': placement['after']})
                 if patch['path'][-1] == 'Gyaml':
-                    height = ground_lift(patch['before'], placement['after'])
+                    logical_after = placement.get('reward_actor', placement['after'])
+                    height = ground_lift(patch['before'], logical_after)
                     if height:
                         lifts[patch['resource']][patch['path'][1]] = height
-                    scale = world_scale(placement['after'])
+                    scale = world_scale(logical_after)
                     if scale != 1.0:
                         if 'Scale' in maps[patch['resource']]['root']['Actors'][patch['path'][1]]:
                             raise ValueError('Freestanding spot already scaled: ' + patch['resource'])
@@ -1418,6 +1517,17 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                                       'flow': target, 'after': spec['after'], 'call': given['call']}
     # Token gifts whose flow never reaches an item get convert their token themselves.
 
+    if settings.in_game_toasts:
+        # Patch Dm_SY_GetInEvent before hook_sites so GetInEvent_Goron / GetInEvent_Zeldaletter
+        # already reach ActionGuide in both _build_full and verify().
+        from oot_rando.patching import toast_pickups
+        modified[toast_pickups.DM_SY_GET_IN_EVENT_FLOW], plan['dm_sy_get_in_event_toast'] = (
+            toast_pickups.patch_dm_sy_get_in_event(
+                modified.get(toast_pickups.DM_SY_GET_IN_EVENT_FLOW)
+                or decompress(read(toast_pickups.DM_SY_GET_IN_EVENT_FLOW), dictionaries_)
+            )
+        )
+
     def current_flow(name):
         path = flow_path(name)
         if path in modified:
@@ -1452,7 +1562,13 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         modified.update(harp_modified)
         new.update(harp_new)
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
-    if derived or repeatables:
+    from oot_rando.patching.source_textures import (
+        build_files as build_source_texture_files,
+        collect_skulltula_source_records,
+        persist_skulltula_dead_flags,
+    )
+    gs_source_records = collect_skulltula_source_records(plan, maps, raw_maps, options=settings.full)
+    if derived or repeatables or gs_source_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1467,11 +1583,13 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                     packs[actor] = sarc(decompress(read(path), dictionaries_)) if path in members else None
             return packs[actor]
 
-        for actor in derived:
-            new['Pack/Actor/' + actor + '.pack.zs'] = build_pack(actor, read_pack, byml_codec)
         documents = {name: byml_codec.load(modified[path] if path in modified
                                            else decompress(read(path), dictionaries_))
                      for name, path in RSDB_FILES.items()}
+        actor_info_by_id = {row['__RowId']: row for row in documents['ActorInfo']['root']}
+        for actor in derived:
+            new['Pack/Actor/' + actor + '.pack.zs'] = build_pack(
+                actor, read_pack, byml_codec, actor_info_by_id=actor_info_by_id)
         add_rsdb_rows({name: document['root'] for name, document in documents.items()}, derived)
         tables = {name: document['root'] for name, document in documents.items()}
 
@@ -1479,16 +1597,31 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
-        from oot_rando.patching.source_textures import build_files as build_source_texture_files
         report('Building unchecked source textures…')
-        new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        for rec in gs_source_records:
+            for variant in rec.get('variants', ()):
+                res = variant['resource']
+                if res not in raw_maps and res in maps and 'compressed' in maps[res]:
+                    sources[res] = sha256(maps[res]['compressed'])
+        skip_castle_tex = bool((settings.full or {}).get('skip_child_zelda'))
+        textured_repeatables = (
+            [r for r in repeatables if not str(r.get('id', '')).startswith('HyruleCastle#')]
+            if skip_castle_tex else repeatables
+        )
+        new.update(build_source_texture_files(
+            textured_repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
-    if repeatables:
+    plan['skulltula_sources'] = gs_source_records
+    if repeatables or gs_source_records:
         raw = modified.get(GAMEDATA)
         if raw is None:
             raw = decompress(read(GAMEDATA), dictionaries_)
-        modified[GAMEDATA], plan['repeatable_flags'] = register_repeatable_flags(raw, repeatables)
+        if repeatables:
+            raw, plan['repeatable_flags'] = register_repeatable_flags(raw, repeatables)
+        if gs_source_records:
+            raw = persist_skulltula_dead_flags(raw, gs_source_records)
+        modified[GAMEDATA] = raw
     plan['master_sword_flows'] = {}
     for path in special_item_shuffle.flow_paths(settings.full, members):
         raw = modified.get(path)

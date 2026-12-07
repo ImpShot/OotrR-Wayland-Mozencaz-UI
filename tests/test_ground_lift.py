@@ -6,8 +6,12 @@ from oot_rando.formats.byml_writer import lift_actors, patch_strings
 from oot_rando.formats.inspect_resources import Byml
 import os
 
-from oot_rando.game.item_forms import (GROUND_LIFT, LIFT_MARGIN, MAX_WORLD_SCALE, MODEL_BOTTOM, SMALL_MODELS, WORLD_SIZE,
-                                       ground_lift, lifted, world_scale)
+from oot_rando.game.item_forms import (DROP_BODY_SHAPE, DROP_CLEARANCE, DROP_CONTROLLER_SET,
+                                       DROP_PHYSICS_PARAM, DROP_PREFIX, DROP_TGT_SHAPE,
+                                       GROUND_LIFT, LIFT_MARGIN, MAX_WORLD_SCALE, MIN_WORLD_LIFT,
+                                       MODEL_BOTTOM, RAW_BFRES_BOTTOM, SHELF_MARGIN, SHOP_PREFIX,
+                                       SMALL_MODELS, WORLD_SIZE, build_pack, ground_lift, lifted,
+                                       model_bottom, pack_path, world_scale)
 
 
 def _map():
@@ -50,18 +54,70 @@ class WorldScaleTests(unittest.TestCase):
             self.assertEqual(world_scale(actor), 1.0, actor)
 
     def test_derived_pickup_lifted_by_its_model_bottom(self):
-        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Hookshot'), 0.152 + LIFT_MARGIN)
+        # Freestanding Obj_Rando_* is lifted to at least MIN_WORLD_LIFT (0.25m, PR #147).
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Hookshot'), MIN_WORLD_LIFT)
         self.assertAlmostEqual(ground_lift('Obj_Rupee_Red', 'Obj_Rando_Item_Arrow_Light'), 0.377 + LIFT_MARGIN)
-        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Prog_Hookshot_1'), 0.152 + LIFT_MARGIN)
-        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_AP_Medal'), 0.183 + LIFT_MARGIN)
-        self.assertEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Stone_Forest'), 0.0)
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Prog_Hookshot_1'), MIN_WORLD_LIFT)
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_AP_Medal'), MIN_WORLD_LIFT)
+        # Item_Stone_Forest uses RAW_BFRES_BOTTOM (-0.156) * world_scale (1.34) + 0.05 = 0.259 > MIN_WORLD_LIFT.
+        stone_scale = world_scale('Obj_Rando_Item_Stone_Forest')
+        self.assertAlmostEqual(
+            ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Stone_Forest'),
+            round(0.156 * stone_scale + LIFT_MARGIN, 3),
+        )
         self.assertEqual(ground_lift('Obj_Rando_Item_Hookshot', 'Obj_Rando_Item_Hookshot'), 0.0)
         self.assertEqual(ground_lift('Obj_Heart_Piece', 'Obj_RandoDrop_Item_Hookshot'), 0.0)
+
+    def test_shop_shelf_lift_and_unlifted_sold_out_board(self):
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', SHOP_PREFIX + 'Item_Token_Gold'),
+                               round(0.193 + SHELF_MARGIN, 3))
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', SHOP_PREFIX + 'Item_Stone_Forest'),
+                               round(0.156 + SHELF_MARGIN, 3))
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', SHOP_PREFIX + 'Item_Medal_Forest'),
+                               round(0.183 + SHELF_MARGIN, 3))
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', SHOP_PREFIX + 'Item_Hookshot'),
+                               round(0.152 + SHELF_MARGIN, 3))
+        self.assertEqual(ground_lift('Shop_ArrowBundle_01', SHOP_PREFIX + 'Obj_Heart_Piece'), 0.0)
+
+        from oot_rando.patching.repeatable_adapter import SOLD_OUT_BOARD, patch_repeatable_sources
+        orig_y = 111.18
+        lifted_y = lifted(orig_y, ground_lift('Shop_ArrowBundle_01', SHOP_PREFIX + 'Item_Medal_Forest'))
+        base_doc = {'endian': '<', 'version': 7, 'root': {'Actors': [
+            {'Gyaml': 'Shop_ArrowBundle_01', 'Hash': byml_codec.U64(100),
+             'Translate': [1.0, orig_y, 2.0], 'Rotate': [0.0, 0.0, 0.0]},
+        ]}}
+        lifted_doc = {'endian': '<', 'version': 7, 'root': {'Actors': [
+            {'Gyaml': 'Shop_RandoOnce_0123456789abcdef', 'Hash': byml_codec.U64(100),
+             'Translate': [1.0, lifted_y, 2.0], 'Rotate': [0.0, 0.0, 0.0]},
+        ]}}
+        maps = {'Banc/Shop.bcett.byml.zs': {'root': base_doc['root'], 'raw': byml_codec.dump(base_doc)}}
+        raw_maps = {'Banc/Shop.bcett.byml.zs': byml_codec.dump(lifted_doc)}
+        records = [{'shelves': [{'resource': 'Banc/Shop.bcett.byml.zs', 'index': 0, 'board_hash': 200}]}]
+        patch_repeatable_sources(records, maps, raw_maps)
+        actors = Byml(raw_maps['Banc/Shop.bcett.byml.zs']).root['Actors']
+        self.assertEqual(len(actors), 2)
+        self.assertAlmostEqual(actors[0]['Translate'][1], lifted_y, places=4)
+        self.assertEqual(actors[1]['Gyaml'], SOLD_OUT_BOARD)
+        self.assertAlmostEqual(actors[1]['Translate'][1], orig_y, places=4)
 
     def test_scaled_model_lifted_by_its_scaled_bottom(self):
         scale = world_scale('Obj_Rando_Item_Range_SlingShot')
         self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Range_SlingShot'),
-                               0.09 * scale + LIFT_MARGIN, places=3)
+                               max(MIN_WORLD_LIFT, round(0.09 * scale + LIFT_MARGIN, 3)), places=3)
+        # Item_Arrow_Light is unscaled (1.0) and taller than MIN_WORLD_LIFT.
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Arrow_Light'),
+                               round(0.377 + LIFT_MARGIN, 3), places=3)
+
+    def test_model_bottom_combines_actor_info_and_raw_bfres_overrides(self):
+        fake_info = {
+            'Item_Stone_Forest': {'ModelAabbMin': {'X': -0.1, 'Y': 0.0014, 'Z': -0.1}},
+            'Item_Soul_Stalfos': {'ModelAabbMin': {'X': -0.1, 'Y': 0.01, 'Z': -0.1}},
+            'Item_Custom_Deep': {'ModelAabbMin': {'X': -0.1, 'Y': -0.42, 'Z': -0.1}},
+        }
+        self.assertAlmostEqual(model_bottom('Item_Stone_Forest', fake_info), RAW_BFRES_BOTTOM['Item_Stone_Forest'])
+        self.assertAlmostEqual(model_bottom('Item_Token_Gold', fake_info), RAW_BFRES_BOTTOM['Item_Token_Gold'])
+        self.assertAlmostEqual(model_bottom('Item_Soul_Stalfos', fake_info), 0.01)
+        self.assertAlmostEqual(model_bottom('Item_Custom_Deep', fake_info), -0.42)
 
     def test_scale_added_as_a_new_float_array(self):
         raw = patch_strings(_map(), [
@@ -103,6 +159,73 @@ class WorldScaleTests(unittest.TestCase):
                     ('_ImportantMenu', '_Holder')) and actor not in ('Item_Token_Gold', 'Item_OrnamentalBottle_Milk',
                                                                     'Item_Hat_FishingPondOwner'):
                 self.assertIn(actor, MODEL_BOTTOM)
+
+    @unittest.skipUnless(os.environ.get('OOT_NUP'), 'OOT_NUP absent')
+    def test_drop_item_phive_shapes_prevent_floor_clipping(self):
+        from oot_rando.formats.inspect_nup import Nup
+        from oot_rando.formats.inspect_resources import decompress, dictionaries, sarc
+        from oot_rando.game.world_maps import effective_members
+        nup = Nup(os.environ['OOT_NUP'])
+        try:
+            members = effective_members(nup)
+            dicts = dictionaries(nup)
+            actor_info = {
+                row['__RowId']: row
+                for row in byml_codec.load(
+                    decompress(nup.read(members['RSDB/ActorInfo.Product.111.rstbl.byml.zs']), dicts)
+                )['root']
+            }
+            def read_pack(actor):
+                path = f'Pack/Actor/{actor}.pack.zs'
+                return sarc(decompress(nup.read(members[path]), dicts)) if path in members else None
+
+            cases = (
+                ('Item_Stone_Forest', 0.156 + DROP_CLEARANCE, True),     # 0.206 > 0.20 -> Capsule
+                ('Item_Medal_Forest', 0.183 + DROP_CLEARANCE, True),     # 0.233 > 0.20 -> Capsule
+                ('Item_Arrow_Light', 0.377 + DROP_CLEARANCE, True),      # 0.427 > 0.20 -> Capsule
+                ('Item_Bottle', 0.088 + DROP_CLEARANCE, False),          # 0.138 <= 0.20 -> shifted Sphere
+                ('Obj_Heart_Piece', DROP_CLEARANCE, False),              # 0.050 <= 0.20 -> shifted Sphere
+            )
+            for canonical, expected_lift, expect_capsule in cases:
+                with self.subTest(canonical=canonical):
+                    raw_pack, _ = build_pack(
+                        DROP_PREFIX + canonical, read_pack, byml_codec, actor_info_by_id=actor_info
+                    )
+                    files = sarc(raw_pack)
+                    # Unique PhysicsParam -> ControllerSetParam -> ShapeParam paths (no vanilla cache collision!).
+                    self.assertNotIn(DROP_BODY_SHAPE, files)
+                    self.assertNotIn(DROP_TGT_SHAPE, files)
+                    self.assertNotIn(DROP_CONTROLLER_SET, files)
+                    self.assertNotIn(DROP_PHYSICS_PARAM, files)
+                    actor_doc = byml_codec.load(
+                        files[f'Actor/{DROP_PREFIX}{canonical}.engine__actor__ActorParam.bgyml']
+                    )['root']
+                    phys_path = pack_path(actor_doc['Components']['PhysicsRef'])
+                    self.assertIn('RandoDrop_Lift', phys_path)
+                    ctrl_path = pack_path(byml_codec.load(files[phys_path])['root']['ControllerSetPath'])
+                    self.assertIn('RandoDrop_Lift', ctrl_path)
+                    shapes = {
+                        e['Name']: pack_path(e['FilePath'])
+                        for e in byml_codec.load(files[ctrl_path])['root']['ShapeNamePathAry']
+                    }
+                    self.assertIn('RandoDrop_Lift', shapes['Body_Body'])
+                    self.assertIn('RandoDrop_Lift', shapes['Tgt_TgtBody'])
+                    body = byml_codec.load(files[shapes['Body_Body']])['root']
+                    tgt = byml_codec.load(files[shapes['Tgt_TgtBody']])['root']
+                    self.assertAlmostEqual(body['AutoCalc']['Min']['Y'], -expected_lift, places=3)
+                    self.assertAlmostEqual(tgt['AutoCalc']['Min']['Y'], -expected_lift, places=3)
+                    self.assertAlmostEqual(tgt['Cylinder'][0]['CenterA']['Y'], -expected_lift, places=3)
+                    if expect_capsule:
+                        self.assertEqual(body['Sphere'], [])
+                        self.assertEqual(len(body['Capsule']), 1)
+                        self.assertAlmostEqual(body['Capsule'][0]['CenterA']['Y'], 0.20 - expected_lift, places=3)
+                        self.assertAlmostEqual(body['Capsule'][0]['CenterB']['Y'], 0.20, places=3)
+                    else:
+                        self.assertNotIn('Capsule', body)
+                        self.assertEqual(len(body['Sphere']), 1)
+                        self.assertAlmostEqual(body['Sphere'][0]['Center']['Y'], 0.20 - expected_lift, places=3)
+        finally:
+            nup.stream.close()
 
 
 if __name__ == '__main__':

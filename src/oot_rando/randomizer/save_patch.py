@@ -202,7 +202,19 @@ def pending_changes(path, start_values, markers):
 # winning: a player who skipped several versions, or regenerated without updating the saves,
 # still gets them all. Start values need no entry: the opening of the new seed writes all of
 # them (every earlier fix included), so they are always applied.
-SAVE_FIXES = ()
+def _first_pickup_suppression_fix(manifest):
+    if not isinstance(manifest, dict):
+        return {}
+    if not (manifest.get('skips') or {}).get('item_toasts'):
+        return {}
+    from oot_rando.patching.item_toasts import FIRST_PICKUP_SUPPRESSED_FLAGS
+
+    return dict(FIRST_PICKUP_SUPPRESSED_FLAGS)
+
+
+SAVE_FIXES = (
+    ('0.8.8-beta.1', _first_pickup_suppression_fix),
+)
 
 # ``saves_from`` of a seed replacing one made before 0.7.3 (no version recorded): every fix.
 BEFORE_RECORDED_VERSIONS = '0.0.0'

@@ -29,7 +29,7 @@ PACKAGE = Path(__file__).resolve().parents[1] / 'src' / 'oot_rando'
 
 LAYERS = [
     ('formats', 'catalog', 'paths', 'ed25519', 'update_key', 'system', 'versions', 'pc_port',
-     'path_safety', 'native_dialogs', 'parallel', 'desktop_shortcuts', ''),
+     'longshot_v4', 'path_safety', 'native_dialogs', 'parallel', 'desktop_shortcuts', ''),
     ('game',),
     ('logic',),
     ('patching',),

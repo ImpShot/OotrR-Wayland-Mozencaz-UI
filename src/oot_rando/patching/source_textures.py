@@ -13,7 +13,9 @@ from pathlib import Path
 
 from oot_rando.formats import byml_codec as codec
 from oot_rando.game.item_forms import resolve_components, pack_path
-from oot_rando.patching.repeatable_adapter import EVENT_PACK, EVENT_MEMBER, ainb_default, stable_guid
+from oot_rando.patching.repeatable_adapter import (
+    ACTOR_DROP_TYPE, DROP_PARAM_DEFAULT, EVENT_PACK, EVENT_MEMBER, ainb_default, stable_guid,
+)
 from oot_rando.patching.song_models import read_pointer, read_u16, read_u32, read_name
 from oot_rando.formats.inspect_resources import decompress
 from oot_rando.formats.inspect_resources import sarc
@@ -32,6 +34,7 @@ REMAPS = {
     'Obj_HidingHole_Beehive_A_Alb': 'random_beehive_000000001_Alb',
     'Tree_SpruceTrunk_B_01_Alb': 'random_tree_trunk_v01_Alb',
     'Obj_Tree_A_Billboard_01_Alb': 'random_tree_billboard01_Alb',
+    'Obj_SmallFarm_A_01_Soils_B_Alb': 'random_bean_soil_00000001_Alb',
 }
 
 
@@ -224,6 +227,38 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                 override = {'ModelInfoRef': '?' + model_ref, 'AIInfoRef': '?' + info_ref}
                 override['PreActorSettingRef'] = (
                     '?ActorSystem/PreActorSetting/ActorOnly.game__actor__PreActorSetting.bgyml')
+                # Invincible trees drop via AI OneShotDropDrop, which rolls their default ""
+                # DropTable (DropTable_ResourceSupply_00) instead of Dynamic.Drop__DropActor.
+                # Replace the default "" DropTable on each shuffled tree pack with a 100%
+                # single-item table pointing at its Obj_RandoOnce_* pickup actor.
+                drop_actor = record.get('actor')
+                if source.startswith(('Obj_Tree', 'Land_Tree')) and drop_actor:
+                    sub_ref = f'Work/Drop/DropSubTable/{actor}.game__drop__DropSubTable.gyml'
+                    tbl_ref = f'Work/Drop/DropTable/{actor}.game__drop__DropTable.gyml'
+                    drop_param_path = f'Component/DropParam/{actor}.game__component__DropParam.bgyml'
+                    drop_item = {
+                        'BadLuckValueRate': 1.0,
+                        'DropActorName': f'Work/Actor/{drop_actor}.engine__actor__ActorParam.gyml',
+                        'DropCreateCount': codec.U32(1),
+                        'DropProbability': 100,
+                        'IsReplace': False,
+                        'MostDepletedResource': [],
+                        'Type': codec.U32(ACTOR_DROP_TYPE),
+                    }
+                    cloned[pack_path(sub_ref)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'Items': [drop_item]},
+                    })
+                    cloned[pack_path(tbl_ref)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'DropTableName': '', 'SubTableList': [sub_ref]},
+                    })
+                    drop_tables = [tbl_ref]
+                    if 'Drop/DropTable/Obj_Tree_None.game__drop__DropTable.bgyml' in cloned:
+                        drop_tables.append('Work/Drop/DropTable/Obj_Tree_None.game__drop__DropTable.gyml')
+                    cloned[drop_param_path] = codec.dump({
+                        'endian': '<', 'version': 7,
+                        'root': {'$parent': DROP_PARAM_DEFAULT, 'DropTableResourceList': drop_tables},
+                    })
+                    override['DropRef'] = '?' + drop_param_path
                 cloned[f'Actor/{actor}.engine__actor__ActorParam.bgyml'] = codec.dump({
                     'endian': '<', 'version': 7, 'root': {
                         '$parent': f'Work/Actor/{source}.engine__actor__ActorParam.gyml', 'Components': override}})
@@ -251,3 +286,110 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
     for rows in tables.values():
         rows.sort(key=lambda r: r['__RowId'])
     return files
+
+
+def collect_skulltula_source_records(plan, maps, raw_maps, options=None):
+    """Build source-texture records for Skulltula bonk trees and bean soil patches.
+
+    Every Skulltula bonk tree (``Gimmick_SwayingTree_Skulltula_Gold_*``) gets a Triforce
+    banner driven by its Skulltula's native ``IsGoldSkullDead.IsGoldSkullDead_<hash>`` flag,
+    keeping the actor's vanilla drop table and AI group links intact. Magic Bean soft-soil
+    patches (``Obj_SmallFarm_A_01`` / ``Obj_SmallFarm_A_02`` beside an
+    ``Enemy_Skulltula_Gold`` with ``Enemy_Skulltula_Gold_IsMagicBeanSoil``) receive
+    Triforce banners only when overworld Skulltulas are randomized
+    (``tokensanity in ('overworld', 'all')``).
+    """
+    opts = options if isinstance(options, dict) else ((plan or {}).get('settings') or {})
+    include_trees = True
+    include_beans = opts.get('tokensanity', 'off') in ('overworld', 'all')
+    skip_castle = bool(opts.get('skip_child_zelda'))
+    if not (include_trees or include_beans) or not maps:
+        return []
+    by_gs = {}
+    for res in sorted(maps):
+        if skip_castle and '/HyruleCastle/' in res:
+            continue
+        if res in raw_maps and raw_maps[res] is not None:
+            root = codec.load(raw_maps[res])['root']
+        else:
+            entry = maps[res]
+            root = entry.get('root')
+            if root is None and entry.get('raw') is not None:
+                root = codec.load(entry['raw'])['root']
+        if not isinstance(root, dict):
+            continue
+        actors = root.get('Actors', ())
+        by_hash = {int(a['Hash']): (idx, a) for idx, a in enumerate(actors) if isinstance(a.get('Hash'), int)}
+        gs_hashes = {
+            h for h, (_, a) in by_hash.items()
+            if str(a.get('Gyaml', '')) == 'Enemy_Skulltula_Gold'
+        }
+        if not gs_hashes:
+            continue
+        # 1. Skulltula bonk trees via Gimmick_SwayingTree_Skulltula_Gold_* AiGroup
+        if include_trees:
+            for group in root.get('AiGroups', ()):
+                if 'SwayingTree_Skulltula_Gold' not in str(group.get('Logic', '')):
+                    continue
+                refs = [int(r['Reference']) for r in group.get('References', ()) if isinstance(r.get('Reference'), int)]
+                gs_in_group = [h for h in refs if h in gs_hashes]
+                if not gs_in_group:
+                    continue
+                gs_h = gs_in_group[0]
+                for oh in refs:
+                    if oh == gs_h or oh not in by_hash:
+                        continue
+                    idx, actor = by_hash[oh]
+                    gy = actor.get('Gyaml', '')
+                    if gy.startswith(('Obj_Tree', 'Land_Tree')):
+                        by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
+        # 2. Magic Bean soft-soil patches beside Enemy_Skulltula_Gold_IsMagicBeanSoil
+        if include_beans:
+            for gs_h in sorted(gs_hashes):
+                _, gs_actor = by_hash[gs_h]
+                if not (gs_actor.get('Dynamic') or {}).get('Enemy_Skulltula_Gold_IsMagicBeanSoil'):
+                    continue
+                gx, gy_pos, gz = gs_actor.get('Translate', (0.0, 0.0, 0.0))
+                for idx, actor in enumerate(actors):
+                    gy = actor.get('Gyaml', '')
+                    if gy not in ('Obj_SmallFarm_A_01', 'Obj_SmallFarm_A_02'):
+                        continue
+                    ax, ay, az = actor.get('Translate', (0.0, 0.0, 0.0))
+                    if (ax - gx) ** 2 + (ay - gy_pos) ** 2 + (az - gz) ** 2 < 2.25:
+                        by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
+    records = []
+    for gs_h, variants in sorted(by_gs.items()):
+        records.append({
+            'kind': 'pickup',
+            'flag': f'IsGoldSkullDead.IsGoldSkullDead_{gs_h}',
+            'actor': None,
+            'gs_hash': gs_h,
+            'variants': variants,
+        })
+    return records
+
+
+def persist_skulltula_dead_flags(gamedata_raw, gs_records):
+    """Mark ``IsGoldSkullDead.IsGoldSkullDead_<hash>`` rows persistent in GameDataList."""
+    if not gs_records:
+        return gamedata_raw
+    from oot_rando.patching.repeatable_adapter import murmur3
+    target_hashes = {murmur3(r['flag']) for r in gs_records if r.get('flag')}
+    if not target_hashes:
+        return gamedata_raw
+    document = codec.load(gamedata_raw)
+    changed = False
+    newly_saved = 0
+    for row in document['root'].get('Data', {}).get('Bool', ()):
+        if row.get('Hash') in target_hashes:
+            if row.get('SaveFileIndex') != 0:
+                newly_saved += 1
+            row['SaveFileIndex'] = 0
+            row['ResetTypeValue'] = 24
+            changed = True
+    if newly_saved and 'MetaData' in document['root']:
+        grown = 8 * newly_saved
+        meta = document['root']['MetaData']
+        meta['SaveDataSize'][0] += grown
+        meta['SaveDataOffsetPos'][0] += grown
+    return codec.dump(document) if changed else gamedata_raw

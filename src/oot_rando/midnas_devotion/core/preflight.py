@@ -356,8 +356,9 @@ class PreflightReport:
 
 
 def list_archive_variants(archive: ArchiveHandle) -> Tuple[List[str], List[str]]:
-    """Return ``(variant_prefixes, exefs_entries)``. Each variant prefix ends before ``romfs/``."""
+    """Return ``(variant_prefixes, exefs_entries)``. Each variant prefix ends before ``romfs/`` or ``exefs/``."""
     variants = set()
+    exefs_variants = set()
     exefs_hits: List[str] = []
     for name in archive.list_files():
         parts = name.split("/")
@@ -365,17 +366,22 @@ def list_archive_variants(archive: ArchiveHandle) -> Tuple[List[str], List[str]]
             low = part.lower()
             if low == "exefs" and idx + 1 < len(parts):
                 exefs_hits.append(name)
+                exefs_variants.add("/".join(parts[:idx]))
             if low == "romfs" and idx + 1 < len(parts):
                 variants.add("/".join(parts[:idx]))
-    return sorted(variants), sorted(set(exefs_hits))
+        if parts and parts[-1].lower() in ("mod.toml", "sites.toml"):
+            exefs_variants.add("/".join(parts[:-1]))
+    return sorted(variants or exefs_variants), sorted(set(exefs_hits))
 
 
 def _load_active_restbl(cfg: AppConfig, codecs: CodecBundle):
-    """Load the highest-priority active ``ResourceSizeTable`` (Merged -> Live Merged -> Vanilla)."""
+    """Load the highest-priority active ``ResourceSizeTable`` (Thin Overlay -> Merged -> Live -> Vanilla)."""
     candidates = []
     if cfg.target_mods_dir:
+        candidates.append(os.path.join(cfg.target_mods_dir, "zz_Midna_Compat_Overlay", RSTB_REL))
         candidates.append(os.path.join(cfg.target_mods_dir, "Merged_Zelda_Rando", RSTB_REL))
     if cfg.live_mods_dir:
+        candidates.append(os.path.join(cfg.live_mods_dir, "zz_Midna_Compat_Overlay", RSTB_REL))
         candidates.append(os.path.join(cfg.live_mods_dir, "Merged_Zelda_Rando", RSTB_REL))
     if cfg.romfs_dir:
         candidates.append(os.path.join(cfg.romfs_dir, RSTB_REL[len("romfs") + 1 :]))
@@ -384,6 +390,220 @@ def _load_active_restbl(cfg: AppConfig, codecs: CodecBundle):
         return None
     raw, _ = read_maybe_zstd(rstb_path, codecs)
     return restbl.ResourceSizeTable.from_binary(raw)
+
+
+CODE_SWITCH_MAX = 8
+
+
+def _parse_ips_ranges(data: bytes) -> List[Tuple[int, int]]:
+    """Parse byte intervals ``(start, end)`` written by a standard ``PATCH`` or ``IPS32`` file."""
+    ranges: List[Tuple[int, int]] = []
+    if data.startswith(b"PATCH"):
+        pos, off_len, eof_tag = 5, 3, b"EOF"
+    elif data.startswith(b"IPS32"):
+        pos, off_len, eof_tag = 5, 4, b"EEOF"
+    else:
+        return ranges
+    n = len(data)
+    while pos + len(eof_tag) <= n:
+        if data[pos : pos + len(eof_tag)] == eof_tag:
+            break
+        if pos + off_len + 2 > n:
+            break
+        off = int.from_bytes(data[pos : pos + off_len], "big")
+        sz = int.from_bytes(data[pos + off_len : pos + off_len + 2], "big")
+        pos += off_len + 2
+        if sz == 0:
+            if pos + 3 > n:
+                break
+            rle_sz = int.from_bytes(data[pos : pos + 2], "big")
+            pos += 3
+            if rle_sz > 0:
+                ranges.append((off, off + rle_sz))
+        else:
+            ranges.append((off, off + sz))
+            pos += sz
+    return ranges
+
+
+def _parse_pchtxt_ranges(text: str) -> List[Tuple[int, int]]:
+    """Parse byte intervals ``(start, end)`` written by active hunks in an IPSwitch ``.pchtxt`` file."""
+    import re as _re
+    ranges: List[Tuple[int, int]] = []
+    enabled = True
+    shift = 0
+    hunk_re = _re.compile(r"^([0-9A-Fa-f]{6,8})\s+([0-9A-Fa-f]+)")
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if not s or s.startswith(("//", "#")):
+            continue
+        low = s.lower()
+        if low.startswith("@stop"):
+            break
+        if low.startswith("@enabled"):
+            enabled = True
+            continue
+        if low.startswith("@disabled"):
+            enabled = False
+            continue
+        if low.startswith("@flag"):
+            toks = s.split()
+            if len(toks) >= 3 and toks[1].lower() == "offset_shift":
+                try:
+                    shift = int(toks[2], 0)
+                except ValueError:
+                    pass
+            continue
+        if not enabled or s.startswith("@"):
+            continue
+        m = hunk_re.match(s)
+        if m:
+            off = int(m.group(1), 16) + shift
+            byte_len = max(1, len(m.group(2)) // 2)
+            ranges.append((off, off + byte_len))
+    return ranges
+
+
+def _extract_exefs_ranges_from_blob(filename: str, raw: bytes) -> List[Tuple[int, int]]:
+    low = filename.lower()
+    if low.endswith(".ips"):
+        return _parse_ips_ranges(raw)
+    if low.endswith(".pchtxt"):
+        return _parse_pchtxt_ranges(raw.decode("utf-8", errors="ignore"))
+    return []
+
+
+def _ranges_overlap(a: List[Tuple[int, int]], b: List[Tuple[int, int]]) -> bool:
+    for s1, e1 in a:
+        for s2, e2 in b:
+            if s1 < e2 and s2 < e1:
+                return True
+    return False
+
+
+def _analyze_v4_exefs_entries(
+    archive: ArchiveHandle,
+    variant_prefix: str,
+    exefs_hits: List[str],
+    enabled_standalone: List[StandaloneMod],
+) -> Tuple[bool, List[str], List[FileCheckRow]]:
+    """Inspect ``exefs/`` & ``sites.toml`` entries under Longshot 4.0.0 rules.
+
+    Returns ``(is_blocked_unsupported, warnings, rows)``.
+    """
+    prefix_with_slash = f"{variant_prefix}/" if variant_prefix else ""
+    prefix_low = prefix_with_slash.lower()
+    scoped_hits = [
+        h for h in exefs_hits
+        if not prefix_low or h.lower().startswith(prefix_low)
+    ] or list(exefs_hits)
+
+    # Check for incompatible Atmosphere exlaunch / rtld / main binary injectors.
+    exefs_basenames = {os.path.basename(h).lower() for h in scoped_hits}
+    blocked_reasons: List[str] = []
+    if "rtld" in exefs_basenames or "sdk" in exefs_basenames:
+        blocked_reasons.append("replaces Switch RTLD/SDK runtime loader (exlaunch/Skyline injector)")
+    if "main" in exefs_basenames:
+        blocked_reasons.append("replaces monolithic Switch exefs/main binary")
+    if "subsdk9" in exefs_basenames and "main.npdm" in exefs_basenames:
+        blocked_reasons.append("Atmosphere exlaunch injector (subsdk9 + main.npdm)")
+    else:
+        for h in scoped_hits:
+            if os.path.basename(h).lower() == "subsdk9":
+                try:
+                    blob = archive.read_bytes(h)
+                    if b"exlaunch" in blob.lower() or b"skyline" in blob.lower():
+                        blocked_reasons.append("Atmosphere exlaunch/Skyline runtime in subsdk9")
+                except Exception:
+                    pass
+
+    if blocked_reasons:
+        rows = [FileCheckRow("EXEFS", h, 0, 0, None, []) for h in scoped_hits]
+        return (
+            True,
+            [f"Unsupported Switch runtime injector ({'; '.join(blocked_reasons)}) — incompatible with Longshot 4.0.0."],
+            rows,
+        )
+
+    # Collect existing enabled mods' ExeFS patch ranges and subsdk filenames.
+    existing_patch_mods = 0
+    existing_ranges: List[Tuple[str, List[Tuple[int, int]]]] = []
+    existing_subsdks: Dict[str, List[str]] = {}
+    for mod in enabled_standalone:
+        ex_dir = os.path.join(mod.source_path, "exefs")
+        if not os.path.isdir(ex_dir):
+            continue
+        mod_ranges: List[Tuple[int, int]] = []
+        has_switch_patch = False
+        try:
+            for fn in sorted(os.listdir(ex_dir)):
+                fp = os.path.join(ex_dir, fn)
+                if not os.path.isfile(fp):
+                    continue
+                low_fn = fn.lower()
+                if low_fn.endswith((".ips", ".pchtxt")):
+                    has_switch_patch = True
+                    with open(fp, "rb") as fh:
+                        mod_ranges.extend(_extract_exefs_ranges_from_blob(fn, fh.read()))
+                elif low_fn.startswith("subsdk"):
+                    existing_subsdks.setdefault(low_fn, []).append(mod.name)
+        except OSError:
+            continue
+        if has_switch_patch:
+            existing_patch_mods += 1
+        if mod_ranges:
+            existing_ranges.append((mod.name, mod_ranges))
+
+    warnings: List[str] = []
+    rows: List[FileCheckRow] = []
+    arc_has_switch_patch = False
+    overlap_mods: set[str] = set()
+
+    for h in scoped_hits:
+        base_fn = os.path.basename(h)
+        low_fn = base_fn.lower()
+        try:
+            raw_b = archive.read_bytes(h)
+        except Exception:
+            raw_b = b""
+        if low_fn.endswith((".ips", ".pchtxt")):
+            arc_has_switch_patch = True
+            h_ranges = _extract_exefs_ranges_from_blob(base_fn, raw_b)
+            hit_owners = [mname for mname, mr in existing_ranges if _ranges_overlap(h_ranges, mr)]
+            if hit_owners:
+                overlap_mods.update(hit_owners)
+                rows.append(FileCheckRow("EXEFS_OVERLAP", h, len(raw_b), 0, None, hit_owners))
+            else:
+                rows.append(FileCheckRow("EXEFS_V4_OK", h, len(raw_b), 0, None, []))
+        elif low_fn.startswith("subsdk") and low_fn[len("subsdk") :].isdigit():
+            hit_owners = list(existing_subsdks.get(low_fn, []))
+            if hit_owners:
+                overlap_mods.update(hit_owners)
+                rows.append(FileCheckRow("EXEFS_OVERLAP", h, len(raw_b), 0, None, hit_owners))
+            else:
+                rows.append(FileCheckRow("EXEFS_V4_OK", h, len(raw_b), 0, None, []))
+        else:
+            rows.append(FileCheckRow("EXEFS_V4_OK", h, len(raw_b), 0, None, []))
+
+    # Also surface `sites.toml` if shipped in the archive root.
+    sites_norm = f"{prefix_with_slash}sites.toml"
+    for norm in archive.list_files():
+        if norm.lower() == sites_norm.lower():
+            rows.append(FileCheckRow("SITES_V4_OK", norm, len(archive.read_bytes(norm)), 0, None, []))
+
+    if arc_has_switch_patch and (existing_patch_mods + 1) > CODE_SWITCH_MAX:
+        warnings.append(
+            f"Enabling this mod exceeds Longshot 4.0.0's limit of {CODE_SWITCH_MAX} active .ips/.pchtxt patch mods."
+        )
+    if overlap_mods:
+        warnings.append(
+            f"ExeFS code patch overlaps active mod(s): {', '.join(sorted(overlap_mods))} — enable only one at a time."
+        )
+    else:
+        warnings.append(
+            f"Contains {len(scoped_hits)} Longshot 4.0.0 ExeFS/code file(s) — supported on Longshot 4.0.0 (requires trust approval in Longshot)."
+        )
+    return False, warnings, rows
 
 
 def _load_vanilla_restbl(cfg: AppConfig, codecs: CodecBundle):
@@ -420,13 +640,34 @@ def inspect_archive(
     _, exefs_hits = list_archive_variants(archive)
     report = PreflightReport(archive_path=archive.path, variant_prefix=variant_prefix, verdict="DROP_IN_SAFE")
 
+    is_v4 = bool(hasattr(cfg, "is_longshot_v4_target") and cfg.is_longshot_v4_target())
     if exefs_hits:
-        report.verdict = "UNSUPPORTED"
-        report.warnings.append(
-            f"Contains {len(exefs_hits)} exefs/ file(s) (subsdk / IPS code mod) — unsupported on stock Longshot."
-        )
-        for hit in exefs_hits:
-            report.rows.append(FileCheckRow("EXEFS", hit, 0, 0, None, []))
+        if is_v4:
+            blocked, v4_warns, v4_rows = _analyze_v4_exefs_entries(
+                archive, variant_prefix, exefs_hits, enabled_standalone
+            )
+            report.warnings.extend(v4_warns)
+            report.rows.extend(v4_rows)
+            if blocked:
+                report.verdict = "UNSUPPORTED"
+            else:
+                report.verdict = "NEEDS_ATTENTION"
+        else:
+            report.verdict = "UNSUPPORTED"
+            report.warnings.append(
+                f"Contains {len(exefs_hits)} exefs/ file(s) (subsdk / IPS code mod) — unsupported on stock Longshot 3.x."
+            )
+            for hit in exefs_hits:
+                report.rows.append(FileCheckRow("EXEFS", hit, 0, 0, None, []))
+    elif is_v4:
+        prefix_s = f"{variant_prefix}/" if variant_prefix else ""
+        for norm in archive.list_files():
+            if norm.lower() == f"{prefix_s}sites.toml".lower():
+                report.rows.append(FileCheckRow("SITES_V4_OK", norm, len(archive.read_bytes(norm)), 0, None, []))
+                report.warnings.append(
+                    "Contains sites.toml declarative patch — supported on Longshot 4.0.0 (requires trust approval in Longshot)."
+                )
+                report.verdict = "NEEDS_ATTENTION"
 
     if not cfg.is_configured:
         raise RuntimeError("Base game romfs/ folder is not configured yet. Click 'Configure Folders' first.")
@@ -660,7 +901,7 @@ def run_advanced_checks(
     subfile_rows: List[FileCheckRow] = []
 
     for row in list(report.rows):
-        if row.is_subfile or row.status in ("EXEFS", "RESTBL_111", "RESTBL_OLD") or "DECOMPRESS_ERR" in row.status:
+        if row.is_subfile or row.status in ("EXEFS", "EXEFS_V4_OK", "EXEFS_OVERLAP", "SITES_V4_OK", "RESTBL_111", "RESTBL_OLD") or "DECOMPRESS_ERR" in row.status:
             continue
 
         canon_key = row.rel_path[:-3] if row.rel_path.endswith(".zs") else row.rel_path
@@ -821,9 +1062,10 @@ def install_archive_to_dir(
         if not parts or any(p in (".", "..") or ":" in p for p in parts):
             continue
 
-        # Normalize RomFS/ROMFS top-level folder casing to lowercase romfs/ on Linux.
-        if parts[0].lower() == "romfs" and len(parts) > 1:
-            parts[0] = "romfs"
+        # Normalize RomFS/ExeFS top-level folder casing to lowercase and preserve Longshot 4.0.0 src/ & root manifests.
+        top_low = parts[0].lower()
+        if top_low in ("romfs", "exefs", "src") and len(parts) > 1:
+            parts[0] = top_low
         elif len(parts) > 1:
             continue
 

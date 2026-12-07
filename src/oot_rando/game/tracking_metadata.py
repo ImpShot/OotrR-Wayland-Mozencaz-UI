@@ -233,6 +233,7 @@ def build_tracking(seed_id, checks, full, read_raw):
             'logic': (full or {}).get('tracking_logic'),
             'event_markers': (full or {}).get('collection_markers', {}),
             'repeatables': (full or {}).get('repeatables', []),
+            'skulltula_sources': (full or {}).get('skulltula_sources', []),
             'logic_world_sha256': (full or {}).get('logic_world_sha256'),
             'known_bool64': [str(h) for h in sorted(keys.get('Bool64bitKey', set()))]}
 

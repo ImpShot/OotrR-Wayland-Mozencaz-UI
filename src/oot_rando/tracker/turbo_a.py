@@ -43,7 +43,14 @@ import threading
 import time
 from pathlib import Path
 
-from oot_rando.pc_port import is_port_folder, is_port_process, options_ini, port_exe
+from oot_rando.pc_port import (
+    KNOWN_EXES,
+    is_longshot_profile_folder,
+    is_port_folder,
+    is_port_process,
+    options_ini,
+    port_exe,
+)
 from oot_rando.paths import data_dir
 
 # Hookshot's pad codes (gpu/vk/vk_api.h HOS_PAD_*) -> XInput wButtons masks.
@@ -94,19 +101,31 @@ LOG_MAX_BYTES = 256 * 1024
 
 
 def parse_binds(text):
-    """The bindings of hookshot_options.ini the turbo needs: ``pad_*`` int or None, ``key_*`` (vk, vk)."""
+    """The bindings of hookshot_options.ini or Longshot 4.0.0 settings.toml: ``pad_*`` int or None, ``key_*`` (vk, vk)."""
     binds = dict(DEFAULTS)
+    in_other_toml_table = False
     for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith('[') and stripped.endswith(']') and not stripped.startswith('[['):
+            sec = stripped[1:-1].strip().strip('"').strip("'")
+            # In Longshot 4.0.0 settings.toml, bindings live in `[lines]`; skip `["system/..."]` / mod tables.
+            in_other_toml_table = ('/' in sec or '.' in sec) and sec != 'lines'
+            continue
+        if in_other_toml_table or stripped.startswith('#'):
+            continue
         name, sep, value = line.partition('=')
-        name = name.strip()
+        name = name.strip().strip('"').strip("'")
         if not sep or name not in DEFAULTS:
             continue
+        raw_val = value.strip()
+        if len(raw_val) >= 2 and raw_val[0] == raw_val[-1] and raw_val[0] in ('"', "'"):
+            raw_val = raw_val[1:-1].strip()
         try:
             if name.startswith('pad_'):
-                code = int(value.strip())
+                code = int(raw_val)
                 binds[name] = code if code >= 0 else None
             else:
-                parts = [int(p) for p in value.split(',')[:2]] + [0, 0]
+                parts = [int(p) for p in raw_val.split(',')[:2]] + [0, 0]
                 binds[name] = tuple(v if 0 < v < 256 else 0 for v in parts[:2])
         except ValueError:
             continue
@@ -128,6 +147,28 @@ def is_remapped(text):
     return binds['pad_a'] is None and binds['key_a'] == (VIRTUAL_A, 0)
 
 
+def _write_text_atomic(path, content):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.turbo-tmp')
+    try:
+        tmp.write_text(content, encoding='utf-8')
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if os.name != 'nt' or attempt >= 4:
+                    raise
+                time.sleep(0.03 * (attempt + 1))
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
 def set_ini_lines(text, lines):
     """``text`` with ``name=value`` for each of ``lines`` (replaced, or added at the end)."""
     out, done = [], set()
@@ -143,8 +184,32 @@ def set_ini_lines(text, lines):
     return '\n'.join(out) + '\n'
 
 
+def set_bind_lines_for_path(path, text, lines):
+    """Update ``lines`` in either Longshot 4.0.0 ``settings/settings.toml`` (``[lines]``) or legacy ``.ini``."""
+    from oot_rando.longshot_v4 import is_settings_toml_path, update_settings_toml_values
+    if is_settings_toml_path(path):
+        return update_settings_toml_values(text, {k: str(v) for k, v in lines.items()}, table_name='lines')
+    return set_ini_lines(text, lines)
+
+
+def _write_settings_atomic(path, content):
+    """Write ``path`` atomically, holding ``.longshot-edit.lock`` when ``path`` belongs to a Longshot profile."""
+    p = Path(path)
+    prof_dir = None
+    if p.parent.name.lower() == 'settings' and (p.parent.parent / 'profile.json').is_file():
+        prof_dir = p.parent.parent
+    elif (p.parent / 'profile.json').is_file():
+        prof_dir = p.parent
+    if prof_dir is not None:
+        from oot_rando.longshot_v4 import profile_edit_lock
+        with profile_edit_lock(prof_dir):
+            _write_text_atomic(p, content)
+    else:
+        _write_text_atomic(p, content)
+
+
 def remap_ini(text, saved=None):
-    """(new ini text, the player's A as ini lines) for the turbo.
+    """(new ini/toml text, the player's A as ini lines) for the turbo.
 
     ``saved``: the A kept by an earlier run (used when the ini is already remapped,
     e.g. the app did not close normally). Remapped without anything saved: Hookshot's
@@ -154,6 +219,9 @@ def remap_ini(text, saved=None):
         player = dict(saved) if saved else ini_a(DEFAULTS)
     else:
         player = ini_a(parse_binds(text))
+    if '[lines]' in text or '["' in text:
+        from oot_rando.longshot_v4 import update_settings_toml_values
+        return update_settings_toml_values(text, TURBO_LINES, table_name='lines'), player
     return set_ini_lines(text, TURBO_LINES), player
 
 
@@ -343,11 +411,7 @@ class TurboA:
 
     # ------------------------------------------------------- the ini
     def _saved(self):
-        try:
-            data = json.loads(self.state_path.read_text(encoding='utf-8'))
-            return {k: str(data[k]) for k in ('pad_a', 'key_a')}
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
+        return _load_saved_player_binds(self.state_path)
 
     def remap(self):
         """Gives A to the turbo in the ini; returns the player's A bindings, or None."""
@@ -355,13 +419,17 @@ class TurboA:
             text = self.ini.read_text(encoding='utf-8', errors='replace')
         except OSError:
             text = ''
-        new, player = remap_ini(text, self._saved())
+        saved = self._saved()
+        if is_any_remapped(text):
+            player = dict(saved) if saved else ini_a(DEFAULTS)
+        else:
+            player = ini_a(parse_binds(text))
+        new = set_bind_lines_for_path(self.ini, text, TURBO_LINES)
         try:
-            self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            self.state_path.write_text(json.dumps(player), encoding='utf-8')
+            _write_text_atomic(self.state_path, json.dumps(player))
             if new != text:
-                self.ini.write_text(new, encoding='utf-8')
-        except OSError as error:
+                _write_settings_atomic(self.ini, new)
+        except (OSError, TimeoutError) as error:
             self.status = 'Turbo A: cannot write ' + self.ini.name + ' (' + str(error) + ')'
             return None
         self.remapped = True
@@ -369,15 +437,9 @@ class TurboA:
 
     def restore(self):
         """Writes the player's A back in the ini (a game started without the app keeps its A)."""
-        if not self.remapped:
+        if not self.remapped and not (self.ini.is_file() and heal_remapped_ini(self.ini, self.state_path)):
             return
-        player = self._saved()
-        try:
-            text = self.ini.read_text(encoding='utf-8', errors='replace')
-            if player and (is_remapped(text) or _is_linux_remapped(text)):
-                self.ini.write_text(set_ini_lines(text, player), encoding='utf-8')
-        except OSError:
-            pass
+        heal_remapped_ini(self.ini, self.state_path)
         self.remapped = False
 
     def game_is_running(self):
@@ -391,15 +453,32 @@ class TurboA:
                 return False
         if os.name != 'nt':
             return False
+        try:
+            from oot_rando.tracker.game_overlay import _Win32
+            hwnd, _pid = _Win32().find_game()
+            if hwnd:
+                return True
+        except Exception:
+            pass
         import subprocess
         exe = port_exe(self.root) if self.root.is_dir() else None
-        name = exe.name if exe else 'hookshot.exe'
-        try:
-            out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq ' + name, '/NH'], capture_output=True,
-                                 text=True, timeout=5, creationflags=0x08000000).stdout
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return name.lower() in out.lower()
+        names = [exe.name] if exe else list(KNOWN_EXES)
+        for name in names:
+            try:
+                out = subprocess.run(
+                    ['tasklist', '/FI', 'IMAGENAME eq ' + name, '/NH'],
+                    capture_output=True,
+                    text=True,
+                    encoding='utf-8',
+                    errors='replace',
+                    timeout=5,
+                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000),
+                ).stdout
+                if name.lower() in (out or '').lower():
+                    return True
+            except (OSError, subprocess.SubprocessError):
+                continue
+        return False
 
     # ---------------------------------------------------------- windows
     def _setup(self):
@@ -407,11 +486,21 @@ class TurboA:
         from oot_rando.tracker.game_overlay import _Win32
         self.win = _Win32()
         self.user32 = ctypes.windll.user32
+        self.user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
         self.user32.GetAsyncKeyState.restype = ctypes.c_short
+        self.user32.GetForegroundWindow.argtypes = []
+        self.user32.GetForegroundWindow.restype = wintypes.HWND
+        self.user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
+        self.user32.MapVirtualKeyW.restype = wintypes.UINT
+        self.user32.SendInput.argtypes = [wintypes.UINT, ctypes.c_void_p, ctypes.c_int]
+        self.user32.SendInput.restype = wintypes.UINT
         self.xinput = None
         for name in ('xinput1_4.dll', 'xinput9_1_0.dll'):
             try:
-                self.xinput = getattr(ctypes.windll, name.replace('.dll', ''))
+                xi = getattr(ctypes.windll, name.replace('.dll', ''))
+                xi.XInputGetState.argtypes = [wintypes.DWORD, ctypes.c_void_p]
+                xi.XInputGetState.restype = wintypes.DWORD
+                self.xinput = xi
                 break
             except OSError:
                 continue
@@ -487,7 +576,7 @@ class TurboA:
             return False
         if self.running:
             return True
-        if not is_port_folder(self.root) and not self.ini.exists():
+        if not is_port_folder(self.root) and not is_longshot_profile_folder(self.root) and not self.ini.exists():
             self.status = 'Turbo A: game folder not found (Hookshot / Longshot)'
             return False
         running_before = self.game_is_running()
@@ -634,6 +723,47 @@ def _is_linux_remapped(text):
     cand_vks = {vk for vk, _ev in _LINUX_TURBO_CANDIDATES}
     k0, k1 = binds["key_a"]
     return k0 in cand_vks or k1 in cand_vks
+
+
+def is_any_remapped(text):
+    """True when ``text`` holds a TurboA sentinel remap (Windows F24/135 or Linux uinput key with pad_a=-1)."""
+    if is_remapped(text) or _is_linux_remapped(text):
+        return True
+    binds = parse_binds(text)
+    return binds["pad_a"] is None and VIRTUAL_A in binds["key_a"]
+
+
+def _load_saved_player_binds(state_path):
+    if not state_path:
+        return None
+    try:
+        data = json.loads(Path(state_path).read_text(encoding="utf-8"))
+        cand = {k: str(data[k]) for k in ("pad_a", "key_a")}
+        cand_txt = f"pad_a={cand['pad_a']}\nkey_a={cand['key_a']}\n"
+        if is_any_remapped(cand_txt):
+            return None
+        return cand
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def heal_remapped_ini(ini_path, state_path=None):
+    """If ``ini_path`` still holds TurboA's remapped sentinel, restore the player's saved (or default) A binding."""
+    p = Path(ini_path)
+    if not p.is_file():
+        return False
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    if not is_any_remapped(text):
+        return False
+    player = _load_saved_player_binds(state_path) or ini_a(DEFAULTS)
+    try:
+        _write_settings_atomic(p, set_bind_lines_for_path(p, text, player))
+        return True
+    except (OSError, TimeoutError):
+        return False
 
 
 def _eviocgbit(ev_type, length):
@@ -875,7 +1005,7 @@ class _LinuxInputHub:
 def _turbo_start_linux(self):
     if self.running:
         return True
-    if not is_port_folder(self.root) and not self.ini.exists():
+    if not is_port_folder(self.root) and not is_longshot_profile_folder(self.root) and not self.ini.exists():
         self.status = "Turbo A: game folder not found (Hookshot / Longshot)"
         return False
     if not os.access("/dev/uinput", os.W_OK):
@@ -883,13 +1013,7 @@ def _turbo_start_linux(self):
         return False
 
     # Heal any leftover remap from an unclean exit before inspecting binds
-    try:
-        cur_txt = self.ini.read_text(encoding="utf-8", errors="replace") if self.ini.is_file() else ""
-        saved_prev = self._saved()
-        if saved_prev and (is_remapped(cur_txt) or _is_linux_remapped(cur_txt)):
-            self.ini.write_text(set_ini_lines(cur_txt, saved_prev), encoding="utf-8")
-    except OSError:
-        pass
+    heal_remapped_ini(self.ini, self.state_path)
 
     binds = read_binds(self.root)
     used_vks = set()
@@ -952,20 +1076,19 @@ def _turbo_apply_linux_remap(self, has_kbd):
     except OSError:
         text = ""
     saved = self._saved()
-    if is_remapped(text) or _is_linux_remapped(text):
+    if is_any_remapped(text):
         player_lines = dict(saved) if saved else ini_a(DEFAULTS)
     else:
         player_lines = ini_a(parse_binds(text))
     player_parsed = parse_binds(chr(10).join(f"{k}={v}" for k, v in player_lines.items()))
     k1 = player_parsed["key_a"][0] or ord("E")
     target_key_a = f"{self._linux_vk},0" if has_kbd else f"{k1},{self._linux_vk}"
-    new_text = set_ini_lines(text, {"pad_a": "-1", "key_a": target_key_a})
+    new_text = set_bind_lines_for_path(self.ini, text, {"pad_a": "-1", "key_a": target_key_a})
     try:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        self.state_path.write_text(json.dumps(player_lines), encoding="utf-8")
+        _write_text_atomic(self.state_path, json.dumps(player_lines))
         if new_text != text:
-            self.ini.write_text(new_text, encoding="utf-8")
-    except OSError as exc:
+            _write_settings_atomic(self.ini, new_text)
+    except (OSError, TimeoutError) as exc:
         self.status = "Turbo A: cannot write " + self.ini.name + " (" + str(exc) + ")"
         return False
     self.player = player_parsed
