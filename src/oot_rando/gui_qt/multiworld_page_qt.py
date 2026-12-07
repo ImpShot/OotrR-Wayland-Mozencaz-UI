@@ -492,7 +492,7 @@ class MultiworldPageQt(QWidget):
             settings = settings_from_patch(
                 bridge.load_patch(chosen),
                 self.state.skulltulas_always_present,
-                in_game_toasts=self.state.in_game_toasts,
+                in_game_toasts=getattr(self.state, "in_game_toasts", True),
             ).validate_supported()
         except Exception as exc:
             QMessageBox.warning(self, "Invalid patch", str(exc))

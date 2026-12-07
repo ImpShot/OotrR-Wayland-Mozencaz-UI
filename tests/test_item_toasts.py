@@ -135,7 +135,6 @@ class ItemToastsIntegrationTests(unittest.TestCase):
         from oot_rando.formats import byml_codec
         from oot_rando.game.tracking_metadata import GAMEDATA
         from oot_rando.patching import game_defaults, repeatable_adapter
-        from oot_rando.patching.soul_adapter import murmur3
         from oot_rando.randomizer import save_patch
 
         self.assertEqual(

@@ -39,7 +39,6 @@ from oot_rando.patching.randomize_kokiri import RESTBL, MAP
 from oot_rando.patching.qol_patches import (STATIC, KOKIRI_SHOP_MAPS, KOKIRI_SHOP_FLAG, shop_actor,
                                             NOCTURNAL_FIELD, is_nocturnal_skulltula)
 from oot_rando.formats import byml_codec, msbt
-from oot_rando.patching.qol_patches import EVENT_SETTINGS as EVENT_SETTINGS_PATH
 from oot_rando.game.resource_allocations import allocation
 from oot_rando.patching.soul_adapter import murmur3, RSDB_FILES, GAMEDATA, FLAG_PREFIX
 from oot_rando.game.remake_world import PROGRESSIVE, item_actor, TREASURE_GAME_REWARD

@@ -2,7 +2,6 @@
 import _src_path  # noqa: F401  (src on sys.path)
 import json
 import queue
-import threading
 import time
 from types import SimpleNamespace
 import unittest

@@ -11,9 +11,6 @@ from PySide6.QtCore import QObject, Signal
 from oot_rando import pc_port
 from oot_rando.patching.item_toasts import (
     DEFAULT_TOAST_DURATION,
-    TOAST_DURATION_LABELS,
-    TOAST_DURATIONS,
-    TOAST_PLACEMENT_LABELS,
     TOAST_PLACEMENTS,
     normalize_toast_duration,
     normalize_toast_placement,

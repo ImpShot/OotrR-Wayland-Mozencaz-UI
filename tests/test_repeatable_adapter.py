@@ -448,7 +448,6 @@ class LocalGraphTests(unittest.TestCase):
             source_drops = {name: resolve_components(read_pack(name), name, byml_codec)['DropRef']
                             for name in ('Obj_Tree_A_01', 'Obj_Pot_A_01')}
             rupee = resolve_components(read_pack('Obj_Rupee_Green'), 'Obj_Rupee_Green', byml_codec)
-            nut = resolve_components(read_pack(DROP_TEMPLATE), DROP_TEMPLATE, byml_codec)
         finally:
             nup.stream.close()
         for record in records:

@@ -8,8 +8,6 @@ installs (``qol_install.py``) apply identical non-blocking HUD toasts and
 """
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Mapping
 
 from oot_rando.patching.toast_chests import (
@@ -23,7 +21,6 @@ from oot_rando.patching.toast_pickups import (
     DM_SY_GET_IN_EVENT_FLOW,
     DM_SY_GET_WITHOUT_PLAYER_FLOW,
     DM_SY_SHOP_GET_FLOW,
-    SHOP_TOAST_ACTORS,
     patch_dm_sy_get,
     patch_dm_sy_get_in_event,
     patch_dm_sy_get_without_player,
@@ -32,7 +29,6 @@ from oot_rando.patching.toast_pickups import (
 from oot_rando.patching.toast_pouch_guide import (
     ACTION_GUIDE_FLOW,
     GET_POUCH_CONTENT_FLOW,
-    SIMPLE_INFO_TOAST_TYPE,
     patch_action_guide_toasts,
     patch_get_pouch_content,
 )

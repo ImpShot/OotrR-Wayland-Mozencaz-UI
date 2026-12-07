@@ -36,7 +36,7 @@ import socket
 import tempfile
 import threading
 import time
-from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 
 HOST_BASE = 0x100000000000
 CTL_MEM_CAP = 1 << 20              # 1 MiB hard cap in host/control.c
