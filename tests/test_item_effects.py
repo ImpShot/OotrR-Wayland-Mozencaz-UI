@@ -78,15 +78,34 @@ class EffectGameTests(unittest.TestCase):
             moved = after.offsets[after.hashes.index(name_hash)]
             self.assertEqual(native[start:before.ends[start]], patched[moved:after.ends[moved]])
 
-        # Wait and GetDemo carry the exact donor Poe / Big Poe / Spiritual Stone effect trees.
+        # Wait and GetDemo carry the donor Poe / Big Poe / Spiritual Stone effect trees;
+        # Soul auras apply gentle ELink2 float overrides while Rando_Item_Glow stays verbatim.
         for user_name, donor in (
             (item_effects.SOUL_POE_USER, item_effects.POE_ELINK_SOURCE),
             (item_effects.SOUL_BOSS_USER, item_effects.BIG_POE_ELINK_SOURCE),
             (item_effects.ITEM_GLOW_USER, item_effects.STONE_LIGHT_SOURCE),
         ):
-            donor_wait = xlink.call_tree(native, donor, ('Wait',))
-            for slot in ('Wait', 'GetDemo'):
-                self.assertEqual(xlink.call_tree(patched, user_name, (slot,)), donor_wait)
+            tune = item_effects.SOUL_EFFECT_PARAMS.get(user_name)
+            if tune:
+                donor_struct = xlink.call_structure(native, donor, ('Wait',), strip_params=tuple(tune))
+                for slot in ('Wait', 'GetDemo'):
+                    self.assertEqual(
+                        xlink.call_structure(patched, user_name, (slot,), strip_params=tuple(tune)),
+                        donor_struct,
+                    )
+                    leaves = xlink.leaf_float_params(patched, user_name, (slot,), tuple(tune))
+                    self.assertTrue(leaves)
+                    for _leaf_key, got in leaves:
+                        for pname, expected in tune.items():
+                            self.assertAlmostEqual(got[pname], expected, places=5)
+                # Vanilla Poe / Big Poe enemy calls remain unmodified.
+                for _leaf_key, got in xlink.leaf_float_params(patched, donor, ('Wait',), tuple(tune)):
+                    for pname in tune:
+                        self.assertIsNone(got[pname])
+            else:
+                donor_wait = xlink.call_tree(native, donor, ('Wait',))
+                for slot in ('Wait', 'GetDemo'):
+                    self.assertEqual(xlink.call_tree(patched, user_name, (slot,)), donor_wait)
 
         # Composes cleanly after child_ice_shell (fake_traps).
         with_shell = item_effects.patch_elink_table(fake_traps.child_ice_shell(native), RANDO_GLOW_USERS)
@@ -95,8 +114,14 @@ class EffectGameTests(unittest.TestCase):
             xlink.call_tree(fake_traps.child_ice_shell(native), fake_traps.CHILD_EFFECTS, ('Condition_Frozen',)),
         )
         self.assertEqual(
-            xlink.call_tree(with_shell, item_effects.SOUL_POE_USER, ('Wait',)),
-            xlink.call_tree(native, item_effects.POE_ELINK_SOURCE, ('Wait',)),
+            xlink.call_structure(
+                with_shell, item_effects.SOUL_POE_USER, ('Wait',),
+                strip_params=tuple(item_effects.SOUL_POE_PARAMS),
+            ),
+            xlink.call_structure(
+                native, item_effects.POE_ELINK_SOURCE, ('Wait',),
+                strip_params=tuple(item_effects.SOUL_POE_PARAMS),
+            ),
         )
 
     def test_pouch_and_world_effects_attach_spin_and_leave_cutscene_and_trap_actors_alone(self):
