@@ -40,6 +40,31 @@ EFFECT_BANK_SOURCES = (
     (SOUL_BOSS_USER, BIG_POE_ELINK_SOURCE),
     (ITEM_GLOW_USER, STONE_LIGHT_SOURCE),
 )
+# Gentle translucent aura overrides for Soul pickups (full Poe enemy VFX at 1.0
+# scale/alpha/emission overwhelms harp-sized Soul models). Leaves vanilla Poe
+# and Big Poe actors untouched because Rando_Soul_* are cloned users.
+SOUL_POE_PARAMS = {
+    'Scale': 0.55,
+    'Alpha': 0.35,
+    'EmissionRate': 0.55,
+    'EmissionScale': 0.65,
+    'Red': 0.70,
+    'Green': 0.70,
+    'Blue': 0.75,
+}
+SOUL_BOSS_PARAMS = {
+    'Scale': 0.60,
+    'Alpha': 0.40,
+    'EmissionRate': 0.60,
+    'EmissionScale': 0.70,
+    'Red': 0.75,
+    'Green': 0.75,
+    'Blue': 0.80,
+}
+SOUL_EFFECT_PARAMS = {
+    SOUL_POE_USER: SOUL_POE_PARAMS,
+    SOUL_BOSS_USER: SOUL_BOSS_PARAMS,
+}
 AS_GET_DEMO = 'Component/ASInfo/Item_GetDemo.engine__component__ASInfo.bgyml'
 XLINK_BASIC = '?Component/XLink/ActorBasic.engine__component__XLinkParam.bgyml'
 
@@ -110,6 +135,11 @@ def patch_elink_table(raw_elink, users):
             raw_elink = xlink.clone_user(raw_elink, TOKEN_ELINK_SOURCE, user_name)
             for slot in ('Wait', 'GetDemo'):
                 raw_elink = xlink.graft_call(raw_elink, donor, user_name, slot, ('Wait',), reseed_guids=True)
+            tune = SOUL_EFFECT_PARAMS.get(user_name)
+            if tune:
+                raw_elink = xlink.set_call_float_params(
+                    raw_elink, user_name, (('Wait',), ('GetDemo',)), tune, multiply=False,
+                )
     return raw_elink
 
 
