@@ -100,7 +100,17 @@ class NativeBfresTests(unittest.TestCase):
         self.assertEqual(rebuilt[:8], b'FRES    ')
         # Version 10.4.0, ExternalFlags = 0x2 (HasExternalString), 6-section _RLT.
         self.assertEqual(struct.unpack_from('<BBBB', rebuilt, 0x08), (0, 4, 10, 0))
+        self.assertEqual(struct.unpack_from('<HBB', rebuilt, 0x0C), (0xFEFF, 12, 0))
         self.assertEqual(struct.unpack_from('<HH', rebuilt, 0xEC), (1, 2))
+        fmdl = struct.unpack_from('<Q', rebuilt, 0x28)[0]
+        self.assertNotEqual(struct.unpack_from('<Q', rebuilt, fmdl + 0x48)[0], 0)
+        self.assertGreaterEqual(struct.unpack_from('<H', rebuilt, fmdl + 0x6E)[0], 1)
+        self.assertEqual(struct.unpack_from('<H', rebuilt, fmdl + 0x70)[0], 0)
+        ext_strings = self.read_raw(song_models.SHADER_NAMES)
+        param_dicts = bfres_writer.resolve_external_shader_dicts(rebuilt, ext_strings)
+        self.assertTrue(param_dicts)
+        for pdict in param_dicts:
+            self.assertGreaterEqual(bfres_writer.lookup_resdic(pdict, 'gsys_material_id'), 0)
         rlt_pos, file_size = struct.unpack_from('<II', rebuilt, 0x18)
         self.assertEqual(file_size, len(rebuilt))
         self.assertEqual(rebuilt[rlt_pos:rlt_pos + 4], b'_RLT')
@@ -114,6 +124,120 @@ class NativeBfresTests(unittest.TestCase):
         self.assertEqual(sections[4][2], 0x120)
         params = song_models.material_params(rebuilt)
         self.assertIn(key_models.SMALL_KEY_MAT, params)
+
+    def _assert_runtime_slots_and_disjoint_sec0(self, label, bfres, ext_strings):
+        rlt = struct.unpack_from('<I', bfres, 0x18)[0]
+        sec0_sz = struct.unpack_from('<I', bfres, rlt + 0x10 + 0x0C)[0]
+        fmdl = struct.unpack_from('<Q', bfres, 0x28)[0]
+        fvtx0, fshp0, _, fmat0 = struct.unpack_from('<4Q', bfres, fmdl + 0x20)
+        fvtx_c, fshp_c, fmat_c = struct.unpack_from('<3H', bfres, fmdl + 0x68)
+        binfo = struct.unpack_from('<Q', bfres, 0xB0)[0]
+
+        ranges = [
+            (0, 0xF0, 'FRES_hdr'),
+            (fmdl, fmdl + 0x78, 'FMDL'),
+            (binfo, binfo + 0x20, 'BufferInfo'),
+            (fvtx0, fvtx0 + fvtx_c * 0x58, 'FVTX_arr'),
+            (fshp0, fshp0 + fshp_c * 0x60, 'FSHP_arr'),
+            (fmat0, fmat0 + fmat_c * 0xB0, 'FMAT_arr'),
+        ]
+        for i in range(fvtx_c):
+            fv = fvtx0 + i * 0x58
+            acnt, vbc = bfres[fv + 0x4C], bfres[fv + 0x4D]
+            aarr, adic, _, p20, p28, p30, p38 = struct.unpack_from('<7Q', bfres, fv + 8)
+            ranges.extend([
+                (aarr, aarr + acnt * 16, f'FVTX[{i}].attrs'),
+                (adic, adic + 8 + (acnt + 1) * 16, f'FVTX[{i}].adic'),
+                (p20, p20 + 0x48 * vbc, f'FVTX[{i}].pVertexBuffer(RT)'),
+                (p28, p28 + 0x08 * vbc, f'FVTX[{i}].pVertexBufferArray(RT)'),
+                (p30, p30 + 16 * vbc, f'FVTX[{i}].sz_info'),
+                (p38, p38 + 16 * vbc, f'FVTX[{i}].st_info'),
+            ])
+            self.assertEqual(bfres[p20:p20 + 0x48 * vbc], bytes(0x48 * vbc), label)
+            self.assertEqual(bfres[p28:p28 + 0x08 * vbc], bytes(0x08 * vbc), label)
+
+        for i in range(fshp_c):
+            fs = fshp0 + i * 0x60
+            mcnt = bfres[fs + 0x5B]
+            scnt = struct.unpack_from('<H', bfres, fs + 0x58)[0]
+            marr, skin_p = struct.unpack_from('<2Q', bfres, fs + 0x18)
+            bbox_p, rad_p = struct.unpack_from('<2Q', bfres, fs + 0x38)
+            sphere_cnt = max(1, scnt)
+            ranges.append((marr, marr + mcnt * 0x38, f'FSHP[{i}].marr'))
+            if skin_p and scnt:
+                ranges.append((skin_p, skin_p + scnt * 2, f'FSHP[{i}].skin'))
+            ranges.append((bbox_p, bbox_p + 24, f'FSHP[{i}].bbox0'))
+            ranges.append((rad_p, rad_p + sphere_cnt * 16, f'FSHP[{i}].spheres'))
+            spheres = struct.unpack_from(f'<{sphere_cnt * 4}f', bfres, rad_p)
+            self.assertGreater(spheres[3], 0.0, label)
+            for m in range(mcnt):
+                ms = marr + m * 0x38
+                sub_p, _, ib_rt, ib_sz = struct.unpack_from('<4Q', bfres, ms)
+                sub_cnt = struct.unpack_from('<I', bfres, ms + 0x34)[0]
+                ranges.extend([
+                    (sub_p, sub_p + sub_cnt * 8, f'Mesh[{i},{m}].subs'),
+                    (ib_rt, ib_rt + 0x48, f'Mesh[{i},{m}].pIndexBuffer(RT)'),
+                    (ib_sz, ib_sz + 16, f'Mesh[{i},{m}].ib_sz'),
+                ])
+                self.assertEqual(bfres[ib_rt:ib_rt + 0x48], bytes(0x48), label)
+
+        for m in range(fmat_c):
+            fm = fmat0 + m * 0xB0
+            tcnt, scnt = bfres[fm + 0xA2], bfres[fm + 0xA3]
+            p18, p20, p28, p30 = struct.unpack_from('<4Q', bfres, fm + 0x18)
+            p80, _, p90, p98 = struct.unpack_from('<4Q', bfres, fm + 0x80)
+            if tcnt:
+                ranges.extend([
+                    (p18, p18 + 8 * tcnt, f'FMAT[{m}].tex_rt(RT)'),
+                    (p20, p20 + 8 * tcnt, f'FMAT[{m}].tex_names'),
+                    (p98, p98 + 8 * tcnt, f'FMAT[{m}].tex_slots(RT)'),
+                ])
+                self.assertEqual(bfres[p18:p18 + 8 * tcnt], bytes(8 * tcnt), label)
+                self.assertEqual(bfres[p98:p98 + 8 * tcnt], b'\xff' * (8 * tcnt), label)
+            if scnt:
+                ranges.extend([
+                    (p28, p28 + 0x78 * scnt, f'FMAT[{m}].samp_rt(RT)'),
+                    (p30, p30 + 0x20 * scnt, f'FMAT[{m}].samp_info'),
+                    (p90, p90 + 8 * scnt, f'FMAT[{m}].samp_slots(RT)'),
+                ])
+                self.assertEqual(bfres[p28:p28 + 0x78 * scnt], bytes(0x78 * scnt), label)
+                self.assertEqual(bfres[p90:p90 + 8 * scnt], b'\xff' * (8 * scnt), label)
+            if p80:
+                ranges.append((p80, p80 + 0x18, f'FMAT[{m}].rt80(RT)'))
+                self.assertEqual(bfres[p80:p80 + 0x18], bytes(0x18), label)
+
+        ranges.sort()
+        for a, b in zip(ranges, ranges[1:]):
+            if a[1] > b[0]:
+                if '(RT)' not in a[2] and '(RT)' not in b[2] and a[0] == b[0] and a[1] == b[1]:
+                    continue
+                self.fail(f'{label}: overlapping sec0 ranges {a} vs {b}')
+        self.assertLessEqual(ranges[-1][1], sec0_sz, label)
+        bfres_writer.resolve_external_shader_dicts(bfres, ext_strings)
+
+    def test_all_custom_souls_keyring_bosskeys_and_harps_have_disjoint_0x48_runtime_buffers(self):
+        ext_strings = self.read_raw(song_models.SHADER_NAMES)
+        poe = self.read_raw(soul_models.POE_MODEL)
+        for mesh_id in sorted(soul_models.MESH_DONORS):
+            with self.subTest(soul=mesh_id):
+                built, _, _, _ = soul_models.build_soul_model(self.read_raw, mesh_id, poe)
+                self._assert_runtime_slots_and_disjoint_sec0(f'Soul_{mesh_id}', built, ext_strings)
+
+        keys = song_models.shader_keys(ext_strings)
+        kr, _, _ = key_models.well_keyring_model(self.read_raw(key_models.SMALL_KEY_MODEL), keys)
+        self._assert_runtime_slots_and_disjoint_sec0('Keyring_Well', kr, ext_strings)
+
+        bk_native = self.read_raw(key_models.BOSS_KEY_MODEL)
+        for folder in sorted(key_models.BOSS_KEY_SPECS):
+            with self.subTest(boss_key=folder):
+                self._assert_runtime_slots_and_disjoint_sec0(
+                    f'BossKey_{folder}', key_models.boss_key_model(bk_native, keys, folder), ext_strings)
+
+        harp_native = self.read_raw(song_models.HARP_MODEL)
+        for _actor, stem in sorted(song_models.SONG_HARPS.items()):
+            with self.subTest(harp=stem):
+                self._assert_runtime_slots_and_disjoint_sec0(
+                    f'Harp_{stem}', song_models.emblem_harp(harp_native, stem), ext_strings)
 
 
 if __name__ == '__main__':
