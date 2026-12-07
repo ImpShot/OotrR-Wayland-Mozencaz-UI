@@ -171,11 +171,19 @@ class Units(unittest.TestCase):
     def test_biggoron_chain_excluded(self):
         locations = {l for ap, guards, _, _ in NPC_GIFTS for l in ap}
         self.assertFalse(locations & set(EXCLUDED_NPC_LOCATIONS))
+        # The adult trade chain: gifts only through Adult Trading (Anju's Pocket Egg, and with
+        # "Shuffled" each trader's hand-over, a remake event of its own); the egg hatch never.
+        from oot_rando.game.extra_sources import TRADE_EVENTS
         stems = {stem for _, _, stem, _ in NPC_GIFTS}
-        for stem in ('Npc_Goron_Biggoron_Adult', 'SubEvent_GetSwordBigGoron', 'Npc_Hylia_017_Adult',
-                     'Npc_Hylia_053_Adult', 'Npc_Kokiri_Fado_Adult', 'Npc_Hylia_012_Adult', 'Npc_Zora_KingZora_adult',
-                     'Npc_Hylia_045_Adult', 'Dm_DeathMtTrail_0050', 'Npc_Hylia_049_Adult'):
-            self.assertNotIn(stem, stems)
+        self.assertNotIn('SubEvent_GetSwordBigGoron', stems)
+        trades = {guards[0][len('Souls|'):] for ap, guards, stem, _ in NPC_GIFTS
+                  if stem in ('Npc_Goron_Biggoron_Adult', 'Npc_Hylia_017_Adult', 'Npc_Hylia_053_Adult',
+                              'Npc_Kokiri_Fado_Adult', 'Npc_Hylia_012_Adult', 'Npc_Zora_KingZora_adult',
+                              'Npc_Hylia_045_Adult', 'Dm_DeathMtTrail_0050')}
+        self.assertEqual(trades, set(TRADE_EVENTS) - {'Kak Anju Trade Pocket Cucco'})
+        self.assertEqual(len(TRADE_EVENTS), 9)
+        anju = sorted(ap for ap, _, stem, _ in NPC_GIFTS if stem == 'Npc_Hylia_049_Adult')
+        self.assertEqual(anju, [(), ('Kak Anju as Adult',)])
 
     def test_cutscene_rewards(self):
         from oot_rando.game.extra_sources import EVENT_GIFTS, BOSS_HEARTS
@@ -199,11 +207,16 @@ class Units(unittest.TestCase):
     def test_enabled_sources_and_scope(self):
         values = dict(rando_options.defaults(), tokensanity='dungeons', shuffle_npc_gifts=True)
         sources = enabled_sources(values)
-        self.assertEqual(sources, {'skulltula': 'dungeons', 'npc': 'all'})
+        # Boss heart containers and freestanding heart pieces are shuffled by default.
+        self.assertEqual(sources, {'skulltula': 'dungeons', 'npc': 'all', 'bossheart': 'all',
+                                   'freestanding_heart': 'all', 'biggoron': 'all'})
         self.assertTrue(source_in_scope({'source': 'skulltula', 'folder': 'ForestTemple'}, sources))
         self.assertFalse(source_in_scope({'source': 'skulltula', 'folder': 'KokiriForest'}, sources))
         self.assertFalse(source_in_scope({'source': 'shop', 'folder': 'Market'}, sources))
-        self.assertEqual(enabled_sources(rando_options.defaults()), {})
+        self.assertEqual(enabled_sources(rando_options.defaults()),
+                         {'bossheart': 'all', 'freestanding_heart': 'all', 'biggoron': 'all'})
+        self.assertEqual(enabled_sources(dict(rando_options.defaults(), shuffle_boss_hearts=False,
+                                              shuffle_freestanding_hearts=False, shuffle_biggoron_sword=False)), {})
 
     def test_options_and_yaml(self):
         values = rando_options.preset('everything')

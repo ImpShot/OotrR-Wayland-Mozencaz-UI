@@ -56,7 +56,7 @@ def _run(argv=None):
         return extract_main(argv)
     if command == 'memory':
         from oot_rando.tracker.live_memory import main as memory
-        return memory()
+        return memory(argv)
     if command == 'selftest':
         return selftest(argv)
     if command == 'apworld':

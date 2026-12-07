@@ -172,13 +172,60 @@ def enabled_sources(options):
                                 ('gerudo_card', 'shuffle_gerudo_card', False),
                                 ('song', 'shuffle_song_items', 'song')):
         value = options.get(option, off)
+        if source == 'boss':
+            # Stones and medallions: shuffled unless vanilla (where they go: reward_allowed).
+            value = off if rando_options.boss_rewards_mode(options) == 'vanilla' else True
+        elif source == 'bossheart':
+            # Boss heart containers: their own option (before it, the reward switch).
+            value = rando_options.boss_hearts_shuffled(options) or off
         if value != off:
             result[source] = value if value in ('dungeons', 'overworld') else 'all'
+    # Freestanding pieces of heart: their own option (before it, the freestanding items).
+    if rando_options.freestanding_hearts_shuffled(options):
+        result[FREESTANDING_HEART] = 'all'
+    # Trade quests: their own options, whatever the NPC gifts and quest rewards switches.
+    if options.get('shuffle_child_trade', 'vanilla') == 'shuffle':
+        result['child_trade'] = 'all'
+    if options.get('shuffle_child_trade', 'vanilla') == 'shuffle' or options.get('shuffle_quest_rewards'):
+        # With the quest rewards (as before), kept at Zelda while Child Trading is vanilla and the
+        # gate closed (kept_for_child_trade); shuffled with Child Trading or an open gate.
+        result['zelda_letter'] = 'all'
+    if options.get('adult_trade', 'vanilla') in rando_options.ADULT_TRADE_SHUFFLED:
+        result['adult_trade'] = 'all'
+    if options.get('adult_trade', 'vanilla') == 'shuffle':
+        result['adult_trades'] = 'all'     # every trader's hand-over (extra_sources.TRADE_EVENTS)
+    if rando_options.biggoron_sword_shuffled(options):
+        result['biggoron'] = 'all'
     return result
 
 
+# Trade quest checks (by their AP location): the family deciding whether they are shuffled.
+TRADE_FAMILIES = {'HC Malon Egg': 'child_trade', 'HC Zeldas Letter': 'zelda_letter',
+                  'Kak Anju as Adult': 'adult_trade', 'DMT Biggoron': 'biggoron'}
+
+
+# Source key of the freestanding pieces of heart in :func:`enabled_sources` (their entries keep
+# the source 'freestanding'; :func:`source_family` tells them apart by their vanilla item).
+FREESTANDING_HEART = 'freestanding_heart'
+
+
+def source_family(entry):
+    source = entry.get('source', 'chest')
+    ap = list(entry.get('ap') or ())
+    if source in ('npc', 'quest') and len(ap) == 1 and ap[0] in TRADE_FAMILIES:
+        return TRADE_FAMILIES[ap[0]]
+    guards = list(entry.get('guards') or ())
+    if source == 'npc' and not ap and guards and guards[0].startswith('Souls|'):
+        from oot_rando.game.extra_sources import TRADE_EVENTS
+        if guards[0][len('Souls|'):] in TRADE_EVENTS:
+            return 'adult_trades'
+    if source == 'freestanding' and entry.get('vanilla') == 'Piece of Heart':
+        return FREESTANDING_HEART
+    return source
+
+
 def source_in_scope(entry, sources):
-    scope = sources.get(entry.get('source', 'chest'))
+    scope = sources.get(source_family(entry))
     if scope is None:
         return False
     if scope == 'dungeons':
@@ -431,6 +478,10 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 for _location in _region.get('locations', {}):
                     if _location not in KEY_FREE_SPOTS:
                         location_requirements.setdefault(_location, set()).add(_small_key(_folder))
+    if options.get('adult_trade', 'vanilla') == 'shuffle':
+        # Every trader gives a random item: the sword only comes for a found Claim Check (the AP
+        # rule's vanilla trade path no longer exists).
+        location_requirements.setdefault('DMT Biggoron', set()).add('Claim Check')
     logic = Logic(data, settings, souls['exit_requirements'], location_requirements)
     relevant = set(logic.referenced) | set(souls['items'])
 
@@ -631,6 +682,14 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         logic.virtual.pop(name, None)
         base.pop(name, None)
     # --- item pool ------------------------------------------------------------
+    # Adult trade (Vanilla Reduced, Pocket Cucco and Claim Check): Anju's check stands for the
+    # first shuffled trade item instead of the Pocket Egg (the quest picks up from it in game).
+    trade_items = rando_options.adult_trade_items(options)
+    anju_shuffled = False
+    for gid, entry in shuffled.items():
+        if trade_items and source_family(entry) == 'adult_trade':
+            entry['vanilla'] = trade_items[0]
+            anju_shuffled = True
     pool = []
     for gid, entry in shuffled.items():
         item = entry['vanilla']
@@ -662,6 +721,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     # (then other filler) out so that the pool matches the shuffled checks.
     pool.extend(sorted(ring_keys.values()))
     pool.extend(souls['items'])
+    # Adult trade start items beyond the one Anju's check stands for (Pocket Cucco and Claim Check).
+    pool.extend(trade_items[1:] if anju_shuffled else [])
     pool = balance_pool(pool, len(shuffled), removable)
     pool = apply_item_pool(pool, options['item_pool_value'], relevant,
                            never_extra=set(ring_keys.values()) | set(souls['items']))
@@ -724,6 +785,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             continue
         if rule != 'keysanity':
             restricted_dungeon[item] = (rule, item[item.index('(') + 1:-1])
+    if rando_options.boss_rewards_mode(options) not in ('vanilla', 'anywhere'):
+        # Stones and medallions bound to a zone (reward_rule): placed first, and kept in their own
+        # world in a multiworld (bridge.PlayerWorld.local_only).
+        for entry in shuffled.values():
+            if entry['source'] == 'boss' and entry['vanilla'] in pool:
+                restricted_dungeon[entry['vanilla']] = ('reward', REWARD_DUNGEON.get(entry['vanilla']))
     progression = [i for i in pool if i in relevant]
     if len(progression) > len(logic_locations):
         raise FillError(f'{len(progression)} progression items for {len(logic_locations)} chests in logic: '
@@ -740,11 +807,14 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         return canonical_cache[key]
 
     castle_junk_set = set(castle_junk)
+    reward_allowed = reward_rule(rando_options.boss_rewards_mode(options), shuffled, castle_junk_set, folder_dungeon)
     castle_skipped = bool(options.get('skip_child_zelda'))
 
     def allowed(item, gid):
         if gid in castle_junk_set:
             return item == CASTLE_JUNK
+        if not reward_allowed(item, gid):
+            return False
         rule, dungeon = restricted_dungeon.get(item, (None, None))
         if rule == 'dungeon' and folder_dungeon[gid] != dungeon:
             return False
@@ -914,6 +984,10 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                 target = substitute(placed[gid], accept=lambda item: allowed(item, gid))
                 if target is not None:
                     placed[gid] = target
+        wanted = test_placements()
+        if wanted:
+            for line in apply_test_placements(placed, shuffled, wanted):
+                report(line)
         # --- independent verification -----------------------------------------
         child_missing = child_door_missing(c, placed)
         if child_missing:
@@ -1066,6 +1140,60 @@ def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_fores
     return result
 
 
+# Dungeon rewards (``shuffle_boss_rewards``): each stone and medallion's own dungeon ("Own
+# Dungeon"); the Light Medallion's is the Temple of Time (its ``ToT`` locations).
+REWARD_DUNGEON = {'Kokiri Emerald': 'Deku Tree', 'Goron Ruby': 'Dodongos Cavern', 'Zora Sapphire': 'Jabu Jabus Belly',
+                  'Forest Medallion': 'Forest Temple', 'Fire Medallion': 'Fire Temple',
+                  'Water Medallion': 'Water Temple', 'Shadow Medallion': 'Shadow Temple',
+                  'Spirit Medallion': 'Spirit Temple', 'Light Medallion': 'Temple of Time'}
+TEMPLE_OF_TIME_PREFIX = 'ToT '
+
+
+def reward_rule(mode, shuffled, junk, folder_dungeon):
+    """``allowed(item, gid)`` for the stones and medallions of the shuffled reward spots.
+
+    A reward spot (source ``boss``: the bosses, Rauru) counts as inside its dungeon, Rauru's as the
+    Temple of Time. ``reward``: rewards and reward spots only together; with an adult start Rauru's
+    spot holds junk, his Light Medallion then goes anywhere but a reward spot.
+    """
+    spots = {g: e for g, e in shuffled.items() if e['source'] == 'boss'}
+    rewards = {e['vanilla'] for e in spots.values()}
+    if mode in ('vanilla', 'anywhere') or not rewards:
+        return lambda item, gid: True
+    in_play = {e['vanilla'] for g, e in spots.items() if g not in junk}
+    home = {e['vanilla']: g for g, e in spots.items()}
+
+    def temple_of_time(gid):
+        return any(name.startswith(TEMPLE_OF_TIME_PREFIX) for name in shuffled[gid].get('ap', ()))
+
+    tot_spots = [g for g in shuffled if g not in junk and temple_of_time(g)]
+
+    def dungeon_of(gid):
+        if gid in spots:   # a boss room, or Rauru (Temple of Time)
+            vanilla = spots[gid]['vanilla']
+            return REWARD_DUNGEON.get(vanilla) or folder_dungeon.get(gid)
+        return 'Temple of Time' if temple_of_time(gid) else folder_dungeon.get(gid)
+
+    def allowed(item, gid):
+        if mode == 'reward':
+            if item in in_play:
+                return gid in spots
+            return gid not in spots
+        if item not in rewards:
+            return True
+        place = dungeon_of(gid)
+        if mode == 'dungeon':
+            if item == 'Light Medallion' and home.get(item) in junk and not tot_spots:
+                return True   # adult start, no Temple of Time location shuffled: anywhere
+            return place == REWARD_DUNGEON[item]
+        if mode == 'any_dungeon':
+            return place is not None and place != 'Temple of Time'
+        if mode == 'overworld':
+            return place is None or place == 'Temple of Time'
+        return True
+    return allowed
+
+
 def _dungeon_name(folder):
     return FOLDER_DUNGEON.get(folder)
 
@@ -1154,6 +1282,48 @@ def _underwater(entry):
 def _spot_actor(actor, entry):
     """``actor``, in its glowing form when the spot lies under water (``game/underwater.py``)."""
     return underwater_actor(actor) if _underwater(entry) else actor
+
+
+# Team test seeds only: ``OOTRR_TEST_PLACE="DMT Great Fairy Reward=Heart Container"`` (several
+# separated by ";") swaps each item onto that location after the fill, from wherever the fill
+# put it; the seed is then verified as usual. Never set for a real seed.
+TEST_PLACE_ENV = 'OOTRR_TEST_PLACE'
+TEST_FILLER = __import__('re').compile(r'Rupee|Arrows|^Bombs \(|^Deku (Nuts|Seeds|Stick)')
+
+
+def test_placements(environ=None):
+    """[(location, item)] asked for in the environment ([] when unset)."""
+    import os
+    text = ((environ if environ is not None else os.environ).get(TEST_PLACE_ENV) or '').strip()
+    wanted = []
+    for part in filter(None, (p.strip() for p in text.split(';'))):
+        location, sep, item = part.partition('=')
+        if not sep or not location.strip() or not item.strip():
+            raise FillError(f'{TEST_PLACE_ENV}: write "Location=Item"')
+        wanted.append((location.strip(), item.strip()))
+    return wanted
+
+
+def apply_test_placements(placed, shuffled, wanted):
+    """Swap each wanted item onto its location in ``placed``. Returns the lines to report."""
+    lines = []
+    for location, item in wanted:
+        target = next((g for g in sorted(shuffled) if check_name(shuffled[g], g) == location), None)
+        if target is None:
+            raise FillError(f'Test placement: "{location}" is not a shuffled location with these options')
+        if placed.get(target) != item:
+            source = next((g for g in sorted(shuffled) if g != target and placed.get(g) == item), None)
+            if source is None:
+                # Not in this seed (a gold rupee…): it replaces a minor item elsewhere, which
+                # takes the location's own item, so nothing that matters is lost.
+                source = next((g for g in sorted(shuffled) if g != target
+                               and TEST_FILLER.search(str(placed.get(g) or ''))), None)
+                if source is None:
+                    raise FillError(f'Test placement: no "{item}" in this seed and no minor item to replace')
+                placed[source] = item
+            placed[target], placed[source] = placed[source], placed[target]
+        lines.append(f'TEST SEED: {item} placed at {location}.')
+    return lines
 
 
 def _result(data, logic, options, matches, shuffled, placed, natives, sphere_of, spheres, souls,

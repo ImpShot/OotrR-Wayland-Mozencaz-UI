@@ -224,6 +224,28 @@ class GameFlows(unittest.TestCase):
         self.assertEqual(events['RandoGreatFairyGiven'].data.nxt.v.name, reward)
         self.assertEqual(events[reward].data.entry_point_name, 'GetPouchContentByActorName')
 
+    def test_great_fairy_gauge_get_only_for_her_own_reward(self):
+        # 05/12: a heart container through the fairy's gauge get never ended (soft lock).
+        gauged = 0
+        for name, reward, actor in s.GREAT_FAIRIES:
+            with self.subTest(name):
+                source = self.read(s.fairy_flow(name))
+                vanilla = self.chart(s._fairy_reward_flag(name, reward, actor)(source)[0])[reward]
+                if vanilla.data.entry_point_name not in s.FAIRY_GAUGE_ENTRIES:
+                    continue
+                gauged += 1
+                flow = s._Chart(source)
+                gift = flow.event(reward, 'SubFlowEvent')
+                gift.data.params.data = {'ActorName': 'Item_Heart_Container'}
+                flow.expected[reward] = {'ActorName': 'Item_Heart_Container'}
+                placed, _ = flow.write()
+                raw, report = s._fairy_reward_flag(name, reward, actor)(placed)
+                given = self.chart(raw)[reward]
+                self.assertEqual(given.data.entry_point_name, s.FAIRY_PLAIN_GET)
+                self.assertEqual(given.data.res_flowchart_name, 'Dm_SY_GetInEvent')
+                self.assertEqual(report['plain_get'], 'Item_Heart_Container')
+        self.assertGreaterEqual(gauged, 2)            # Wisdom and Courage at least
+
     def test_great_fairy_flags_unique(self):
         self.assertEqual(len(s.great_fairy_saved_flags()), 6)
 
@@ -565,6 +587,21 @@ class GameFlows(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.dampe_first_race_until_prize(raw)
         self.assertEqual(s.dampe_saved_flags(), {s.DAMPE_FIRST_PRIZE: False})
+
+    def test_potion_shop_bug_tutorial_never_traps(self):
+        # 07/12: the shuffled bottle left Link without one, and the door waited for the bug.
+        source = self.read(s.POTION_FLOW)
+        raw, report = s.potion_bug_tutorial_optional(source)
+        events = self.chart(raw)
+        self.assertEqual(report['started'], False)
+        self.assertEqual(events['Event37'].data.nxt.v.name, 'Event69')       # Started never set
+        self.assertEqual(events['Event69'].data.nxt.v.name, 'Event58')       # Cleared, then Complete
+        self.assertEqual(events['Event58'].data.nxt.v.name, 'Event76')
+        door = events['Event60']
+        self.assertEqual({k: v.v.name for k, v in door.data.cases.items()}, {0: 'Event5', 1: 'Event58'})
+        self.check_kept(source, raw)
+        with self.assertRaises(ValueError):
+            s.potion_bug_tutorial_optional(raw)
 
     def test_kokiri_exit_guard_lowers_wall_after_deku_tree(self):
         # 16/11: Zelda met before the Deku Tree, the guard's last schedule state hid the

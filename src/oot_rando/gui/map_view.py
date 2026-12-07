@@ -19,7 +19,10 @@ the first time the area is opened (tracker/map_images.py); a dungeon shows one f
 (floor buttons), each check on the floor it was placed on (map_model.assign_floors). Any area
 whose map cannot be read keeps a plain grid at true relative positions (top-down: x across, z down).
 """
+import math
 import os
+import threading
+import time
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -37,6 +40,7 @@ SQUARE = 15          # pixels, whatever the zoom: markers stay readable
 TILE = 22            # a marker with a game icon: the icon on a tile of its status colour
 CARD_TILE = 26       # the icons in the hover card and the pinned column
 GRID_METRES = 10
+LINK_ARROW = 44     # pixels: the game's player arrow (its point fills about half the picture)
 
 
 class MapView:
@@ -79,7 +83,11 @@ class MapView:
         self.linking = None              # pin editor: a listed logic row waiting for its twin's pin
         from oot_rando.tracker import check_twins
         self.twins = check_twins.Twins()
+        self.live_where = None           # Link right now (live_memory.where), from the reader thread
+        self.live_shown = None           # the reading the Link marker was drawn from
+        self.live_stale = None           # (map, pos) just after a map change: the old position
         self.build()
+        self.start_live()
 
     # ---- layout --------------------------------------------------------------------------
     def build(self):
@@ -181,7 +189,8 @@ class MapView:
             self.reload()
         elif age_changed:
             self.toggle_age()
-        if place and place != self.followed_map and self.auto_location.get():
+        if place and place != self.followed_map and self.auto_location.get() and self.live_where is None:
+            # (With the game read live, live_tick follows Link at once; the save lags behind.)
             self.followed_map = place                   # Link went elsewhere: the map follows him
             if self.follow_map(place):
                 return
@@ -649,8 +658,138 @@ class MapView:
             self.draw_marker(marker, view)
         self.draw_floor_column(view, floor)
         self.draw_world_button()
+        self.draw_link(view)
         if self.hover is not None:
             self.draw_card(self.hover, view)
+
+    # ---- Link, live (tracker/live_memory.where) -----------------------------------------------
+    LIVE_PERIOD = 0.1                 # seconds between readings while the game answers
+    LIVE_RETRY = 3.0                  # seconds between attempts while it does not
+    FRAME_MS = 16                     # the marker glides between readings at about 60 frames a second
+    GLIDE = 0.25                      # share of the way to the latest reading covered each frame
+    SNAP_METRES = 12.0                # a longer jump (a warp, a loading zone) is not glided
+
+    def start_live(self):
+        """Read Link's position from the running game (Longshot / an emulator) in the background."""
+        from oot_rando.tracker import live_memory
+        if not live_memory.supported():
+            return
+
+        def run():
+            data = None
+            while not getattr(self.app, 'closed', False):
+                try:
+                    data = data or live_memory.LiveGameData()
+                    self.live_where = data.where()
+                    pause = self.LIVE_PERIOD
+                except Exception:                   # noqa: BLE001 - game closed, loading, no save…
+                    self.live_where = None
+                    pause = self.LIVE_RETRY
+                time.sleep(pause)
+        self.link_glide = None           # (map, x, z, rot) drawn now, gliding towards the reading
+        threading.Thread(target=run, name='map-live-link', daemon=True).start()
+        self.canvas.after(250, self.live_tick)
+
+    def live_map(self, where):
+        """The map of this list that shows ``where`` (its Banc map, or that area at the shown age)."""
+        place = where and where.get('map')
+        if not place:
+            return None
+        names = [name for name, _, _ in self.maps]
+        for name in (place, self.into.get(place), self.for_age(place) if names else None):
+            if name and name in names:
+                return name
+        return None
+
+    def live_tick(self):
+        if getattr(self.app, 'closed', False):
+            return
+        try:
+            where = self.live_where
+            if where is not self.live_shown:
+                previous, self.live_shown = self.live_shown, where
+                if where and previous and where.get('map') != previous.get('map'):
+                    # The map name changes a moment before the position: hide the old one.
+                    self.live_stale = (where.get('map'), where.get('pos'))
+                place = self.live_map(where)
+                if (place and place != self.current and self.auto_location.get()
+                        and where.get('map') != self.followed_map):
+                    self.followed_map = where.get('map')
+                    self.follow_map(where['map'])       # draws the new map, Link included
+            if self.current and self.glide():
+                view = self.views.get(self.current)      # as last drawn: no background lookup each frame
+                self.draw_link(view if view is not None else self.view())
+        except tk.TclError:
+            return
+        self.canvas.after(self.FRAME_MS, self.live_tick)
+
+    def glide(self):
+        """Move the drawn Link a step towards the latest reading. True when he moved (or appeared,
+        or went away): the marker needs drawing again."""
+        where = self.live_where
+        if not where or not where.get('pos'):
+            changed, self.link_glide = self.link_glide is not None, None
+            return changed
+        x, _, z = where['pos']
+        rot = where.get('rot') or 0.0
+        drawn = self.link_glide
+        if drawn is None or drawn[0] != where.get('map') or math.hypot(x - drawn[1], z - drawn[2]) > self.SNAP_METRES:
+            self.link_glide = (where.get('map'), x, z, rot)
+            return True
+        _, dx, dz, drot = drawn
+        turn = (rot - drot + 180.0) % 360.0 - 180.0       # the short way round
+        step = (dx + (x - dx) * self.GLIDE, dz + (z - dz) * self.GLIDE, drot + turn * self.GLIDE)
+        if math.hypot(step[0] - dx, step[1] - dz) < 0.005 and abs(turn) < 0.5:
+            return False                                   # settled: nothing to redraw
+        self.link_glide = (where.get('map'),) + step
+        return True
+
+    def draw_link(self, view):
+        """Link on the map shown: the game's own red player arrow, turned the way he faces (a
+        green dot while the arrow is not read from the game yet), where :meth:`glide` has him."""
+        where, drawn = self.live_where, getattr(self, 'link_glide', None)
+        if (not where or not where.get('pos') or drawn is None or self.live_map(where) != self.current
+                or self.editing.get()):
+            self.canvas.delete('link')
+            return
+        if self.live_stale and self.live_stale == (where.get('map'), where.get('pos')):
+            self.canvas.delete('link')
+            return
+        self.live_stale = None
+        _, x, z, rot = drawn
+        sx, sy = view.to_screen(x, z)
+        # Facing (degrees, -180..180): forward is (-sin, -cos) in (x, z), checked against a walk
+        # (07/12); the arrow points up, so it turns -rot degrees clockwise.
+        angle = -round(rot / 5) * 5 % 360
+        arrow = self.ui_photo(('player', LINK_ARROW, angle),
+                              lambda: turned(self.art('MapIconPlayer_01', (LINK_ARROW, LINK_ARROW)), angle))
+        shadow = arrow and self.ui_photo(('player-sh', LINK_ARROW, angle), lambda: turned(
+            self.art('MapIconPlayerSh_00', (LINK_ARROW, LINK_ARROW), (0, 0, 0, 150)), angle))
+        items = self.canvas.find_withtag('link')
+        kinds = [self.canvas.type(i) for i in items]
+        wanted = (['image', 'image'] if shadow else ['image']) if arrow else ['oval']
+        if kinds != wanted:                     # first drawing, or the art just arrived: rebuild
+            self.canvas.delete('link')
+            if arrow is not None:
+                if shadow is not None:
+                    self.canvas.create_image(sx + 1, sy + 2, image=shadow, tags='link')
+                self.canvas.create_image(sx, sy, image=arrow, tags='link')
+            else:
+                r = 7
+                self.canvas.create_oval(sx - r, sy - r, sx + r, sy + r, fill='#2fb344', outline='#ffffff',
+                                        width=2, tags='link')
+            self.canvas.tag_raise('link')
+            return
+        if arrow is None:                       # the dot: just moved
+            r = 7
+            self.canvas.coords(items[0], sx - r, sy - r, sx + r, sy + r)
+            return
+        if shadow is not None:
+            self.canvas.coords(items[0], sx + 1, sy + 2)
+            self.canvas.itemconfigure(items[0], image=shadow)
+        self.canvas.coords(items[-1], sx, sy)
+        self.canvas.itemconfigure(items[-1], image=arrow)
+        self.canvas.tag_raise('link')
 
     def recheck(self):
         self.waiting = False
@@ -1031,7 +1170,7 @@ class MapView:
         key = item_picker.item_of(self.notes.get(check.id))
         if key:
             return item_picker.PREFIX + key
-        if check.category in mm.INSPECTABLE_CATEGORIES:   # not set yet: a plain blue square (Ryan, 01/12)
+        if mm.is_inspectable(check.category, check.name):   # not set yet: a plain blue square (Ryan, 01/12)
             return UNSET
         return self.icon_of(check.area, check.name, check.category)
 
@@ -1367,11 +1506,11 @@ class MapView:
                 cy = y + CARD_TILE / 2 + (index // per_row) * (CARD_TILE + gap)
                 picked = item_picker.item_of(self.notes.get(row['id']))
                 status = mm.check_status(row, self.states.get(row['id'], {}),
-                                         () if picked else mm.INSPECTABLE_CATEGORIES)
+                                         () if picked else mm.INSPECTABLE)
                 area = next((p.get('area') for p in row.get('places') or () if p.get('area')), '')
                 if picked:
                     icon = item_picker.PREFIX + picked
-                elif row.get('category') in mm.INSPECTABLE_CATEGORIES:
+                elif mm.is_inspectable(row.get('category'), row.get('name')):
                     icon = UNSET                         # not set yet: a plain blue square
                 else:
                     icon = self.icon_of(area, row.get('name', ''), row.get('category', ''))
@@ -1670,7 +1809,7 @@ class MapView:
         inside = self.card_at(event)
         if inside is not None and not self.editing.get():
             if inside[0] == 'tile':                      # right-click an icon: tick it too
-                if inside[1].category in mm.INSPECTABLE_CATEGORIES:   # a shop shelf: pick its item too
+                if mm.is_inspectable(inside[1].category, inside[1].name):   # a shop shelf: pick its item too
                     self.item_menu(inside[1], event)
                 else:
                     self.toggle(inside[1].id)
@@ -1693,7 +1832,7 @@ class MapView:
             return
         if len(marker.checks) == 1:                      # right-click a square: tick it (notes: the card's button)
             check = marker.checks[0]
-            if check.category in mm.INSPECTABLE_CATEGORIES:   # a shop shelf…: what is on it, too
+            if mm.is_inspectable(check.category, check.name):   # a shop shelf…: what is on it, too
                 self.item_menu(check, event)
                 return
             self.toggle(check.id)

@@ -80,11 +80,20 @@ OPTION_COPY = {
     'progressive_strict': ('Require the previous level for each upgrade', 'Always on: an upgrade never skips a level. Kept for older settings.'),
     'shopsanity': ('Items shuffled per shop', 'Shuffled items cost 10 rupees. One copy of the required purchases stays available; masks are kept.'),
     'tokensanity': ('Gold Skulltulas', 'Skulltulas give a shuffled reward; their tokens can be elsewhere.'),
-    'shuffle_freestanding_items': ('Freestanding items', 'Includes rupees, hearts and heart pieces lying in the world.'),
+    'shuffle_freestanding_items': ('Freestanding rupees and hearts', 'Rupees and hearts lying in the world.'),
+    'shuffle_freestanding_hearts': ('Shuffle freestanding heart pieces', 'The pieces of heart lying in the world get '
+                                    'an item of the pool instead.'),
     'shuffle_npc_gifts': ('Character gifts and minigames', 'Shuffles the supported rewards of characters and minigames.'),
-    'shuffle_boss_rewards': ('Boss and dungeon rewards', 'Shuffles spiritual stones, medallions and heart containers. The game scenes are kept.'),
+    'shuffle_child_trade': ('Child Trading', 'The Weird Egg and Zelda\'s Letter. Masks stay vanilla.'),
+    'adult_trade': ('Adult Trading', 'The Pocket Egg to Claim Check trade sequence.'),
+    'adult_trade_count': ('Trade item shuffled', 'Counted from the end of the sequence (1: Claim Check).'),
+    'shuffle_biggoron_sword': ("Shuffle Biggoron's Sword", 'Biggoron gives a random item for the Claim Check.'),
+    'shuffle_boss_rewards': ('Dungeon rewards', 'Where the Spiritual Stones and Medallions can appear. The game scenes '
+                             'are kept.'),
+    'shuffle_boss_hearts': ('Shuffle boss heart containers', 'The heart container each boss leaves gets an item of the '
+                            'pool instead.'),
     'shuffle_great_fairies': ('Great fairy rewards', 'Shuffles spells, magic and defense upgrades.'),
-    'shuffle_quest_rewards': ('Main quest rewards', 'Includes the ocarinas, Zelda\'s Letter (with a shuffled child trade quest), the Light Arrows, the Biggoron Sword and Ruto\'s Letter. Songs follow the Songs setting.'),
+    'shuffle_quest_rewards': ('Main quest rewards', 'Includes the two ocarinas, the Light Arrows, the Fire Arrows (Lake Hylia sun) and Ruto\'s Letter. Zelda\'s Letter follows Child Trading, the Biggoron Sword its own checkbox, songs the Songs setting.'),
     'shuffle_pots': ('Pots', 'The first reward is shuffled. Once picked up, the pot goes back to its vanilla loot.'),
     'shuffle_crates': ('Crates', 'The first reward is shuffled. Later pickups use the vanilla loot.'),
     'shuffle_beehives': ('Beehives', 'The first reward is shuffled. Later pickups use the vanilla loot.'),
@@ -168,8 +177,11 @@ OPTION_TIPS = {
                             'the shuffle as filler, never required to finish.',
     'tokensanity': 'Each gold skulltula gives a shuffled item instead of its token, and the tokens are placed '
                    'elsewhere. Dungeons / Overworld: only the skulltulas of that part of the world.',
-    'shuffle_freestanding_items': 'Rupees, hearts and heart pieces lying on the ground give shuffled items. '
-                                  'Dungeons / Overworld: only those of that part of the world.',
+    'shuffle_freestanding_items': 'Rupees and hearts lying on the ground give shuffled items. Dungeons / '
+                                  'Overworld: only those of that part of the world.',
+    'shuffle_freestanding_hearts': 'On: the pieces of heart lying on the ground are shuffled anywhere, as the '
+                                   'chests are (on by default). Off: they stay where they are. Pieces from chests, '
+                                   'characters, minigames and scrubs follow those settings.',
     'shuffle_scrubs': 'Business scrubs that sell one item (stick and nut upgrades, two heart pieces) sell a '
                       'shuffled item. The scrub still announces its vanilla item; you get the placed one. '
                       'Low price: 10 rupees. Remake price: 40 and 100 rupees (100 needs the Adult\'s Wallet). '
@@ -179,10 +191,42 @@ OPTION_TIPS = {
                   'the logic stays on sale, except with "Whole shops": every slot is shuffled and refills '
                   'come from the world. The mask shop is kept.',
     'shuffle_npc_gifts': 'Rewards given by characters and minigames (the supported ones) are shuffled.',
-    'shuffle_quest_rewards': 'The big story rewards are shuffled: ocarinas, Zelda\'s Letter (the child trade '
-                             'quest is shuffled with it), the Light Arrows, the Biggoron Sword and Ruto\'s Letter (the bottle in Lake Hylia).',
-    'shuffle_boss_rewards': 'Spiritual stones, medallions and boss heart containers are shuffled. The scenes '
-                            'still play.',
+    'shuffle_child_trade': 'Vanilla: Malon gives the Weird Egg, which hatches into the chicken, and Zelda gives '
+                           'her letter. Shuffled: the Weird Egg and Zelda\'s Letter are shuffled, and Malon and '
+                           'Zelda give random items; the egg still hatches into the chicken wherever you find it. '
+                           'The masks stay vanilla (the Happy Mask Shop opens when the Kakariko guard sees the '
+                           'letter). To be validated in game.',
+    'adult_trade': 'Vanilla: every trade item at its usual character, vanilla timers, no warping with a timed '
+                   'item. Vanilla Reduced: one trade item, chosen by the counter, is shuffled; the cucco lady '
+                   'gives a random item, and once you find that trade item you carry on from its next '
+                   'character like normal (the found item never spoils; the rest keeps the vanilla timers). '
+                   'Pocket Cucco and Claim Check: those two are shuffled; the cucco lady gives a random item and '
+                   'the Claim Check goes straight to Biggoron. Shuffled: every trade item is shuffled and every '
+                   'trade is a check, in any order (show each item to its character); no timers, and you can '
+                   'warp while holding them. To be validated in game.',
+    'adult_trade_count': 'With Vanilla Reduced: which trade item is shuffled, counted from the end of the '
+                         'sequence. 1: Claim Check, 2: Eyedrops, 3: Eyeball Frog, 4: Prescription, 5: Broken '
+                         'Sword, 6: Poacher\'s Saw, 7: Odd Potion, 8: Odd Mushroom, 9: Cojiro, 10: Pocket Egg.',
+    'shuffle_biggoron_sword': 'On (default): Biggoron gives a random item for the Claim Check, and his sword is '
+                              'shuffled somewhere in the game. Off: the sword stays his reward for the Claim Check.',
+    'shuffle_quest_rewards': 'The big story rewards are shuffled: the Fairy Ocarina (Saria), the Ocarina of Time, '
+                             'the Light Arrows, the Fire Arrows (Lake Hylia sun) and Ruto\'s Letter (the bottle in Lake '
+                             'Hylia). Not included: Zelda\'s Letter follows Child Trading (with Child Trading vanilla '
+                             'it stays with Zelda, unless the Kakariko gate opens without it), the Biggoron Sword '
+                             'follows its own checkbox, the adult trade items Adult Trading, and songs the Songs setting.',
+    'shuffle_boss_rewards': 'Where the Spiritual Stones and Medallions can appear.\n'
+                            'Vanilla Locations: as in the game.\n'
+                            'Dungeon Reward Locations: given by the bosses (and Rauru), but not necessarily the '
+                            'boss\'s own reward. In a multiworld they only appear in their own world.\n'
+                            'Own Dungeon: each one in its own dungeon, not necessarily on the boss. The Light '
+                            'Medallion appears in the Temple of Time.\n'
+                            'Overworld Only: only outside the dungeons.\n'
+                            'Any Dungeon: only inside the dungeons.\n'
+                            'Anywhere: anywhere in the world.\n'
+                            'Getting the last medallion needed for the burning of Kakariko while in Kakariko: the scene '
+                            'plays once you leave and come back (or go in and out of a building).',
+    'shuffle_boss_hearts': 'On: the heart container each boss leaves is shuffled, as the chests are (on by default). '
+                           'Off: each boss leaves its own heart container.',
     'shuffle_great_fairies': 'The great fairies give shuffled items instead of spells, magic and defense.',
     'shuffle_pots': 'The first item of each pot is shuffled. Once picked up, the pot gives its vanilla loot again.',
     'shuffle_crates': 'The first item of each crate is shuffled, then its vanilla loot.',
@@ -260,7 +304,8 @@ SETTING_GROUPS = (
       'shuffle_master_sword', 'shuffle_gerudo_card', 'shuffle_remake_items', 'blue_fire_arrows',
       'fake_item_traps', 'fill_hardness']),
     ('Shuffled locations', 'Where items can be found.',
-     ['shuffle_chests', 'chest_matching', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
+     ['shuffle_chests', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'chest_matching', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
+      'shuffle_child_trade', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
       'shuffle_quest_rewards', 'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_song_items',
       'shopsanity', 'shuffle_scrubs']),
     ('Pots, crates and scenery', 'The first item of each source is shuffled, then the vanilla loot.',
@@ -1404,6 +1449,7 @@ class Application(PartiesPage):
                 var.trace_add('write', lambda *args: self.sync_categories())
         self.keep_big_poes_apart()
         self.keep_goal_counts_relevant()
+        self.keep_trade_count_relevant()
         self.show_setting_group(groups[0][0])
         self.apply_full(rando_options.preset('ap_defaults'), enable=True)
 
@@ -2415,6 +2461,29 @@ class Application(PartiesPage):
         self.refresh_goal_counts = refresh
         refresh()
 
+    def keep_trade_count_relevant(self):
+        """Adult Trading: its counter row only with Vanilla Reduced."""
+        record_name = 'adult_trade_count'
+
+        def refresh(*args):
+            record = self.setting_rows.get(record_name)
+            variable = self.full_vars.get('adult_trade')
+            if record is None or variable is None:
+                return
+            if variable.get() == 'reduced':
+                for widget in record.pop('trade_hidden', ()):
+                    if widget.winfo_exists():
+                        widget.grid()
+            elif 'trade_hidden' not in record:
+                parent, row = record['parent'], record['row']
+                record['trade_hidden'] = parent.grid_slaves(row=row) + parent.grid_slaves(row=row + 1)
+                for widget in record['trade_hidden']:
+                    widget.grid_remove()
+        if 'adult_trade' in self.full_vars:
+            self.full_vars['adult_trade'].trace_add('write', refresh)
+        self.refresh_trade_count = refresh
+        refresh()
+
     def full_value(self, option):
         return self.full_vars[option.name].get()
 
@@ -3196,7 +3265,7 @@ class Application(PartiesPage):
         for container in containers:
             old = self.tracker_trees.get(container)
             selected = ()
-            had_focus = bool(old and old.winfo_exists() and self.root.focus_get() == old)
+            had_focus = bool(old and old.winfo_exists() and self.focused() == old)
             if old and old.winfo_exists():
                 self.tracker_scroll[container] = old.yview()[0]
                 selected = old.selection()
@@ -3539,6 +3608,14 @@ class Application(PartiesPage):
         self.hotkey_thread.start()
 
 
+    def focused(self):
+        """The widget with the keyboard focus, or None. Tk's ``focus_get`` raises KeyError
+        ('popdown') while a dropdown list is open (07/12)."""
+        try:
+            return self.root.focus_get()
+        except (KeyError, tk.TclError):
+            return None
+
     def poll(self):
         if self.closed:
             return
@@ -3615,7 +3692,10 @@ class Application(PartiesPage):
                             self.error(error)
         except queue.Empty:
             pass
-        self._schedule_after(100, self.poll)
+        finally:
+            # One failing message must not stop the pump: generation, tracker and updates
+            # all report through it (07/12: a Tk focus error left a seed "generating" forever).
+            self._schedule_after(100, self.poll)
 
     def save_extra_emulators(self):
         text = self.extra_emulators.get().strip()

@@ -1,4 +1,5 @@
-"""Developer check: build seeds with the counted bridge / Ganon's Boss Key goals, then verify them.
+"""Developer check: build seeds with the counted bridge / Ganon's Boss Key goals and the trade quests,
+then verify them.
 
 Writes each seed under ``build/goal_check/<name>`` (git-ignored) and replays it with
 ``randomizer.verify``. Prints one line per seed; any failure prints its traceback.
@@ -18,6 +19,11 @@ CASES = {
     'random-overworld': {'bridge': 'random', 'shuffle_ganon_bosskey': 'overworld'},
     'hearts-hearts': {'bridge': 'hearts', 'bridge_hearts': 8, 'shuffle_ganon_bosskey': 'hearts',
                       'ganon_bosskey_hearts': 10, 'shuffle_boss_rewards': True},
+    # Trade quests (patching/trade_quest.py): one found item, then two with Ganon's Boss Key's watcher.
+    'trade-reduced': {'shuffle_child_trade': 'shuffle', 'adult_trade': 'reduced', 'adult_trade_count': 3},
+    'trade-cucco-claim': {'adult_trade': 'cucco_claim', 'shuffle_biggoron_sword': False,
+                          'shuffle_ganon_bosskey': 'medallions', 'ganon_bosskey_medallions': 2},
+    'trade-shuffled': {'shuffle_child_trade': 'shuffle', 'adult_trade': 'shuffle', 'shuffle_npc_gifts': True},
 }
 
 

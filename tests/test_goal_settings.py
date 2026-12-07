@@ -70,9 +70,18 @@ class GoalConditions(unittest.TestCase):
         self.assertEqual(g.goal_text('medallions', 6), '6 Medallions')
         self.assertEqual(g.goal_text('hearts', 1), '1 Heart')
         text = bridge_sign.sign_text(('tokens', 40), ('medallions', 3))
-        self.assertIn('40 Gold Skulltula Tokens', text)
-        self.assertIn("Ganon's Boss Key comes to those who hold 3 Medallions", text)
-        self.assertIn('Shadow and Spirit', bridge_sign.sign_text('vanilla'))
+        flat = ' '.join(text.split())
+        self.assertIn('40 Gold Skulltula Tokens', flat)
+        self.assertIn("Ganon's Boss Key comes to those who hold 3 Medallions", flat)
+        self.assertIn('Shadow and Spirit', ' '.join(bridge_sign.sign_text('vanilla').split()))
+        # 07/12: a 70-character line ran past the box. Short lines, three per page.
+        for sign in (text, bridge_sign.sign_text('vanilla'), bridge_sign.sign_text(('hearts', 20), ('tokens', 100))):
+            pages = sign.split(bridge_sign.PAGE)
+            self.assertLessEqual(len(pages), 2)
+            for page in pages:
+                lines = page.split('\n')
+                self.assertLessEqual(len(lines), 3, page)
+                self.assertLessEqual(max(len(line) for line in lines), bridge_sign.LINE, page)
 
 
 class GoalOptions(unittest.TestCase):

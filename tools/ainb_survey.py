@@ -7,6 +7,9 @@ Names and numbers only.
 
     python tools/ainb_survey.py GAME.nup --find BoolExp GameData --report ainb_survey.txt
     python tools/ainb_survey.py GAME.nup --file Sequence/MainUpdate.module.ainb --report ainb_survey.txt
+    python tools/ainb_survey.py GAME.nup --file Sequence/MainUpdate.module.ainb --json ainb_json
+
+``--json DIR`` also writes each ``--file`` graph whole (``ainb`` package dictionary) as JSON.
 """
 import argparse
 import sys
@@ -41,6 +44,7 @@ def main(argv=None):
     parser.add_argument('--find', nargs='+', default=[], metavar='WORD')
     parser.add_argument('--file', nargs='+', default=[], metavar='PATH', help='dump every node of these files')
     parser.add_argument('--packs', action='store_true', help='also search the AINB members of Pack/AI.*.pack.zs')
+    parser.add_argument('--json', metavar='DIR', help='also write each --file graph whole, as JSON, in this folder')
     parser.add_argument('--report', default='ainb_survey.txt')
     args = parser.parse_args(argv)
     lines, users, hits = [], Counter(), defaultdict(set)
@@ -69,6 +73,13 @@ def main(argv=None):
                 nodes = ainb.AINB.from_binary(read()).as_dict()['Nodes']
             except Exception:
                 continue
+            if name in dumps and args.json:
+                import json
+                out = Path(args.json)
+                out.mkdir(parents=True, exist_ok=True)
+                target = out / (name.replace('/', '__').replace(':', '__') + '.json')
+                target.write_text(json.dumps(ainb.AINB.from_binary(read()).as_dict(), indent=1, default=str),
+                                  encoding='utf-8')
             if name in dumps:
                 lines.append(f'== {name}: {len(nodes)} nodes')
                 for node in nodes:

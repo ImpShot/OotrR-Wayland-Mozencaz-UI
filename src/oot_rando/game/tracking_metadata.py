@@ -195,7 +195,7 @@ def build_tracking(seed_id, checks, full, read_raw):
     for actor, item in sorted(actors.items()):
         if item.startswith(('Rupee', 'Remake:')) or item in counted or item == 'Recovery Heart':
             continue
-        if actor in ACTOR_ITEMS:
+        if actor in ACTOR_ITEMS and actor not in TRADE_ACTORS:
             canonical = pouch_actor(actor)
         else:                                   # TRADE_ACTORS: some names are guesses, so a
             try:                                # missing actor must never stop the seed
@@ -220,7 +220,7 @@ def build_tracking(seed_id, checks, full, read_raw):
             'Item_GlassTruth': ['Armor_GlassTruth', 'Armor_Child_GlassTruth', 'Armor_Adult_GlassTruth'],
         }
         level = PROGRESSIVE[item].index(actor) + 1 if actor in PROGRESSIVE.get(item, []) else 1
-        own = [] if actor in ACTOR_ITEMS else [actor]     # TRADE_ACTORS: the flag bears its name
+        own = [] if actor in ACTOR_ITEMS and actor not in TRADE_ACTORS else [actor]   # TRADE_ACTORS: own flag
         for candidate in set([canonical] + aliases.get(actor, []) + own):
             key = murmur3('IsGet.' + candidate)
             if key in keys.get('Bool', set()):

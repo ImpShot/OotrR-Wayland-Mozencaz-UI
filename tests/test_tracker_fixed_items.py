@@ -26,7 +26,8 @@ class FixedItemTests(unittest.TestCase):
         self.assertIn('Buy Deku Shield', self.fixed.values())
         self.assertTrue(any(item.endswith('Drop') for item in self.fixed.values()))
         types = {self.data.location_type(name) for name in self.fixed} - {None}
-        self.assertLessEqual(types, {'Shop', 'Drop', 'Event'})
+        self.assertLessEqual(types, {'Shop', 'Drop', 'Event', 'NPC'})   # NPC: the bean salesman only
+        self.assertEqual({n for n in self.fixed if self.data.location_type(n) == 'NPC'}, {'ZR Magic Bean Salesman'})
 
     def test_a_shuffled_location_is_left_alone(self):
         shop = next(name for name, item in self.fixed.items() if item == 'Buy Deku Shield')
@@ -43,6 +44,19 @@ class FixedItemTests(unittest.TestCase):
         self.assertNotIn('Deku Tree Slingshot Chest', self.sweep(empty, {'Kokiri Sword': 1}))
         self.assertIn('Deku Tree Slingshot Chest', self.sweep(filled, {'Kokiri Sword': 1}))
 
+
+    def test_bean_salesman(self):
+        """Beans come from the salesman: reached as child, a bean spot is in logic; never assumed."""
+        self.assertEqual(self.fixed['ZR Magic Bean Salesman'], 'Buy Magic Bean')
+        earned = TrackerSession.earned_items(self.data, self.fixed)
+        self.assertLessEqual(set(TrackerSession.UNPLACED_BEANS) | {'Buy Magic Bean'}, earned)
+
+    def test_randomizer_logic_beans(self):
+        """The seed's own logic agrees: the only beans are the salesman's, bought as child."""
+        context = prepare(self.data, rando_options.defaults(), {}, [], 'beans', True)
+        beans = {location: item for location, item in context.base.items() if item and 'Bean' in item}
+        self.assertEqual(beans, {'ZR Magic Bean Salesman': 'Buy Magic Bean'})
+        self.assertFalse([item for item in context.pool if 'Bean' in str(item)])
 
 class EarnedTests(unittest.TestCase):
     def test_story_events_are_earned_not_assumed(self):

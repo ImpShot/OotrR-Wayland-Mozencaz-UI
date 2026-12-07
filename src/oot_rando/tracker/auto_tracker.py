@@ -492,7 +492,11 @@ class TrackerSession:
     # prove a shield bought, a stick from a Deku Baba, adult Link or the way past King Zora, and
     # every check behind them shows "logic unknown".
     FIXED_TYPES = ('Shop', 'Drop', 'Event')
-    FIXED_LOCATIONS = ('Master Sword Pedestal',)
+    # The bean salesman is never shuffled: reached as child, the logic has the beans (Ryan, 07/12).
+    FIXED_LOCATIONS = ('Master Sword Pedestal', 'ZR Magic Bean Salesman')
+    # Beans the logic may also name but no seed places (beans are not shuffled): with the
+    # salesman fixed they are never assumed, so a bean spot is red until he is reachable.
+    UNPLACED_BEANS = ('Magic Bean', 'Magic Bean Pack')
 
     @classmethod
     def fixed_items(cls, data, logic):
@@ -570,6 +574,8 @@ class TrackerSession:
         # The remake's own events too (remake.json: "GC Lower Ledge Chests", "DMC Lower Grotto
         # Chest"…): a chest behind one that is not earned yet is blocked (red), not unknown.
         events |= {name for names in (getattr(data, 'remake', {}) or {}).get('events', {}).values() for name in names}
+        if 'Buy Magic Bean' in fixed.values():
+            events |= set(TrackerSession.UNPLACED_BEANS)
         return frozenset(events | set(fixed.values()))
 
     def _availability(self, snapshot, metadata):

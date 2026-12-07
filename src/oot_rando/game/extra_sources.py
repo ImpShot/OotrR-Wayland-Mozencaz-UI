@@ -315,10 +315,33 @@ NPC_GIFTS = (
     (('Kak 30 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event194', 'Item_Wallet_Large'),)),
     (('Kak 40 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event200', 'Item_BombchuBundle_Large'),)),
     (('Kak 50 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event219', 'Obj_Heart_Piece'),)),
+    # Trade quests (flow surveys 06/12; they follow Child / Adult Trading, not the NPC gifts:
+    # full_randomizer.TRADE_FAMILIES). Malon's egg get (then the castle quest's Step03); Anju's
+    # hand-over of the Pocket Egg (then SubEvent_GetSwordBigGoron's StartSubEvent).
+    (('HC Malon Egg',), (), 'Goto_HyruleCastle', (('Event35', 'Item_WeirdEgg'),)),
+    (('Kak Anju as Adult',), (), 'Npc_Hylia_049_Adult', (('Event264', 'Item_PocketEgg'),)),
+    # Adult Trading "Shuffled": each trader's hand-over (remake events in remake.json; the show-item
+    # tables start each trade whatever the quest step: pack surveys 06/12). Repeat gives after a
+    # spoiled item (the timers are off then) are the same check.
+    *(((), ('Souls|' + name,), stem, sites) for name, stem, sites in (
+        ('Kak Anju Trade Pocket Cucco', 'Npc_Hylia_049_Adult', (('Event234', 'Item_CojiroCucco'),)),
+        ('LW Grog Trade Cojiro', 'Npc_Hylia_017_Adult', (('Event100', 'Item_OddMushroom'), ('Event116', 'Item_OddMushroom'))),
+        ('Kak Granny Trade Odd Mushroom', 'Npc_Hylia_053_Adult', (('Event167', 'Item_OddPowder'),)),
+        ('LW Fado Trade Odd Potion', 'Npc_Kokiri_Fado_Adult', (('Event123', 'Item_PoacherSaw'),)),
+        ('GV Carpenter Trade Poachers Saw', 'Npc_Hylia_012_Adult', (('Event58', 'Item_BrokenSword'),)),
+        ('DMT Biggoron Trade Broken Sword', 'Npc_Goron_Biggoron_Adult', (('Event232', 'Item_Prescription'),)),
+        ('ZD King Zora Trade Prescription', 'Npc_Zora_KingZora_adult',
+         (('Event131', 'Item_EyeballFrog'), ('Event87', 'Item_EyeballFrog'))),
+        ('LH Scientist Trade Eyeball Frog', 'Npc_Hylia_045_Adult',
+         (('Event26', 'Item_EyeDrop'), ('Event27', 'Item_EyeDrop'), ('Event45', 'Item_EyeDrop'))),
+        ('DMT Biggoron Trade Eyedrops', 'Dm_DeathMtTrail_0050', (('Event21', 'Item_ClaimCheck'),)))),
 )
+# The trades of Adult Trading "Shuffled" (their remake events, above).
+TRADE_EVENTS = tuple(guards[0][len('Souls|'):] for ap, guards, _, _ in NPC_GIFTS
+                     if not ap and guards and 'Trade' in guards[0])
 # Never shuffled, whatever the options (documented exclusions).
-EXCLUDED_NPC_LOCATIONS = ('DMT Biggoron', 'Kak Anju as Adult', 'GC Medigoron', 'Wasteland Bombchu Salesman',
-                          'ZR Magic Bean Salesman', 'HC Malon Egg', 'HC Zeldas Letter', 'HF Ocarina of Time Item')
+EXCLUDED_NPC_LOCATIONS = ('GC Medigoron', 'Wasteland Bombchu Salesman', 'ZR Magic Bean Salesman',
+                          'HF Ocarina of Time Item')
 # Ruto's Letter: the bottle Link fishes out of Lake Hylia is a placed pickup of the
 # child Hyrule Field map (``Obj_Bottle_Letter``, its AP location below). It is a
 # story reward (``quest``): the generic get sequence (``Dm_SY_Get``) sets

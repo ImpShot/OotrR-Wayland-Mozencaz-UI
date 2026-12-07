@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.31'  # counted bridges, Ganon's Boss Key modes, the bridge sign
+GENERATOR_VERSION = '0.12.32'  # gear switching, boss rewards modes, heart pieces apart, trade quests
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -875,6 +875,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for path in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
                 extra_raw[path] = bridge_sign.add_message(extra_raw.get(path) or decompress(read(path), d), sign_text)
             story['bridge_sign']['text'] = sign_text
+            # Dampé's race: a Song of Time block at the finish, a step up to the exit (patching/dampe_exit.py).
+            from oot_rando.patching import dampe_exit
+            grave_map = raw_maps[dampe_exit.MAP] if dampe_exit.MAP in raw_maps else decompress(read(dampe_exit.MAP), d)
+            raw_maps[dampe_exit.MAP], story['dampe_exit'] = dampe_exit.add_block(
+                grave_map, decompress(read(dampe_exit.TEMPLATE_MAP), d))
         skips = {'title_badge': title_badge}
         if settings.full is not None:
             skips['ocarina_guide'] = ocarina_guide
@@ -987,6 +992,35 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             plain_raw[ganon_key.MAIN_UPDATE] = ganon_key.patch_main_update(main_update, read(ganon_key.QUERY_MODULE))
             extra_raw[GAMEDATA] = ganon_key.add_expressions(extra_raw[GAMEDATA], *ganon_goal)
             skips['ganon_key'] = {'mode': ganon_goal[0], 'count': ganon_goal[1], 'row': key_row}
+        trade_items = rando_options.adult_trade_items(full['options']) if full is not None else []
+        if trade_items:
+            # Adult trade start items (patching/trade_quest.py): getting one moves the trade quest
+            # to the step its giver leaves it at; a found timed item never spoils.
+            report('Adult trade quest start items…')
+            from oot_rando.patching import ap_mailbox, trade_quest
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as trade_info, flow_path as trade_flow_path
+            trade_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            trade_records = [trade_quest.record(item) for item in trade_items]
+            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(
+                trade_raw(ap_mailbox.FLOW_PATH), trade_records, donor=trade_raw(trade_flow_path(trade_quest.DONOR_FLOW)))
+            trade_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
+                                        else trade_raw(trade_flow_path(name)) if trade_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(trade_raw(EVENT_SETTINGS), trade_records)
+            extra_raw[trade_info], trade_row = ap_mailbox.add_analyzed_rows(trade_raw(trade_info), trade_records,
+                                                                            trade_flows)
+            main_update = plain_raw.get(trade_quest.MAIN_UPDATE) or read(trade_quest.MAIN_UPDATE)
+            plain_raw[trade_quest.MAIN_UPDATE] = trade_quest.patch_main_update(
+                main_update, read(trade_quest.QUERY_MODULE), trade_items)
+            extra_raw[GAMEDATA] = trade_quest.add_expressions(extra_raw[GAMEDATA], trade_items)
+            skips['trade_quest'] = {'items': list(trade_items), 'row': trade_row}
+        if full is not None and full['options'].get('adult_trade') == 'shuffle':
+            # Adult Trading "Shuffled": no timer, and Anju trades whenever the cucco is in the pouch.
+            report('Adult trade quest in any order…')
+            from oot_rando.patching import trade_quest
+            extra_raw[trade_quest.ANJU_FLOW] = trade_quest.anju_any_order(
+                extra_raw.get(trade_quest.ANJU_FLOW) or decompress(read(trade_quest.ANJU_FLOW), d))[0]
+            extra_raw[GAMEDATA] = trade_quest.timer_off(extra_raw[GAMEDATA])
+            skips['trade_shuffle'] = True
         from oot_rando.patching import ganon_trials
         if full is not None and list(full['required_trials']) != list(ganon_trials.TRIALS):
             skips['ganon_trials'] = {'required': list(full['required_trials'])}
@@ -1037,6 +1071,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
+            # Quick gear switching: hold D-pad up for masks / Lens, down for boots (patching/gear_cycle.py).
+            from oot_rando.patching import gear_cycle
+            plain_raw[gear_cycle.COUNTER_MODULE] = gear_cycle.patch_counter(read(gear_cycle.COUNTER_MODULE))
+            skips['gear_cycle'] = True
         # Apply last: derived world/shop/drop actors can embed the same pouch data.
         from oot_rando.patching import bomb_refills
         skips['bomb_refills'] = bomb_refills.apply(

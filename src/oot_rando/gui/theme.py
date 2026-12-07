@@ -774,8 +774,14 @@ def search_entry(parent, variable, placeholder, width=24):
     The label lives inside the field, so every search box of the application looks the same."""
     entry = ttk.Entry(parent, width=width)
     showing = {'hint': False}
+
+    def has_focus():
+        try:                      # raises KeyError ('popdown') while a dropdown list is open
+            return entry.focus_get() is entry
+        except (KeyError, tk.TclError):
+            return False
     def show_hint(event=None):
-        if not variable.get() and entry.focus_get() is not entry:
+        if not variable.get() and not has_focus():
             showing['hint'] = True
             entry.configure(foreground=COLORS['muted'])
             entry.delete(0, 'end')
@@ -791,7 +797,7 @@ def search_entry(parent, variable, placeholder, width=24):
             if value != variable.get():
                 variable.set(value)
     def follow(*args):
-        if entry.focus_get() is not entry and not showing['hint'] and entry.get() != variable.get():
+        if not has_focus() and not showing['hint'] and entry.get() != variable.get():
             entry.delete(0, 'end')
             entry.insert(0, variable.get())
         if not variable.get():

@@ -72,6 +72,15 @@ GREAT_FAIRIES = (
     ('Wisdom', 'Event144', 'Item_FairyBless_MPDouble'), ('Courage', 'Event144', 'Item_FairyBless_DefenseDouble'),
 )
 GREAT_FAIRY_FLAG_PREFIX = 'RandoGreatFairy_'
+# The fairies' own gets (Dm_SY_GetInEvent) end with a gauge animation for their reward: the
+# magic meter (Din), double magic (Wisdom) or double defence (Courage), waited for. Another
+# item given through them can hang there for good: a heart container (or a piece completing a
+# heart) also animates the heart gauge, and the scene never ends (Discord 05/12, Amoon, Pippo:
+# soft lock at the Death Mountain fairy). Any other reward takes the plain get of the same
+# scene: ``GetInEvent_Demo_NotLookatObjectEntry`` (Event118: the same DemoNotLookAtTurnOff get,
+# the item's ActionGuide and the fairies' own tidy-up Event80, without the gauge).
+FAIRY_GAUGE_ENTRIES = ('GetInEvent_GreatFairyDin', 'GetInEvent_GreatFairyCourge', 'GetInEvent_GreatFairyWisdom')
+FAIRY_PLAIN_GET = 'GetInEvent_Demo_NotLookatObjectEntry'
 
 
 def fairy_flow(name):
@@ -367,6 +376,7 @@ def _fairy_reward_flag(name, reward, actor):
                 event.data.cases[key] = make_index(marker)
             else:
                 event.data.forks[key] = make_index(marker)
+        plain = _plain_fairy_get(flow, gift, actor)
         replaced = _read_fairy_flags(flow)
         if not any(flow.events[e].data.params.data['GameDataName'] == flag for e in replaced):
             raise ValueError('Great Fairy without a test of her own item: ' + name)
@@ -376,8 +386,23 @@ def _fairy_reward_flag(name, reward, actor):
                 e.data.params is not None and e.data.params.data.get('GameDataName') == 'IsGet.' + actor
                 for e in events.values() if type(e.data).__name__ == 'SwitchEvent'):
             raise ValueError('Great Fairy flag wrongly chained: ' + name)
-        return result, {'flow': fairy_flow(name), 'flag': flag, 'before': reward, 'queries': replaced}
+        report = {'flow': fairy_flow(name), 'flag': flag, 'before': reward, 'queries': replaced}
+        if plain:
+            report['plain_get'] = plain
+        return result, report
     return fix
+
+
+def _plain_fairy_get(flow, gift, actor):
+    """The fairy's gauge get kept for her own reward; any other item: the same scene's plain
+    get (see :data:`FAIRY_GAUGE_ENTRIES`). Returns the item, or None."""
+    if gift.data.res_flowchart_name != 'Dm_SY_GetInEvent' or gift.data.entry_point_name not in FAIRY_GAUGE_ENTRIES:
+        return None
+    placed = event_params_of(gift).get('ActorName')
+    if not placed or placed == actor:
+        return None
+    gift.data.entry_point_name = FAIRY_PLAIN_GET
+    return placed
 
 
 def great_fairy_count(raw):
@@ -1845,6 +1870,43 @@ def link_goron_shuffled_gift(raw, flag):
     return result, {'flag': flag}
 
 
+
+# --- Potion shop bottle: the bug tutorial never traps Link --------------------
+# The Market potion shop owner gives a bottle (Event171), then starts a tutorial (Event38:
+# ``Market_Item_Bottle_TutorialEvent_Started``): a bug flies in and the door
+# (``CheckRestrictedDoor``: Event72 Started -> Event60 Cleared) keeps Link inside until he
+# catches it. With the bottle shuffled he may have none: soft lock (Discord 07/12, Ryan). The
+# tutorial now ends as soon as it would start (Cleared, challenge Complete), and a save already
+# inside it is let out: the door's "not cleared" case clears it too.
+POTION_FLOW = 'Event/EventFlow/Npc_Hylia_020_Shop_Child.bfevfl.zs'
+POTION_TUTORIAL_STARTED = 'Market_Item_Bottle_TutorialEvent_Started'
+POTION_TUTORIAL_CLEARED = 'Market_Item_Bottle_TutorialEvent_Cleared'
+
+
+def potion_bug_tutorial_optional(raw):
+    """``Npc_Hylia_020_Shop_Child``: no bug to catch before leaving. Returns (bytes, report)."""
+    from evfl.util import make_index
+    flow = _Chart(raw)
+    talk, start = flow.event('Event37', 'ActionEvent'), flow.event('Event38', 'ActionEvent')
+    reset, cleared = flow.event('Event69', 'ActionEvent'), flow.event('Event58', 'ActionEvent')
+    playing, complete = flow.event('Event75', 'ActionEvent'), flow.event('Event76', 'ActionEvent')
+    door = flow.event('Event60', 'SwitchEvent')
+    if (talk.data.nxt.v is not start or start.data.nxt.v is not reset or reset.data.nxt.v is not playing
+            or event_params_of(start).get('GameDataName') != POTION_TUTORIAL_STARTED
+            or event_params_of(cleared).get('GameDataName') != POTION_TUTORIAL_CLEARED
+            or cleared.data.nxt.v is not complete
+            or event_params_of(playing).get('StepName') != 'Playing'
+            or event_params_of(complete).get('StepName') != 'Complete'
+            or event_params_of(door).get('GameDataName') != POTION_TUTORIAL_CLEARED
+            or case_target(door, 0) is None or case_target(door, 1) is None
+            or case_target(door, 1).name != 'Event73'):
+        raise ValueError('Unexpected potion shop bug tutorial (already patched?).')
+    talk.data.nxt = make_index(reset)            # never Started
+    reset.data.nxt = make_index(cleared)         # Cleared, challenge Complete
+    door.data.cases[1] = make_index(cleared)     # a save inside the tutorial: let out
+    result, _ = flow.write()
+    return result, {'flow': POTION_FLOW, 'started': False, 'door': 'cleared'}
+
 def flow_fixes(stones, npc_gifts=None):
     """``(flow, report key, fix)`` of every story fix; the escape checks ask for ``stones``."""
     npc_gifts = npc_gifts or {}
@@ -1857,6 +1919,7 @@ def flow_fixes(stones, npc_gifts=None):
     from oot_rando.patching import lost_dog, shop_hours
     return (
         *shop_hours.flow_fixes(),
+        (POTION_FLOW, 'potion_bug_tutorial', potion_bug_tutorial_optional),
         (lost_dog.FLOW, 'lost_dog_reward', lost_dog.reward_until_received),
         (link_goron.FLOW, 'link_goron_forward', link_goron.keep_quest_forward),
         (gerudo.SPIRIT_FLOW, 'gerudo_prison_card',

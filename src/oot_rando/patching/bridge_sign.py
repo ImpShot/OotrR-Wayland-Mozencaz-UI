@@ -28,17 +28,23 @@ VANILLA_TEXT = 'the Shadow and Spirit Medallions'
 DROPPED = ('Dynamic', 'Links', 'Presence', 'ExternalParameter')
 
 
+LINE = 40          # characters a sign line holds (native signs: up to ~45; 60+ ran past the box, 07/12)
+PAGE = '\f'       # page break in :func:`sign_text`; the message gets the game's page-break tag
+
+
 def sign_text(bridge, ganon_key=None):
     """The sign's text: the bridge goal (``(mode, count)`` or 'vanilla'), then Ganon's Boss Key's
-    goal when it is given on one."""
+    goal when it is given on one, on its own page. Lines wrapped to :data:`LINE` characters."""
+    import textwrap
     from oot_rando.patching.goal_conditions import goal_text
     from oot_rando.patching.story_fixes import bridge_requirement
     mode, count = bridge_requirement(bridge)
     need = VANILLA_TEXT if mode == 'vanilla' else goal_text(mode, count)
-    lines = ['Rainbow Bridge', f'The bridge appears for those who hold {need}.']
+    pages = ['\n'.join(['Rainbow Bridge'] + textwrap.wrap(f'The bridge appears for those who hold {need}.', LINE))]
     if ganon_key is not None:
-        lines.append(f"Ganon's Boss Key comes to those who hold {goal_text(*ganon_key)}.")
-    return '\n'.join(lines)
+        pages.append('\n'.join(textwrap.wrap(
+            f"Ganon's Boss Key comes to those who hold {goal_text(*ganon_key)}.", LINE)))
+    return PAGE.join(pages)
 
 
 def template_index(actors):
@@ -83,6 +89,6 @@ def add_message(archive_raw, text):
     if MESSAGE_FILE not in files:
         raise ValueError('Signboard messages missing from a message archive.')
     message = msbt.load(files[MESSAGE_FILE])
-    message.add(NAME, text)
+    message.add_pages(NAME, text.split(PAGE))
     files[MESSAGE_FILE] = msbt.dump(message)
     return byml_codec.build_sarc(files)
