@@ -222,7 +222,10 @@ class LongshotV4PrimitivesTests(unittest.TestCase):
             plan = longshot_v4.build_launch_plan(game_bin, mods_dir=prof_dir / "mods")
             self.assertTrue(plan.is_v4)
             self.assertEqual(plan.binary.resolve(), builder_bin.resolve())
-            self.assertEqual(plan.argv, [str(builder_bin.resolve()), "play", "--profile", str(prof_dir)])
+            self.assertEqual(len(plan.argv), 4)
+            self.assertEqual(Path(plan.argv[0]).resolve(), builder_bin.resolve())
+            self.assertEqual(plan.argv[1:3], ["play", "--profile"])
+            self.assertEqual(Path(plan.argv[3]).resolve(), prof_dir.resolve())
 
     def test_bare_legacy_profile_json_has_no_recursion_and_does_not_leak_host_homes(self):
         with tempfile.TemporaryDirectory() as td:
