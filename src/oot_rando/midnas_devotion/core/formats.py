@@ -22,6 +22,7 @@ from oot_rando.formats import byml_codec, msbt, xlink
 
 BARS_EXTS = (".bars.zs", ".bars")
 RSDB_EXTS = (".rstbl.byml.zs", ".rstbl.byml", ".byml.zs", ".byml")
+EFFECT_FILE_INFO_REL = "Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs"
 
 
 import threading
@@ -1425,3 +1426,83 @@ def merge_elink_layers(
 
     write_maybe_zstd(out_p, cur_raw, base_cctx or cur_cctx or codecs.cctx_zs, codecs)
     return len(cur_raw)
+
+
+def merge_effect_file_info_layers(
+    base_p: Optional[str],
+    layer_paths: Sequence[str],
+    out_p: str,
+    codecs: CodecBundle,
+) -> Tuple[int, int, int]:
+    """3-way merge ``Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs`` across mod layers.
+
+    Preserves additions/overrides in ``BinaryDict`` and list additions in ``EsetbList``,
+    ``StaticEsetb``, and ``StaticTexture`` from every layer (e.g. Dark Link + Randomizer).
+    Returns ``(merged_raw_size, max_input_raw_size, applied_delta_count)``.
+    """
+    import copy
+
+    valid_layers = [p for p in layer_paths if p and os.path.isfile(p)]
+    if not valid_layers:
+        raise ValueError("merge_effect_file_info_layers called without any existing layer files")
+
+    base_doc = None
+    base_cctx: Optional[zstd.ZstdCompressor] = None
+    max_in_size = 0
+    if base_p and os.path.isfile(base_p):
+        base_raw, base_cctx = read_maybe_zstd(base_p, codecs)
+        max_in_size = max(max_in_size, len(base_raw))
+        base_doc = byml_codec.load(base_raw)
+
+    last_cctx: Optional[zstd.ZstdCompressor] = None
+    loaded_layers = []
+    for p in valid_layers:
+        raw, cctx = read_maybe_zstd(p, codecs)
+        max_in_size = max(max_in_size, len(raw))
+        last_cctx = cctx
+        loaded_layers.append(byml_codec.load(raw))
+
+    if base_doc is not None:
+        out_doc = copy.deepcopy(base_doc)
+        base_root = base_doc["root"]
+    else:
+        out_doc = copy.deepcopy(loaded_layers[0])
+        base_root = {}
+
+    merged_root = out_doc["root"]
+    base_bdict = base_root.get("BinaryDict", {}) if isinstance(base_root, dict) else {}
+    merged_bdict = merged_root.setdefault("BinaryDict", {})
+    list_keys = ("EsetbList", "StaticEsetb", "StaticTexture")
+    base_sets = {
+        k: set(base_root.get(k, ())) if isinstance(base_root, dict) else set()
+        for k in list_keys
+    }
+    merged_sets = {
+        k: set(merged_root.setdefault(k, []))
+        for k in list_keys
+    }
+
+    applied = 0
+    for layer_doc in loaded_layers:
+        layer_root = layer_doc["root"]
+        if not isinstance(layer_root, dict):
+            continue
+        layer_bdict = layer_root.get("BinaryDict", {})
+        for k, v in layer_bdict.items():
+            if k not in base_bdict or base_bdict[k] != v:
+                if merged_bdict.get(k) != v:
+                    applied += 1
+                merged_bdict[k] = v
+        for lk in list_keys:
+            base_s = base_sets[lk]
+            merged_s = merged_sets[lk]
+            merged_l = merged_root[lk]
+            for item in layer_root.get(lk, ()):
+                if item not in base_s and item not in merged_s:
+                    merged_l.append(item)
+                    merged_s.add(item)
+                    applied += 1
+
+    out_raw = byml_codec.dump(out_doc)
+    write_maybe_zstd(out_p, out_raw, base_cctx or last_cctx or codecs.cctx_zs, codecs)
+    return len(out_raw), max_in_size, applied

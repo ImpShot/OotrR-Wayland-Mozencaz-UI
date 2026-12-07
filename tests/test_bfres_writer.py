@@ -183,6 +183,10 @@ class NativeBfresTests(unittest.TestCase):
 
         for m in range(fmat_c):
             fm = fmat0 + m * 0xB0
+            self.assertEqual(
+                struct.unpack_from('<H', bfres, fm + 0xA0)[0], m,
+                f'{label}: FMAT[{m}].sectionIndex mismatch',
+            )
             tcnt, scnt = bfres[fm + 0xA2], bfres[fm + 0xA3]
             p18, p20, p28, p30 = struct.unpack_from('<4Q', bfres, fm + 0x18)
             p80, _, p90, p98 = struct.unpack_from('<4Q', bfres, fm + 0x80)

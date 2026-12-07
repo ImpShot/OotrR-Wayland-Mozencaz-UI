@@ -73,6 +73,26 @@ WORLD_POUCH_FLAGS = {'PlayGetEventManyTimes': True, 'IsPlayGetEventPouchMax': Tr
 # model reaches 0.14 below its origin (ActorInfo ModelAabbMin.Y), where the ground
 # pickups start at 0, so on the spot of a heart piece or rupee it was half sunk.
 GROUND_LIFT = {WORLD_TEMPLATE: 0.25}
+# Minimum lift for freestanding derived pickups (Obj_Rando_* / Obj_RandoWater_*),
+# matching the gold token's height (PR #147).
+MIN_WORLD_LIFT = 0.25
+# Clearance above a shop shelf surface for Shop_Rando_* models extending below Y=0.
+SHELF_MARGIN = 0.01
+# Clearance above the floor for Phive falling drops (Obj_RandoDrop_* / Obj_RandoOnce_*).
+DROP_CLEARANCE = 0.05
+DROP_BODY_SHAPE = 'Phive/ShapeParam/DropItem_Body_0.phive__ShapeParam.bgyml'
+DROP_TGT_SHAPE = 'Phive/ShapeParam/DropItem_Tgt_0.phive__ShapeParam.bgyml'
+# Raw BFRES vertex min-Y overrides for models whose Skl_Root bind-pose offset is
+# dropped when rendered with Dummy AS / AnimationParam (e.g. Spiritual Stones,
+# Gold Skulltula Token, Small/Boss Keys).
+RAW_BFRES_BOTTOM = {
+    'Item_Stone_Forest': -0.156,
+    'Item_Stone_Fire': -0.130,
+    'Item_Stone_Water': -0.120,
+    'Item_Token_Gold': -0.193,
+    'Item_Dungeon_SmallKey': -0.253,
+    'Item_Dungeon_BossKey': -0.085,
+}
 # Pickups built on the token (Obj_Rando_*) stand the same way with the item's model:
 # the Hookshot reaches 0.15 below its origin, the Light Arrow 0.38: sunk into the
 # ground, some could not be picked up (Discord #issues, 17/11). Their spot is raised by how far the model hangs below its origin,
@@ -135,17 +155,45 @@ def model_of(canonical):
     return SAME_MODEL.get(canonical, canonical)
 
 
-def ground_lift(before, after):
-    """Height to add to a freestanding spot whose ``before`` pickup becomes ``after``."""
+def model_bottom(canonical, actor_info_by_id=None):
+    """Lowest local Y (metres) of ``canonical``'s rendered model.
+
+    Combines ``ActorInfo.ModelAabbMin.Y`` (falling back to ``MODEL_BOTTOM`` when
+    ``actor_info_by_id`` is omitted) with ``RAW_BFRES_BOTTOM`` overrides for
+    ``Skl_Root``-offset models whose bind-pose offset can be dropped by ``Dummy`` AS.
+    """
+    model = model_of(canonical)
+    candidates = []
+    if actor_info_by_id is not None:
+        row = actor_info_by_id.get(canonical) or actor_info_by_id.get(model)
+        if isinstance(row, dict):
+            aabb_min = row.get('ModelAabbMin')
+            if isinstance(aabb_min, dict) and 'Y' in aabb_min:
+                candidates.append(float(aabb_min['Y']))
+    if model in MODEL_BOTTOM:
+        candidates.append(MODEL_BOTTOM[model])
+    if canonical in RAW_BFRES_BOTTOM:
+        candidates.append(RAW_BFRES_BOTTOM[canonical])
+    if model in RAW_BFRES_BOTTOM:
+        candidates.append(RAW_BFRES_BOTTOM[model])
+    return min(candidates) if candidates else 0.0
+
+
+def ground_lift(before, after, actor_info_by_id=None):
+    """Height to add to a freestanding or shop spot whose ``before`` pickup becomes ``after``."""
     if before == after:
         return 0.0
     if after in GROUND_LIFT:
         return GROUND_LIFT[after]
-    if not after.startswith((WORLD_PREFIX, WATER_PREFIX)):
-        return 0.0
-    bottom = MODEL_BOTTOM.get(model_of(canonical_of(after)))
-    # Scaled about its origin (world_scale), the model reaches lower still.
-    return 0.0 if bottom is None else round(-bottom * world_scale(after) + LIFT_MARGIN, 3)
+    if after.startswith((WORLD_PREFIX, WATER_PREFIX)):
+        bottom = model_bottom(canonical_of(after), actor_info_by_id)
+        # Scaled about its origin (world_scale), the model reaches lower still.
+        needed = round(max(0.0, -bottom) * world_scale(after) + LIFT_MARGIN, 3)
+        return max(MIN_WORLD_LIFT, needed)
+    if after.startswith(SHOP_PREFIX):
+        bottom = model_bottom(canonical_of(after), actor_info_by_id)
+        return round(-bottom + SHELF_MARGIN, 3) if bottom < 0.0 else 0.0
+    return 0.0
 
 
 # Some key items placed in the world on the gold token are much smaller than it
@@ -436,7 +484,55 @@ def _merge_game_parameters(derived, source, source_components, files, components
     components['GameParameterTableRef'] = '?' + new_table
 
 
-def build_pack(derived, read_pack, codec):
+def _patch_drop_shapes(files, canonical, codec, actor_info_by_id=None):
+    """Adjust ``DropItem_Body_0`` and ``DropItem_Tgt_0`` so falling drops land cleanly on top of floors."""
+    bottom = model_bottom(canonical, actor_info_by_id)
+    drop_lift = round(max(0.0, -bottom) + DROP_CLEARANCE, 3)
+    if DROP_BODY_SHAPE in files:
+        body_doc = codec.load(files[DROP_BODY_SHAPE])
+        root = body_doc['root']
+        spheres = root.get('Sphere') or []
+        radius = float(spheres[0].get('Radius', 0.20)) if spheres else 0.20
+        materials = list(spheres[0].get('MaterialPresets', ['Material_DropItem'])) if spheres else ['Material_DropItem']
+        auto = root.setdefault('AutoCalc', {})
+        if drop_lift > radius:
+            root['Capsule'] = [{
+                'CenterA': {'X': 0.0, 'Y': round(radius - drop_lift, 6), 'Z': 0.0},
+                'CenterB': {'X': 0.0, 'Y': radius, 'Z': 0.0},
+                'MaterialPresets': materials,
+                'Radius': radius,
+            }]
+            root['Sphere'] = []
+            max_y = round(2.0 * radius, 6)
+        else:
+            center_y = round(radius - drop_lift, 6)
+            root['Sphere'] = [{
+                'Center': {'X': 0.0, 'Y': center_y, 'Z': 0.0},
+                'MaterialPresets': materials,
+                'Radius': radius,
+            }]
+            root.pop('Capsule', None)
+            max_y = round(2.0 * radius - drop_lift, 6)
+        min_y = round(-drop_lift, 6)
+        auto.setdefault('Min', {'X': -radius, 'Y': min_y, 'Z': -radius})['Y'] = min_y
+        auto.setdefault('Max', {'X': radius, 'Y': max_y, 'Z': radius})['Y'] = max_y
+        auto.setdefault('Center', {'X': 0.0, 'Y': 0.0, 'Z': 0.0})['Y'] = round((min_y + max_y) / 2.0, 6)
+        files[DROP_BODY_SHAPE] = codec.dump(body_doc)
+    if DROP_TGT_SHAPE in files:
+        tgt_doc = codec.load(files[DROP_TGT_SHAPE])
+        root = tgt_doc['root']
+        min_y = round(-drop_lift, 6)
+        cylinders = root.get('Cylinder') or []
+        if cylinders:
+            cylinders[0].setdefault('CenterA', {'X': 0.0, 'Y': min_y, 'Z': 0.0})['Y'] = min_y
+        auto = root.setdefault('AutoCalc', {})
+        auto.setdefault('Min', {'X': -0.4, 'Y': min_y, 'Z': -0.4})['Y'] = min_y
+        max_y = float(auto.get('Max', {}).get('Y', 0.62))
+        auto.setdefault('Center', {'X': 0.0, 'Y': 0.0, 'Z': 0.0})['Y'] = round((min_y + max_y) / 2.0, 6)
+        files[DROP_TGT_SHAPE] = codec.dump(tgt_doc)
+
+
+def build_pack(derived, read_pack, codec, actor_info_by_id=None):
     """Return the SARC bytes of a derived actor and its template pack path."""
     canonical = canonical_of(derived)
     kind = 'world' if is_world_derived(derived) else 'shop'
@@ -453,6 +549,7 @@ def build_pack(derived, read_pack, codec):
     if template_name == DROP_TEMPLATE:
         for key in DROP_TEMPLATE_DROPPED:
             components.pop(key, None)
+        _patch_drop_shapes(files, canonical, codec, actor_info_by_id=actor_info_by_id)
     # Model, animations, name and animation states of the item; behaviour
     # (AI, physics, pickup, ASInfo autoplay) of the template.
     for key in ('ModelInfoRef', 'AnimationRef', 'ActorNameRef', 'ASRef'):

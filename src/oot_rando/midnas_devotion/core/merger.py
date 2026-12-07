@@ -40,6 +40,7 @@ from oot_rando.midnas_devotion.core.config import (
 )
 from oot_rando.midnas_devotion.core.formats import (
     BARS_EXTS,
+    EFFECT_FILE_INFO_REL,
     RSDB_EXTS,
     CodecBundle,
     ensure_mod_restbl_headroom,
@@ -47,6 +48,7 @@ from oot_rando.midnas_devotion.core.formats import (
     merge_bars_files,
     merge_blarc_layers,
     merge_bntx_layers,
+    merge_effect_file_info_layers,
     merge_elink_layers,
     merge_mals_layers,
     merge_restbl_from_mod,
@@ -1143,6 +1145,25 @@ def _run_thin_overlay_build(
                     canon_rsdb = f"RSDB/{rsdb_name[:-3]}" if rsdb_name.lower().endswith(".zs") else f"RSDB/{rsdb_name}"
                     rsdb_headroom[canon_rsdb] = (m_sz, max(0, m_sz - max_in))
                     log(f"   + 3-way merged RSDB/{rsdb_name} ({len(rsdb_entries)} layer(s), {applied_rows} row delta(s))")
+
+            # 3c. 3-way EffectFileInfo merge (e.g. Dark Link custom effects + Randomizer soul/item glow banks).
+            efi_layers: List[str] = []
+            for src_dir in ([char_src] + [m.source_path for m in active_mods] + [rando_src]):
+                if not src_dir:
+                    continue
+                cand_efi = os.path.join(src_dir, "romfs", *EFFECT_FILE_INFO_REL.split("/"))
+                if os.path.isfile(cand_efi):
+                    efi_layers.append(cand_efi)
+            if len(efi_layers) >= 2:
+                base_efi = os.path.join(cfg.romfs_dir, *EFFECT_FILE_INFO_REL.split("/"))
+                base_efi_opt = base_efi if os.path.isfile(base_efi) else None
+                out_efi = os.path.join(stage_dir, "romfs", *EFFECT_FILE_INFO_REL.split("/"))
+                efi_sz, efi_max_in, efi_deltas = merge_effect_file_info_layers(
+                    base_efi_opt, efi_layers, out_efi, codecs
+                )
+                canon_efi = EFFECT_FILE_INFO_REL[:-3] if EFFECT_FILE_INFO_REL.lower().endswith(".zs") else EFFECT_FILE_INFO_REL
+                rsdb_headroom[canon_efi] = (efi_sz, max(0, efi_sz - efi_max_in))
+                log(f"   + 3-way merged {EFFECT_FILE_INFO_REL} ({len(efi_layers)} layer(s), {efi_deltas} delta(s))")
             emit_progress(50)
 
             # 4. 3-way Mals dialogue merge (.100 -> .110, USen <-> EUen, shop captions, QoL toasts).
@@ -1876,6 +1897,25 @@ def run_build(
                     m_sz, max_in, applied_rows = merge_rsdb_layers(base_rsdb_opt, rsdb_entries, out_rsdb, codecs)
                     rsdb_headroom[canon_rsdb] = (m_sz, max(0, m_sz - max_in))
                     log(f"   + 3-way merged RSDB/{rsdb_name} ({len(rsdb_entries)} layer(s), {applied_rows} row delta(s))")
+
+            # 3e. 3-way EffectFileInfo merge (e.g. Dark Link custom effects + Randomizer soul/item glow banks).
+            efi_layers_full: List[str] = []
+            for src_dir in ([char_src] + [m.source_path for m in core_merged_mods] + [rando_src]):
+                if not src_dir:
+                    continue
+                cand_efi = os.path.join(src_dir, "romfs", *EFFECT_FILE_INFO_REL.split("/"))
+                if os.path.isfile(cand_efi):
+                    efi_layers_full.append(cand_efi)
+            if len(efi_layers_full) >= 2:
+                base_efi = os.path.join(cfg.romfs_dir, *EFFECT_FILE_INFO_REL.split("/"))
+                base_efi_opt = base_efi if os.path.isfile(base_efi) else None
+                out_efi = os.path.join(stage_dir, "romfs", *EFFECT_FILE_INFO_REL.split("/"))
+                efi_sz, efi_max_in, efi_deltas = merge_effect_file_info_layers(
+                    base_efi_opt, efi_layers_full, out_efi, codecs
+                )
+                canon_efi = EFFECT_FILE_INFO_REL[:-3] if EFFECT_FILE_INFO_REL.lower().endswith(".zs") else EFFECT_FILE_INFO_REL
+                rsdb_headroom[canon_efi] = (efi_sz, max(0, efi_sz - efi_max_in))
+                log(f"   + 3-way merged {EFFECT_FILE_INFO_REL} ({len(efi_layers_full)} layer(s), {efi_deltas} delta(s))")
 
             # 4. Patch Havok Cloth on swapped NPC packs from character mod.
             npc_packs = list(_discover_swapped_npc_packs(char_src))

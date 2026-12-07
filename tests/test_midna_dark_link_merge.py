@@ -634,6 +634,67 @@ class PlayableDarkLinkMergeTests(unittest.TestCase):
             self.assertIsNotNone(xl.user("Player_Adult"))
             self.assertIsNotNone(xl.user("LightArrowChainSensorActor"))
 
+    def test_merge_effect_file_info_3way_preserves_dark_link_and_rando_glow_users(self):
+        from oot_rando.midnas_devotion.core.formats import (
+            EFFECT_FILE_INFO_REL,
+            merge_effect_file_info_layers,
+        )
+        from oot_rando.patching import item_effects
+
+        base_doc = {
+            "endian": "<",
+            "version": 7,
+            "root": {
+                "BinaryDict": {
+                    "Obj_Spirit_Poe": "Obj_Spirit_Poe",
+                    "Obj_Token_Gold": "Obj_Token_Gold",
+                },
+                "EsetbList": ["Obj_Spirit_Poe", "Obj_Token_Gold", "static"],
+                "StaticEsetb": ["static"],
+                "StaticTexture": ["Tex_A"],
+            },
+        }
+        dl_doc = {
+            "endian": "<",
+            "version": 7,
+            "root": {
+                "BinaryDict": {
+                    "Obj_Spirit_Poe": "Obj_Spirit_Poe",
+                    "Obj_Token_Gold": "Obj_Token_Gold",
+                    "Armor_GlassTruth_DarkEyes": "Armor_GlassTruth_DarkEyes",
+                },
+                "EsetbList": ["Obj_Spirit_Poe", "Obj_Token_Gold", "Armor_GlassTruth_DarkEyes", "static"],
+                "StaticEsetb": ["static"],
+                "StaticTexture": ["Tex_A", "Tex_DarkLink"],
+            },
+        }
+        base_raw = byml_codec.dump(base_doc)
+        dl_raw = byml_codec.dump(dl_doc)
+        rando_raw = item_effects.patch_effect_file_info(base_raw, item_effects.RANDO_GLOW_USERS)
+
+        with tempfile.TemporaryDirectory() as td:
+            romfs = os.path.join(td, "romfs")
+            codecs = _make_minimal_romfs_with_zsdic(romfs)
+            base_p = os.path.join(romfs, *EFFECT_FILE_INFO_REL.split("/"))
+            dl_p = os.path.join(td, "dl_efi.byml.zs")
+            rn_p = os.path.join(td, "rn_efi.byml.zs")
+            out_p = os.path.join(td, "merged_efi.byml.zs")
+            write_maybe_zstd(base_p, base_raw, codecs.cctx_zs, codecs)
+            write_maybe_zstd(dl_p, dl_raw, codecs.cctx_zs, codecs)
+            write_maybe_zstd(rn_p, rando_raw, codecs.cctx_zs, codecs)
+
+            out_sz, max_in, deltas = merge_effect_file_info_layers(base_p, [dl_p, rn_p], out_p, codecs)
+            self.assertGreater(out_sz, max_in)
+            self.assertGreaterEqual(deltas, 8)
+            merged_raw, _ = read_maybe_zstd(out_p, codecs)
+            merged = byml_codec.load(merged_raw)["root"]
+            self.assertEqual(merged["BinaryDict"]["Armor_GlassTruth_DarkEyes"], "Armor_GlassTruth_DarkEyes")
+            self.assertIn("Armor_GlassTruth_DarkEyes", merged["EsetbList"])
+            self.assertIn("Tex_DarkLink", merged["StaticTexture"])
+            for user in item_effects.RANDO_GLOW_USERS:
+                self.assertEqual(merged["BinaryDict"][user], user)
+                self.assertIn(user, merged["EsetbList"])
+
 
 if __name__ == "__main__":
     unittest.main()

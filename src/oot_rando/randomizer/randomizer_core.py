@@ -77,7 +77,7 @@ from oot_rando.patching.soul_adapter import presence_changes
 GENERATOR_VERSION = '0.12.29'  # Auto-skip all cutscenes and upgraded dialogue + skip windows
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 24
+PATCH_REVISION = 25
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -1483,10 +1483,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                 changes[patch['resource']].append({'path': tuple(patch['path']), 'before': patch['before'],
                                                    'after': placement['after']})
                 if patch['path'][-1] == 'Gyaml':
-                    height = ground_lift(patch['before'], placement['after'])
+                    logical_after = placement.get('reward_actor', placement['after'])
+                    height = ground_lift(patch['before'], logical_after)
                     if height:
                         lifts[patch['resource']][patch['path'][1]] = height
-                    scale = world_scale(placement['after'])
+                    scale = world_scale(logical_after)
                     if scale != 1.0:
                         if 'Scale' in maps[patch['resource']]['root']['Actors'][patch['path'][1]]:
                             raise ValueError('Freestanding spot already scaled: ' + patch['resource'])
@@ -1886,11 +1887,13 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                     packs[actor] = sarc(decompress(read(path), dictionaries_)) if path in members else None
             return packs[actor]
 
-        for actor in derived:
-            new['Pack/Actor/' + actor + '.pack.zs'] = build_pack(actor, read_pack, byml_codec)
         documents = {name: byml_codec.load(modified[path] if path in modified
                                            else decompress(read(path), dictionaries_))
                      for name, path in RSDB_FILES.items()}
+        actor_info_by_id = {row['__RowId']: row for row in documents['ActorInfo']['root']}
+        for actor in derived:
+            new['Pack/Actor/' + actor + '.pack.zs'] = build_pack(
+                actor, read_pack, byml_codec, actor_info_by_id=actor_info_by_id)
         add_rsdb_rows({name: document['root'] for name, document in documents.items()}, derived)
         tables = {name: document['root'] for name, document in documents.items()}
 
@@ -1913,9 +1916,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
     if effect_users:
+        def _effect_read_raw(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
         modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(
-            modified.get(item_effects.ELINK_PATH) or decompress(read(item_effects.ELINK_PATH), dictionaries_),
-            effect_users)
+            _effect_read_raw(item_effects.ELINK_PATH), effect_users)
+        new.update(item_effects.build_effect_banks(_effect_read_raw, effect_users))
+        if item_effects.EFFECT_FILE_INFO_PATH in members:
+            modified[item_effects.EFFECT_FILE_INFO_PATH] = item_effects.patch_effect_file_info(
+                _effect_read_raw(item_effects.EFFECT_FILE_INFO_PATH), effect_users)
         plan['item_effects'] = sorted(effect_users)
     plan['skulltula_sources'] = gs_source_records
     if repeatables or gs_source_records:

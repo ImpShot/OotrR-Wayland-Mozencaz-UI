@@ -706,13 +706,14 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
     if not records:
         return {}
     event = shop_event = None
+    actor_info_by_id = {row['__RowId']: row for row in tables['ActorInfo']} if 'ActorInfo' in tables else None
     new = {}
     for index, record in enumerate(records):
         if progress and index % 20 == 0:
             progress(f'Building first-collection actors: {index + 1}/{len(records)}')
         if record.get('kind') == 'shop':
             standard = record['original_reward_actor']
-            raw, template = build_pack(standard, read_pack, byml_codec)
+            raw, template = build_pack(standard, read_pack, byml_codec, actor_info_by_id=actor_info_by_id)
             files = sarc(raw)
             document = byml_codec.load(files.pop(f'Actor/{standard}.engine__actor__ActorParam.bgyml'))
             if SHOP_AI_MEMBER not in files:
@@ -737,7 +738,7 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
         standard = DROP_PREFIX + record['canonical']
         if record.get('underwater'):
             standard = underwater_actor(standard)
-        raw, template = build_pack(standard, read_pack, byml_codec)
+        raw, template = build_pack(standard, read_pack, byml_codec, actor_info_by_id=actor_info_by_id)
         files = sarc(raw)
         old_path = f'Actor/{standard}.engine__actor__ActorParam.bgyml'
         document = byml_codec.load(files.pop(old_path))
@@ -823,11 +824,13 @@ SOLD_OUT_BOARD = 'Shop_Board_SoldOut'
 BOARD_BACK = 0.25   # vanilla sold-out boards sit about this far behind their shelf
 
 
-def add_sold_out_board(actors, index, ident):
+def add_sold_out_board(actors, index, ident, y=None):
     """Put a native ``Shop_Board_SoldOut`` behind shelf ``actors[index]``, linked to it.
 
     As in the Kokiri shop before the Deku Tree: the shelf's AI tells the board
     linked by ``Reference`` whether it is sold out (board shown or hidden).
+    ``y`` overrides the board's vertical coordinate (kept at the original unlifted
+    shelf surface even when the shuffled item on the shelf is lifted).
     """
     shelf = actors[index]
     boards = {int(actor['Hash']) for actor in actors if actor.get('Gyaml') == SOLD_OUT_BOARD}
@@ -837,12 +840,13 @@ def add_sold_out_board(actors, index, ident):
     if ident in used:
         raise ValueError('Sold out board hash collision.')
     rotate = list(shelf.get('Rotate', [0.0, 0.0, 0.0]))
-    x, y, z = shelf['Translate']
+    x, shelf_y, z = shelf['Translate']
+    board_y = shelf_y if y is None else y
     yaw = rotate[1]
     def f32(value):   # as stored in the map, so that a replay compares equal
         return struct.unpack('<f', struct.pack('<f', value))[0]
     board = {'Gyaml': SOLD_OUT_BOARD, 'Hash': byml_codec.U64(ident),
-             'Translate': [f32(x - math.sin(yaw) * BOARD_BACK), y, f32(z - math.cos(yaw) * BOARD_BACK)]}
+             'Translate': [f32(x - math.sin(yaw) * BOARD_BACK), board_y, f32(z - math.cos(yaw) * BOARD_BACK)]}
     if 'Rotate' in shelf:
         board['Rotate'] = rotate
     if 'SRTHash' in shelf:
@@ -934,7 +938,8 @@ def patch_repeatable_sources(records, maps, raw_maps):
             resource = shelf['resource']
             if resource not in documents:
                 documents[resource] = byml_codec.load(raw_maps.get(resource, maps[resource]['raw']))
-            add_sold_out_board(documents[resource]['root']['Actors'], shelf['index'], shelf['board_hash'])
+            orig_y = maps[resource]['root']['Actors'][shelf['index']]['Translate'][1]
+            add_sold_out_board(documents[resource]['root']['Actors'], shelf['index'], shelf['board_hash'], y=orig_y)
     for resource, document in documents.items():
         raw_maps[resource] = byml_codec.dump(document)
     return sorted(documents)

@@ -281,6 +281,7 @@ def verify(nup_path, seed_dir):
             raise ValueError('Progressive copy without its own token: ' + placement['id'])
     # Expected edits, rebuilt from the original game and the spoiler only.
     map_edits = defaultdict(dict)     # resource -> actor index -> {field: actor}
+    map_logical_actors = defaultdict(dict)  # resource -> actor index -> logical reward actor (pre-RandoOnce)
     event_edits = defaultdict(dict)   # resource -> (event, param) -> actor
     for native in natives:
         for patch in native['patches']:
@@ -319,6 +320,8 @@ def verify(nup_path, seed_dir):
                 event_edits[variant['resource']][(variant['event'], variant['param'])] = actor
             else:
                 map_edits[variant['resource']].setdefault(variant['index'], {})[variant['field']] = actor
+                if variant['field'] == 'Gyaml':
+                    map_logical_actors[variant['resource']][variant['index']] = placement.get('reward_actor', actor)
                 if variant.get('drop_table'):
                     map_edits[variant['resource']][variant['index']]['Drop__DropTable'] = ''
     tracking = json.loads((seed_dir / 'tracking.json').read_text(encoding='utf-8')) if manifest.get('tracking') else {}
@@ -1260,10 +1263,11 @@ def verify(nup_path, seed_dir):
             for field, actor in edits.get(index, {}).items():
                 if field == 'Gyaml':
                     from oot_rando.game.item_forms import ground_lift, lifted, world_scale
-                    height = ground_lift(a2.get('Gyaml'), actor)
+                    logical_actor = map_logical_actors.get(path, {}).get(index, actor)
+                    height = ground_lift(a2.get('Gyaml'), logical_actor)
                     if height:
                         a2['Translate'][1] = lifted(a2['Translate'][1], height)
-                    scale = world_scale(actor)
+                    scale = world_scale(logical_actor)
                     if scale != 1.0 and a2.get('Gyaml') != actor:
                         a2['Scale'] = [lifted(scale, 0.0)] * 3
                     a2['Gyaml'] = actor
@@ -1529,7 +1533,19 @@ def verify(nup_path, seed_dir):
             expected_elink = child_ice_shell(expected_elink)
             report['child_freeze'] = True
         if effect_users:
+            from oot_rando.patching import item_effects
             expected_elink = patch_elink_table(expected_elink, effect_users)
+            if manifest.get('patch_revision', 0) >= 25:
+                expected_banks = item_effects.build_effect_banks(
+                    lambda p: decompress(nup.read(members[p]), d), effect_users)
+                for bank_path, (expected_bank, _) in expected_banks.items():
+                    if out(bank_path) != expected_bank:
+                        raise ValueError('Unexpected effect bank for item effects: ' + bank_path)
+                if item_effects.EFFECT_FILE_INFO_PATH in members:
+                    expected_efi = item_effects.patch_effect_file_info(
+                        decompress(nup.read(members[item_effects.EFFECT_FILE_INFO_PATH]), d), effect_users)
+                    if out(item_effects.EFFECT_FILE_INFO_PATH) != expected_efi:
+                        raise ValueError('Unexpected EffectFileInfo table for item effects.')
             report['item_effects'] = list(effect_users)
         if out(ELINK) != expected_elink:
             raise ValueError('Unexpected ELink table for fake traps or item effects.')
