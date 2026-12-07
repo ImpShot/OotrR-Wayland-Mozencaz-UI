@@ -342,11 +342,30 @@ class GameTests(unittest.TestCase):
         raw, out = before[sw.SYSTEM_LAYOUT], after[sw.SYSTEM_LAYOUT]
         panes0, parts0 = sw.read_layout_dictionaries(raw)
         panes, parts = sw.read_layout_dictionaries(out)
-        self.assertEqual(list(panes), list(panes0) + [sw.NEW_BUTTON])
-        self.assertEqual(list(parts), list(parts0) + [sw.NEW_BUTTON])
-        new, old = panes[sw.NEW_BUTTON][0], panes['Pa_Button_04'][0]
-        y_new, y_old = struct.unpack_from('<f', out, new + 0x20)[0], struct.unpack_from('<f', out, old + 0x20)[0]
-        self.assertEqual(y_new, y_old + sw.BUTTON_STEP)
+        self.assertEqual(list(panes), list(panes0) + [sw.LONGSHOT_SLOT_BUTTON, sw.NEW_BUTTON])
+        self.assertEqual(list(parts), list(parts0) + [sw.LONGSHOT_SLOT_BUTTON, sw.NEW_BUTTON])
+        old = panes['Pa_Button_04'][0]
+        y_old = struct.unpack_from('<f', out, old + 0x20)[0]
+        flags_old = struct.unpack_from('<I', out, old + 0x38)[0]
+        self.assertTrue(flags_old & 1)
+
+        # Pane 13 (Pa_Button_05): reserved hidden slot for Longshot 4.0.0 "Longshot Options"
+        # positioned below Save Warp so hiding it (or running on Switch / 3.x) leaves zero gap.
+        ls_pane = panes[sw.LONGSHOT_SLOT_BUTTON][0]
+        self.assertEqual(list(panes).index(sw.LONGSHOT_SLOT_BUTTON), 13)
+        self.assertEqual(struct.unpack_from('<f', out, ls_pane + 0x20)[0], y_old + 2 * sw.BUTTON_STEP)
+        self.assertEqual(struct.unpack_from('<I', out, ls_pane + 0x38)[0], flags_old & ~1)
+        self.assertEqual(struct.unpack_from('<I', out, ls_pane + 0x34)[0], len(panes0) + 1)
+        self.assertEqual(struct.unpack_from('<H', out, ls_pane + 0x42)[0], len(parts0))
+        ls_part = parts[sw.LONGSHOT_SLOT_BUTTON][0]
+        ls_lname = struct.unpack_from('<Q', out, ls_part)[0]
+        self.assertEqual(out[ls_lname:out.index(b'\0', ls_lname)], b'PaCommonBtnThin_00')
+        self.assertEqual(struct.unpack_from('<I', out, ls_part + 0x40)[0], len(panes0))
+
+        # Pane 14 (Pa_Button_06): visible Save Warp button directly below Title Screen.
+        new = panes[sw.NEW_BUTTON][0]
+        self.assertEqual(list(panes).index(sw.NEW_BUTTON), 14)
+        self.assertEqual(struct.unpack_from('<f', out, new + 0x20)[0], y_old + sw.BUTTON_STEP)
         self.assertEqual(out[new:new + 0x20] + out[new + 0x24:new + 0x34] + out[new + 0x38:new + 0x42],
                          out[old:old + 0x20] + out[old + 0x24:old + 0x34] + out[old + 0x38:old + 0x42])
         self.assertEqual(struct.unpack_from('<I', out, new + 0x34)[0], len(panes))
@@ -355,6 +374,7 @@ class GameTests(unittest.TestCase):
         name = struct.unpack_from('<Q', out, part)[0]
         self.assertEqual(out[name:out.index(b'\0', name)], b'PaCommonBtnThin_00')
         self.assertEqual(struct.unpack_from('<I', out, part + 0x40)[0], len(panes) - 1)
+
         for root in ('RootPane', 'N_All_00', 'N_InOut_00'):
             self.assertEqual(struct.unpack_from('<I', out, panes[root][0] + 0x34)[0], len(panes))
         # Every old record and string is the same, the hashes kept.
