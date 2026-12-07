@@ -25,6 +25,10 @@ from oot_rando.patching.song_models import ACTOR_INFO
 ASSETS = resource('patching', 'soul_assets')
 POE_FMDB = 'Obj_Spirit_Poe'
 POE_MODEL = f'Model/{POE_FMDB}.{POE_FMDB}.bfres.zs'
+# Match Sheik's harp (Item_Harp_Sheik: 0.586 m wide x 0.500 m tall) so dropped
+# and freestanding monster/boss souls have the same visual presence as song harps.
+SOUL_TARGET_EXTENT = 0.56
+SOUL_MIN_Y = 0.01
 
 # Unique mesh id -> (native donor BFRES in Model/, ((old_tex, new_tex), ...))
 MESH_DONORS = {
@@ -119,7 +123,11 @@ def build_soul_model(read_raw, mesh_id, poe_raw=None):
     if poe_raw is None:
         poe_raw = read_raw(POE_MODEL)
     donor_raw = _remap_donor_textures(read_raw('Model/' + donor_file), remaps)
-    mesh_pack = decompress((ASSETS / f'{mesh_id}.mesh.zstd').read_bytes(), {})
+    mesh_pack = bfres_writer.scale_mesh_pack(
+        decompress((ASSETS / f'{mesh_id}.mesh.zstd').read_bytes(), {}),
+        SOUL_TARGET_EXTENT,
+        min_y=SOUL_MIN_Y,
+    )
     _, _, aabb_min, aabb_max = bfres_writer.load_mesh_pack(mesh_pack)
     project = project_of_mesh(mesh_id)
     built = bfres_writer.build_native_bfres(

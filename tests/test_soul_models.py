@@ -43,12 +43,21 @@ class SoulAssetUnitTests(unittest.TestCase):
     def test_all_soul_meshes_rig_to_poe_spine(self):
         for mesh_id in sorted(soul_models.MESH_DONORS):
             raw = decompress((soul_models.ASSETS / f'{mesh_id}.mesh.zstd').read_bytes(), {})
-            _, shapes, lo, hi = bfres_writer.load_mesh_pack(raw)
+            mat_names, shapes, lo, hi = bfres_writer.load_mesh_pack(raw)
+            self.assertEqual(bfres_writer.pack_mesh_pack(mat_names, shapes), raw, mesh_id)
             self.assertGreaterEqual(lo[1], -0.02, mesh_id)
             self.assertGreater(hi[1], 0.30, mesh_id)
             for shape in shapes:
                 attrs = {a[0] for a in shape['attrs']}
                 self.assertIn('_i0', attrs, mesh_id)
+
+            scaled = bfres_writer.scale_mesh_pack(
+                raw, soul_models.SOUL_TARGET_EXTENT, min_y=soul_models.SOUL_MIN_Y
+            )
+            _, _, slo, shi = bfres_writer.load_mesh_pack(scaled)
+            max_span = max(shi[i] - slo[i] for i in range(3))
+            self.assertAlmostEqual(max_span, soul_models.SOUL_TARGET_EXTENT, places=3, msg=mesh_id)
+            self.assertGreaterEqual(slo[1], 0.0, mesh_id)
 
 
 @unittest.skipUnless(NUP, 'OOT_NUP not set')
@@ -109,11 +118,15 @@ class SoulModelGameTests(unittest.TestCase):
                 self.assertNotIn(_text(old_tex), bfres_bytes)
 
         rows = {r['__RowId']: r for r in codec.load(smod_mod[song_models.ACTOR_INFO])['root']}
-        # Wallmaster shares Floormaster's project; ModelVariationAnims/Fmab stripped.
+        # Wallmaster shares Floormaster's project at song-harp scale; ModelVariationAnims/Fmab stripped.
         wall_actor = soul_catalog.soul_actor('Soul (Wallmaster)')
         self.assertEqual(rows[wall_actor]['ModelProjectName'], 'Soul_Floormaster')
         self.assertNotIn('ModelVariationFmabName', rows[wall_actor])
         self.assertNotIn('ASInfoAutoPlayMaterials', rows[wall_actor])
+        wall_min, wall_max = rows[wall_actor]['ModelAabbMin'], rows[wall_actor]['ModelAabbMax']
+        wall_span = max(wall_max[k] - wall_min[k] for k in ('X', 'Y', 'Z'))
+        self.assertAlmostEqual(wall_span, soul_models.SOUL_TARGET_EXTENT, places=3)
+        self.assertGreaterEqual(wall_min['Y'], 0.0)
         wall_pack = sarc(smod_packs[f'Pack/Actor/{wall_actor}.pack.zs'])
         wall_minfo = codec.load(wall_pack[f'Component/ModelInfo/{wall_actor}.engine__component__ModelInfo.bgyml'])['root']
         self.assertNotIn('ModelVariationAnims', wall_minfo)

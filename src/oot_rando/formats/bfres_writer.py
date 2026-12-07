@@ -306,6 +306,141 @@ def load_mesh_pack(raw):
     return mat_names, shapes, tuple(mins), tuple(maxs)
 
 
+def pack_mesh_pack(mat_names, shapes):
+    """Serialize ``(mat_names, shapes)`` into ``RMSH`` bytes."""
+    out = bytearray(MESH_MAGIC)
+    out += struct.pack('<HH', len(shapes), len(mat_names))
+    for mname in mat_names:
+        mb = mname.encode('utf-8')
+        out += struct.pack('<H', len(mb)) + mb
+    for sh in shapes:
+        sname = sh['name'].encode('utf-8')
+        bbox_cnt = len(sh['bboxes']) // 24
+        rad_floats = len(sh['radii']) // 4
+        out += struct.pack('<H', len(sname)) + sname
+        out += struct.pack(
+            '<HHHHBBBBIIHH',
+            sh['mat_idx'], sh['bone_idx'], sh['skin_cnt'], sh['skin_inf'],
+            sh['vtx_skin'], len(sh['lods']), len(sh['attrs']), 0,
+            sh['vtx_cnt'], sh['stride'], sh['vtx_align'], bbox_cnt,
+        )
+        out += sh['skin_indices']
+        for aname, afmt, apad, aoff, abuf in sh['attrs']:
+            ab = aname.encode('utf-8') if isinstance(aname, str) else aname
+            out += struct.pack('<BHHHH', len(ab), afmt, apad, aoff, abuf) + ab
+        out += sh['bboxes']
+        out += struct.pack('<H', rad_floats) + sh['radii']
+        out += sh['vbuf']
+        for prim, idx_fmt, idx_cnt, base_vtx, sub_cnt, subs, ib in sh['lods']:
+            out += struct.pack('<5I', prim, idx_fmt, idx_cnt, base_vtx, sub_cnt)
+            out += subs + ib
+    return bytes(out)
+
+
+def scale_mesh_pack(raw, target_extent, min_y=0.01):
+    """Uniformly scale all shapes in ``raw`` so the model's max axis equals ``target_extent``.
+
+    Preserves the horizontal spin axis ``(X=0, Z=0)``, keeps the lowest vertex at
+    or above ``min_y``, and recomputes per-shape ``bboxes`` and 16-byte bounding spheres.
+    """
+    mat_names, shapes, _, _ = load_mesh_pack(raw)
+    if not shapes:
+        return raw
+
+    model_min = [1e9, 1e9, 1e9]
+    model_max = [-1e9, -1e9, -1e9]
+    shape_pos_specs = []
+    for sh in shapes:
+        p_attr = next((a for a in sh['attrs'] if a[0] == '_p0'), None)
+        if p_attr is None:
+            raise ValueError(f"Shape {sh['name']} missing _p0 attribute.")
+        afmt, poff = p_attr[1], p_attr[3]
+        stride, vtx_cnt, vbuf = sh['stride'], sh['vtx_cnt'], sh['vbuf']
+        shape_pos_specs.append((afmt, poff, stride, vtx_cnt))
+        if not vtx_cnt:
+            continue
+        if afmt in (0x1805, 0x1905) and stride % 4 == 0 and poff % 4 == 0:
+            fview = memoryview(vbuf).cast('f')
+            fstep = stride // 4
+            fbase = poff // 4
+            xs = fview[fbase::fstep]
+            ys = fview[fbase + 1::fstep]
+            zs = fview[fbase + 2::fstep]
+            model_min[0] = min(model_min[0], min(xs))
+            model_max[0] = max(model_max[0], max(xs))
+            model_min[1] = min(model_min[1], min(ys))
+            model_max[1] = max(model_max[1], max(ys))
+            model_min[2] = min(model_min[2], min(zs))
+            model_max[2] = max(model_max[2], max(zs))
+        else:
+            fmt = '<3f' if afmt == 0x1805 else ('<4f' if afmt == 0x1905 else '<4e')
+            if afmt not in (0x1805, 0x1905, 0x1505):
+                raise ValueError(f'Unsupported _p0 vertex format {afmt:#x}.')
+            for v in range(vtx_cnt):
+                vals = struct.unpack_from(fmt, vbuf, v * stride + poff)
+                for axis in range(3):
+                    model_min[axis] = min(model_min[axis], vals[axis])
+                    model_max[axis] = max(model_max[axis], vals[axis])
+
+    max_dim = max(model_max[i] - model_min[i] for i in range(3))
+    if max_dim <= 0.0:
+        return raw
+    scale = target_extent / max_dim
+    center_y = (model_min[1] + model_max[1]) * 0.5
+    half_y = (model_max[1] - model_min[1]) * 0.5 * scale
+    y_bias = max(center_y, half_y + min_y) - center_y * scale
+
+    for sh, (afmt, poff, stride, vtx_cnt) in zip(shapes, shape_pos_specs):
+        if not vtx_cnt:
+            continue
+        buf = bytearray(sh['vbuf'])
+        if afmt in (0x1805, 0x1905) and stride % 4 == 0 and poff % 4 == 0:
+            fview = memoryview(buf).cast('f')
+            fstep = stride // 4
+            fbase = poff // 4
+            xs = [x * scale for x in fview[fbase::fstep]]
+            ys = [y * scale + y_bias for y in fview[fbase + 1::fstep]]
+            zs = [z * scale for z in fview[fbase + 2::fstep]]
+            from array import array
+            fview[fbase::fstep] = array('f', xs)
+            fview[fbase + 1::fstep] = array('f', ys)
+            fview[fbase + 2::fstep] = array('f', zs)
+            sh_min = (min(xs), min(ys), min(zs))
+            sh_max = (max(xs), max(ys), max(zs))
+            fview.release()
+        elif afmt == 0x1805:
+            sh_min = [1e9, 1e9, 1e9]
+            sh_max = [-1e9, -1e9, -1e9]
+            for v in range(vtx_cnt):
+                off = v * stride + poff
+                x, y, z = struct.unpack_from('<3f', buf, off)
+                nx, ny, nz = x * scale, y * scale + y_bias, z * scale
+                struct.pack_into('<3f', buf, off, nx, ny, nz)
+                for axis, nv in enumerate((nx, ny, nz)):
+                    sh_min[axis] = min(sh_min[axis], nv)
+                    sh_max[axis] = max(sh_max[axis], nv)
+        else:
+            fmt = '<4f' if afmt == 0x1905 else '<4e'
+            sh_min = [1e9, 1e9, 1e9]
+            sh_max = [-1e9, -1e9, -1e9]
+            for v in range(vtx_cnt):
+                off = v * stride + poff
+                x, y, z, w = struct.unpack_from(fmt, buf, off)
+                nx, ny, nz = x * scale, y * scale + y_bias, z * scale
+                struct.pack_into(fmt, buf, off, nx, ny, nz, w)
+                for axis, nv in enumerate((nx, ny, nz)):
+                    sh_min[axis] = min(sh_min[axis], nv)
+                    sh_max[axis] = max(sh_max[axis], nv)
+        sh['vbuf'] = bytes(buf)
+        cx, cy, cz = ((sh_min[i] + sh_max[i]) * 0.5 for i in range(3))
+        ex, ey, ez = (max((sh_max[i] - sh_min[i]) * 0.5, 1e-4) for i in range(3))
+        bbox_cnt = max(1, len(sh['bboxes']) // 24)
+        sh['bboxes'] = struct.pack('<6f', cx, cy, cz, ex, ey, ez) * bbox_cnt
+        sphere_cnt = max(1, sh['skin_cnt'])
+        sh['radii'] = struct.pack('<4f', cx, cy, cz, math.hypot(ex, ey, ez)) * sphere_cnt
+    return pack_mesh_pack(mat_names, shapes)
+
+
 # ------------------------------------------------------------------ Native BFRES 10.4 Builder
 def _sec0_relocs_and_size(bfres):
     rlt = struct.unpack_from('<I', bfres, 0x18)[0]
