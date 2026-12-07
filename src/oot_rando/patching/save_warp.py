@@ -15,15 +15,18 @@ Time (adult).
 * Plus menu (``PlusMenu.module``): the button sets ``RandoSaveWarp``, then opens the
   usual save screen (``Save.module``).
 * Save screen: with the flag, "Save" clears it (the save never holds it), saves as Save
-  does, capturing its slot in ``CaptionData.SelectedSavePathIndex`` before the write,
-  waits for the auto save and caption managers as the plus menu does before a load
-  (else the load reads the previous save), leaves the menu as the load screen does
-  before a load (overlay closed; pre-game pause turned into the game pause), sets the flag again and ends with ``Warp``. The plus menu then runs its load
-  (``_LocalModule_bde133631675``): the vanilla load of that save (the flag is gone once it
-  is read back), into the warp destination. Cancel (and B) clear the flag.
+  does, waits for the auto save and caption managers to settle, leaves the menu as the
+  load screen does before a banc change (overlay closed; pre-game pause turned into the
+  game pause), sets the flag again and ends with ``Warp``. The plus menu then runs
+  ``_LocalModule_bde133631675``, which branches on ``RandoSaveWarp``: normal loads keep the
+  vanilla save-data reload, whereas a save warp keeps live in-memory ``GameData`` intact
+  (``IsLoadFromSaveData = False``, no ``OnLoadGameSaveData.module`` reset/reload), clears
+  ``RandoSaveWarp`` and ``Horse_IsRide`` once the old banc is unloaded, and warps directly
+  into the warp destination (where ``AfterChangeBanc.module`` also writes an arrival
+  autosave). Cancel (and B) clear the flag.
 * The load prepares the screens first, then enters a separate decision state. Each
-  destination transitions to its own load state before GameData is reset, so restoring
-  the request flag/current banc cannot switch the active load branch.
+  destination transitions to its own state before clearing ``RandoSaveWarp`` or changing
+  ``Sequence_CurrentBanc``, so mutating those values cannot switch the active branch.
 
 Loads from the title screen and the load screens are the vanilla ones. The warp's banc
 change, the vanilla one but for its destination (fast load off: nothing prepared it):
@@ -58,6 +61,7 @@ from oot_rando.formats import msbt
 from oot_rando.formats.inspect_resources import sarc
 
 SAVE_WARP_FLAG = 'RandoSaveWarp'
+HORSE_RIDE_FLAG = 'Horse_IsRide'
 ON_LOAD_MODULE = 'Sequence/OnLoadBancParam.module.ainb'
 SAVE_MODULE = 'Sequence/Save.module.ainb'
 PLUS_MENU_MODULE = 'Sequence/PlusMenu.module.ainb'
@@ -423,7 +427,7 @@ def add_button_text(sarc_raw, text=BUTTON_TEXT):
 # --- the patches ---------------------------------------------------------------------
 
 def patch_menu_load(raw):
-    """The plus menu's load: after a save warp, the same load (of the save just written) into the warp destination."""
+    """The plus menu's load: normal menu loads reload save data; save warps keep live GameData and warp in memory."""
     call, sequence, banc_query = MENU_LOAD_CALL
     document = _document(raw)
     nodes = document['Nodes']
@@ -446,7 +450,6 @@ def patch_menu_load(raw):
             or query['Parameters']['Inputs']['String'][0]['Default Value'] != 'Sequence_CurrentBanc'):
         raise ValueError('Unexpected plus menu load module.')
     module = next(m for m in document['Modules'] if m['Path'] == 'ChangeBanc.module.ainb')
-    load_save = next(m for m in document['Modules'] if m['Path'] == 'OnLoadGameSaveData.module.ainb')
 
     def banc_path(key, banc):
         """The GameBancParam path query, for a fixed banc."""
@@ -459,7 +462,7 @@ def patch_menu_load(raw):
         return copied['Node Index']
 
     def change_banc(key, start_name, banc=None):
-        """The vanilla call (the save loaded once the banc is destroyed), fast load off:
+        """In-memory banc warp (no OnLoadGameSaveData reset/reload), fast load off:
         nothing prepared the destination."""
         copied = copy.deepcopy(entry)
         if banc is not None:
@@ -470,17 +473,19 @@ def patch_menu_load(raw):
             for param in copied['Parameters']['Inputs']['String']:
                 if param['Name'] == 'BancParam':
                     param['Node Index'] = source
-        after = copy.deepcopy(nodes[entry['Plugs']['Child'][0]['Node Index']])   # its own OnLoadGameSaveData
-        after.update({'Node Index': len(nodes), 'GUID': _guid(f'{document["Filename"]}-{key}-load-save')})
-        nodes.append(after)
-        load_save['Instance Count'] += 1
-        copied['Plugs']['Child'][0]['Node Index'] = after['Node Index']
+        # Clear RandoSaveWarp in live RAM (since GameData is no longer reloaded from disk)
+        # and clear Horse_IsRide (BeforeChangeBanc sets it True if Link paused on Epona).
+        after = _simultaneous(document, key + '-after-destroy', [
+            _set_bool(document, key + '-flag-off', SAVE_WARP_FLAG, False),
+            _set_bool(document, key + '-dismount', HORSE_RIDE_FLAG, False),
+        ])
+        copied['Plugs']['Child'][0]['Node Index'] = after
         copied.update({'Node Index': len(nodes), 'GUID': _guid(f'{document["Filename"]}-{key}')})
         for param in copied['Parameters']['Inputs']['String']:
             if param['Name'] == START_NAME:
                 param['Default Value'] = start_name
         for param in copied['Parameters']['Inputs']['Bool']:
-            if param['Name'] == 'IsEnableFastLoad':
+            if param['Name'] in ('IsEnableFastLoad', 'IsLoadFromSaveData'):
                 param['Default Value'] = False
         nodes.append(copied)
         # Vector3 parameters use Generic output plugs as well as the consumer's
@@ -493,10 +498,10 @@ def patch_menu_load(raw):
                 if link['Node Index'] == call:
                     links.append(dict(link, **{'Node Index': copied['Node Index']}))
         module['Instance Count'] += 1
-        # Loading restores GameData, including the request flag and current banc.
-        # Exit the selectors before that happens: they must not be able to change
-        # the active load midway through its callback. Use a native state transition
-        # (as Save does), then finish at the original module's StateEnd.
+        # Exit the selectors before clearing the request flag and loading the new
+        # banc (which updates Sequence_CurrentBanc): they must not switch the active
+        # branch midway through ChangeBanc. Use a native state transition, then
+        # finish at the original module's StateEnd.
         state = _sequential(document, key + '-state', [copied['Node Index']], transition=2, root=True)
         return _node(document, 'UserDefined', 'SeqOneShotEnd', key + '-start',
                      properties=copy.deepcopy(_ONCE),
@@ -570,37 +575,9 @@ def _leave_menu(document):
                          [overlay, _bool_selector(document, 'paused', paused, pause, no_pause)])
 
 
-def _select_written_save(document):
-    """Capture the manual slot about to be written, using the save action's query.
-
-    GetLatestSaveIndex is used by Retry and tracks the previously loaded save;
-    a manual write must not rely on it becoming the latest loaded index.
-    Capture before the write/caption update can advance the manual slot.
-    """
-    nodes = document['Nodes']
-    caption = _node(document, 'UserDefined', 'SeqQueryGetNonStructGameDataStruct', 'caption', flags=['Is Query'],
-                    properties=copy.deepcopy(_QUERY),
-                    inputs={'Int': [_param('GameDataIndex', -1)], 'Bool': [_param('IsDirect', False)],
-                            'String': [_param('GameDataFullName', 'CaptionData')]},
-                    outputs={'Pointer': [{'Name': 'Value', 'Classname': 'const void', 'Is Output': True}]})
-    slot = next(p['Node Index'] for p in nodes[5]['Parameters']['Inputs']['Int']
-                if p['Name'] == 'SlotIndex')
-    if slot < 0 or nodes[slot]['Name'] != 'SeqQueryGameDataGetManualSaveIndex':
-        raise ValueError('Unexpected manual save slot query.')
-    nodes[caption]['Plugs'] = {'Generic': [{'Node Index': len(nodes), 'Name': 'Value'}]}
-    return _node(document, 'UserDefined', 'SeqOneShotSetGameDataInt', 'select', queries=[slot, caption],
-                 properties=copy.deepcopy(_ONCE),
-                 inputs={'Int': [_param('GameDataIndex', -1), _param('Value', 0, slot)],
-                         'String': [_param('GameDataName', 'SelectedSavePathIndex')],
-                         'Pointer': [{'Name': 'ParentStruct', 'Classname': 'const void', 'Default Value': None,
-                                      'Node Index': caption, 'Output Index': 0, 'Flags': []}]},
-                 plugs={'Int': [{'Node Index': slot, 'Name': 'Value'}]})
-
-
 def _wait_saves(document):
-    """What the plus menu does before any of its loads (``ConfirmationLoad.module``): wait
-    for the auto save manager, then for the caption manager to be stable. The save just
-    written is only then readable; a load started earlier reads the previous one."""
+    """Wait for the auto save and caption managers to settle after writing the manual save
+    so the post-warp arrival auto save cannot race the manual caption serialization."""
     nodes = document['Nodes']
     wait_auto = next(n for n in nodes if n['Name'] == 'SeqExecuteWaitAutoSave')
     auto = _node(document, 'UserDefined', 'SeqExecuteWaitAutoSave', 'wait-auto-save',
@@ -610,9 +587,9 @@ def _wait_saves(document):
 
 
 def patch_save(raw):
-    """With the flag, "Save" captures its slot and saves (the flag cleared during the save),
-    waits for the save to be readable, leaves the menu as the load screen does, sets the
-    flag and ends with ``Warp``."""
+    """With the flag, "Save" saves normally (the flag cleared during the save), waits for
+    the save managers to settle, leaves the menu as the load screen does, sets the flag
+    and ends with ``Warp``."""
     document = _document(raw)
     nodes = document['Nodes']
     choice = nodes[0]['Plugs']['Child']
@@ -631,7 +608,7 @@ def patch_save(raw):
                          _set_bool(document, 'flag-on', SAVE_WARP_FLAG, True)],
                         transition=end, root=True)
     save = _sequential(document, 'save', [_set_bool(document, 'flag-off', SAVE_WARP_FLAG, False),
-                                        54, 25, _select_written_save(document), 27],
+                                          54, 25, 27],
                        transition=after, root=True)
     start = _node(document, 'UserDefined', 'SeqOneShotEnd', 'start', properties=copy.deepcopy(_ONCE),
                   plugs={'Transition': [{'Node Index': save, 'Transition Type': 1, 'Update Post Calc': True}]})

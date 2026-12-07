@@ -114,7 +114,7 @@ class GameTests(unittest.TestCase):
         for name in sw.DUNGEONS + sw.WORLD_ZONES + sw.VANILLA_LOAD:
             self.assertNotIn(b'IsAlwaysStartFromStartPos', self.read(sw.banc_param(name)))
 
-    def test_menu_load_reloads_into_the_warp_destination(self):
+    def test_menu_load_warps_in_memory_into_the_warp_destination(self):
         sw = self.sw
         call, sequence, banc_query = sw.MENU_LOAD_CALL
         vanilla, nodes = self.nodes(self.read(sw.MENU_LOAD_MODULE)), self.nodes(self.files[sw.MENU_LOAD_MODULE])
@@ -146,8 +146,8 @@ class GameTests(unittest.TestCase):
                 query = nodes[nodes[leaf]['Parameters']['Inputs']['Bool'][0]['Node Index']]
                 self.assertEqual(strings(query)['GameDataFullName'], 'Sequence_IsChildhood')
                 leaf = choose(nodes, leaf, childhood)
-            # Leave the mutable selectors before the save reload clears the
-            # request flag and restores Sequence_CurrentBanc.
+            # Leave the mutable selectors before clearing RandoSaveWarp and
+            # updating Sequence_CurrentBanc for the destination banc.
             self.assertEqual(nodes[leaf]['Name'], 'SeqOneShotEnd')
             state = nodes[nodes[leaf]['Plugs']['Transition'][0]['Node Index']]
             self.assertEqual(state['Node Type'], 'Element_Sequential')
@@ -159,7 +159,8 @@ class GameTests(unittest.TestCase):
             seen.add(leaf)
             change = copy.deepcopy(nodes[leaf])
             self.assertEqual(change['Name'], 'ChangeBanc.module')
-            self.assertIs(bools(change)['IsLoadFromSaveData'], True)   # the save just written
+            # In-memory warp: must NOT wipe live GameData or reload a disk save slot.
+            self.assertIs(bools(change)['IsLoadFromSaveData'], False)
             self.assertIs(bools(change)['IsEnableFastLoad'], False)
             source = change['Plugs']['String'][0]['Node Index']
             if source != path:   # a fixed banc
@@ -168,9 +169,13 @@ class GameTests(unittest.TestCase):
                 concat['Parameters']['Inputs']['String'][1] = vanilla[path]['Parameters']['Inputs']['String'][1]
                 concat.update({k: vanilla[path][k] for k in ('Node Index', 'GUID', 'Queries', 'Plugs')})
                 self.assertEqual(concat, vanilla[path])
-            after = nodes[change['Plugs']['Child'][0]['Node Index']]   # its own OnLoadGameSaveData
-            load = vanilla[vanilla[call]['Plugs']['Child'][0]['Node Index']]
-            self.assertEqual(dict(after, **{k: load[k] for k in ('Node Index', 'GUID')}), load)
+            after = nodes[change['Plugs']['Child'][0]['Node Index']]
+            self.assertEqual(after['Node Type'], 'Element_Simultaneous')
+            after_children = [nodes[p['Node Index']] for p in after['Plugs']['Child']]
+            self.assertEqual([n['Name'] for n in after_children],
+                             ['SeqOneShotSetNonStructGameDataBool', 'SeqOneShotSetNonStructGameDataBool'])
+            self.assertEqual({(strings(n)['GameDataFullName'], bools(n)['Value']) for n in after_children},
+                             {(sw.SAVE_WARP_FLAG, False), (sw.HORSE_RIDE_FLAG, False)})
             # Otherwise the vanilla call.
             change.update({'Node Index': call, 'GUID': vanilla[call]['GUID'], 'Queries': vanilla[call]['Queries']})
             change['Plugs'] = copy.deepcopy(vanilla[call]['Plugs'])
@@ -178,7 +183,7 @@ class GameTests(unittest.TestCase):
                 if param['Name'] == 'BancParam':
                     param['Node Index'] = path
             for param in change['Parameters']['Inputs']['Bool']:
-                if param['Name'] == 'IsEnableFastLoad':
+                if param['Name'] in ('IsEnableFastLoad', 'IsLoadFromSaveData'):
                     param['Default Value'] = True
             start = next(p for p in change['Parameters']['Inputs']['String'] if p['Name'] == sw.START_NAME)
             name, start['Default Value'] = start['Default Value'], ''
@@ -204,10 +209,11 @@ class GameTests(unittest.TestCase):
                                                 for n in calls if n['Node Index'] != call)
             self.assertEqual(nodes[index], expected)
         self.assertEqual(len({n['Plugs']['Child'][0]['Node Index'] for n in calls}), 4)
+        self.assertEqual([n['Node Index'] for n in nodes if n['Name'] == 'OnLoadGameSaveData.module'], [8])
         self.assertEqual(len(seen), 3)
         modules = {m['Path']: m['Instance Count'] for m in __import__('ainb').AINB.from_binary(self.files[sw.MENU_LOAD_MODULE]).as_dict()['Modules']}
         self.assertEqual(modules['ChangeBanc.module.ainb'], 4)
-        self.assertEqual(modules['OnLoadGameSaveData.module.ainb'], 4)
+        self.assertEqual(modules['OnLoadGameSaveData.module.ainb'], 1)
 
     def test_save_screen_in_warp_mode(self):
         sw = self.sw
@@ -221,24 +227,14 @@ class GameTests(unittest.TestCase):
         start = choose(nodes, selector, True)
         save = nodes[start]['Plugs']['Transition'][0]['Node Index']
         steps = [p['Node Index'] for p in nodes[save]['Plugs']['Child']]
-        self.assertEqual(steps[1:3] + steps[4:], [54, 25, 27])  # native save, plus slot capture
+        self.assertEqual(steps[1:], [54, 25, 27])                        # unmodified native save
         self.assertEqual((strings(nodes[steps[0]])['GameDataFullName'], bools(nodes[steps[0]])['Value']),
                          (sw.SAVE_WARP_FLAG, False))
-        # Capture the written slot before the save can advance its manual index.
-        select = nodes[steps[3]]
-        self.assertEqual(strings(select)['GameDataName'], 'SelectedSavePathIndex')
-        self.assertEqual(nodes[select['Parameters']['Inputs']['Int'][1]['Node Index']]['Name'],
-                         'SeqQueryGameDataGetManualSaveIndex')
-        written_slot = next(p['Node Index'] for p in nodes[5]['Parameters']['Inputs']['Int']
-                            if p['Name'] == 'SlotIndex')
-        self.assertEqual(select['Parameters']['Inputs']['Int'][1]['Node Index'], written_slot)
-        self.assertFalse(any(n['Name'] == 'SeqQueryGetLatestSaveIndex' for n in nodes))
-        caption = nodes[select['Parameters']['Inputs']['Pointer'][0]['Node Index']]
-        self.assertEqual(strings(caption)['GameDataFullName'], 'CaptionData')
+        self.assertFalse(any(strings(n).get('GameDataName') == 'SelectedSavePathIndex' for n in nodes))
         after = nodes[save]['Plugs']['Transition'][0]['Node Index']
         steps = [p['Node Index'] for p in nodes[after]['Plugs']['Child']]
         self.assertEqual(steps[:3], [35, 23, 56])
-        # The save is readable only once the managers are done, as ConfirmationLoad waits.
+        # Wait for the save/caption managers to settle before starting the warp banc change.
         wait_auto = [nodes[p['Node Index']] for p in nodes[steps[3]]['Plugs']['Child']]
         self.assertEqual(nodes[steps[3]]['Node Type'], 'Element_Simultaneous')
         self.assertEqual([n['Name'] for n in wait_auto], ['SeqExecuteWaitAutoSave'])
@@ -271,52 +267,92 @@ class GameTests(unittest.TestCase):
         modules = {m['Path'] for m in ainb.AINB.from_binary(self.files[sw.SAVE_MODULE]).as_dict()['Modules']}
         self.assertLessEqual({'ChangePreGamePause.module.ainb', 'GamePauseOn.module.ainb'}, modules)
 
-    def test_repeated_warps_load_the_slot_just_written(self):
-        """A stale latest/loaded index must never replace the new manual save."""
+    def test_save_warp_preserves_live_progress_when_selected_slot_is_stale(self):
+        """Even when SelectedSavePathIndex points at an old disk slot, Save Warp writes the
+        current progress to disk and keeps 100% of live GameData in memory across the warp."""
         sw = self.sw
-        nodes = self.nodes(self.files[sw.SAVE_MODULE])
-        selector = choose(nodes, 0, 'Pa_CheckButton_00')
-        start = choose(nodes, selector, True)
-        save = nodes[start]['Plugs']['Transition'][0]['Node Index']
-        after = nodes[save]['Plugs']['Transition'][0]['Node Index']
-        selected = None
-        disk = {i: ('old', i) for i in range(6)}
-        latest = 3
+        save_nodes = self.nodes(self.files[sw.SAVE_MODULE])
+        load_nodes = self.nodes(self.files[sw.MENU_LOAD_MODULE])
+        call, sequence, _ = sw.MENU_LOAD_CALL
+        vanilla_path = load_nodes[call]['Plugs']['String'][0]['Node Index']
 
-        def run(index, state, progress):
-            nonlocal selected
-            node = nodes[index]
-            if node['Name'] == 'SeqOneShotSetGameDataInt' and strings(node).get('GameDataName') == 'SelectedSavePathIndex':
-                source = nodes[node['Parameters']['Inputs']['Int'][1]['Node Index']]
-                if source['Name'] == 'SeqQueryGameDataGetManualSaveIndex':
-                    selected = state['manual']
-                else:
-                    self.assertEqual(source['Name'], 'SeqQueryGetLatestSaveIndex')
-                    selected = latest
-            elif node['Name'] == 'SeqExecuteSaveGameData':
-                slot_source = next(p['Node Index'] for p in node['Parameters']['Inputs']['Int']
-                                   if p['Name'] == 'SlotIndex')
-                self.assertEqual(nodes[slot_source]['Name'], 'SeqQueryGameDataGetManualSaveIndex')
-                disk[state['manual']] = progress
-            elif node['Name'] == 'SeqOneShotManualSsetCaptionData':
-                # Also cover engines that advance the writable slot after saving.
-                state['manual'] = (state['manual'] + 1) % 3
-            else:
-                for child in node['Plugs'].get('Child', []):
-                    # Story/UI selectors have no bearing on the saved slot.
-                    if node['Node Type'] not in ('Element_BoolSelector', 'Element_StringSelector'):
-                        run(child['Node Index'], state, progress)
+        disk = {0: {'items': ('kokiri_sword',), 'flag': False},
+                2: {'items': ('old_manual',), 'flag': False}}
 
-        for slot, progress in [(0, ('warp', 1)), (1, ('warp', 2)), (2, ('warp', 3)), (0, ('warp', 4))]:
-            with self.subTest(slot=slot, progress=progress):
-                state = {'manual': slot}
-                run(save, state, progress)
-                run(after, state, progress)
-                self.assertEqual(disk[selected], progress)
-                latest = selected
-                # Another manual/auto save may become latest between warps.
-                disk[3] = ('unrelated save', progress)
-                latest = 3
+        for current_banc, childhood, expected_dest in (
+            ('WaterTemple', False, ('WaterTemple', sw.LOAD_MARKER, DUNGEON_START)),
+            ('HyruleField_Child', True, ('KokiriForest_Child', sw.LOAD_MARKER, DUNGEON_START)),
+            ('HyruleField_Adult', False, ('Market_Adult', 'LightPrelude', NAMED)),
+        ):
+            with self.subTest(banc=current_banc, childhood=childhood):
+                ram = {
+                    sw.SAVE_WARP_FLAG: True,
+                    sw.HORSE_RIDE_FLAG: True,
+                    'Sequence_CurrentBanc': current_banc,
+                    'Sequence_IsChildhood': childhood,
+                    'SelectedSavePathIndex': 0,   # stale old autosave in slot_00
+                    'items': ('kokiri_sword', 'longshot', 'boss_key'),
+                }
+                manual_slot = 2
+
+                def run_save(index):
+                    node = save_nodes[index]
+                    if node['Name'] == 'SeqOneShotSetNonStructGameDataBool':
+                        ram[strings(node)['GameDataFullName']] = bools(node)['Value']
+                    elif node['Name'] == 'SeqExecuteSaveGameData':
+                        disk[manual_slot] = {'items': ram['items'], 'flag': ram[sw.SAVE_WARP_FLAG]}
+                    elif node['Node Type'] not in ('Element_BoolSelector', 'Element_StringSelector'):
+                        for child in node['Plugs'].get('Child', []):
+                            run_save(child['Node Index'])
+
+                selector = choose(save_nodes, 0, 'Pa_CheckButton_00')
+                start = choose(save_nodes, selector, ram[sw.SAVE_WARP_FLAG])
+                save_state = save_nodes[start]['Plugs']['Transition'][0]['Node Index']
+                after_state = save_nodes[save_state]['Plugs']['Transition'][0]['Node Index']
+                run_save(save_state)
+                self.assertEqual(disk[manual_slot], {'items': ('kokiri_sword', 'longshot', 'boss_key'), 'flag': False})
+                run_save(after_state)
+                self.assertIs(ram[sw.SAVE_WARP_FLAG], True)
+
+                # Enter PlusMenu's _LocalModule_bde133631675 after Save exits with 'Warp'.
+                gate = load_nodes[sequence]['Plugs']['Transition'][0]['Node Index']
+                branch = choose(load_nodes, gate, ram[sw.SAVE_WARP_FLAG])
+                branch = choose(load_nodes, branch, ram['Sequence_CurrentBanc'])
+                if load_nodes[branch]['Node Type'] == 'Element_BoolSelector':
+                    branch = choose(load_nodes, branch, ram['Sequence_IsChildhood'])
+                warp_state = load_nodes[load_nodes[branch]['Plugs']['Transition'][0]['Node Index']]
+                change = load_nodes[warp_state['Plugs']['Child'][0]['Node Index']]
+                self.assertIs(bools(change)['IsLoadFromSaveData'], False)
+
+                # Simulate ChangeBanc's DoAfterDestroyBanc callback.
+                after_destroy = load_nodes[change['Plugs']['Child'][0]['Node Index']]
+                self.assertNotEqual(after_destroy['Name'], 'OnLoadGameSaveData.module')
+                for child in after_destroy['Plugs'].get('Child', []):
+                    n = load_nodes[child['Node Index']]
+                    if n['Name'] == 'SeqOneShotSetNonStructGameDataBool':
+                        ram[strings(n)['GameDataFullName']] = bools(n)['Value']
+
+                source = change['Plugs']['String'][0]['Node Index']
+                loaded_banc = (ram['Sequence_CurrentBanc'] if source == vanilla_path
+                               else strings(load_nodes[source])['Input1'])
+                start_name = strings(change)[sw.START_NAME]
+                always = loaded_banc in sw.ZONES
+                found = start_name == 'LightPrelude'
+                leaf = walk(self.nodes(self.files[sw.ON_LOAD_MODULE]), True, start_name, found, always)
+
+                self.assertEqual((loaded_banc, start_name, leaf), expected_dest)
+                self.assertEqual(ram['items'], ('kokiri_sword', 'longshot', 'boss_key'))
+                self.assertIs(ram[sw.SAVE_WARP_FLAG], False)
+                self.assertIs(ram[sw.HORSE_RIDE_FLAG], False)
+                self.assertEqual(ram['SelectedSavePathIndex'], 0)
+
+                # A subsequent normal Load from the System menu still runs vanilla OnLoadGameSaveData.
+                normal = load_nodes[choose(load_nodes, gate, ram[sw.SAVE_WARP_FLAG])]
+                normal_state = load_nodes[normal['Plugs']['Transition'][0]['Node Index']]
+                normal_change = load_nodes[normal_state['Plugs']['Child'][0]['Node Index']]
+                self.assertIs(bools(normal_change)['IsLoadFromSaveData'], True)
+                self.assertEqual(load_nodes[normal_change['Plugs']['Child'][0]['Node Index']]['Name'],
+                                 'OnLoadGameSaveData.module')
 
     def test_plus_menu_button(self):
         sw = self.sw
