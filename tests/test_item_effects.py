@@ -45,6 +45,13 @@ class EffectPolicyUnitTests(unittest.TestCase):
         for user in RANDO_GLOW_USERS:
             self.assertTrue(glows_by_itself('Item_Hookshot', user))
 
+    def test_soul_aura_tuning_remains_subtle_and_preserves_native_flame_rise_and_rgb(self):
+        for params in (item_effects.SOUL_POE_PARAMS, item_effects.SOUL_BOSS_PARAMS):
+            self.assertEqual(set(params), {'Scale', 'Alpha', 'EmissionRate'})
+            for key, val in params.items():
+                self.assertGreaterEqual(val, 0.80, f'{key} crushed too low: {val}')
+                self.assertLess(val, 1.0, f'{key} should be slightly below 1.0: {val}')
+
 
 @unittest.skipUnless(NUP, 'OOT_NUP not set')
 class EffectGameTests(unittest.TestCase):

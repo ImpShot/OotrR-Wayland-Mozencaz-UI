@@ -40,26 +40,19 @@ EFFECT_BANK_SOURCES = (
     (SOUL_BOSS_USER, BIG_POE_ELINK_SOURCE),
     (ITEM_GLOW_USER, STONE_LIGHT_SOURCE),
 )
-# Gentle translucent aura overrides for Soul pickups (full Poe enemy VFX at 1.0
-# scale/alpha/emission overwhelms harp-sized Soul models). Leaves vanilla Poe
-# and Big Poe actors untouched because Rando_Soul_* are cloned users.
+# Slight aura trim for Soul pickups so the rising Poe flame tongues remain clearly
+# visible around harp-sized Soul models without washing out the 3D mesh inside.
+# EmissionScale and RGB stay at native 1.0 to preserve upward flame motion and
+# authentic Poe flame highlights; vanilla Poe actors remain untouched.
 SOUL_POE_PARAMS = {
-    'Scale': 0.55,
-    'Alpha': 0.35,
-    'EmissionRate': 0.55,
-    'EmissionScale': 0.65,
-    'Red': 0.70,
-    'Green': 0.70,
-    'Blue': 0.75,
+    'Scale': 0.88,
+    'Alpha': 0.82,
+    'EmissionRate': 0.90,
 }
 SOUL_BOSS_PARAMS = {
-    'Scale': 0.60,
-    'Alpha': 0.40,
-    'EmissionRate': 0.60,
-    'EmissionScale': 0.70,
-    'Red': 0.75,
-    'Green': 0.75,
-    'Blue': 0.80,
+    'Scale': 0.92,
+    'Alpha': 0.85,
+    'EmissionRate': 0.92,
 }
 SOUL_EFFECT_PARAMS = {
     SOUL_POE_USER: SOUL_POE_PARAMS,
