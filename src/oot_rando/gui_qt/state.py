@@ -11,8 +11,12 @@ from PySide6.QtCore import QObject, Signal
 from oot_rando import pc_port
 from oot_rando.logic import rando_options
 from oot_rando.patching.item_toasts import (
+    DEFAULT_TOAST_DURATION,
+    TOAST_DURATION_LABELS,
+    TOAST_DURATIONS,
     TOAST_PLACEMENT_LABELS,
     TOAST_PLACEMENTS,
+    normalize_toast_duration,
     normalize_toast_placement,
 )
 from oot_rando.patching.randomize_kokiri import TITLE
@@ -218,6 +222,9 @@ class QtAppState(QObject):
         self.qol_in_game_toasts: bool = self.app_state.get("qol_in_game_toasts", True) is not False
         self.in_game_toasts: bool = self.app_state.get("in_game_toasts", True) is not False
         self.toast_placement: str = normalize_toast_placement(self.app_state.get("toast_placement", "top_right"))
+        self.toast_duration: float = normalize_toast_duration(
+            self.app_state.get("toast_duration", DEFAULT_TOAST_DURATION)
+        )
         self.full_options: Dict[str, Any] = dict(rando_options.defaults())
         self._pre_standalone_shuffles: Optional[Dict[str, Any]] = None
 
@@ -501,6 +508,7 @@ class QtAppState(QObject):
         theme_text_color: Optional[str] = None,
         in_game_toasts: Optional[bool] = None,
         toast_placement: Optional[str] = None,
+        toast_duration: Optional[float] = None,
     ) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
@@ -624,6 +632,11 @@ class QtAppState(QObject):
             if tpl != self.toast_placement:
                 self.toast_placement = tpl
                 updates["toast_placement"] = tpl
+        if toast_duration is not None:
+            tdur = normalize_toast_duration(toast_duration)
+            if tdur != self.toast_duration:
+                self.toast_duration = tdur
+                updates["toast_duration"] = tdur
         if updates:
             self.write_app_state(**updates)
             self.hud_sections_changed.emit()
@@ -808,6 +821,15 @@ class QtAppState(QObject):
             return
         self.toast_placement = val
         self.write_app_state(toast_placement=val)
+        self.hud_sections_changed.emit()
+        self.state_changed.emit()
+
+    def set_toast_duration(self, duration: Any) -> None:
+        val = normalize_toast_duration(duration)
+        if val == self.toast_duration:
+            return
+        self.toast_duration = val
+        self.write_app_state(toast_duration=val)
         self.hud_sections_changed.emit()
         self.state_changed.emit()
 

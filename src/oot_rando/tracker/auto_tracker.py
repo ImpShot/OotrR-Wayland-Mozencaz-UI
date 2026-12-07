@@ -66,12 +66,38 @@ _SONG_STRING_TOKENS = {
     'Song_Prelude': 'Prelude of Light',
     'Song_Scarecrow': 'Scarecrows Song',
     'Item_Melody_Lullaby': 'Zeldas Lullaby',
+    'Item_Melody_ZeldaLullaby': 'Zeldas Lullaby',
     'Item_Melody_EponaSong': 'Eponas Song',
     'Item_Melody_SariaSong': 'Sarias Song',
     'Item_Melody_SunSong': 'Suns Song',
     'Item_Melody_TimeSong': 'Song of Time',
     'Item_Melody_StormSong': 'Song of Storms',
+    'Item_Melody_ForestMinuet': 'Minuet of Forest',
+    'Item_Melody_FireBolero': 'Bolero of Fire',
+    'Item_Melody_WaterSerenade': 'Serenade of Water',
+    'Item_Melody_SpiritRequiem': 'Requiem of Spirit',
+    'Item_Melody_ShadowNocturne': 'Nocturne of Shadow',
+    'Item_Melody_LightPrelude': 'Prelude of Light',
+    'Item_Melody_ScarecrowSong': 'Scarecrows Song',
 }
+
+_SONG_ISGET_HASHES = tuple(
+    (song_name, murmur3('IsGet.' + actor))
+    for song_name, actor in (
+        ('Zeldas Lullaby', 'Item_Melody_ZeldaLullaby'),
+        ('Eponas Song', 'Item_Melody_EponaSong'),
+        ('Sarias Song', 'Item_Melody_SariaSong'),
+        ('Suns Song', 'Item_Melody_SunSong'),
+        ('Song of Time', 'Item_Melody_TimeSong'),
+        ('Song of Storms', 'Item_Melody_StormSong'),
+        ('Minuet of Forest', 'Item_Melody_ForestMinuet'),
+        ('Bolero of Fire', 'Item_Melody_FireBolero'),
+        ('Serenade of Water', 'Item_Melody_WaterSerenade'),
+        ('Requiem of Spirit', 'Item_Melody_SpiritRequiem'),
+        ('Nocturne of Shadow', 'Item_Melody_ShadowNocturne'),
+        ('Prelude of Light', 'Item_Melody_LightPrelude'),
+    )
+)
 
 _FALLBACK_SHOP_BUNDLES = {
     'Shop_ArrowBundle_01': ('Arrows', 10),
@@ -429,11 +455,24 @@ def is_trap_check(item_name="", actor="", reward=""):
         if not s:
             continue
         low = s.lower()
-        if low.startswith("trap:") or low in ("ice trap", "trap", "fake item trap"):
+        if (
+            low.startswith(("trap:", "ice trap", "fake item", "fake "))
+            or low in ("ice trap", "trap", "fake item trap")
+            or "ice trap" in low
+            or "(trap)" in low
+        ):
             return True
     act = str(actor or "").strip()
     if act:
-        base = act.removeprefix("Obj_Rando_").removeprefix("Obj_RandoWater_").removeprefix("Shop_Rando_")
+        base = (
+            act.removeprefix("Obj_RandoWaterDrop_")
+            .removeprefix("Obj_RandoWater_")
+            .removeprefix("Obj_RandoDrop_")
+            .removeprefix("Obj_RandoOnce_")
+            .removeprefix("Obj_Rando_")
+            .removeprefix("Shop_RandoOnce_")
+            .removeprefix("Shop_Rando_")
+        )
         if base.startswith(("Item_Trap_", "RandoTrap")) or base == "Obj_TBox_A_04" or "Item_Trap_" in act:
             return True
     return False
@@ -725,6 +764,8 @@ def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None,
             if boss:
                 counts[bk] = max(int(counts.get(bk, 0)), 1)
     for item_name, amt in (observed_checks or {}).items():
+        if is_trap_check(item_name):
+            continue
         if item_name.startswith("Small Key Ring (") and item_name.endswith(")"):
             norm = item_name[len("Small Key Ring ("):-1].replace(apos, "")
             counts[item_name] = max(int(counts.get(item_name, 0)), int(amt))
@@ -773,6 +814,11 @@ def resolve_snapshot_inventory(
             known.add("Rutos Letter")
             if bools_map[0x170B5DF2] is True:
                 counts["Rutos Letter"] = max(int(counts.get("Rutos Letter", 0)), 1)
+        for song_name, song_hash in _SONG_ISGET_HASHES:
+            if song_hash in bools_map:
+                known.add(song_name)
+                if bools_map.get(song_hash) is True:
+                    counts[song_name] = max(int(counts.get(song_name, 0)), 1)
         if 0x5E86FB4D in bools_map:
             known.add("Scarecrow Song")
             if bools_map[0x5E86FB4D] is True:
@@ -1824,6 +1870,8 @@ class TrackerSession:
         counts, known = Counter(), set()
         for rule in metadata.get('inventory', []):
             key, item = int(rule['hash']), rule['item']
+            if is_trap_check(item):
+                continue
             if key in snapshot['bool']:
                 known.add(item)
                 if snapshot['bool'][key]:
@@ -2002,6 +2050,11 @@ class TrackerSession:
                 known.add("Rutos Letter")
                 if bools_map[0x170B5DF2] is True:
                     counts["Rutos Letter"] = max(int(counts.get("Rutos Letter", 0)), 1)
+            for song_name, song_hash in _SONG_ISGET_HASHES:
+                if song_hash in bools_map:
+                    known.add(song_name)
+                    if bools_map.get(song_hash) is True:
+                        counts[song_name] = max(int(counts.get(song_name, 0)), 1)
             if 0x5E86FB4D in bools_map:
                 known.add("Scarecrow Song")
                 if bools_map[0x5E86FB4D] is True:
@@ -2617,7 +2670,11 @@ class TrackerSession:
             obs_for_dungeons = Counter()
             for gid in automatic:
                 row = (self.metadata.get('checks') or {}).get(gid) or {}
-                if isinstance(row, dict) and row.get('item'):
+                if not isinstance(row, dict):
+                    continue
+                if is_trap_check(row.get('item', ''), row.get('actor', ''), row.get('reward', '')):
+                    continue
+                if row.get('item'):
                     obs_for_dungeons[row['item']] += 1
             dungeons = self._build_dungeon_items(snapshot, obs_for_dungeons)
             mtime_val = int(snapshot.get('mtime_ns') or 0)

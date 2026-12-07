@@ -69,12 +69,30 @@ def _keyring_option_enabled(folder: str, options) -> bool:
     return False
 
 
+def _is_trap_name(name: object) -> bool:
+    low = str(name or '').strip().lower()
+    return bool(
+        low
+        and (
+            low.startswith(('trap:', 'ice trap', 'fake item', 'fake '))
+            or low in ('ice trap', 'trap', 'fake item trap')
+            or 'ice trap' in low
+            or '(trap)' in low
+            or 'item_trap_' in low
+        )
+    )
+
+
 def dungeon_items(rows, snapshot, options=None, observed_checks=None):
     """Grouped per-dungeon small keys, keyring state, boss key, map, and compass."""
     ints = (snapshot or {}).get('int', {}) or {}
     bools = (snapshot or {}).get('bool', {}) or {}
     opts = options if isinstance(options, dict) else {}
-    obs = observed_checks or {}
+    obs = {
+        k: v
+        for k, v in (observed_checks or {}).items()
+        if not _is_trap_name(k)
+    }
     start_mc = opts.get('shuffle_mapcompass') == 'startwith'
     ring_bk = keyring_gives_boss_key(opts)
     by_folder = {}

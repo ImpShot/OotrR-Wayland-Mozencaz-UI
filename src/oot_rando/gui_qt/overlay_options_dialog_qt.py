@@ -31,7 +31,13 @@ from oot_rando.gui_qt.state import (
     normalize_hud_hex_color,
 )
 from oot_rando.gui_qt.theme_qt import COLORS, FontsQt, build_shell_stylesheet, install_wheel_guard
-from oot_rando.patching.item_toasts import TOAST_PLACEMENT_LABELS, normalize_toast_placement
+from oot_rando.patching.item_toasts import (
+    DEFAULT_TOAST_DURATION,
+    TOAST_DURATION_LABELS,
+    TOAST_PLACEMENT_LABELS,
+    normalize_toast_duration,
+    normalize_toast_placement,
+)
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -108,6 +114,9 @@ class OverlayOptionsDialog(QDialog):
         self._initial_show_smithing: bool = getattr(self.state, "hud_show_smithing", True) is not False
         self._initial_in_game_toasts: bool = getattr(self.state, "in_game_toasts", True) is not False
         self._initial_toast_placement: str = normalize_toast_placement(getattr(self.state, "toast_placement", "top_right"))
+        self._initial_toast_duration: float = normalize_toast_duration(
+            getattr(self.state, "toast_duration", DEFAULT_TOAST_DURATION)
+        )
 
         self._initial_theme_preset: str = str(getattr(self.state, "hud_theme_preset", "default") or "default").strip().lower()
         self._initial_theme_bg: str = normalize_hud_hex_color(getattr(self.state, "hud_theme_bg_color", "#11161d"), "#11161d")
@@ -596,6 +605,17 @@ class OverlayOptionsDialog(QDialog):
         self.toast_placement_combo.setToolTip("Screen position for Longshot 4.0.0 in-game item & AP toast notifications")
         self.toast_placement_combo.currentIndexChanged.connect(self._on_toast_placement_changed)
         to_lay.addWidget(self.toast_placement_combo)
+        to_lay.addWidget(QLabel("Duration", self._toasts_cell))
+        self.toast_duration_combo = QComboBox(self._toasts_cell)
+        for d_val, d_title in TOAST_DURATION_LABELS:
+            self.toast_duration_combo.addItem(d_title, d_val)
+        td_idx = self.toast_duration_combo.findData(self._initial_toast_duration)
+        if td_idx >= 0:
+            self.toast_duration_combo.setCurrentIndex(td_idx)
+        self.toast_duration_combo.setEnabled(self._initial_in_game_toasts)
+        self.toast_duration_combo.setToolTip("How long Longshot 4.0.0 in-game item & AP toast notifications stay visible")
+        self.toast_duration_combo.currentIndexChanged.connect(self._on_toast_duration_changed)
+        to_lay.addWidget(self.toast_duration_combo)
         grid.addWidget(self._toasts_cell, row_i, 0, 1, 2)
         row_i += 1
 
@@ -857,6 +877,7 @@ class OverlayOptionsDialog(QDialog):
 
     def _on_in_game_toasts_toggled(self, checked: bool) -> None:
         self.toast_placement_combo.setEnabled(bool(checked))
+        self.toast_duration_combo.setEnabled(bool(checked))
         if hasattr(self.state, "set_in_game_toasts"):
             self.state.set_in_game_toasts(bool(checked))
         self._update_summary()
@@ -865,6 +886,12 @@ class OverlayOptionsDialog(QDialog):
         val = str(self.toast_placement_combo.currentData() or "top_right")
         if hasattr(self.state, "set_toast_placement"):
             self.state.set_toast_placement(val)
+        self._update_summary()
+
+    def _on_toast_duration_changed(self, _idx: int) -> None:
+        val = self.toast_duration_combo.currentData()
+        if hasattr(self.state, "set_toast_duration"):
+            self.state.set_toast_duration(val)
         self._update_summary()
 
     def _set_all(self, enabled: bool) -> None:
@@ -960,12 +987,19 @@ class OverlayOptionsDialog(QDialog):
         self.in_game_toasts_cb.setChecked(igt)
         self.in_game_toasts_cb.blockSignals(False)
         self.toast_placement_combo.setEnabled(igt)
+        self.toast_duration_combo.setEnabled(igt)
         tpl = normalize_toast_placement(getattr(self.state, "toast_placement", "top_right"))
         tp_idx = self.toast_placement_combo.findData(tpl)
         if tp_idx >= 0:
             self.toast_placement_combo.blockSignals(True)
             self.toast_placement_combo.setCurrentIndex(tp_idx)
             self.toast_placement_combo.blockSignals(False)
+        tdur = normalize_toast_duration(getattr(self.state, "toast_duration", DEFAULT_TOAST_DURATION))
+        td_idx = self.toast_duration_combo.findData(tdur)
+        if td_idx >= 0:
+            self.toast_duration_combo.blockSignals(True)
+            self.toast_duration_combo.setCurrentIndex(td_idx)
+            self.toast_duration_combo.blockSignals(False)
         self._sync_theme_controls()
         self._update_summary()
 
@@ -1005,7 +1039,9 @@ class OverlayOptionsDialog(QDialog):
         self._flyout_scope_cell.hide()
         self._sticky_notes_cell.setVisible(not q or "sticky" in q or "note" in q or "save" in q or "window" in q)
         self._smithing_hud_cell.setVisible(not q or "smith" in q or "forg" in q or "craft" in q or "window" in q)
-        self._toasts_cell.setVisible(not q or "toast" in q or "placement" in q or "notification" in q or "item" in q)
+        self._toasts_cell.setVisible(
+            not q or "toast" in q or "placement" in q or "duration" in q or "time" in q or "second" in q or "notification" in q or "item" in q
+        )
         self._sync_opacity_cell.setVisible(not q or "opacity" in q or "sync" in q)
         self._indiv_opacity_cell.setVisible((not self.sync_opacity_cb.isChecked()) and (not q or "opacity" in q))
 
@@ -1050,5 +1086,6 @@ class OverlayOptionsDialog(QDialog):
             theme_text_color=self._initial_theme_text,
             in_game_toasts=self._initial_in_game_toasts,
             toast_placement=self._initial_toast_placement,
+            toast_duration=self._initial_toast_duration,
         )
         super().reject()

@@ -78,6 +78,9 @@ TOAST_PLACEMENT_LABELS = (
     ('bottom_center', 'Bottom Center'),
     ('bottom_left', 'Bottom Left'),
 )
+TOAST_DURATIONS = (2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
+TOAST_DURATION_LABELS = tuple((val, f'{int(val)}s') for val in TOAST_DURATIONS)
+DEFAULT_TOAST_DURATION = 4.0
 
 _TOAST_TEMPLATES = {
     'EUde': ('Du hast ', ' erhalten!'),
@@ -102,6 +105,23 @@ _TOAST_TEMPLATES = {
 def normalize_toast_placement(value: object) -> str:
     raw = str(value or '').strip().lower().replace('-', '_').replace(' ', '_')
     return raw if raw in TOAST_PLACEMENTS else 'top_right'
+
+
+def normalize_toast_duration(value: object) -> float:
+    if value is None or isinstance(value, bool):
+        return DEFAULT_TOAST_DURATION
+    raw = value
+    if isinstance(raw, str):
+        raw = raw.strip().lower()
+        if raw.endswith('s'):
+            raw = raw[:-1].strip()
+    try:
+        parsed = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_TOAST_DURATION
+    if parsed != parsed or parsed in (float('inf'), float('-inf')):
+        return DEFAULT_TOAST_DURATION
+    return min(TOAST_DURATIONS, key=lambda preset: (abs(preset - parsed), preset))
 
 
 def toast_message_bytes(lang: str) -> bytes:

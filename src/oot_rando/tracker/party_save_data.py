@@ -82,11 +82,19 @@ _SONG_TOKEN_MAP = {
     "Song_Prelude": "Prelude of Light",
     "Song_Scarecrow": "Scarecrows Song",
     "Item_Melody_Lullaby": "Zeldas Lullaby",
+    "Item_Melody_ZeldaLullaby": "Zeldas Lullaby",
     "Item_Melody_EponaSong": "Eponas Song",
     "Item_Melody_SariaSong": "Sarias Song",
     "Item_Melody_SunSong": "Suns Song",
     "Item_Melody_TimeSong": "Song of Time",
     "Item_Melody_StormSong": "Song of Storms",
+    "Item_Melody_ForestMinuet": "Minuet of Forest",
+    "Item_Melody_FireBolero": "Bolero of Fire",
+    "Item_Melody_WaterSerenade": "Serenade of Water",
+    "Item_Melody_SpiritRequiem": "Requiem of Spirit",
+    "Item_Melody_ShadowNocturne": "Nocturne of Shadow",
+    "Item_Melody_LightPrelude": "Prelude of Light",
+    "Item_Melody_ScarecrowSong": "Scarecrows Song",
 }
 
 _SONG_ICON_TOKENS = {
@@ -158,7 +166,13 @@ def _apply_string_snapshot_items(snapshot, counts):
         except (TypeError, ValueError):
             pass
         sv = str(v)
-        if "Item_Trap_" in sv or sv.startswith(("Trap:", "RandoTrap")):
+        low_sv = sv.lower()
+        if (
+            "Item_Trap_" in sv
+            or sv.startswith(("Trap:", "RandoTrap"))
+            or "ice trap" in low_sv
+            or low_sv.startswith(("trap:", "fake item", "fake "))
+        ):
             continue
         present.add(sv)
     if not present:

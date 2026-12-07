@@ -764,7 +764,10 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
         components['EventPerformerRef'] = '?' + event_param
         also = (
             (SOUL_FLAG_PREFIX + record['canonical'],)
-            if (record['canonical'].startswith('Item_Soul_') or is_trap_actor(record['canonical']))
+            if (
+                record['canonical'].startswith(('Item_Soul_', 'Item_Melody_'))
+                or is_trap_actor(record['canonical'])
+            )
             else ()
         )
         # A minor reward's check is collected when it drops while the pouch can take it
