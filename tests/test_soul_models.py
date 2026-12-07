@@ -106,6 +106,14 @@ class SoulModelGameTests(unittest.TestCase):
             self.assertNotEqual(struct.unpack_from('<Q', bfres_bytes, fmdl + 0x48)[0], 0, mesh_id)
             self.assertGreaterEqual(struct.unpack_from('<H', bfres_bytes, fmdl + 0x6E)[0], 1, mesh_id)
             self.assertEqual(struct.unpack_from('<H', bfres_bytes, fmdl + 0x70)[0], 0, mesh_id)
+            fmat0 = struct.unpack_from('<Q', bfres_bytes, fmdl + 0x38)[0]
+            fmat_c = struct.unpack_from('<H', bfres_bytes, fmdl + 0x6C)[0]
+            for m_idx in range(fmat_c):
+                self.assertEqual(
+                    struct.unpack_from('<H', bfres_bytes, fmat0 + m_idx * 0xB0 + 0xA0)[0],
+                    m_idx,
+                    f'{mesh_id}: FMAT[{m_idx}].sectionIndex',
+                )
             param_dicts = bfres_writer.resolve_external_shader_dicts(bfres_bytes, ext_strings)
             self.assertTrue(param_dicts, mesh_id)
             for pdict in param_dicts:

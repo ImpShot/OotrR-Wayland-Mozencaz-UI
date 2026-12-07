@@ -28,11 +28,18 @@ from oot_rando.patching.ap_item import SPIN_ANIMATION, SPIN_AS, SPIN_TEMPLATE
 from oot_rando.patching.song_models import ACTOR_INFO
 
 ELINK_PATH = 'ELink2/elink2.Product.110.belnk.zs'
+EFFECT_FILE_INFO_PATH = 'Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs'
+EFFECT_BANK_TEMPLATE = 'Effect/{name}.Nin_Ounce_NVN2.vsetb.byml.zs'
 SOUL_POE_USER, SOUL_BOSS_USER, ITEM_GLOW_USER = RANDO_GLOW_USERS
 TOKEN_ELINK_SOURCE = 'Obj_Token_Gold'
 POE_ELINK_SOURCE = 'Obj_Spirit_Poe'
 BIG_POE_ELINK_SOURCE = 'Obj_Spirit_Poe_Big'
 STONE_LIGHT_SOURCE = 'Obj_TimeTemple_SpiritStone_A_01'
+EFFECT_BANK_SOURCES = (
+    (SOUL_POE_USER, POE_ELINK_SOURCE),
+    (SOUL_BOSS_USER, BIG_POE_ELINK_SOURCE),
+    (ITEM_GLOW_USER, STONE_LIGHT_SOURCE),
+)
 AS_GET_DEMO = 'Component/ASInfo/Item_GetDemo.engine__component__ASInfo.bgyml'
 XLINK_BASIC = '?Component/XLink/ActorBasic.engine__component__XLinkParam.bgyml'
 
@@ -94,14 +101,9 @@ def patch_elink_table(raw_elink, users):
     wanted = set(users) & set(RANDO_GLOW_USERS)
     if not wanted:
         return raw_elink
-    specs = (
-        (SOUL_POE_USER, POE_ELINK_SOURCE),
-        (SOUL_BOSS_USER, BIG_POE_ELINK_SOURCE),
-        (ITEM_GLOW_USER, STONE_LIGHT_SOURCE),
-    )
     existing = set(xlink.Xlink(raw_elink).hashes)
     import zlib
-    for user_name, donor in specs:
+    for user_name, donor in EFFECT_BANK_SOURCES:
         if user_name not in wanted:
             continue
         if zlib.crc32(user_name.encode()) not in existing:
@@ -109,6 +111,44 @@ def patch_elink_table(raw_elink, users):
             for slot in ('Wait', 'GetDemo'):
                 raw_elink = xlink.graft_call(raw_elink, donor, user_name, slot, ('Wait',), reseed_guids=True)
     return raw_elink
+
+
+def build_effect_banks(read_raw, users):
+    """Clone donor ``Effect/<user>.Nin_Ounce_NVN2.vsetb.byml.zs`` banks for active glow users.
+
+    Returns a ``new``-file mapping ``path -> (raw_bytes, donor_template_path)`` so
+    ``rom_builder`` recompresses with the donor dictionary and registers each bank
+    in ``ResourceSizeTable``.
+    """
+    wanted = set(users) & set(RANDO_GLOW_USERS)
+    if not wanted:
+        return {}
+    banks = {}
+    for user_name, donor in EFFECT_BANK_SOURCES:
+        if user_name not in wanted:
+            continue
+        donor_path = EFFECT_BANK_TEMPLATE.format(name=donor)
+        target_path = EFFECT_BANK_TEMPLATE.format(name=user_name)
+        banks[target_path] = (read_raw(donor_path), donor_path)
+    return banks
+
+
+def patch_effect_file_info(raw_info, users):
+    """Register requested ``RANDO_GLOW_USERS`` in ``Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml``."""
+    wanted = [user_name for user_name, _ in EFFECT_BANK_SOURCES if user_name in set(users)]
+    if not wanted:
+        return raw_info
+    doc = codec.load(raw_info)
+    root = doc['root']
+    binary_dict = root.setdefault('BinaryDict', {})
+    esetb_list = root.setdefault('EsetbList', [])
+    esetb_set = set(esetb_list)
+    for user_name in wanted:
+        binary_dict[user_name] = user_name
+        if user_name not in esetb_set:
+            esetb_list.append(user_name)
+            esetb_set.add(user_name)
+    return codec.dump(doc)
 
 
 def _attach_pack_effect(pack_bytes, actor, user_name, add_spin_from=None):

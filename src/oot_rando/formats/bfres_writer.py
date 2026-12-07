@@ -663,6 +663,7 @@ def build_native_bfres(file_name, model_name, mesh_pack, fskl_donor, fmat_donor,
         src_fm = fmat_base + donor_fmat0 + src_idx * 0xB0
         dst_fm = fmat_arr_pos + m_idx * 0xB0
         out[dst_fm:dst_fm + 0xB0] = out[src_fm:src_fm + 0xB0]
+        struct.pack_into('<H', out, dst_fm + 0xA0, m_idx)
         for poff in FMAT_PTR_OFFSETS:
             if (donor_fmat0 + src_idx * 0xB0 + poff) in fmat_rel_set:
                 sec0_relocs.append(dst_fm + poff)

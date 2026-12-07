@@ -1521,11 +1521,16 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
     if elink_users:
+        def _effect_read_raw(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
         plan['item_effects'] = sorted(elink_users)
-        elink_raw = modified.get(item_effects.ELINK_PATH)
-        if elink_raw is None:
-            elink_raw = decompress(read(item_effects.ELINK_PATH), dictionaries_)
-        modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(elink_raw, plan['item_effects'])
+        modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(
+            _effect_read_raw(item_effects.ELINK_PATH), plan['item_effects'])
+        new.update(item_effects.build_effect_banks(_effect_read_raw, plan['item_effects']))
+        if item_effects.EFFECT_FILE_INFO_PATH in members:
+            modified[item_effects.EFFECT_FILE_INFO_PATH] = item_effects.patch_effect_file_info(
+                _effect_read_raw(item_effects.EFFECT_FILE_INFO_PATH), plan['item_effects'])
     if repeatables:
         raw = modified.get(GAMEDATA)
         if raw is None:

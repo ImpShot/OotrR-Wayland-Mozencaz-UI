@@ -175,6 +175,55 @@ class EffectGameTests(unittest.TestCase):
             item_effects.ITEM_GLOW_USER,
         )
 
+    def test_effect_banks_effect_file_info_and_restbl_registration(self):
+        banks = item_effects.build_effect_banks(self.read_raw, RANDO_GLOW_USERS)
+        expected_pairs = (
+            ('Effect/Rando_Soul_Poe.Nin_Ounce_NVN2.vsetb.byml.zs',
+             'Effect/Obj_Spirit_Poe.Nin_Ounce_NVN2.vsetb.byml.zs'),
+            ('Effect/Rando_Soul_Boss.Nin_Ounce_NVN2.vsetb.byml.zs',
+             'Effect/Obj_Spirit_Poe_Big.Nin_Ounce_NVN2.vsetb.byml.zs'),
+            ('Effect/Rando_Item_Glow.Nin_Ounce_NVN2.vsetb.byml.zs',
+             'Effect/Obj_TimeTemple_SpiritStone_A_01.Nin_Ounce_NVN2.vsetb.byml.zs'),
+        )
+        self.assertEqual(set(banks), {dst for dst, _ in expected_pairs})
+        for dst, donor in expected_pairs:
+            raw_bytes, template_path = banks[dst]
+            self.assertEqual(template_path, donor)
+            self.assertEqual(raw_bytes, self.read_raw(donor))
+            self.assertGreater(len(raw_bytes), 0)
+
+        # Empty / unrelated users produce no banks.
+        self.assertEqual(item_effects.build_effect_banks(self.read_raw, ()), {})
+        self.assertEqual(item_effects.build_effect_banks(self.read_raw, ('Obj_Token_Gold',)), {})
+
+        # EffectFileInfo registers all 3 users in BinaryDict and EsetbList idempotently.
+        base_efi = self.read_raw(item_effects.EFFECT_FILE_INFO_PATH)
+        patched_efi = item_effects.patch_effect_file_info(base_efi, RANDO_GLOW_USERS)
+        self.assertEqual(item_effects.patch_effect_file_info(patched_efi, RANDO_GLOW_USERS), patched_efi)
+        base_root = codec.load(base_efi)['root']
+        patched_root = codec.load(patched_efi)['root']
+        self.assertEqual(len(patched_root['BinaryDict']), len(base_root['BinaryDict']) + 3)
+        self.assertEqual(len(patched_root['EsetbList']), len(base_root['EsetbList']) + 3)
+        for user in RANDO_GLOW_USERS:
+            self.assertEqual(patched_root['BinaryDict'][user], user)
+            self.assertIn(user, patched_root['EsetbList'])
+
+        # RESTBL update registers all 3 .vsetb banks and bumped EffectFileInfo size.
+        from oot_rando.patching.randomize_kokiri import RESTBL
+        from oot_rando.randomizer.randomizer_core import add_resources, allocation, grow_resources
+        base_rstb = self.read_raw(RESTBL)
+        new_sizes = {dst: len(raw_bytes) for dst, (raw_bytes, _) in banks.items()}
+        growths = {item_effects.EFFECT_FILE_INFO_PATH: max(0, len(patched_efi) - len(base_efi))}
+        updated_rstb, _ = grow_resources(base_rstb, growths)
+        updated_rstb, _ = add_resources(updated_rstb, new_sizes)
+        for dst, (raw_bytes, _) in banks.items():
+            alloc = allocation(updated_rstb, dst)
+            self.assertIsNotNone(alloc, dst)
+            self.assertGreaterEqual(alloc, len(raw_bytes), dst)
+        efi_alloc = allocation(updated_rstb, item_effects.EFFECT_FILE_INFO_PATH)
+        self.assertIsNotNone(efi_alloc, item_effects.EFFECT_FILE_INFO_PATH)
+        self.assertGreaterEqual(efi_alloc, len(patched_efi), item_effects.EFFECT_FILE_INFO_PATH)
+
 
 if __name__ == '__main__':
     unittest.main()

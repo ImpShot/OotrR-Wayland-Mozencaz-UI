@@ -1048,7 +1048,18 @@ def verify(nup_path, seed_dir):
             expected_elink = child_ice_shell(expected_elink)
             report['child_freeze'] = True
         if effect_users:
+            from oot_rando.patching import item_effects
             expected_elink = patch_elink_table(expected_elink, effect_users)
+            expected_banks = item_effects.build_effect_banks(
+                lambda p: decompress(nup.read(members[p]), d), effect_users)
+            for bank_path, (expected_bank, _) in expected_banks.items():
+                if out(bank_path) != expected_bank:
+                    raise ValueError('Unexpected effect bank for item effects: ' + bank_path)
+            if item_effects.EFFECT_FILE_INFO_PATH in members:
+                expected_efi = item_effects.patch_effect_file_info(
+                    decompress(nup.read(members[item_effects.EFFECT_FILE_INFO_PATH]), d), effect_users)
+                if out(item_effects.EFFECT_FILE_INFO_PATH) != expected_efi:
+                    raise ValueError('Unexpected EffectFileInfo table for item effects.')
             report['item_effects'] = list(effect_users)
         if out(ELINK) != expected_elink:
             raise ValueError('Unexpected ELink table for fake traps or item effects.')
