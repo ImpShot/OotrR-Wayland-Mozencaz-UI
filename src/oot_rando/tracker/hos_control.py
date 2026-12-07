@@ -126,6 +126,48 @@ def format_guest_addr(addr: int) -> str:
     return f"0x{normalize_guest_addr(addr):x}"
 
 
+_PATH_FIELD_KEYS = frozenset((
+    "save_root",
+    "save_dir",
+    "save_path",
+    "save_file",
+    "saves_dir",
+    "profile_dir",
+    "profile_root",
+    "mod_dir",
+    "mods_dir",
+    "romfs_dir",
+    "path",
+    "file",
+    "dir",
+    "cwd",
+))
+
+
+def normalize_hos_path(value: Any) -> Any:
+    """Normalize Longshot's Win32-style backslash path separators (``\\`` -> ``/``)."""
+    if not isinstance(value, str) or "\\" not in value:
+        return value
+    if value.startswith("\\\\.\\pipe\\"):
+        return value
+    return value.replace("\\", "/")
+
+
+def _normalize_reply_paths(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        for k, v in list(obj.items()):
+            if isinstance(v, str):
+                if k in _PATH_FIELD_KEYS or k.endswith(("_path", "_dir", "_root", "_file")):
+                    obj[k] = normalize_hos_path(v)
+            elif isinstance(v, (dict, list)):
+                _normalize_reply_paths(v)
+    elif isinstance(obj, list):
+        for item in obj:
+            if isinstance(item, (dict, list)):
+                _normalize_reply_paths(item)
+    return obj
+
+
 def parse_companion_log_event(line: str) -> Optional[Dict[str, Any]]:
     """Extract the JSON payload from an `[IMPSHOT_EVENT] {...}` companion mod log line."""
     if not line or IMPSHOT_EVENT_PREFIX not in line:
@@ -404,6 +446,7 @@ class HosControlClient:
             return
         if not isinstance(msg, dict):
             return
+        _normalize_reply_paths(msg)
         if "event" in msg and "ok" not in msg:
             if msg.get("event") == "log":
                 log_txt = str(msg.get("line") or msg.get("text") or msg.get("message") or "")
@@ -663,22 +706,26 @@ def write_companion_bridge_state(
     src_dir.mkdir(parents=True, exist_ok=True)
     target = src_dir / "bridge_state.json"
 
-    doc = dict(state_payload)
-    if "seq" not in doc:
-        prev_seq = 0
-        if target.is_file():
-            with contextlib.suppress(Exception):
-                old = json.loads(target.read_text(encoding="utf-8"))
-                if isinstance(old, dict):
-                    prev_seq = int(old.get("seq") or 0)
+    existing: Dict[str, Any] = {}
+    if target.is_file():
+        with contextlib.suppress(Exception):
+            old = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(old, dict):
+                existing = old
+
+    doc = dict(existing)
+    doc.update(state_payload)
+    if "seq" not in state_payload:
+        prev_seq = int(existing.get("seq") or 0)
         doc["seq"] = prev_seq + 1
     seq = int(doc["seq"])
+    pad = " " if (seq % 2) else ""
 
     fd, tmp_name = tempfile.mkstemp(prefix=".bridge_state_", suffix=".tmp", dir=str(src_dir))
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(doc, fh, indent=2, ensure_ascii=False)
-            fh.write("\n")
+            fh.write(pad + "\n")
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp_name, str(target))

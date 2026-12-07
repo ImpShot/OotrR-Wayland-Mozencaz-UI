@@ -854,8 +854,11 @@ class HosControlProcessMemory:
 
     def attach(self):
         from oot_rando.tracker.hos_control import HosControlError
-        if not self.client.endpoint:
+        ep = self.client.endpoint
+        if not ep:
             raise LiveUnavailable('HOS_CONTROL not configured')
+        if self.client.is_connected and self.client._connected_endpoint == ep:
+            return
         try:
             st = self.client.status(timeout=1.0)
             self._last_game_status = st.get('game') if isinstance(st.get('game'), dict) else None
@@ -946,37 +949,116 @@ class LiveGameData:
 
     def snapshot(self):
         from oot_rando.tracker.hos_control import resolve_hos_control_endpoint
-        if self._auto_hos and self._hos_memory is not None and resolve_hos_control_endpoint():
-            try:
-                self.memory = self._hos_memory
-                snap = self._snapshot_with_current_memory()
-                self.transport = 'hos_control'
-                if isinstance(self._hos_memory._last_game_status, dict):
-                    snap['hos_game'] = dict(self._hos_memory._last_game_status)
-                return snap
-            except LiveUnavailable:
-                self._hos_memory.close()
-                self.memory = self._fallback_memory
-        self.transport = 'hos_control' if isinstance(self.memory, HosControlProcessMemory) else 'process_memory'
-        snap = self._snapshot_with_current_memory()
-        if isinstance(self.memory, HosControlProcessMemory) and isinstance(self.memory._last_game_status, dict):
-            snap['hos_game'] = dict(self.memory._last_game_status)
-        return snap
+        if not self._auto_hos:
+            self.transport = 'hos_control' if isinstance(self.memory, HosControlProcessMemory) else 'process_memory'
+            snap = self._snapshot_with_current_memory()
+            if isinstance(self.memory, HosControlProcessMemory) and isinstance(self.memory._last_game_status, dict):
+                snap['hos_game'] = dict(self.memory._last_game_status)
+            return snap
+        # Prefer fast local process memory (/memfd:longshot-guest or ReadProcessMemory, <0.5ms)
+        # to avoid frame-synced HOS_CONTROL IPC stalls on the GUI thread.
+        try:
+            self.memory = self._fallback_memory
+            snap = self._snapshot_with_current_memory()
+            self.transport = 'process_memory'
+            return snap
+        except LiveUnavailable as local_err:
+            if self._hos_memory is not None and resolve_hos_control_endpoint():
+                try:
+                    self.memory = self._hos_memory
+                    snap = self._snapshot_with_current_memory()
+                    self.transport = 'hos_control'
+                    if isinstance(self._hos_memory._last_game_status, dict):
+                        snap['hos_game'] = dict(self._hos_memory._last_game_status)
+                    return snap
+                except LiveUnavailable as hos_err:
+                    self.memory = self._fallback_memory
+                    if 'not loaded yet' in str(hos_err):
+                        raise hos_err
+                    raise local_err from hos_err
+            raise
+
+    @staticmethod
+    def _unpack_table_header(blob):
+        count = struct.unpack_from('<I', blob, 0)[0]
+        entries = struct.unpack_from('<Q', blob, 8)[0]
+        table = struct.unpack_from('<Q', blob, 16)[0]
+        size = struct.unpack_from('<I', blob, 28)[0]
+        return count, entries, table, size
 
     def _snapshot_with_current_memory(self):
+        batch_fn = getattr(self.memory, 'read_many', None)
+        prefetched_hdrs = None
         try:
             self.memory.attach()
             holder = self.u64(getattr(self.memory, 'slot', GAMEDATA_SLOT))
             manager = self.u64(holder) if holder else 0
             if not manager:
                 raise LiveUnavailable('game data not loaded yet')
-            table, size = self.u64(manager + 32), self.u32(manager + 44)
-            entries, count = self.u64(manager + 24), self.u32(manager + 16)
+            if callable(batch_fn):
+                b64_off = getattr(self, '_bool64_offset', None) or BOOL64_TYPE
+                try:
+                    hdr_blobs = batch_fn([
+                        (manager + 16, 32),
+                        (manager + b64_off, 16),
+                        (manager + INT_MGR_OFFSET + 0x08, 32),
+                        (manager + ENUM_MGR_OFFSET + 0x08, 32),
+                        (manager + STRING64_MGR_OFFSET + 0x08, 32),
+                        (manager + VECTOR3_MGR_OFFSET + 0x08, 32),
+                    ])
+                    prefetched_hdrs = {
+                        'bool': self._unpack_table_header(hdr_blobs[0]),
+                        'bool64': (b64_off, struct.unpack_from('<I', hdr_blobs[1], 0)[0], struct.unpack_from('<Q', hdr_blobs[1], 8)[0]),
+                        'int': self._unpack_table_header(hdr_blobs[2]),
+                        'enum': self._unpack_table_header(hdr_blobs[3]),
+                        'strings': self._unpack_table_header(hdr_blobs[4]),
+                        'vectors': self._unpack_table_header(hdr_blobs[5]),
+                    }
+                    count, entries, table, size = prefetched_hdrs['bool']
+                except LiveUnavailable:
+                    prefetched_hdrs = None
+            if prefetched_hdrs is None:
+                table, size = self.u64(manager + 32), self.u32(manager + 44)
+                entries, count = self.u64(manager + 24), self.u32(manager + 16)
             if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
                 raise LiveUnavailable('unexpected GameData structure (game version?)')
-            raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * 24)
-        except LiveUnavailable:
-            self.memory.close()
+            prefetched_data = {}
+            if prefetched_hdrs is not None and callable(batch_fn):
+                req_keys = []
+                req_ranges = []
+                req_keys.append(('bool', 'table'))
+                req_ranges.append((table, size * 8))
+                req_keys.append(('bool', 'entries'))
+                req_ranges.append((entries, count * 24))
+                b64_off, b64_cnt, b64_rec = prefetched_hdrs['bool64']
+                if 0 < b64_cnt <= MAX_BOOLS and b64_rec and not (b64_rec & 7):
+                    req_keys.append(('bool64', 'records'))
+                    req_ranges.append((b64_rec, b64_cnt * BOOL64_RECORD))
+                for tkey, esz in (
+                    ('int', INT_ENTRY_SIZE),
+                    ('enum', ENUM_ENTRY_SIZE),
+                    ('strings', STRING64_ENTRY_SIZE),
+                    ('vectors', VECTOR3_ENTRY_SIZE),
+                ):
+                    tc, te, tt, ts = prefetched_hdrs[tkey]
+                    if tt and te and 0 < ts <= MAX_TABLE and 0 < tc <= MAX_BOOLS:
+                        req_keys.append((tkey, 'table'))
+                        req_ranges.append((tt, ts * 8))
+                        req_keys.append((tkey, 'entries'))
+                        req_ranges.append((te, tc * esz))
+                total_bytes = sum(sz for _, sz in req_ranges)
+                if total_bytes <= 512 * 1024:
+                    blobs = batch_fn(req_ranges)
+                    for k, blob in zip(req_keys, blobs):
+                        prefetched_data[k] = blob
+            if ('bool', 'table') in prefetched_data and ('bool', 'entries') in prefetched_data:
+                raw_table = prefetched_data[('bool', 'table')]
+                raw_entries = prefetched_data[('bool', 'entries')]
+            else:
+                raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * 24)
+        except LiveUnavailable as error:
+            if not (isinstance(self.memory, HosControlProcessMemory) and 'not loaded yet' in str(error)):
+                self.memory.close()
             raise
         except OSError as error:
             self.memory.close()
@@ -988,49 +1070,77 @@ class LiveGameData:
         digest = hashlib.sha256(raw_entries)
         snapshot = {'bool': bools, 'bool64_complete': False}
         try:
-            snapshot['bool64'], raw_records = self._bool64(manager)
-            snapshot['bool64_complete'] = True
-            digest.update(raw_records)
+            if ('bool64', 'records') in prefetched_data:
+                b64_off, b64_cnt, _ = prefetched_hdrs['bool64']
+                raw_records = prefetched_data[('bool64', 'records')]
+                flags = parse_bool64(raw_records, b64_cnt)
+                if flags is not None:
+                    self._bool64_offset = b64_off
+                    snapshot['bool64'] = flags
+                    snapshot['bool64_complete'] = True
+                    digest.update(raw_records)
+            if not snapshot['bool64_complete']:
+                snapshot['bool64'], raw_records = self._bool64(manager)
+                snapshot['bool64_complete'] = True
+                digest.update(raw_records)
         except LiveUnavailable as error:
             snapshot['bool64_status'] = str(error)
         try:
             snapshot['int'], raw_ints = self._scalar_table(
-                manager, INT_MGR_OFFSET, INT_ENTRY_SIZE, INT_VAL_OFFSET, signed=True, probe=INT_PROBE
+                manager, INT_MGR_OFFSET, INT_ENTRY_SIZE, INT_VAL_OFFSET, signed=True, probe=INT_PROBE,
+                header=prefetched_hdrs['int'] if prefetched_hdrs else None,
+                raw_pair=(prefetched_data[('int', 'table')], prefetched_data[('int', 'entries')])
+                if ('int', 'table') in prefetched_data else None,
             )
             digest.update(raw_ints)
         except (LiveUnavailable, OverflowError) as error:
             snapshot['int_status'] = str(error)
         try:
             snapshot['enum'], raw_enums = self._scalar_table(
-                manager, ENUM_MGR_OFFSET, ENUM_ENTRY_SIZE, ENUM_VAL_OFFSET, signed=False, probe=ENUM_PROBE
+                manager, ENUM_MGR_OFFSET, ENUM_ENTRY_SIZE, ENUM_VAL_OFFSET, signed=False, probe=ENUM_PROBE,
+                header=prefetched_hdrs['enum'] if prefetched_hdrs else None,
+                raw_pair=(prefetched_data[('enum', 'table')], prefetched_data[('enum', 'entries')])
+                if ('enum', 'table') in prefetched_data else None,
             )
             digest.update(raw_enums)
         except (LiveUnavailable, OverflowError) as error:
             snapshot['enum_status'] = str(error)
         try:
             snapshot['strings'], raw_strings = self._string_table(
-                manager, STRING64_MGR_OFFSET, STRING64_ENTRY_SIZE, STRING64_VAL_OFFSET, probe=STRING64_PROBE
+                manager, STRING64_MGR_OFFSET, STRING64_ENTRY_SIZE, STRING64_VAL_OFFSET, probe=STRING64_PROBE,
+                header=prefetched_hdrs['strings'] if prefetched_hdrs else None,
+                raw_pair=(prefetched_data[('strings', 'table')], prefetched_data[('strings', 'entries')])
+                if ('strings', 'table') in prefetched_data else None,
             )
             digest.update(raw_strings)
         except (LiveUnavailable, OverflowError) as error:
             snapshot['strings_status'] = str(error)
         try:
             snapshot['vectors'] = self._vector_table(
-                manager, VECTOR3_MGR_OFFSET, VECTOR3_ENTRY_SIZE, VECTOR3_VAL_OFFSET, probe=VECTOR3_PROBE
+                manager, VECTOR3_MGR_OFFSET, VECTOR3_ENTRY_SIZE, VECTOR3_VAL_OFFSET, probe=VECTOR3_PROBE,
+                header=prefetched_hdrs['vectors'] if prefetched_hdrs else None,
+                raw_pair=(prefetched_data[('vectors', 'table')], prefetched_data[('vectors', 'entries')])
+                if ('vectors', 'table') in prefetched_data else None,
             )
         except (LiveUnavailable, OverflowError) as error:
             snapshot['vectors_status'] = str(error)
         snapshot['sha256'] = digest.hexdigest()
         return snapshot
 
-    def _scalar_table(self, manager, mgr_offset, entry_size, val_offset, *, signed, probe=None):
-        count = self.u32(manager + mgr_offset + 0x08)
-        entries = self.u64(manager + mgr_offset + 0x10)
-        table = self.u64(manager + mgr_offset + 0x18)
-        size = self.u32(manager + mgr_offset + 0x24)
+    def _scalar_table(self, manager, mgr_offset, entry_size, val_offset, *, signed, probe=None, header=None, raw_pair=None):
+        if header is not None:
+            count, entries, table, size = header
+        else:
+            count = self.u32(manager + mgr_offset + 0x08)
+            entries = self.u64(manager + mgr_offset + 0x10)
+            table = self.u64(manager + mgr_offset + 0x18)
+            size = self.u32(manager + mgr_offset + 0x24)
         if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
             raise LiveUnavailable('unexpected GameData scalar table')
-        raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
+        if raw_pair is not None:
+            raw_table, raw_entries = raw_pair
+        else:
+            raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
         values = parse_scalars(raw_table, raw_entries, count, entry_size, val_offset, signed=signed)
         if probe is not None and probe not in values:
             raise LiveUnavailable('GameData scalar probe not found')
@@ -1038,28 +1148,40 @@ class LiveGameData:
         packed = b"".join(struct.pack(pack_fmt, k, values[k]) for k in sorted(values))
         return values, packed
 
-    def _string_table(self, manager, mgr_offset, entry_size, val_offset, *, max_len=64, probe=None):
-        count = self.u32(manager + mgr_offset + 0x08)
-        entries = self.u64(manager + mgr_offset + 0x10)
-        table = self.u64(manager + mgr_offset + 0x18)
-        size = self.u32(manager + mgr_offset + 0x24)
+    def _string_table(self, manager, mgr_offset, entry_size, val_offset, *, max_len=64, probe=None, header=None, raw_pair=None):
+        if header is not None:
+            count, entries, table, size = header
+        else:
+            count = self.u32(manager + mgr_offset + 0x08)
+            entries = self.u64(manager + mgr_offset + 0x10)
+            table = self.u64(manager + mgr_offset + 0x18)
+            size = self.u32(manager + mgr_offset + 0x24)
         if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
             raise LiveUnavailable('unexpected GameData string table')
-        raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
+        if raw_pair is not None:
+            raw_table, raw_entries = raw_pair
+        else:
+            raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
         values = parse_strings(raw_table, raw_entries, count, entry_size, val_offset, max_len=max_len)
         if probe is not None and probe not in values:
             raise LiveUnavailable('GameData string probe not found')
         packed = b''.join(struct.pack('<I', k) + values[k].encode('utf-8') + b'\x00' for k in sorted(values))
         return values, packed
 
-    def _vector_table(self, manager, mgr_offset, entry_size, val_offset, *, probe=None):
-        count = self.u32(manager + mgr_offset + 0x08)
-        entries = self.u64(manager + mgr_offset + 0x10)
-        table = self.u64(manager + mgr_offset + 0x18)
-        size = self.u32(manager + mgr_offset + 0x24)
+    def _vector_table(self, manager, mgr_offset, entry_size, val_offset, *, probe=None, header=None, raw_pair=None):
+        if header is not None:
+            count, entries, table, size = header
+        else:
+            count = self.u32(manager + mgr_offset + 0x08)
+            entries = self.u64(manager + mgr_offset + 0x10)
+            table = self.u64(manager + mgr_offset + 0x18)
+            size = self.u32(manager + mgr_offset + 0x24)
         if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
             raise LiveUnavailable('unexpected GameData vector table')
-        raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
+        if raw_pair is not None:
+            raw_table, raw_entries = raw_pair
+        else:
+            raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * entry_size)
         values = parse_vectors(raw_table, raw_entries, count, entry_size, val_offset)
         if probe is not None and probe not in values:
             raise LiveUnavailable('GameData vector probe not found')
@@ -1068,7 +1190,30 @@ class LiveGameData:
     def _bool64(self, manager):
         """({key: True} of the set Bool64bitKey flags, raw records), or LiveUnavailable."""
         offsets = [self._bool64_offset] if getattr(self, '_bool64_offset', None) else []
-        for offset in offsets + [BOOL64_TYPE] + [o for o in BOOL64_SCAN if o != BOOL64_TYPE]:
+        candidates = offsets + [BOOL64_TYPE] + [o for o in BOOL64_SCAN if o != BOOL64_TYPE]
+        batch_fn = getattr(self.memory, 'read_many', None)
+        if callable(batch_fn):
+            try:
+                blobs = batch_fn([(manager + off, 16) for off in candidates])
+            except LiveUnavailable:
+                blobs = None
+            if blobs is not None:
+                for offset, blob in zip(candidates, blobs):
+                    count = struct.unpack_from('<I', blob, 0)[0]
+                    records = struct.unpack_from('<Q', blob, 8)[0]
+                    if not (0 < count <= MAX_BOOLS and records and not (records & 7)):
+                        continue
+                    try:
+                        raw = self.memory.read(records, count * BOOL64_RECORD)
+                    except LiveUnavailable:
+                        continue
+                    flags = parse_bool64(raw, count)
+                    if flags is not None:
+                        self._bool64_offset = offset
+                        return flags, raw
+                self._bool64_offset = None
+                raise LiveUnavailable('Bool64bitKey flags not found (game version?)')
+        for offset in candidates:
             try:
                 count, records = self.u32(manager + offset), self.u64(manager + offset + 8)
                 if not (0 < count <= MAX_BOOLS and records and not records & 7):

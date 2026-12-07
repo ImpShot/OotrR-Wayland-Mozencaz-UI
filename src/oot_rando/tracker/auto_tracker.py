@@ -1553,6 +1553,7 @@ class TrackerSession:
         self._keys = dungeon_keys((self.metadata or {}).get('keys'), None)   # 0 found until a save is read
         self._dungeon_items = self._build_dungeon_items(None)
         self._fingerprint = None
+        self._last_snapshot = None
         self._logic, self._logic_error, self._fixed, self._earned = None, '', {}, frozenset()
         self._observed, self._goal = False, False
         self._link = 'none'   # see ``link``
@@ -2645,6 +2646,7 @@ class TrackerSession:
                 self.game_age = played_age(snapshot) or self.game_age
                 self.game_map = played_map(snapshot) or self.game_map
                 self._fingerprint, self._observed, self._source_path = full_token, True, path
+                self._last_snapshot = _clone_snapshot(snapshot)
                 self._link = 'linked'
                 self._summary = {
                     'status': status,

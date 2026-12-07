@@ -265,9 +265,9 @@ def _select_party_save(saves_dir, seed_marker=None):
 
     raw_matched = []
     newest_mt = None
-    burst_ns = 2_000_000_000  # 2 seconds: Longshot startup copy window
+    burst_ns = 250_000_000  # 250ms: Longshot startup bulk-copy window; newer live save-work always wins by mt_ns
     for mt_ns, sz, sav in candidates:
-        if newest_mt is not None and (newest_mt - mt_ns) > burst_ns:
+        if newest_mt is not None and abs(newest_mt - mt_ns) >= burst_ns:
             break
         snap = None
         if marker_int is not None:
@@ -287,8 +287,13 @@ def _select_party_save(saves_dir, seed_marker=None):
         mt_ns, sav, sz, snap = raw_matched[0]
         return sav, (mt_ns, sz), snap
 
+    tied = [row for row in raw_matched if abs(newest_mt - row[0]) < burst_ns]
+    if len(tied) == 1:
+        mt_ns, sav, sz, snap = tied[0]
+        return sav, (mt_ns, sz), snap
+
     ranked = []
-    for mt_ns, sav, sz, snap in raw_matched:
+    for mt_ns, sav, sz, snap in tied:
         if snap is None:
             try:
                 snap = load_snapshot(sav)

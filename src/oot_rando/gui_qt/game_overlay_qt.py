@@ -710,7 +710,7 @@ sendSnapshot();
             cls_low = info["cls"].lower()
             if any(
                 skip in cap_low
-                for skip in ("fullscreen tracker", "loading pipelines", "preparing shaders", "longshot builder")
+                for skip in ("fullscreen tracker", "impshot tracker", "loading pipelines", "preparing shaders", "longshot builder")
             ) or "longshot-builder" in cls_low:
                 continue
             is_known_game_pid = pid in game_pids

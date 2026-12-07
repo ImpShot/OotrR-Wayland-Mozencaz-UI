@@ -1011,25 +1011,35 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
                 self.assertEqual(srv.options["impshot_bridge_seq"], 1)
 
         # 2. LiveGameData + set_bool_in + LiveEventState over IMPSHOT_HOS_CONTROL env var!
+        class _OfflineLocalMemory:
+            slot = live_memory.GAMEDATA_SLOT
+
+            def attach(self):
+                raise live_memory.LiveUnavailable("local process memory unavailable in test")
+
+            def close(self):
+                pass
+
         with mock.patch.dict(os.environ, {"IMPSHOT_HOS_CONTROL": str(sock_path)}):
-            lgd = live_memory.LiveGameData()
-            self.addCleanup(lgd.close)
-            snap = lgd.snapshot()
-            self.assertEqual(lgd.transport, "hos_control")
-            self.assertTrue(snap["bool"][live_memory.SEQUENCE_IS_CHILDHOOD])
-            self.assertFalse(snap["bool"][ap_flag_hash])
-            self.assertEqual(snap["hos_game"]["map"], "KokiriForest_Child")
+            with mock.patch.object(live_memory, "process_memory", return_value=_OfflineLocalMemory()):
+                lgd = live_memory.LiveGameData()
+                self.addCleanup(lgd.close)
+                snap = lgd.snapshot()
+                self.assertEqual(lgd.transport, "hos_control")
+                self.assertTrue(snap["bool"][live_memory.SEQUENCE_IS_CHILDHOOD])
+                self.assertFalse(snap["bool"][ap_flag_hash])
+                self.assertEqual(snap["hos_game"]["map"], "KokiriForest_Child")
 
-            # Write AP mailbox reception bool over HOS_CONTROL mem_write!
-            self.assertTrue(live_memory.set_bool_in(lgd, ap_flag_hash, True))
-            snap2 = lgd.snapshot()
-            self.assertTrue(snap2["bool"][ap_flag_hash])
+                # Write AP mailbox reception bool over HOS_CONTROL mem_write!
+                self.assertTrue(live_memory.set_bool_in(lgd, ap_flag_hash, True))
+                snap2 = lgd.snapshot()
+                self.assertTrue(snap2["bool"][ap_flag_hash])
 
-            # LiveEventState reads status()["game"]["event"] without touching EVENTMGR_SLOT RAM!
-            ev_reader = live_memory.LiveEventState()
-            self.assertTrue(ev_reader.playing())
-            srv.game_state["event"] = False
-            self.assertFalse(ev_reader.playing())
+                # LiveEventState reads status()["game"]["event"] without touching EVENTMGR_SLOT RAM!
+                ev_reader = live_memory.LiveEventState()
+                self.assertTrue(ev_reader.playing())
+                srv.game_state["event"] = False
+                self.assertFalse(ev_reader.playing())
 
         # 3. Automatic fallback when IMPSHOT_HOS_CONTROL points to an offline socket
         with mock.patch.dict(os.environ, {"IMPSHOT_HOS_CONTROL": str(priv_dir / "nonexistent.sock")}):
@@ -1070,6 +1080,180 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
             self.assertFalse(dst_payload.is_symlink())
             self.assertEqual(dst_payload.stat().st_ino, payload.stat().st_ino)
             self.assertNotEqual((dst_mod / "mod.toml").stat().st_ino, (src_mod / "mod.toml").stat().st_ino)
+
+    def test_live_gamedata_prefers_local_process_memory_and_hardens_hos_fallback(self):
+        priv_dir = hos_control.ensure_private_control_dir("impshot-prio")
+        sock_path = priv_dir / f"ctl-prio-{os.getpid()}.sock"
+        srv = _MockHosControlServer(sock_path)
+        self.addCleanup(srv.close)
+
+        # Build minimal GameDataMgr in mock HOS server (title screen -> manager = 0 initially)
+        holder = 0x10001000
+        srv.write_bytes(live_memory.GAMEDATA_SLOT, struct.pack("<Q", holder))
+        srv.write_bytes(holder, struct.pack("<Q", 0))
+
+        # 1. Local process memory succeeds -> HOS_CONTROL is NOT used!
+        class _FastLocalMemory:
+            slot = live_memory.GAMEDATA_SLOT
+
+            def __init__(self):
+                self.attached = False
+                self.regions = {}
+                table_size = 8
+                mgr = 0x20002000
+                entries_at = 0x20003000
+                table_at = 0x20004000
+                hdr = bytearray(48)
+                struct.pack_into("<I", hdr, 16, 1)
+                struct.pack_into("<Q", hdr, 24, entries_at)
+                struct.pack_into("<Q", hdr, 32, table_at)
+                struct.pack_into("<I", hdr, 44, table_size)
+                ent = bytearray(24)
+                ent[22] = 1
+                tbl = bytearray(table_size * 8)
+                s0 = live_memory.SEQUENCE_IS_CHILDHOOD % table_size
+                struct.pack_into("<II", tbl, s0 * 8, live_memory.SEQUENCE_IS_CHILDHOOD, 0)
+                self.regions = {
+                    live_memory.GAMEDATA_SLOT: struct.pack("<Q", holder),
+                    holder: struct.pack("<Q", mgr),
+                    mgr: bytes(hdr),
+                    entries_at: bytes(ent),
+                    table_at: bytes(tbl),
+                }
+
+            def attach(self):
+                self.attached = True
+
+            def read(self, guest, size):
+                for start, data in self.regions.items():
+                    if start <= guest and guest + size <= start + len(data):
+                        return data[guest - start : guest - start + size]
+                raise live_memory.LiveUnavailable(hex(guest))
+
+            def close(self):
+                pass
+
+        with mock.patch.dict(os.environ, {"IMPSHOT_HOS_CONTROL": str(sock_path)}):
+            lgd = live_memory.LiveGameData()
+            self.addCleanup(lgd.close)
+            lgd._fallback_memory = _FastLocalMemory()
+            snap = lgd.snapshot()
+            self.assertEqual(lgd.transport, "process_memory")
+            self.assertTrue(snap["bool"][live_memory.SEQUENCE_IS_CHILDHOOD])
+            self.assertFalse(lgd._hos_memory.client.is_connected, "HOS_CONTROL must stay untouched when local memory works")
+
+            # 2. When local fails and game is on title screen (manager == 0), HOS_CONTROL socket stays open!
+            class _UnavailableLocal:
+                slot = live_memory.GAMEDATA_SLOT
+
+                def attach(self):
+                    raise live_memory.LiveUnavailable("game not running")
+
+                def close(self):
+                    pass
+
+            lgd._fallback_memory = _UnavailableLocal()
+            with self.assertRaises(live_memory.LiveUnavailable) as ctx:
+                lgd.snapshot()
+            self.assertIn("not loaded yet", str(ctx.exception))
+            self.assertTrue(lgd._hos_memory.client.is_connected, "Title-screen 'not loaded yet' must not close HOS_CONTROL socket")
+
+            # Second attach() while already connected must skip status()!
+            with mock.patch.object(lgd._hos_memory.client, "status", side_effect=AssertionError("status() should be skipped when connected")):
+                lgd._hos_memory.attach()
+
+    def test_hos_control_backslash_normalization_and_bridge_state_merge_pad(self):
+        # Backslash normalization on path fields (preserving named pipes & non-path fields)
+        sample = {
+            "ok": True,
+            "save_root": r"saves\save-work\5a3c\slot_00\progress.sav",
+            "game": {"profile_dir": r"C:\Users\Link\profiles\default", "map": "KokiriForest_Child"},
+            "pipe_path": r"\\.\pipe\longshot_ctl",
+        }
+        norm = hos_control._normalize_reply_paths(sample)
+        self.assertEqual(norm["save_root"], "saves/save-work/5a3c/slot_00/progress.sav")
+        self.assertEqual(norm["game"]["profile_dir"], "C:/Users/Link/profiles/default")
+        self.assertEqual(norm["game"]["map"], "KokiriForest_Child")
+        self.assertEqual(norm["pipe_path"], r"\\.\pipe\longshot_ctl")
+
+        # write_companion_bridge_state merges existing keys & alternates trailing space pad so file size changes!
+        with tempfile.TemporaryDirectory() as td:
+            p1, seq1 = hos_control.write_companion_bridge_state(td, {"toasts_enabled": True, "toast_placement": 0})
+            raw1 = p1.read_bytes()
+            self.assertEqual(seq1, 1)
+            self.assertTrue(raw1.endswith(b" \n"))
+
+            p2, seq2 = hos_control.write_companion_bridge_state(td, {"toast_placement": 2})
+            raw2 = p2.read_bytes()
+            self.assertEqual(seq2, 2)
+            self.assertTrue(raw2.endswith(b"}\n"))
+            self.assertNotEqual(len(raw1), len(raw2), "Alternating pad must change byte size even for 0 -> 2")
+            merged = json.loads(raw2.decode("utf-8"))
+            self.assertEqual(merged["toasts_enabled"], True)
+            self.assertEqual(merged["toast_placement"], 2)
+            self.assertEqual(merged["seq"], 2)
+
+    def test_party_save_data_live_save_work_wins_over_older_sibling(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            uid = "5a3c000000000000"
+            sav_persist_0 = root / "saves" / "save" / uid / "slot_00" / "progress.sav"
+            sav_persist_1 = root / "saves" / "save" / uid / "slot_01" / "progress.sav"
+            sav_work_0 = root / "saves" / "save-work" / uid / "slot_00" / "progress.sav"
+            sav_work_1 = root / "saves" / "save-work" / uid / "slot_01" / "progress.sav"
+            for p in (sav_persist_0, sav_persist_1, sav_work_0, sav_work_1):
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"SAV")
+
+            base_ns = 1_700_000_000_000_000_000
+            # Persistent slot_00 is newer than persistent slot_01
+            os.utime(sav_persist_0, ns=(base_ns + 500_000_000, base_ns + 500_000_000))
+            os.utime(sav_persist_1, ns=(base_ns, base_ns))
+            # Case A: Live save-work slot_01 is 400ms newer than both save-work slot_00 and persistent slot_00 (>= 250ms) -> slot_01 MUST win!
+            os.utime(sav_work_0, ns=(base_ns + 500_000_000, base_ns + 500_000_000))
+            os.utime(sav_work_1, ns=(base_ns + 900_000_000, base_ns + 900_000_000))
+            with mock.patch.object(party_save_data, "load_snapshot", return_value={"bool": {}, "bool64": {}, "int": {}}):
+                picked, _, _ = party_save_data._select_party_save(root / "saves" / "save-work")
+            self.assertEqual(picked, sav_work_1)
+
+            # Case B: Startup copy burst (< 250ms apart) -> sibling mtime (slot_00) breaks tie!
+            os.utime(sav_work_0, ns=(base_ns + 850_000_000, base_ns + 850_000_000))
+            os.utime(sav_work_1, ns=(base_ns + 900_000_000, base_ns + 900_000_000))
+            with mock.patch.object(party_save_data, "load_snapshot", return_value={"bool": {}, "bool64": {}, "int": {}}):
+                picked_tie, _, _ = party_save_data._select_party_save(root / "saves" / "save-work")
+            self.assertEqual(picked_tie, sav_work_0)
+
+    def test_tracker_session_populates_last_snapshot_on_refresh(self):
+        from oot_rando.tracker import auto_tracker
+
+        with tempfile.TemporaryDirectory() as td:
+            seed_dir = _make_valid_seed(Path(td), "LASTSNAP1")
+            saves_dir = Path(td) / "saves"
+            slot_dir = saves_dir / "slot_00"
+            slot_dir.mkdir(parents=True)
+            sav = slot_dir / "progress.sav"
+            sav.write_bytes(b"SAV")
+            fake_snap = {
+                "bool": {123456789: True},
+                "bool64": {},
+                "bool64_complete": True,
+                "int": {},
+                "enum": {},
+                "strings": {},
+                "vectors": {},
+                "sha256": "abc123",
+                "mtime_ns": sav.stat().st_mtime_ns,
+            }
+            session = auto_tracker.TrackerSession(
+                str(seed_dir), "slot_00", save_path=str(sav), manual_directory=Path(td) / "manual"
+            )
+            self.assertIsNone(session._last_snapshot)
+            with mock.patch.object(auto_tracker, "load_snapshot", return_value=dict(fake_snap)):
+                with mock.patch.object(session, "_merge_live", return_value=None):
+                    session.refresh()
+            self.assertIsNotNone(session._last_snapshot)
+            self.assertEqual(session._last_snapshot["bool"].get(123456789), True)
+            self.assertEqual(session._last_snapshot["sha256"], "abc123")
 
 
 if __name__ == "__main__":
