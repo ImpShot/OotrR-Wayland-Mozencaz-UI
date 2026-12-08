@@ -37,12 +37,34 @@ def port_appdata_names(root):
     Both spellings are kept (``longshot`` from the exe, ``Longshot`` as the port writes it): they
     are one folder on Windows (find_save_slots merges them) but two on case-sensitive systems."""
     exe = port_exe(root) if root.is_dir() else None
-    names = [exe.stem] if exe else []
+    names = [port_save_name(exe.stem)] if exe else []
     for known in KNOWN_EXES:
-        name = Path(known).stem.capitalize()
+        name = port_save_name(Path(known).stem).capitalize()
         if name not in names:
             names.append(name)
     return names
+
+
+def port_save_name(stem):
+    """The save folder name of a port exe: Longshot 4.x's game (``longshot-game``) saves as ``Longshot``."""
+    return stem[:-len('-game')] if stem.lower().endswith('-game') else stem
+
+
+LONGSHOT4_PROFILES = ('Longshot', 'data', 'profiles')   # below %LOCALAPPDATA%
+
+
+def longshot4_save_roots():
+    """Save folders of Longshot 4.x: ``%LOCALAPPDATA%/Longshot/data/profiles/<profile>/saves``,
+    one per profile (``default`` unless the player made others). Empty off Windows or without 4.x."""
+    local = os.environ.get('LOCALAPPDATA')
+    if not local:
+        return []
+    profiles = Path(local).joinpath(*LONGSHOT4_PROFILES)
+    try:
+        folders = sorted(p for p in profiles.iterdir() if p.is_dir())
+    except OSError:
+        return []
+    return [folder / 'saves' for folder in folders]
 
 
 def linux_data_home():
@@ -56,7 +78,8 @@ def save_roots(hookshot_root=None, mods=None):
     """Save folders of a PC port (``<game>/user/save``, or ``%APPDATA%/<Port>/save`` where Longshot
     moves them on import, renaming the old folder ``save.moved-<date>``; Longshot's Linux build:
     ``~/.local/share/longshot/save``), of a portable emulator holding ``mods`` (its mods folder or
-    a seed in it), and of Eden in %APPDATA% (NAND user saves)."""
+    a seed in it), of Longshot 4.x's profiles (always: they don't depend on the game folder), and
+    of Eden in %APPDATA% (NAND user saves)."""
     roots = []
     appdata = os.environ.get('APPDATA')
     if hookshot_root:
@@ -74,6 +97,7 @@ def save_roots(hookshot_root=None, mods=None):
     portable = emulator_save_root(mods) if mods else None
     if portable:
         roots.append(portable)
+    roots.extend(longshot4_save_roots())   # 4.x keeps its saves in a profile, whatever the game folder
     if appdata:
         roots.append(Path(appdata) / 'eden' / 'nand' / 'user' / 'save')
     unique = []
@@ -130,6 +154,7 @@ def default_port_save_roots():
     if data:
         for name in dict.fromkeys(n.lower() for n in names):
             roots.append(data / name / 'save')
+    roots.extend(longshot4_save_roots())
     return roots
 
 def resolve_party_save_root(recorded_saves, mods=None, fallback_saves=None):
