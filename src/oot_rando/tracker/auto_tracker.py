@@ -477,6 +477,44 @@ _BOTTLE_EQUIP_ENUM_LEVELS = {
 }
 
 
+BOMBCHU_STOCK_INT_HASH = 0xD2A9AE2B  # murmur3('Pouch.StockNum.Item_Bombchu')
+BOMBCHU_ISGET_HASHES = (
+    0x5AB49C8E,  # murmur3('IsGet.Item_Bombchu')
+    0xE43374EB,  # murmur3('IsGet.Item_BombchuBundle_Medium')
+)
+BOMBCHU_ITEMS = (
+    'Bombchus',
+    'Bombchus (5)',
+    'Bombchus (10)',
+    'Bombchus (20)',
+    'Buy Bombchu (5)',
+    'Buy Bombchu (10)',
+    'Buy Bombchu (20)',
+    'Bombchu Drop',
+)
+
+
+def _enforce_bombchu_bomb_bag_gate(counts, known=None, snapshot=None):
+    """In the 2026 remake, Link cannot hold or use Bombchus without a Bomb Bag (pouch capacity = 0)."""
+    if int(counts.get('Bomb Bag', 0) or 0) >= 1:
+        return
+    had_chu_signal = any(item in counts for item in BOMBCHU_ITEMS)
+    for item in BOMBCHU_ITEMS:
+        counts.pop(item, None)
+    if known is not None:
+        bools_map = snapshot.get('bool') if isinstance(snapshot, dict) else None
+        ints_map = snapshot.get('int') if isinstance(snapshot, dict) else None
+        has_chu_flag = (
+            had_chu_signal
+            or 'Bomb Bag' in known
+            or any(item in known for item in BOMBCHU_ITEMS)
+            or (isinstance(bools_map, dict) and any(h in bools_map for h in BOMBCHU_ISGET_HASHES))
+            or (isinstance(ints_map, dict) and BOMBCHU_STOCK_INT_HASH in ints_map)
+        )
+        if has_chu_flag:
+            known.update(BOMBCHU_ITEMS)
+
+
 def is_bottle_item_or_actor(item_name="", actor="", reward=""):
     """True when an item/actor/reward represents an actual bottle container (excluding shop refills)."""
     act = str(actor or "").strip()
@@ -890,6 +928,7 @@ def resolve_snapshot_inventory(
         counts["Rupees"] = rupee_val
         known.add("Rupees")
     normalize_item_aliases(counts, known)
+    _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
     done_auto = automatic - set(unshuffled) if unshuffled else automatic
     done_manual = manual_extra - set(unshuffled) if unshuffled else manual_extra
     return counts, known, len(done_auto) + len(done_manual)
@@ -1604,6 +1643,7 @@ class TrackerSession:
                     counts[item] = max(counts[item], rule.get('count', 1))
             elif snapshot['bool'] and item.startswith('Soul ('):
                 known.add(item)         # a save read without the soul's flag: not found yet (01/12)
+        _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
         return counts, known
 
     # Locations whose item never moves with these settings, given to the logic as the N64
@@ -1823,6 +1863,7 @@ class TrackerSession:
         if b_cnt > 0:
             counts["Bottle"] = max(counts["Bottle"], b_cnt)
         normalize_item_aliases(counts, known)
+        _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
         self.stand_ins(counts, known, logic.referenced)
         placements = {location: None for location in logic.location_names()}
         placements.update({location: None for location in logic.virtual})
