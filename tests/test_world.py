@@ -19,10 +19,9 @@ class WorldTests(unittest.TestCase):
 
     def test_the_fingerprint_matches_the_membership_logic(self):
         # Installed seeds keep it (tracker accessibility) and Archipelago patches compare it.
-        # Gerudo Membership Card grants access independently of rescues;
-        # Bombchu helpers require Bomb Bag and remake grotto covers match game maps.
+        # Updated for 2026 remake rules, Bombchu Bomb Bag gating, and remake grotto covers.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), '75686a44183cdf51c5d684d382aa009a3041b5bd4bd5c63e3140560d4a1d2c5f')
+        self.assertEqual(self.world.fingerprint(), '3696d0a33c4e21020d90e15e79a710079a32be51311cfa3df53a313c6e4ba68f')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)

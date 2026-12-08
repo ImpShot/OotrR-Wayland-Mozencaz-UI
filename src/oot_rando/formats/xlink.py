@@ -256,3 +256,46 @@ def call_tree(data, user, path):
         else:
             rows.append((target.key(call), record[2], record[3], params, record[9], kind, depth[call]))
     return rows
+
+
+def repair_call_hashes(data):
+    """Return ``data`` with stale call key CRC32s (``call[6]``) recomputed from the name table.
+
+    Hex-edited XLNK mods (such as Playable Dark Link's ``ELink2``) sometimes edit or swap
+    call key offsets without updating ``call[6]``, which otherwise raises in :class:`User`
+    when grafting effects."""
+    if len(data) < USER_HASHES or data[:4] != b'XLNK' or struct.unpack_from('<I', data, 8)[0] != 0x24:
+        return bytes(data)
+    buf = bytearray(data)
+    count = struct.unpack_from('<I', buf, USER_COUNT)[0]
+    offset_table = _align(USER_HASHES + 4 * count, 8)
+    offsets = struct.unpack_from(f'<{count}Q', buf, offset_table)
+    _cond_pos, name_pos = struct.unpack_from('<QQ', buf, CONDITION_POS)
+    user_params = struct.unpack_from('<I', buf, offset_table + 8 * count + 4)[0]
+    changed = False
+    for start in offsets:
+        hdr = USER_HEADER.unpack_from(buf, start)
+        locals_count, calls = hdr[1], hdr[3]
+        sorted_pos = start + USER_HEADER.size + 8 * locals_count + 4 * user_params
+        call_pos = start + _align(sorted_pos + 2 * calls - start, 4)
+        user_changed = False
+        names = []
+        for i in range(calls):
+            c_off = call_pos + i * CALL.size
+            name_off = struct.unpack_from('<Q', buf, c_off)[0]
+            n_start = name_pos + name_off
+            n_end = buf.index(b'\0', n_start)
+            key_bytes = bytes(buf[n_start:n_end])
+            names.append(key_bytes)
+            actual_crc = zlib.crc32(key_bytes)
+            if struct.unpack_from('<I', buf, c_off + 24)[0] != actual_crc:
+                struct.pack_into('<I', buf, c_off + 24, actual_crc)
+                user_changed = True
+                changed = True
+        if user_changed and calls:
+            cur_sorted = list(struct.unpack_from(f'<{calls}H', buf, sorted_pos))
+            resorted = sorted(cur_sorted, key=lambda idx: names[idx])
+            if resorted != cur_sorted:
+                struct.pack_into(f'<{calls}H', buf, sorted_pos, *resorted)
+    return bytes(buf) if changed else bytes(data)
+

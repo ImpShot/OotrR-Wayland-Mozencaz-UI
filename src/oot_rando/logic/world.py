@@ -40,7 +40,7 @@ REMAKE_EXIT_RULES = {name: entry['rule'] for name, entry in _REMAKE.get('exit_ru
 # Remake-only events, by region ({region: {event: rule}}).
 REMAKE_EVENTS = {region: {event: entry['rule'] for event, entry in events.items()}
                  for region, events in _REMAKE.get('events', {}).items()}
-# Helper rule overrides where the remake differs ({helper_name: rule}).
+# Helpers whose rule differs in the remake ({helper: rule}).
 REMAKE_HELPER_RULES = {name: entry['rule'] for name, entry in _REMAKE.get('helper_rules', {}).items()}
 
 

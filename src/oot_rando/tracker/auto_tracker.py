@@ -903,7 +903,7 @@ class TrackerSession:
             exits = {(a, b): set(items) for a, b, items in graph['exits']}
             self._logic = Logic(data, graph['settings'], exits, graph['locations'])
             self._logic.virtual = graph['virtual']
-            self._fixed = self.fixed_items(data, self._logic)
+            self._fixed = self.fixed_items(data, self._logic, checks_meta=(self.metadata or {}).get('checks'))
             self._earned = self.earned_items(data, self._fixed)
         except (OSError, ValueError, KeyError, ImportError) as error:
             self._logic_error = str(error)
@@ -1018,18 +1018,70 @@ class TrackerSession:
     FIXED_LOCATIONS = ('Master Sword Pedestal',)
 
     @classmethod
-    def fixed_items(cls, data, logic):
-        """{location: vanilla item} for those locations, leaving out every one that a check of
-        this seed stands for (a shuffled shop shelf, say): only items the seed did not move."""
-        shuffled = {name for names in (logic.virtual or {}).values() for name in names}
+    def fixed_items(cls, data, logic, unshuffled_ids=None, checks_meta=None, options=None, active_ring_sk=None):
+        """{location: vanilla item} for those locations, leaving out every one that a shuffled check
+        of this seed stands for (including age-prefixed Child|/Adult| virtual members)."""
+        if isinstance(unshuffled_ids, dict) and checks_meta is None:
+            checks_meta = unshuffled_ids
+            unshuffled_ids = None
+        virtual = logic.virtual or {}
+        unshuffled_set = set(unshuffled_ids) if unshuffled_ids is not None else None
+        shuffled = set()
+        for vkey, names in virtual.items():
+            if vkey.startswith('Remake|'):
+                gid = vkey[len('Remake|'):]
+                if unshuffled_set is not None and gid in unshuffled_set:
+                    continue
+                if isinstance(checks_meta, dict) and (checks_meta.get(gid) or {}).get('logic') == 'area':
+                    continue
+            for name in names:
+                if not str(name).startswith('Souls|'):
+                    shuffled.add(split_age_member(str(name))[1])
+        shops_mapped = any(
+            '#shop#' in key and any(split_age_member(str(m))[1].startswith('Region|') for m in vals)
+            for key, vals in virtual.items()
+        )
         fixed = {}
         for location in logic.location_names():
             if location in shuffled:
                 continue
-            if data.location_type(location) in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
+            kind = data.location_type(location)
+            if kind == 'Shop' and shops_mapped:
+                continue
+            if kind in cls.FIXED_TYPES or location in cls.FIXED_LOCATIONS:
                 item = data.vanilla_item(location)
                 if item:
                     fixed[location] = item
+        for gid, row in (checks_meta or {}).items():
+            if not isinstance(row, dict):
+                continue
+            location, item = row.get('location'), row.get('item') or ''
+            if ('#shop#' in gid and location in virtual and item.startswith('Buy ')
+                    and not (row.get('actor') or '').startswith('Shop_Rando')):
+                fixed[location] = item
+        if unshuffled_set and isinstance(checks_meta, dict):
+            opts = options or {}
+            skip_castle = bool(opts.get('skip_child_zelda'))
+            castle_gifts = frozenset(('HC Malon Egg', 'HC Zeldas Letter', 'Song from Impa'))
+            ring_sk = set(active_ring_sk or ())
+            valid_locs = set(logic.location_names()) | set(logic.virtual or {})
+            for gid in unshuffled_set:
+                row = checks_meta.get(gid)
+                if not isinstance(row, dict):
+                    continue
+                uloc = cls.logic_location(gid, row)
+                if not uloc or uloc not in valid_locs or uloc in fixed:
+                    continue
+                if skip_castle:
+                    if uloc in castle_gifts:
+                        continue
+                    members = (logic.virtual or {}).get(uloc, ())
+                    if any(split_age_member(str(m))[1] in castle_gifts for m in members if not str(m).startswith('Souls|')):
+                        continue
+                item = (data.vanilla_item(uloc) or '') if gid.startswith('ap#') else str(row.get('item') or '')
+                if not item or item.startswith('Remake:') or item in ring_sk:
+                    continue
+                fixed[uloc] = item
         return fixed
 
     @staticmethod

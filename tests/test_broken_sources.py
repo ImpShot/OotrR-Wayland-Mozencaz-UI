@@ -7,7 +7,7 @@ from oot_rando.randomizer.full_randomizer import UNTRACKED_LOCATIONS
 
 class BrokenSourcesTest(unittest.TestCase):
     def test_reported_actors_are_excluded_whatever_the_map(self):
-        self.assertEqual(len(BROKEN_SOURCES), 16)                    # + the 4 Spirit lobby refill pots
+        self.assertEqual(len(BROKEN_SOURCES), 17)                    # + ZF_pot_7 + the 4 Spirit lobby refill pots
         for ident in BROKEN_SOURCES:
             for path in ('Banc/HyruleField/HyruleField_Child_Static.bcett.byml.zs',
                          'Banc/FireTemple/FireTemple_Static.bcett.byml.zs',

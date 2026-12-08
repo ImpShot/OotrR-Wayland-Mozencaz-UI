@@ -88,7 +88,7 @@ class BombchuAndGrottoTrackerTests(unittest.TestCase):
                 ((region, event) for pattern, region, event in LABEL_RULES if re.match(pattern, label)),
                 None,
             )
-            self.assertEqual(matched, ('Kak Redead Grotto', None))
+            self.assertEqual(matched, ('Kak Redead Grotto', 'Kak Grotto Beehives Breakable'))
         self.assertTrue(inaccessible_child_actor('Banc/HountedWasteland/HountedWasteland_Child_Dynamic.bcett.byml.zs', {}))
         self.assertFalse(inaccessible_child_actor('Banc/HountedWasteland/HountedWasteland_Adult_Dynamic.bcett.byml.zs', {}))
 

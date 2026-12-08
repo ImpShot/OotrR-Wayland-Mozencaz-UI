@@ -99,6 +99,27 @@ def resolve_room_locks(candidates):
 # the way, Jabu-Jabu's tentacles), even if no map link says so.
 ALWAYS_MECHANICAL = ('BigOcto', 'DarkLink', 'FlareDancer', 'JabuTentacle')
 
+# Dungeons where the entrance and early rooms require zero enemy souls and only
+# specific interior exits are gated by mechanical enemies. Each entry maps a
+# dungeon folder to a tuple of ``(src_region, dst_region, family_ids)``; in
+# ``regional`` mode any non-empty mechanical set for the folder gates the exit
+# with the regional soul.
+INTERIOR_DUNGEON_SOUL_EXITS = {
+    'InsideTheDekuTree': (
+        ('Deku Tree Before Boss', 'Deku Tree Boss Door', frozenset(('DekuScrub',))),
+    ),
+    'DodongoCavern': (
+        ('Dodongos Cavern Before Upper Lizalfos', 'Dodongos Cavern Upper Lizalfos', frozenset(('Lizalfos',))),
+        ('Dodongos Cavern Far Bridge', 'Dodongos Cavern Upper Lizalfos', frozenset(('Lizalfos',))),
+    ),
+}
+
+# Room-wide prefab targets that are unconditionally present in the room (not
+# spawned by defeating an enemy in the same prefab AI group).
+NON_COMBAT_TARGETS = frozenset((
+    'InsideTheDekuTree#8579518566955184384',  # DT Map Chest (Room 0 Lobby prefab)
+))
+
 
 def is_mechanical(enemy):
     if 'mechanics' not in enemy:
@@ -143,7 +164,9 @@ def plan_souls(mode, enemies, logic_regions):
             scripted_locations['LW Target in Woods'].add(soul_item(key))
         for combat in enemy.get('combat', ()):
             for target in combat['targets']:
-                combat_targets[enemy['folder'] + '#' + target].add(soul_item(key))
+                target_key = enemy['folder'] + '#' + target
+                if target_key not in NON_COMBAT_TARGETS:
+                    combat_targets[target_key].add(soul_item(key))
             for region in combat['regions']:
                 combat_regions[region].add(soul_item(key))
         # Old catalogs do not carry AI evidence, but their native room locks
@@ -166,6 +189,18 @@ def plan_souls(mode, enemies, logic_regions):
         if enemy['presence'] is not None:
             edit['vanilla'] = dict(enemy['presence'])
         edits.append(edit)
+    interior_exit_souls = defaultdict(set)
+    for folder, specs in INTERIOR_DUNGEON_SOUL_EXITS.items():
+        folder_keys = per_folder.get(folder, ())
+        if not folder_keys:
+            continue
+        for src_reg, dst_reg, families in specs:
+            if mode == 'regional':
+                interior_exit_souls[(src_reg, dst_reg)] |= {soul_item(k) for k in folder_keys}
+            else:
+                interior_exit_souls[(src_reg, dst_reg)] |= {
+                    soul_item(k) for k in folder_keys if k in families
+                }
     exit_requirements = {}
     for region in logic_regions:
         name, dungeon = region['region_name'], region.get('dungeon')
@@ -177,8 +212,9 @@ def plan_souls(mode, enemies, logic_regions):
             target_dungeon = target_region.get('dungeon')
             if target_dungeon and target_dungeon != dungeon:
                 for folder, ap_dungeon in FOLDER_AP_DUNGEON.items():
-                    if ap_dungeon == target_dungeon:
+                    if ap_dungeon == target_dungeon and folder not in INTERIOR_DUNGEON_SOUL_EXITS:
                         requirement |= {soul_item(k) for k in per_folder.get(folder, ())}
+            requirement.update(interior_exit_souls.get((name, target), ()))
             if target in boss_rooms and not region.get('is_boss_room'):
                 requirement.add(soul_item(boss_rooms[target]))
             requirement.update(combat_regions.get(target, ()))
@@ -209,6 +245,14 @@ def chest_requirements(plan, group, ap_locations):
             group['folder'] + '#' + str(variant.get('hash')), ()))
         if variant.get('dynamic', {}).get('SpawnType') == 1:
             required |= {soul_item(k) for k in plan['per_map'].get(variant['resource'], ())}
+        if variant.get('scrub_drop'):
+            if plan['mode'] != 'regional':
+                if 'DekuScrub' in plan['families']:
+                    required.add(soul_item('DekuScrub'))
+            else:
+                key = 'Region:' + group['folder']
+                if key in plan['families']:
+                    required.add(soul_item(key))
     if plan['mode'] != 'regional':
         for location in ap_locations:
             for word, family in LOCATION_KEYWORDS.items():

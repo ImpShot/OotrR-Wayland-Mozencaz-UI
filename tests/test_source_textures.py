@@ -70,7 +70,7 @@ class NativeSourceTextureTests(unittest.TestCase):
                   for i, source in enumerate(sources)]
         raw = codec.dump({'endian': '<', 'version': 7, 'root': {'Actors': native}})
         maps = {'map': {'raw': raw}}
-        records = [{'kind': 'pickup', 'flag': f'Rando.Check.test{i}',
+        records = [{'kind': 'pickup', 'flag': f'Rando.Check.test{i}', 'actor': f'Obj_RandoOnce_test{i}',
                     'variants': [{'resource': 'map', 'index': i, 'source': source}]}
                    for i, source in enumerate(sources)]
         tables, raw_maps = copy.deepcopy(self.tables), {}
@@ -88,9 +88,23 @@ class NativeSourceTextureTests(unittest.TestCase):
                 pack = sarc(files[f'Pack/Actor/{actor}.pack.zs'][0])
                 components = resolve_components(pack, actor, codec)
                 original = resolve_components(self.pack(source), source, codec)
+                is_tree = source.startswith(('Obj_Tree', 'Land_Tree'))
+                overridden = ('ModelInfoRef', 'AIInfoRef', 'PreActorSettingRef', 'DropRef') if is_tree else (
+                    'ModelInfoRef', 'AIInfoRef', 'PreActorSettingRef')
                 for key, value in original.items():
-                    if key not in ('ModelInfoRef', 'AIInfoRef', 'PreActorSettingRef'):
+                    if key not in overridden:
                         self.assertEqual(components[key], value)
+                if is_tree:
+                    drop_param = codec.load(pack[pack_path(components['DropRef'])])['root']
+                    tbl_ref = drop_param['DropTableResourceList'][0]
+                    tbl = codec.load(pack[pack_path(tbl_ref)])['root']
+                    self.assertEqual(tbl['DropTableName'], '')
+                    sub = codec.load(pack[pack_path(tbl['SubTableList'][0])])['root']
+                    self.assertEqual(len(sub['Items']), 1)
+                    self.assertEqual(sub['Items'][0]['DropActorName'],
+                                     f"Work/Actor/{record['actor']}.engine__actor__ActorParam.gyml")
+                    self.assertEqual(sub['Items'][0]['DropProbability'], 100)
+                    self.assertFalse(sub['Items'][0]['IsReplace'])
                 model = codec.load(pack[pack_path(components['ModelInfoRef'])])['root']
                 self.assertEqual(model['SubModels'][0]['FmdbName'], model['FmdbName'])
                 self.assertFalse(model['IsExclusiveControl'])
