@@ -1,12 +1,18 @@
-"""Ghostly Poe soul auras and progression-item glow/light effects.
+"""Ghostly Poe soul auras, Forge quest flames, and progression-item glow/light effects.
 
 * Monster and regional souls (``Item_Soul_*``): clone ``Obj_Token_Gold``'s ELink
-  user into ``Rando_Soul_Poe`` and graft ``Obj_Spirit_Poe``'s ``Wait`` call
-  (``Obj_PoeSpirit_01`` on ``Head``) onto both ``Wait`` (``Rotate_Obj`` on the
-  ground) and ``GetDemo`` (``Rotate_GetDemo`` in Link's hands).
+  user into ``Rando_Soul_Poe``, graft ``Obj_Spirit_PoeFlat``'s ``Wait`` call
+  (``Obj_PoeFlat_Spirit_01`` on ``Head``) onto both ``Wait`` (``Rotate_Obj`` on the
+  ground) and ``GetDemo`` (``Rotate_GetDemo`` in Link's hands), and shift its RGB
+  multipliers to vibrant azure blue at the same flame scale/opacity/emission strength.
 * Boss souls (the 8 dungeon bosses): clone ``Obj_Token_Gold`` into
-  ``Rando_Soul_Boss`` and graft ``Obj_Spirit_Poe_Big``'s ``Wait`` call
-  (``Obj_PoeBig_Spirit_01`` on ``Head``) onto ``Wait`` and ``GetDemo``.
+  ``Rando_Soul_Boss`` and graft ``Obj_Spirit_PoeSharp``'s ``Wait`` call
+  (``Obj_PoeSharp_Spirit_01`` on ``Head``) onto ``Wait`` and ``GetDemo`` with a
+  trimmed blue channel for pure scarlet red flames.
+* Forge quest drops (``Item_Part_*``): clone ``Obj_Token_Gold`` into
+  ``Rando_Forge_Poe`` and graft ``Obj_Spirit_Poe``'s ``Wait`` call
+  (``Obj_PoeSpirit_01`` on ``Head``) onto ``Wait`` and ``GetDemo`` in its default
+  purple colour at the exact soul flame strength.
 * Progression items (dungeon boss keys, key rings, shuffled harp songs,
   progressive tokens, Archipelago items, Master Sword, and world/drop pickups of
   major equipment, stones, medallions and quest items): clone ``Obj_Token_Gold``
@@ -30,33 +36,46 @@ from oot_rando.patching.song_models import ACTOR_INFO
 ELINK_PATH = 'ELink2/elink2.Product.110.belnk.zs'
 EFFECT_FILE_INFO_PATH = 'Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs'
 EFFECT_BANK_TEMPLATE = 'Effect/{name}.Nin_Ounce_NVN2.vsetb.byml.zs'
-SOUL_POE_USER, SOUL_BOSS_USER, ITEM_GLOW_USER = RANDO_GLOW_USERS
+SOUL_POE_USER, SOUL_BOSS_USER, FORGE_POE_USER, ITEM_GLOW_USER = RANDO_GLOW_USERS
 TOKEN_ELINK_SOURCE = 'Obj_Token_Gold'
 POE_ELINK_SOURCE = 'Obj_Spirit_Poe'
-BIG_POE_ELINK_SOURCE = 'Obj_Spirit_Poe_Big'
+FLAT_POE_ELINK_SOURCE = 'Obj_Spirit_PoeFlat'
+SHARP_POE_ELINK_SOURCE = 'Obj_Spirit_PoeSharp'
 STONE_LIGHT_SOURCE = 'Obj_TimeTemple_SpiritStone_A_01'
 EFFECT_BANK_SOURCES = (
-    (SOUL_POE_USER, POE_ELINK_SOURCE),
-    (SOUL_BOSS_USER, BIG_POE_ELINK_SOURCE),
+    (SOUL_POE_USER, FLAT_POE_ELINK_SOURCE),
+    (SOUL_BOSS_USER, SHARP_POE_ELINK_SOURCE),
+    (FORGE_POE_USER, POE_ELINK_SOURCE),
     (ITEM_GLOW_USER, STONE_LIGHT_SOURCE),
 )
-# Slight aura trim for Soul pickups so the rising Poe flame tongues remain clearly
-# visible around harp-sized Soul models without washing out the 3D mesh inside.
-# EmissionScale and RGB stay at native 1.0 to preserve upward flame motion and
-# authentic Poe flame highlights; vanilla Poe actors remain untouched.
+# Slight aura trim for Soul & Forge pickups so rising Poe flame tongues remain
+# clearly visible around harp-sized meshes without washing them out. Enemy/regional
+# souls shift Flat Poe's cyan-green emitters to vibrant azure blue; boss souls trim
+# Sharp Poe's minor blue component for pure scarlet red; Forge quest parts keep
+# Obj_Spirit_Poe's default purple flame. Vanilla Poe actors remain untouched.
 SOUL_POE_PARAMS = {
     'Scale': 0.88,
     'Alpha': 0.82,
     'EmissionRate': 0.90,
+    'Red': 0.0,
+    'Green': 0.36,
+    'Blue': 4.50,
 }
 SOUL_BOSS_PARAMS = {
     'Scale': 0.92,
     'Alpha': 0.85,
     'EmissionRate': 0.92,
+    'Blue': 0.25,
+}
+FORGE_POE_PARAMS = {
+    'Scale': 0.88,
+    'Alpha': 0.82,
+    'EmissionRate': 0.90,
 }
 SOUL_EFFECT_PARAMS = {
     SOUL_POE_USER: SOUL_POE_PARAMS,
     SOUL_BOSS_USER: SOUL_BOSS_PARAMS,
+    FORGE_POE_USER: FORGE_POE_PARAMS,
 }
 AS_GET_DEMO = 'Component/ASInfo/Item_GetDemo.engine__component__ASInfo.bgyml'
 XLINK_BASIC = '?Component/XLink/ActorBasic.engine__component__XLinkParam.bgyml'
@@ -90,12 +109,12 @@ MAJOR_WORLD_ACTORS = frozenset({
 })
 GENERATED_GLOW_PREFIXES = (
     'Item_BossKey_', 'Item_KeyRing_', 'Item_Melody_', 'Item_AP_', 'Item_Prog_',
-    'Item_Part_', 'Item_Held_',
+    'Item_Held_',
 )
 
 
 def soul_effect_user(actor):
-    """ELink user of a ``Item_Soul_*`` actor: Big Poe aura for dungeon bosses, Poe aura otherwise."""
+    """ELink user of a ``Item_Soul_*`` actor: red Poe aura for dungeon bosses, blue Poe aura otherwise."""
     key = actor[len('Item_Soul_'):]
     is_boss = bool(BY_ID.get(key, (None, None, None))[2])
     return SOUL_BOSS_USER if is_boss else SOUL_POE_USER
@@ -105,6 +124,8 @@ def generated_effect_user(actor):
     """ELink user for a generated/repointed pouch item, or None."""
     if actor.startswith('Item_Soul_'):
         return soul_effect_user(actor)
+    if actor.startswith('Item_Part_'):
+        return FORGE_POE_USER
     if actor == 'Item_Rando_MasterSword' or actor.startswith(GENERATED_GLOW_PREFIXES):
         return ITEM_GLOW_USER
     return None
@@ -192,7 +213,7 @@ def _attach_pack_effect(pack_bytes, actor, user_name, add_spin_from=None):
         files[AS_GET_DEMO] = add_spin_from
         anim_path = f'Component/AnimationParam/{actor}.engine__component__AnimationParam.bgyml'
         resources = [{'ModelProjectName': SPIN_ANIMATION}]
-        if actor.startswith('Item_Soul_'):
+        if actor.startswith(('Item_Soul_', 'Item_Part_')):
             resources.append({'ModelProjectName': 'Obj_Spirit_Poe_Animation'})
         files[anim_path] = codec.dump({'endian': '<', 'version': 7, 'root': {'AnimationResources': resources}})
         components['ASRef'] = SPIN_AS
@@ -261,6 +282,8 @@ def apply_world_major_effects(new_packs, actor_info_rows, derived_list, repeatab
     for actor, canonical in candidates:
         if canonical.startswith('Item_Soul_'):
             user_name = soul_effect_user(canonical)
+        elif canonical.startswith('Item_Part_'):
+            user_name = FORGE_POE_USER
         elif is_major_world_pickup(canonical):
             user_name = ITEM_GLOW_USER
         else:
