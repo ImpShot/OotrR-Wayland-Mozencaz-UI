@@ -4632,109 +4632,162 @@ class QtStickyNotesHud(QtGameHud):
             self._ensure_within_screen_bounds()
 
 
-def _smithing_hud_entries(fg: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Build icon-aware structured entries for ``_SmithingCanvas``."""
-    entries: List[Dict[str, Any]] = []
+_SMITHING_HUD_ORDER: Tuple[str, ...] = (
+    "bomb_bag_1", "bomb_bag_2", "bomb_bag_3",
+    "bow_1", "bow_2", "bow_3",
+    "slingshot_1", "slingshot_2", "slingshot_3",
+    "stick_2", "stick_3", "adult_bunny_hood",
+    "nut_2", "nut_3", "boomerang",
+    "silver_scale", "golden_scale", "lens",
+    "hookshot_1", "longshot", "hammer",
+    "mirror_shield", "iron_boots", "hover_boots",
+    "dins_fire", "farores_wind", "nayrus_love",
+    "fire_arrows", "ice_arrows", "light_arrows",
+)
+_SMITHING_HUD_RANK: Dict[str, int] = {rid: idx for idx, rid in enumerate(_SMITHING_HUD_ORDER)}
+_SMITHING_TIER_BADGE: Dict[str, str] = {
+    "bomb_bag_1": "1",
+    "bomb_bag_2": "2",
+    "bomb_bag_3": "3",
+    "bow_2": "2",
+    "bow_3": "3",
+    "slingshot_2": "2",
+    "slingshot_3": "3",
+    "stick_2": "2",
+    "stick_3": "3",
+    "nut_2": "2",
+    "nut_3": "3",
+}
+
+
+def _smithing_hud_recipes(fg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Collect and canonically order all active forging recipes for the icon-only HUD."""
     if not isinstance(fg, dict) or not fg.get("enabled"):
-        entries.append({"left": "Smithy crafting inactive", "right": "", "tone": "muted", "icons": (), "owned": False, "indent": 0})
-        return entries
+        return []
+    raw_list = list(fg.get("recipes") or ())
+    if not raw_list:
+        in_prog = fg.get("in_progress") if isinstance(fg.get("in_progress"), dict) else {}
+        seen: set = set()
+        for bucket in (
+            fg.get("ready_to_forge") or (),
+            fg.get("ready_list") or (),
+            in_prog.get("medigoron") or (),
+            in_prog.get("biggoron") or (),
+            fg.get("in_progress_medigoron") or (),
+            fg.get("in_progress_biggoron") or (),
+            fg.get("forged_recipes") or (),
+            fg.get("forged_list") or (),
+            fg.get("medigoron_recipes") or (),
+            fg.get("biggoron_recipes") or (),
+        ):
+            for row in bucket:
+                if not isinstance(row, dict):
+                    continue
+                rid = str(row.get("id") or row.get("label") or "")
+                if rid and rid not in seen:
+                    seen.add(rid)
+                    raw_list.append(row)
 
-    def _rec_cands(r: Dict[str, Any]) -> Tuple[str, ...]:
-        raw = r.get("icon_candidates")
-        if raw:
-            return tuple(str(x) for x in raw if x)
-        rid = str(r.get("id") or "")
-        if hasattr(game_overlay, "forging_recipe_icons") and rid:
-            return tuple(game_overlay.forging_recipe_icons(rid))
-        ic = str(r.get("icon") or "")
-        return (ic,) if ic else ()
-
-    def _comp_cand(comp: Dict[str, Any]) -> Tuple[str, ...]:
-        ic = str(comp.get("icon") or "")
-        if not ic and hasattr(game_overlay, "forging_component_icon"):
-            ic = game_overlay.forging_component_icon(str(comp.get("actor") or comp.get("name") or ""))
-        return (ic,) if ic else ()
-
-    ready_rows = list(fg.get("ready_to_forge") or [])
-    if ready_rows:
-        entries.append({"left": f"READY TO FORGE ({len(ready_rows)})", "right": "Go craft!", "tone": "ready_hdr", "icons": ("Forge_DamascusWedge",), "owned": True, "indent": 0})
-        for r in ready_rows[:5]:
-            smithy = str(r.get("smithy_label") or r.get("smithy") or "").strip()
-            cost = int(r.get("cost") or 0)
-            note = "READY" if r.get("ready_now") else str(r.get("status_note") or "Waiting")
-            tone = "ready" if r.get("ready_now") else "wait"
-            entries.append({
-                "left": f"★ {r.get('label', '')}",
-                "right": f"{smithy} · {cost}R · {note}",
-                "tone": tone,
-                "icons": _rec_cands(r),
-                "owned": True,
-                "indent": 0,
-            })
-        if len(ready_rows) > 5:
-            entries.append({"left": f"  +{len(ready_rows) - 5} more ready", "right": "", "tone": "muted", "icons": (), "owned": False, "indent": 0})
-
-    in_prog = fg.get("in_progress") if isinstance(fg.get("in_progress"), dict) else {}
-    med_ip = list(in_prog.get("medigoron") or [])
-    big_ip = list(in_prog.get("biggoron") or [])
-    for grp_title, grp_rows, sm_icon in (
-        ("Medigoron (Goron City)", med_ip, "Forge_Medigoron"),
-        ("Biggoron (Summit)", big_ip, "Forge_Biggoron"),
-    ):
-        if not grp_rows:
+    out: List[Dict[str, Any]] = []
+    for idx, r in enumerate(raw_list):
+        if not isinstance(r, dict):
             continue
-        entries.append({"left": grp_title, "right": f"{len(grp_rows)} active", "tone": "section", "icons": (sm_icon,), "owned": True, "indent": 0})
-        for r in grp_rows[:4]:
-            owned_c = int(r.get("owned_count") or 0)
-            total_c = int(r.get("total_count") or 0)
-            cost = int(r.get("cost") or 0)
-            prereq = str(r.get("prereq_label") or "").strip()
-            meta = f"{owned_c}/{total_c} · {cost}R"
-            if prereq:
-                meta = f"{meta} · {prereq}"
-            entries.append({
-                "left": str(r.get("label") or ""),
-                "right": meta,
-                "tone": "recipe",
-                "icons": _rec_cands(r),
-                "owned": True,
-                "indent": 0,
-            })
-            for comp in (r.get("components") or ()):
-                c_owned = bool(comp.get("owned"))
-                mark = "✔" if c_owned else "○"
-                entries.append({
-                    "left": f"{mark} {comp.get('name', '')}",
-                    "right": "",
-                    "tone": "comp_ok" if c_owned else "comp_miss",
-                    "icons": _comp_cand(comp),
-                    "owned": c_owned,
-                    "indent": 1,
-                })
-        if len(grp_rows) > 4:
-            entries.append({"left": f"  +{len(grp_rows) - 4} more active recipes", "right": "", "tone": "muted", "icons": (), "owned": False, "indent": 0})
+        rid = str(r.get("id") or "")
+        raw_cands = r.get("icon_candidates")
+        if raw_cands:
+            base_icons = tuple(str(x) for x in raw_cands if x)
+        elif hasattr(game_overlay, "forging_recipe_icons") and rid:
+            base_icons = tuple(game_overlay.forging_recipe_icons(rid))
+        else:
+            ic = str(r.get("icon") or "")
+            base_icons = (ic,) if ic else ()
 
-    if not ready_rows and not med_ip and not big_ip:
-        med_all = list(fg.get("medigoron_recipes") or [])
-        big_all = list(fg.get("biggoron_recipes") or [])
-        med_done = sum(1 for r in med_all if r.get("forged"))
-        big_done = sum(1 for r in big_all if r.get("forged"))
-        entries.append({"left": "Medigoron", "right": f"{med_done}/{len(med_all)} forged", "tone": "recipe", "icons": ("Forge_Medigoron",), "owned": True, "indent": 0})
-        entries.append({"left": "Biggoron", "right": f"{big_done}/{len(big_all)} forged", "tone": "recipe", "icons": ("Forge_Biggoron",), "owned": True, "indent": 0})
-        entries.append({"left": "Collect parts to track recipe checklists", "right": "", "tone": "muted", "icons": (), "owned": False, "indent": 0})
+        comps_out: List[Dict[str, Any]] = []
+        for comp in (r.get("components") or ()):
+            if not isinstance(comp, dict):
+                continue
+            cic = str(comp.get("icon") or "")
+            if not cic and hasattr(game_overlay, "forging_component_icon"):
+                cic = game_overlay.forging_component_icon(str(comp.get("actor") or comp.get("name") or ""))
+            comps_out.append({
+                "name": str(comp.get("name") or comp.get("actor") or ""),
+                "owned": bool(comp.get("owned")),
+                "icons": (cic,) if cic else (),
+            })
+
+        owned_cnt = sum(1 for c in comps_out if c["owned"])
+        total_cnt = len(comps_out)
+        forged = bool(r.get("forged")) or str(r.get("status") or "") == "forged"
+        all_parts = bool(r.get("all_parts")) or (total_cnt > 0 and owned_cnt >= total_cnt)
+        ready = (not forged) and (all_parts or str(r.get("status") or "") == "ready")
+        ready_now = ready and bool(r.get("ready_now", r.get("readiness_ok", False)))
+        status = "forged" if forged else ("ready" if ready else ("in_progress" if owned_cnt > 0 else "unstarted"))
+
+        label = str(r.get("label") or rid)
+        smithy = str(r.get("smithy_label") or r.get("smithy") or "").strip()
+        cost = int(r.get("cost") or 0)
+        note = str(r.get("status_note") or r.get("readiness_label") or "").strip()
+        tip_lines = [label]
+        meta_parts = [p for p in (smithy, f"{cost}R" if cost > 0 else "", note) if p]
+        if meta_parts:
+            tip_lines.append(" · ".join(meta_parts))
+        if comps_out:
+            tip_lines.append(
+                "Parts: " + ", ".join(f"{'✔' if c['owned'] else '○'} {c['name']}" for c in comps_out)
+            )
+
+        out.append({
+            "id": rid,
+            "label": label,
+            "status": status,
+            "forged": forged,
+            "ready": ready,
+            "ready_now": ready_now,
+            "owned_count": owned_cnt,
+            "total_count": total_cnt,
+            "base_icons": base_icons,
+            "tier_badge": _SMITHING_TIER_BADGE.get(rid, ""),
+            "components": comps_out,
+            "tooltip": "\n".join(tip_lines),
+            "_sort_key": (_SMITHING_HUD_RANK.get(rid, 1000 + idx), idx),
+        })
+
+    out.sort(key=lambda item: item["_sort_key"])
+    return out
+
+
+def _smithing_hud_entries(fg: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Build structured icon-equation entries for ``_SmithingCanvas``."""
+    recipes = _smithing_hud_recipes(fg)
+    if not recipes:
+        return [{"left": "Smithy off", "right": "", "tone": "muted", "icons": (), "owned": False, "indent": 0}]
+    entries: List[Dict[str, Any]] = []
+    for r in recipes:
+        tone = "forged" if r["forged"] else ("ready" if r["ready_now"] else ("wait" if r["ready"] else ("recipe" if r["owned_count"] > 0 else "muted")))
+        entries.append({
+            "id": r["id"],
+            "left": r["label"],
+            "right": f"{r['owned_count']}/{r['total_count']}",
+            "tone": tone,
+            "icons": r["base_icons"],
+            "owned": r["forged"],
+            "components": r["components"],
+            "indent": 0,
+        })
     return entries
 
 
 def _smithing_hud_lines(fg: Dict[str, Any]) -> List[Tuple[str, str, str]]:
     """Build compact structured lines ``(left_text, right_text, tone)`` for ``_SmithingCanvas``."""
-    out: List[Tuple[str, str, str]] = []
-    for ent in _smithing_hud_entries(fg):
-        pref = "  " if ent.get("indent") else ""
-        out.append((pref + str(ent.get("left") or ""), str(ent.get("right") or ""), str(ent.get("tone") or "muted")))
-    return out
+    return [
+        (str(ent.get("left") or ""), str(ent.get("right") or ""), str(ent.get("tone") or "muted"))
+        for ent in _smithing_hud_entries(fg)
+    ]
 
 
 class _SmithingCanvas(QWidget):
+    """TV-readable icon-only Smithing HUD: ``[BASE ITEM] ← [PART 1] + [PART 2] + [PART 3]``."""
+
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.model: Dict[str, Any] = game_overlay.overlay_model({}, set(), set(), [], {})
@@ -4746,6 +4799,7 @@ class _SmithingCanvas(QWidget):
         self.theme_accent: QColor = QColor("#4fd1c5")
         self.theme_text: QColor = QColor("#f3f6fa")
         self._logical_draw_spec: Optional[Tuple[int, int, float, float]] = None
+        self._hit_rects: List[Tuple[QRectF, str]] = []
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._recompute_size()
 
@@ -4768,19 +4822,54 @@ class _SmithingCanvas(QWidget):
             self.bg_opacity = val
             self.update()
 
+    def tooltip_at(self, pt: QPointF) -> str:
+        spec = self._logical_draw_spec
+        ratio = spec[3] if spec and spec[3] > 0.0 else 1.0
+        lx = pt.x() / ratio
+        ly = pt.y() / ratio
+        for rect, tip in self._hit_rects:
+            if rect.contains(lx, ly):
+                return tip
+        return ""
+
+    def _grid_metrics(self, recipes: List[Dict[str, Any]], base_s: float) -> Tuple[int, int, int, int, int, int, int, int, int, int, int, int]:
+        pad = max(6, int(round(7 * base_s)))
+        hdr = max(20, int(round(22 * base_s)))
+        base_sz = max(24, int(round(28 * base_s)))
+        part_sz = max(20, int(round(24 * base_s)))
+        arrow_w = max(14, int(round(16 * base_s)))
+        plus_w = max(9, int(round(11 * base_s)))
+        pill_pad_x = max(5, int(round(6 * base_s)))
+        pill_pad_y = max(3, int(round(4 * base_s)))
+        col_gap = max(5, int(round(6 * base_s)))
+        row_gap = max(4, int(round(5 * base_s)))
+        max_parts = max([len(r.get("components") or ()) for r in recipes] + [3])
+        max_parts = max(1, min(4, max_parts))
+        cell_w = pill_pad_x * 2 + base_sz + arrow_w + max_parts * part_sz + max(0, max_parts - 1) * plus_w
+        cell_h = base_sz + pill_pad_y * 2
+        n_rec = len(recipes)
+        if n_rec >= 19:
+            cols = 3
+        elif n_rec >= 7:
+            cols = 2
+        else:
+            cols = 1
+        return pad, hdr, base_sz, part_sz, arrow_w, plus_w, pill_pad_x, col_gap, row_gap, cell_w, cell_h, cols
+
     def _recompute_size(self) -> None:
         s = max(0.25, min(3.50, float(self.scale_factor or 1.0)))
         base_s = max(0.95, s)
         ratio = s / base_s
-        pad = max(6, int(round(7 * base_s)))
-        hdr = max(17, int(round(20 * base_s)))
-        sub_h = max(14, int(round(16 * base_s)))
-        line = max(14, int(round(16 * base_s)))
         fg = (self.model or {}).get("forging") if isinstance(self.model, dict) else {}
-        entries = _smithing_hud_entries(fg if isinstance(fg, dict) else {})
-        longest = max([len(str(e["left"])) + len(str(e["right"])) + 8 for e in entries] + [34])
-        lw = max(300, min(468, int(round(max(300, longest * 6.4) * base_s))))
-        lh = 2 * pad + hdr + sub_h + max(4, int(round(5 * base_s))) + len(entries) * line
+        recipes = _smithing_hud_recipes(fg if isinstance(fg, dict) else {})
+        pad, hdr, _bs, _ps, _aw, _pw, _px, col_gap, row_gap, cell_w, cell_h, cols = self._grid_metrics(recipes, base_s)
+        if not recipes:
+            lw = max(168, int(round(180 * base_s)))
+            lh = 2 * pad + hdr + max(24, int(round(28 * base_s)))
+        else:
+            rows = (len(recipes) + cols - 1) // cols
+            lw = 2 * pad + cols * cell_w + max(0, cols - 1) * col_gap
+            lh = 2 * pad + hdr + max(4, int(round(5 * base_s))) + rows * cell_h + max(0, rows - 1) * row_gap
         self._logical_draw_spec = (lw, lh, base_s, ratio)
         self.setFixedSize(max(120, int(round(lw * ratio))), max(44, int(round(lh * ratio))))
 
@@ -4802,197 +4891,267 @@ class _SmithingCanvas(QWidget):
             p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0), rad, rad)
         if ratio < 0.999:
             p.scale(ratio, ratio)
-        pad = max(6, int(round(7 * base_s)))
-        hdr = max(17, int(round(20 * base_s)))
-        sub_h = max(14, int(round(16 * base_s)))
-        line = max(14, int(round(16 * base_s)))
-        avail_w = lw - 2 * pad
-        text_c = self.theme_text
-        shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
-        accent_c = self.theme_accent
-        avail_c = QColor("#4ade80")
-        amber_c = QColor("#fcd34d")
-        gold_c = QColor("#f2d06b")
-        missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
-
-        hdr_font = QFont()
-        hdr_font.setPointSizeF(max(7.8, 9.4 * base_s))
-        hdr_font.setBold(True)
-        sub_font = QFont()
-        sub_font.setPointSizeF(max(6.8, 8.0 * base_s))
-        sub_font.setBold(True)
-        row_font = QFont()
-        row_font.setPointSizeF(max(7.0, 8.2 * base_s))
-        row_font.setBold(True)
-        comp_font = QFont()
-        comp_font.setPointSizeF(max(6.6, 7.8 * base_s))
 
         fg = (self.model or {}).get("forging") if isinstance(self.model, dict) else {}
         fg_d = fg if isinstance(fg, dict) else {}
-        crafted_n = int(fg_d.get("crafted_count") or 0)
-        total_n = int(fg_d.get("total_recipes") or 0)
-        held_n = int(fg_d.get("held_count") or 0)
-        has_card = bool(fg_d.get("membership_card"))
-        need_card = bool(fg_d.get("membership_required", True))
-        wallet_tier_n = int(fg_d.get("wallet_tier") or 0)
-        wallet_lbl = str(fg_d.get("wallet_label") or "Child Wallet (200)")
+        recipes = _smithing_hud_recipes(fg_d)
+        pad, hdr, base_sz, part_sz, arrow_w, plus_w, pill_pad_x, col_gap, row_gap, cell_w, cell_h, cols = self._grid_metrics(recipes, base_s)
         dirs = self.search_dirs or [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
 
-        y = pad
-        hdr_ic_sz = max(13, hdr - 2)
-        hdr_pm = _resolve_hud_icon_candidates(("Forge_Biggoron", "Forge_Medigoron"), dirs, hdr_ic_sz, owned=bool(fg_d.get("enabled")))
-        hdr_tx = float(pad)
+        shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+        avail_c = QColor("#4ade80")
+        gold_c = QColor("#fbbf24")
+        missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#9aa4ad"))
+        accent_c = self.theme_accent
+
+        hdr_font = QFont()
+        hdr_font.setPointSizeF(max(8.0, 9.5 * base_s))
+        hdr_font.setBold(True)
+        sym_font = QFont()
+        sym_font.setPointSizeF(max(9.0, 11.0 * base_s))
+        sym_font.setBold(True)
+        plus_font = QFont()
+        plus_font.setPointSizeF(max(8.0, 9.5 * base_s))
+        plus_font.setBold(True)
+        badge_font = QFont()
+        badge_font.setPointSizeF(max(6.2, 7.4 * base_s))
+        badge_font.setBold(True)
+
+        hit_rects: List[Tuple[QRectF, str]] = []
+        enabled = bool(fg_d.get("enabled"))
+        crafted_n = sum(1 for r in recipes if r["forged"])
+        total_n = len(recipes) or int(fg_d.get("total_recipes") or 0)
+        ready_n = sum(1 for r in recipes if r["ready"])
+
+        # Ultra-compact header: [Anvil] 2/30  ★2          [Membership Card icon]
+        y = float(pad)
+        hdr_ic_sz = max(16, hdr - 2)
+        hdr_pm = _resolve_hud_icon_candidates(("Forge_Biggoron", "Forge_Medigoron"), dirs, hdr_ic_sz, owned=enabled)
+        hx = float(pad)
         if not hdr_pm.isNull():
-            p.drawPixmap(int(round(pad)), int(round(y + (hdr - hdr_pm.height()) * 0.5)), hdr_pm)
-            hdr_tx += hdr_pm.width() + max(3, int(round(4 * base_s)))
+            p.drawPixmap(int(round(hx)), int(round(y + (hdr - hdr_pm.height()) * 0.5)), hdr_pm)
+            hx += hdr_pm.width() + max(5, int(round(6 * base_s)))
+
+        cnt_txt = f"{crafted_n}/{total_n}" if enabled else "Off"
         _HudCanvas._draw_outlined_text(
             p,
-            QRectF(hdr_tx, y, avail_w * 0.55, hdr),
-            "Smithing Tracker",
-            gold_c if fg_d.get("enabled") else missing_c,
+            QRectF(hx, y, max(48.0, 64.0 * base_s), hdr),
+            cnt_txt,
+            self.theme_text if enabled else missing_c,
             shadow_c,
             hdr_font,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
         )
-        prog_str = f"{crafted_n}/{total_n} forged · {held_n} parts" if fg_d.get("enabled") else "Off"
-        _HudCanvas._draw_outlined_text(
-            p,
-            QRectF(pad + avail_w * 0.45, y, avail_w * 0.55, hdr),
-            prog_str,
-            accent_c if fg_d.get("enabled") else missing_c,
-            shadow_c,
-            sub_font,
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-        )
-        y += hdr
+        fm_hdr = QFontMetricsF(hdr_font)
+        hx += fm_hdr.horizontalAdvance(cnt_txt) + max(8, int(round(10 * base_s)))
+        if enabled and ready_n > 0:
+            _HudCanvas._draw_outlined_text(
+                p,
+                QRectF(hx, y, max(42.0, 56.0 * base_s), hdr),
+                f"★ {ready_n}",
+                avail_c,
+                shadow_c,
+                hdr_font,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            )
 
-        sub_ic_sz = max(11, sub_h - 2)
-        wallet_cands = (
-            ("Item_Wallet_Large", "Obj_Rupee_Green")
-            if wallet_tier_n >= 2
-            else (("Item_Wallet_Medium", "Obj_Rupee_Green") if wallet_tier_n == 1 else ("Item_Wallet_Small", "Obj_Rupee_Green"))
-        )
-        w_pm = _resolve_hud_icon_candidates(wallet_cands, dirs, sub_ic_sz, owned=True)
-        w_tx = float(pad)
-        if not w_pm.isNull():
-            p.drawPixmap(int(round(pad)), int(round(y + (sub_h - w_pm.height()) * 0.5)), w_pm)
-            w_tx += w_pm.width() + max(3, int(round(4 * base_s)))
-        _HudCanvas._draw_outlined_text(
-            p,
-            QRectF(w_tx, y, avail_w * 0.56, sub_h),
-            wallet_lbl,
-            text_c,
-            shadow_c,
-            sub_font,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-        )
+        need_card = bool(fg_d.get("membership_required", True))
+        if enabled and need_card:
+            has_card = bool(fg_d.get("membership_card"))
+            card_cands = fg_d.get("membership_icon_candidates") or ("Item_ClaimCheck", "Forge_MembershipCard")
+            c_pm = _resolve_hud_icon_candidates(card_cands, dirs, hdr_ic_sz, owned=has_card, ghost_unowned=not has_card)
+            if not c_pm.isNull():
+                cx_ic = lw - pad - c_pm.width()
+                cy_ic = y + (hdr - c_pm.height()) * 0.5
+                p.drawPixmap(int(round(cx_ic)), int(round(cy_ic)), c_pm)
+                hit_rects.append((
+                    QRectF(cx_ic, cy_ic, c_pm.width(), c_pm.height()),
+                    "Biggoron Membership Card (Owned)" if has_card else "Biggoron Membership Card (Not acquired)",
+                ))
 
-        card_ok = bool(has_card or not need_card)
-        card_txt = "Card ✔" if has_card else ("Card ○" if need_card else "Card: Free")
-        card_c = avail_c if card_ok else amber_c
-        card_cands = fg_d.get("membership_icon_candidates") or ("Item_ClaimCheck", "Forge_MembershipCard")
-        c_pm = _resolve_hud_icon_candidates(card_cands, dirs, sub_ic_sz, owned=card_ok, ghost_unowned=not card_ok)
-        fm_sub = QFontMetricsF(sub_font)
-        card_tw = fm_sub.horizontalAdvance(card_txt)
-        if not c_pm.isNull():
-            cx_ic = max(pad + avail_w * 0.56, lw - pad - card_tw - c_pm.width() - max(3, int(round(4 * base_s))))
-            p.drawPixmap(int(round(cx_ic)), int(round(y + (sub_h - c_pm.height()) * 0.5)), c_pm)
-        _HudCanvas._draw_outlined_text(
-            p,
-            QRectF(pad + avail_w * 0.55, y, avail_w * 0.45, sub_h),
-            card_txt,
-            card_c,
-            shadow_c,
-            sub_font,
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-        )
-        y += sub_h
-        p.save()
-        p.setPen(QPen(QColor(self.theme_border.red(), self.theme_border.green(), self.theme_border.blue(), 145), 1.0))
-        p.drawLine(QPointF(pad, y + 1.0), QPointF(lw - pad, y + 1.0))
-        p.restore()
-        y += max(4, int(round(5 * base_s)))
+        y += hdr + max(4, int(round(5 * base_s)))
 
-        row_ic_sz = max(12, line - 1)
-        comp_ic_sz = max(11, line - 2)
-        indent_step = max(10, int(round(11 * base_s)))
+        if not recipes:
+            _HudCanvas._draw_outlined_text(
+                p,
+                QRectF(pad, y, lw - 2 * pad, max(20, int(round(24 * base_s)))),
+                "Forging disabled" if not enabled else "No active recipes",
+                missing_c,
+                shadow_c,
+                plus_font,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            )
+            self._hit_rects = hit_rects
+            p.end()
+            return
 
-        for ent in _smithing_hud_entries(fg_d):
-            left_txt = str(ent.get("left") or "")
-            right_txt = str(ent.get("right") or "")
-            tone = str(ent.get("tone") or "muted")
-            indent = int(ent.get("indent") or 0)
-            icons = ent.get("icons") or ()
-            ic_owned = bool(ent.get("owned", True))
+        pill_rad = max(5.0, 6.0 * base_s)
+        for idx, rec in enumerate(recipes):
+            col_i = idx % cols
+            row_i = idx // cols
+            rx = float(pad + col_i * (cell_w + col_gap))
+            ry = float(y + row_i * (cell_h + row_gap))
+            pill_rect = QRectF(rx, ry, cell_w, cell_h)
+            hit_rects.append((pill_rect, rec["tooltip"]))
 
-            if tone == "ready_hdr":
-                l_col, r_col, use_f = avail_c, avail_c, sub_font
-            elif tone == "ready":
-                l_col, r_col, use_f = avail_c, avail_c, row_font
-            elif tone == "wait":
-                l_col, r_col, use_f = amber_c, amber_c, row_font
-            elif tone == "section":
-                l_col, r_col, use_f = gold_c, accent_c, sub_font
-            elif tone == "recipe":
-                l_col, r_col, use_f = text_c, accent_c, row_font
-            elif tone == "comp_ok":
-                l_col, r_col, use_f = avail_c, missing_c, comp_font
-            elif tone == "comp_miss":
-                l_col, r_col, use_f = missing_c, missing_c, comp_font
+            is_forged = bool(rec["forged"])
+            is_ready = bool(rec["ready"])
+            is_ready_now = bool(rec["ready_now"])
+            has_any = int(rec["owned_count"]) > 0
+
+            if is_ready_now:
+                bg_c = QColor(28, 110, 64, 96)
+                bd_c = QColor("#4ade80")
+                bd_w = max(1.6, 1.9 * base_s)
+                arrow_c = avail_c
+            elif is_ready:
+                bg_c = QColor(145, 98, 18, 92)
+                bd_c = QColor("#fbbf24")
+                bd_w = max(1.5, 1.8 * base_s)
+                arrow_c = gold_c
+            elif is_forged:
+                bg_c = QColor(14, 24, 22, 78)
+                bd_c = QColor(100, 116, 139, 68)
+                bd_w = 1.0
+                arrow_c = QColor(148, 163, 184, 135)
+            elif has_any:
+                bg_c = QColor(255, 255, 255, 18)
+                bd_c = QColor(148, 163, 184, 72)
+                bd_w = 1.0
+                arrow_c = QColor(203, 213, 225, 180)
             else:
-                l_col, r_col, use_f = missing_c, missing_c, comp_font
+                bg_c = QColor(0, 0, 0, 38)
+                bd_c = QColor(148, 163, 184, 34)
+                bd_w = 1.0
+                arrow_c = QColor(148, 163, 184, 110)
 
-            lx = float(pad + indent * indent_step)
-            if icons:
-                sz = comp_ic_sz if indent > 0 else row_ic_sz
-                r_pm = _resolve_hud_icon_candidates(icons, dirs, sz, owned=ic_owned, ghost_unowned=not ic_owned)
-                if not r_pm.isNull():
-                    p.drawPixmap(int(round(lx)), int(round(y + (line - r_pm.height()) * 0.5)), r_pm)
-                    lx += r_pm.width() + max(3, int(round(4 * base_s)))
+            p.save()
+            p.setBrush(bg_c)
+            p.setPen(QPen(bd_c, bd_w))
+            p.drawRoundedRect(pill_rect.adjusted(0.5, 0.5, -0.5, -0.5), pill_rad, pill_rad)
+            p.restore()
 
-            if right_txt:
-                fm_row = QFontMetricsF(use_f)
-                r_tw = fm_row.horizontalAdvance(right_txt)
-                gap_px = max(8.0, 10.0 * base_s)
-                left_w = max(36.0, (lw - pad - r_tw - gap_px) - lx)
-                elided_left = fm_row.elidedText(left_txt, Qt.TextElideMode.ElideRight, int(left_w))
-                _HudCanvas._draw_outlined_text(
-                    p,
-                    QRectF(lx, y, left_w, line),
-                    elided_left,
-                    l_col,
-                    shadow_c,
-                    use_f,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                )
-                _HudCanvas._draw_outlined_text(
-                    p,
-                    QRectF(lw - pad - r_tw - 2.0, y, r_tw + 2.0, line),
-                    right_txt,
-                    r_col,
-                    shadow_c,
-                    use_f,
-                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            # 1. Base item icon (greyed out when unforged, full color when forged)
+            bx = rx + pill_pad_x
+            by = ry + (cell_h - base_sz) * 0.5
+            base_pm = _resolve_hud_icon_candidates(
+                rec["base_icons"],
+                dirs,
+                base_sz,
+                owned=is_forged,
+                ghost_unowned=False,
+            )
+            if not base_pm.isNull():
+                p.drawPixmap(
+                    int(round(bx + (base_sz - base_pm.width()) * 0.5)),
+                    int(round(by + (base_sz - base_pm.height()) * 0.5)),
+                    base_pm,
                 )
             else:
-                fm_row = QFontMetricsF(use_f)
-                left_w = max(40.0, lw - pad - lx)
-                elided_left = fm_row.elidedText(left_txt, Qt.TextElideMode.ElideRight, int(left_w))
                 _HudCanvas._draw_outlined_text(
                     p,
-                    QRectF(lx, y, left_w, line),
-                    elided_left,
-                    l_col,
+                    QRectF(bx, by, base_sz, base_sz),
+                    rec["label"][:2].upper(),
+                    self.theme_text if is_forged else missing_c,
                     shadow_c,
-                    use_f,
-                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    badge_font,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
-            y += line
+
+            tier_txt = str(rec.get("tier_badge") or "")
+            if tier_txt:
+                _HudCanvas._draw_outlined_text(
+                    p,
+                    QRectF(bx, by, base_sz, base_sz),
+                    tier_txt,
+                    accent_c if is_forged else (gold_c if is_ready else QColor("#cbd5e1")),
+                    shadow_c,
+                    badge_font,
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
+                )
+
+            if is_forged:
+                _HudCanvas._draw_outlined_text(
+                    p,
+                    QRectF(bx, by - 1.0, base_sz + 1.0, base_sz),
+                    "✓",
+                    avail_c,
+                    shadow_c,
+                    badge_font,
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+                )
+
+            # 2. Arrow: Base ← Part 1 + Part 2 + Part 3
+            ax = bx + base_sz
+            _HudCanvas._draw_outlined_text(
+                p,
+                QRectF(ax, ry, arrow_w, cell_h),
+                "←",
+                arrow_c,
+                shadow_c,
+                sym_font,
+                Qt.AlignmentFlag.AlignCenter,
+            )
+
+            # 3. Component part icons separated by '+'
+            cx = ax + arrow_w
+            comps = rec.get("components") or ()
+            for ci, comp in enumerate(comps):
+                c_owned = bool(comp.get("owned")) or is_forged
+                cy = ry + (cell_h - part_sz) * 0.5
+                c_pm = _resolve_hud_icon_candidates(
+                    comp.get("icons") or (),
+                    dirs,
+                    part_sz,
+                    owned=c_owned,
+                    ghost_unowned=False,
+                )
+                if not c_pm.isNull():
+                    if is_forged:
+                        p.save()
+                        p.setOpacity(0.72)
+                        p.drawPixmap(
+                            int(round(cx + (part_sz - c_pm.width()) * 0.5)),
+                            int(round(cy + (part_sz - c_pm.height()) * 0.5)),
+                            c_pm,
+                        )
+                        p.restore()
+                    else:
+                        p.drawPixmap(
+                            int(round(cx + (part_sz - c_pm.width()) * 0.5)),
+                            int(round(cy + (part_sz - c_pm.height()) * 0.5)),
+                            c_pm,
+                        )
+                else:
+                    _HudCanvas._draw_outlined_text(
+                        p,
+                        QRectF(cx, cy, part_sz, part_sz),
+                        "●" if c_owned else "○",
+                        avail_c if c_owned else missing_c,
+                        shadow_c,
+                        badge_font,
+                        Qt.AlignmentFlag.AlignCenter,
+                    )
+                cx += part_sz
+                if ci + 1 < len(comps):
+                    plus_col = arrow_c if is_ready else QColor(148, 163, 184, 150)
+                    _HudCanvas._draw_outlined_text(
+                        p,
+                        QRectF(cx, ry, plus_w, cell_h),
+                        "+",
+                        plus_col,
+                        shadow_c,
+                        plus_font,
+                        Qt.AlignmentFlag.AlignCenter,
+                    )
+                    cx += plus_w
+
+        self._hit_rects = hit_rects
         p.end()
 
 
 class QtSmithingHud(QtGameHud):
-    """Dedicated translucent in-game HUD window showing Ready-to-Forge, In-Progress, and Forged progress."""
+    """Dedicated translucent in-game HUD window showing icon-only Smithing equations."""
 
     def __init__(self, state: QtAppState, fonts: FontsQt, position_file: Optional[Path] = None) -> None:
         pos_f = Path(position_file) if position_file else (state_dir() / "smithing_pos.json")
@@ -5007,6 +5166,18 @@ class QtSmithingHud(QtGameHud):
         self._configure_aux_hover_bar("Hide Smithing HUD window")
         self._sync_sections_from_state()
         self._set_controls_hovered(False)
+
+    def event(self, event) -> bool:
+        if event.type() == QEvent.Type.ToolTip and hasattr(self, "canvas") and hasattr(self.canvas, "tooltip_at"):
+            from PySide6.QtWidgets import QToolTip
+            local_pt = self.canvas.mapFrom(self, event.pos())
+            tip = self.canvas.tooltip_at(QPointF(local_pt))
+            if tip:
+                QToolTip.showText(event.globalPos(), tip, self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(event)
 
     def _sync_sections_from_state(self) -> None:
         bg_op = (

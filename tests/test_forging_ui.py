@@ -463,6 +463,17 @@ class ForgingTrackerOverlayDebuggerTests(unittest.TestCase):
                 smith_hud.canvas.render(sm_pm)
                 self.assertFalse(sm_pm.isNull())
                 self.assertIn(smith_hud, main_hud._aux_huds)
+                # Verify icon-only HUD renders all 30 recipes with hit-testable tooltips and zero truncation
+                from oot_rando.gui_qt.game_overlay_qt import _smithing_hud_recipes
+                hud_recs = _smithing_hud_recipes(model["forging"])
+                self.assertEqual(len(hud_recs), 30)
+                rec_map = {r["id"]: r for r in hud_recs}
+                self.assertTrue(rec_map["silver_scale"]["ready"])
+                self.assertTrue(rec_map["bomb_bag_2"]["forged"])
+                self.assertGreaterEqual(len(smith_hud.canvas._hit_rects), 30)
+                first_rect, first_tip = smith_hud.canvas._hit_rects[0]
+                self.assertTrue(bool(first_tip))
+                self.assertEqual(smith_hud.canvas.tooltip_at(first_rect.center()), first_tip)
             finally:
                 smith_hud.close()
                 main_hud.close()

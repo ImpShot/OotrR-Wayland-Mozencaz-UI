@@ -1033,10 +1033,18 @@ class ForgingTrackerUiBridgeAcceptanceTests(unittest.TestCase):
                         dr.sync_forging_payload(fg_payload)
                         dr.set_active_tab('smithing')
                         self.assertEqual(dr.title_lbl.text(), 'Smithing Tracker')
-                        self.assertGreater(len(dr.list_host.findChildren(QFrame)), 0)
+                        pills = [p for p in dr.list_host.findChildren(QFrame) if p.property('recipe_id')]
+                        self.assertEqual(len(pills), 30)
+                        pill_by_id = {str(p.property('recipe_id') or ''): p for p in pills}
+                        self.assertIn('bomb_bag_1', pill_by_id)
+                        self.assertEqual(pill_by_id['bomb_bag_1'].property('status'), 'ready')
+                        self.assertIn('Bomb Bag (Tier 1)', pill_by_id['bomb_bag_1'].toolTip())
+                        self.assertEqual(pill_by_id['stick_2'].property('status'), 'forged')
                         labels_text = ' '.join(lbl.text() for lbl in dr.list_host.findChildren(QLabel))
-                        self.assertIn('READY TO FORGE', labels_text)
-                        self.assertIn('Bomb Bag (Tier 1)', labels_text)
+                        self.assertIn('←', labels_text)
+                        self.assertIn('+', labels_text)
+                        self.assertNotIn('READY TO FORGE', labels_text)
+                        self.assertNotIn('Bomb Bag (Tier 1)', labels_text)
                     finally:
                         dr.stop()
         finally:
