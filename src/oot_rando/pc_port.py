@@ -6,12 +6,17 @@ builds (one folder per version, ``Games/Longshot/<version>``) keep the exe in ``
 the exe's name: a folder holding ``image.bin`` and ``romfs`` is a port, and a running process is
 the port when its exe sits in such a folder (or carries one of the known names). Longshot also
 has a native Linux build: the same folder, with ``bin/longshot`` (no '.exe').
+
+Longshot 4.x (a rewrite) splits the builder (``Longshot.exe``) from the game
+(``builds/default/longshot-game.exe``, which reads the RomFS straight from the .nup: no ``romfs/``)
+and keeps mods and saves in a profile, ``%LOCALAPPDATA%/Longshot/data/profiles/<name>``. Its game
+keeps 3.2's guest memory layout, so the live tracker only needs to know the new exe name.
 """
 import os
 import re
 from pathlib import Path
 
-KNOWN_EXES = ('hookshot.exe', 'longshot.exe', 'impshot.exe')
+KNOWN_EXES = ('hookshot.exe', 'longshot.exe', 'longshot-game.exe', 'impshot.exe')
 KNOWN_NAMES = tuple(Path(exe).stem for exe in KNOWN_EXES)   # native Linux builds: no '.exe'
 DEFAULT_OPTIONS = 'hookshot_options.ini'
 
