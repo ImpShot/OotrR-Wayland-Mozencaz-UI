@@ -36,14 +36,17 @@ from oot_rando.midnas_devotion.core.config import (
 )
 from oot_rando.midnas_devotion.core.formats import (
     BARS_EXTS,
+    RSDB_EXTS,
     CodecBundle,
     ensure_mod_restbl_headroom,
     merge_actor_pack_layers,
     merge_bars_files,
     merge_blarc_layers,
     merge_bntx_layers,
+    merge_elink_layers,
     merge_mals_layers,
     merge_restbl_from_mod,
+    merge_rsdb_layers,
     patch_npc_cloth,
     read_maybe_zstd,
     write_maybe_zstd,
@@ -270,28 +273,45 @@ def _discover_overlapping_actor_packs(
     rando_src: Optional[str],
 ) -> Dict[str, Tuple[List[str], Optional[str]]]:
     """Return Pack/Actor/*.pack* files touched by 2+ active core layers (including rando)."""
+    return {
+        rel[len("Pack/Actor/") :]: val
+        for rel, val in _discover_overlapping_sarc_packs(char_src, core_merged_mods, rando_src).items()
+        if rel.startswith("Pack/Actor/")
+    }
+
+
+def _discover_overlapping_sarc_packs(
+    char_src: Optional[str],
+    core_merged_mods: List[StandaloneMod],
+    rando_src: Optional[str],
+) -> Dict[str, Tuple[List[str], Optional[str]]]:
+    """Return ``Pack/Actor/*.pack*`` and top-level ``Pack/*.pack*`` (excl. ``ZsDic``) touched by 2+ layers."""
     non_rando_roots: List[str] = []
     if char_src:
         non_rando_roots.append(char_src)
     non_rando_roots.extend(m.source_path for m in core_merged_mods)
 
-    layers_by_name: Dict[str, List[str]] = {}
+    layers_by_rel: Dict[str, List[str]] = {}
     for root in non_rando_roots:
-        actor_dir = os.path.join(root, "romfs", "Pack", "Actor")
-        if not os.path.isdir(actor_dir):
-            continue
-        for fn in sorted(os.listdir(actor_dir)):
-            low = fn.lower()
-            full_p = os.path.join(actor_dir, fn)
-            if (low.endswith(".pack.zs") or low.endswith(".pack")) and os.path.isfile(full_p):
-                layers_by_name.setdefault(fn, []).append(full_p)
+        for subdir_parts in (("Pack", "Actor"), ("Pack",)):
+            pack_dir = os.path.join(root, "romfs", *subdir_parts)
+            if not os.path.isdir(pack_dir):
+                continue
+            for fn in sorted(os.listdir(pack_dir)):
+                low = fn.lower()
+                if subdir_parts == ("Pack",) and low.startswith("zsdic."):
+                    continue
+                full_p = os.path.join(pack_dir, fn)
+                if (low.endswith(".pack.zs") or low.endswith(".pack")) and os.path.isfile(full_p):
+                    rel = "/".join((*subdir_parts, fn))
+                    layers_by_rel.setdefault(rel, []).append(full_p)
 
     overlaps: Dict[str, Tuple[List[str], Optional[str]]] = {}
-    for fn, mod_paths in sorted(layers_by_name.items()):
-        rando_p = os.path.join(rando_src, "romfs", "Pack", "Actor", fn) if rando_src else None
+    for rel, mod_paths in sorted(layers_by_rel.items()):
+        rando_p = os.path.join(rando_src, "romfs", *rel.split("/")) if rando_src else None
         has_rando = bool(rando_p and os.path.isfile(rando_p))
         if len(mod_paths) > 1 or has_rando:
-            overlaps[fn] = (mod_paths, rando_p if has_rando else None)
+            overlaps[rel] = (mod_paths, rando_p if has_rando else None)
     return overlaps
 
 
@@ -310,6 +330,106 @@ def _parse_mal_filename(fn: str) -> Optional[Tuple[str, str, str]]:
     if len(parts) != 2 or not parts[0] or not parts[1]:
         return None
     return parts[0], parts[1], suffix
+
+
+def _parse_rsdb_filename(fn: str) -> Optional[Tuple[str, str, str]]:
+    """Parse ``<Table>.Product.<ver>.rstbl.byml(.zs)`` into ``(table_name, ver, suffix)``."""
+    low = fn.lower()
+    suffix = None
+    stem = None
+    for ext in RSDB_EXTS:
+        if low.endswith(ext):
+            suffix = fn[-len(ext) :]
+            stem = fn[: -len(ext)]
+            break
+    if not suffix or not stem:
+        return None
+    parts = stem.split(".Product.")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+    return parts[0], parts[1], suffix
+
+
+def _discover_rsdb_tables(
+    char_src: Optional[str],
+    mods: List[StandaloneMod],
+    rando_src: Optional[str],
+    romfs_dir: Optional[str] = None,
+) -> List[str]:
+    """Discover target ``RSDB/*.rstbl.byml*`` tables across active layers, promoting ``.100``/``.110`` to ``.111``."""
+    raw_names: set[str] = set()
+    roots: List[str] = []
+    if char_src:
+        roots.append(char_src)
+    roots.extend(m.source_path for m in mods)
+    if rando_src:
+        roots.append(rando_src)
+    for root in roots:
+        rsdb_dir = os.path.join(root, "romfs", "RSDB")
+        if not os.path.isdir(rsdb_dir):
+            continue
+        for fn in os.listdir(rsdb_dir):
+            if fn.lower().endswith(RSDB_EXTS) and os.path.isfile(os.path.join(rsdb_dir, fn)):
+                raw_names.add(fn)
+
+    vers_by_table: Dict[str, set[str]] = {}
+    for fn in raw_names:
+        parsed = _parse_rsdb_filename(fn)
+        if parsed:
+            vers_by_table.setdefault(parsed[0].lower(), set()).add(parsed[1])
+    if romfs_dir and os.path.isdir(os.path.join(romfs_dir, "RSDB")):
+        for fn in os.listdir(os.path.join(romfs_dir, "RSDB")):
+            parsed = _parse_rsdb_filename(fn)
+            if parsed:
+                vers_by_table.setdefault(parsed[0].lower(), set()).add(parsed[1])
+
+    resolved: set[str] = set()
+    for fn in raw_names:
+        parsed = _parse_rsdb_filename(fn)
+        if parsed:
+            t_low = parsed[0].lower()
+            known_vers = vers_by_table.get(t_low, set())
+            if parsed[1] in ("100", "110") and "111" in known_vers:
+                resolved.add(f"{parsed[0]}.Product.111{parsed[2]}")
+                continue
+            if parsed[1] == "100" and "110" in known_vers:
+                resolved.add(f"{parsed[0]}.Product.110{parsed[2]}")
+                continue
+        resolved.add(fn)
+    return sorted(resolved)
+
+
+def _resolve_mod_rsdb_for_target(
+    mod_root: Optional[str],
+    target_rsdb_name: str,
+    romfs_dir: str,
+) -> Optional[Tuple[str, Optional[str]]]:
+    """Locate a layer's ``RSDB`` file for ``target_rsdb_name``, allowing ``.100``/``.110`` promotion."""
+    if not mod_root:
+        return None
+    rsdb_dir = os.path.join(mod_root, "romfs", "RSDB")
+    if not os.path.isdir(rsdb_dir):
+        return None
+
+    exact = os.path.join(rsdb_dir, target_rsdb_name)
+    target_base = os.path.join(romfs_dir, "RSDB", target_rsdb_name) if romfs_dir else None
+    target_base_opt = target_base if (target_base and os.path.isfile(target_base)) else None
+    if os.path.isfile(exact):
+        return exact, target_base_opt
+
+    parsed = _parse_rsdb_filename(target_rsdb_name)
+    if not parsed:
+        return None
+    table_name, ver, suffix = parsed
+    fallback_vers = ("110", "100") if ver == "111" else (("100",) if ver == "110" else ())
+    for alt_ver in fallback_vers:
+        cand_name = f"{table_name}.Product.{alt_ver}{suffix}"
+        cand = os.path.join(rsdb_dir, cand_name)
+        if os.path.isfile(cand):
+            alt_base = os.path.join(romfs_dir, "RSDB", cand_name) if romfs_dir else None
+            own_base = alt_base if (alt_base and os.path.isfile(alt_base)) else target_base_opt
+            return cand, own_base
+    return None
 
 
 def _discover_mals_archives(
@@ -650,6 +770,10 @@ def run_build(
                         low_norm = rel_norm.lower()
                         if rel_norm.startswith(("Mals/", "System/Resource/")):
                             continue
+                        if low_norm.startswith("rsdb/") and low_norm.endswith(RSDB_EXTS):
+                            continue
+                        if low_norm == "elink2/elink2.product.110.belnk.zs":
+                            continue
                         if low_norm.endswith((".blarc.zs", ".blarc")):
                             blarc_layers.setdefault(rel_norm, []).append(src_p)
                             continue
@@ -709,61 +833,102 @@ def run_build(
                 log("3. No visual/UI/model core layers to merge")
             emit_progress(50)
 
-            # 3b. 3-way merge overlapping Pack/Actor archives (e.g. Player_Child.pack.zs
-            # modified by both playable character mods and randomizer ice traps) and size-bump single-layer packs.
+            # 3b. 3-way merge overlapping Pack/Actor and top-level Pack archives (e.g. Player_Child.pack.zs,
+            # AI.Global.Product.111.pack.zs, Bootup.Nin_Ounce_NVN2.pack.zs) and size-bump single-layer packs.
             merged_pack_sizes: Dict[str, int] = {}
-            actor_layer_roots = ([char_src] if char_src else []) + [m.source_path for m in core_merged_mods]
-            for layer_root in actor_layer_roots:
-                mod_actor_dir = os.path.join(layer_root, "romfs", "Pack", "Actor")
-                if not os.path.isdir(mod_actor_dir):
-                    continue
-                for fn in os.listdir(mod_actor_dir):
-                    low_fn = fn.lower()
-                    full_fn = os.path.join(mod_actor_dir, fn)
-                    if (low_fn.endswith(".pack.zs") or low_fn.endswith(".pack")) and os.path.isfile(full_fn):
-                        raw_p, _ = read_maybe_zstd(full_fn, codecs)
-                        canon_p = f"Pack/Actor/{fn[:-3]}" if low_fn.endswith(".zs") else f"Pack/Actor/{fn}"
-                        merged_pack_sizes[canon_p] = max(merged_pack_sizes.get(canon_p, 0), len(raw_p) + 16384)
-            for pack_name, (pack_layers, pack_rando) in _discover_overlapping_actor_packs(
+            pack_layer_roots = ([char_src] if char_src else []) + [m.source_path for m in core_merged_mods]
+            for layer_root in pack_layer_roots:
+                for subdir_parts in (("Pack", "Actor"), ("Pack",)):
+                    mod_pack_dir = os.path.join(layer_root, "romfs", *subdir_parts)
+                    if not os.path.isdir(mod_pack_dir):
+                        continue
+                    for fn in os.listdir(mod_pack_dir):
+                        low_fn = fn.lower()
+                        if subdir_parts == ("Pack",) and low_fn.startswith("zsdic."):
+                            continue
+                        full_fn = os.path.join(mod_pack_dir, fn)
+                        if (low_fn.endswith(".pack.zs") or low_fn.endswith(".pack")) and os.path.isfile(full_fn):
+                            raw_p, _ = read_maybe_zstd(full_fn, codecs)
+                            rel_pack = "/".join((*subdir_parts, fn))
+                            canon_p = rel_pack[:-3] if low_fn.endswith(".zs") else rel_pack
+                            merged_pack_sizes[canon_p] = max(merged_pack_sizes.get(canon_p, 0), len(raw_p) + 16384)
+            for pack_rel, (pack_layers, pack_rando) in _discover_overlapping_sarc_packs(
                 char_src, core_merged_mods, rando_src
             ).items():
-                base_pack = os.path.join(cfg.romfs_dir, "Pack", "Actor", pack_name)
-                out_pack = os.path.join(stage_dir, "romfs", "Pack", "Actor", pack_name)
+                pack_parts = pack_rel.split("/")
+                base_pack = os.path.join(cfg.romfs_dir, *pack_parts)
+                out_pack = os.path.join(stage_dir, "romfs", *pack_parts)
                 if os.path.isfile(base_pack):
                     m_sz, applied = merge_actor_pack_layers(base_pack, pack_layers, pack_rando, out_pack, codecs)
-                    canon_pack = (
-                        f"Pack/Actor/{pack_name[:-3]}"
-                        if pack_name.lower().endswith(".zs")
-                        else f"Pack/Actor/{pack_name}"
-                    )
+                    canon_pack = pack_rel[:-3] if pack_rel.lower().endswith(".zs") else pack_rel
                     merged_pack_sizes[canon_pack] = m_sz + 16384
-                    log(f"   + 3-way merged {pack_name} ({len(pack_layers)} layer(s), {applied} delta entry(ies))")
-                elif pack_layers:
-                    # Fallback if vanilla base_pack is unavailable: never let rando_src overwrite char_src's player pack!
-                    first_raw, first_cctx = read_maybe_zstd(pack_layers[0], codecs)
-                    fb_writer = oead.SarcWriter.from_sarc(oead.Sarc(first_raw))
-                    if hasattr(fb_writer, "set_min_alignment"):
-                        fb_writer.set_min_alignment(8)
-                    for extra_lp in pack_layers[1:]:
-                        ex_raw, _ = read_maybe_zstd(extra_lp, codecs)
-                        for ent in oead.Sarc(ex_raw).get_files():
-                            fb_writer.files[ent.name] = bytes(ent.data)
-                    if pack_rando and os.path.isfile(pack_rando):
-                        rn_raw, _ = read_maybe_zstd(pack_rando, codecs)
-                        for ent in oead.Sarc(rn_raw).get_files():
-                            if ent.name not in fb_writer.files:
-                                fb_writer.files[ent.name] = bytes(ent.data)
-                    _, fb_bytes = fb_writer.write()
-                    fb_raw = bytes(fb_bytes)
-                    os.makedirs(os.path.dirname(out_pack), exist_ok=True)
-                    write_maybe_zstd(out_pack, fb_raw, first_cctx or codecs.cctx_pack, codecs)
-                    canon_pack = (
-                        f"Pack/Actor/{pack_name[:-3]}"
-                        if pack_name.lower().endswith(".zs")
-                        else f"Pack/Actor/{pack_name}"
-                    )
-                    merged_pack_sizes[canon_pack] = len(fb_raw) + 16384
-                    log(f"   + Merged {pack_name} without vanilla base (preserved character/mod entries)")
+                    log(f"   + 3-way merged {pack_rel} ({len(pack_layers)} layer(s), {applied} delta entry(ies))")
+
+            # 3c. Repair/merge ELink2 when character or visual mods ship custom effect tables alongside randomizer.
+            merged_elink_size: Optional[int] = None
+            elink_rel = os.path.join("ELink2", "elink2.Product.110.belnk.zs")
+            non_rando_elinks = [
+                os.path.join(lroot, "romfs", elink_rel)
+                for lroot in pack_layer_roots
+                if os.path.isfile(os.path.join(lroot, "romfs", elink_rel))
+            ]
+            rando_elink = (
+                os.path.join(rando_src, "romfs", elink_rel)
+                if (rando_src and os.path.isfile(os.path.join(rando_src, "romfs", elink_rel)))
+                else None
+            )
+            if non_rando_elinks:
+                base_elink = os.path.join(cfg.romfs_dir, elink_rel)
+                stage_elink = os.path.join(stage_dir, "romfs", elink_rel)
+                out_elink_len = merge_elink_layers(
+                    base_elink if os.path.isfile(base_elink) else None,
+                    non_rando_elinks,
+                    rando_elink,
+                    stage_elink,
+                    codecs,
+                )
+                merged_elink_size = out_elink_len + 16384
+                log(f"   + Synthesized ELink2 ({len(non_rando_elinks)} mod layer(s), rando={'yes' if rando_elink else 'no'})")
+
+            # 3d. Row-level 3-way merge RSDB tables (e.g. ActorInfo & GameActorInfo for Playable Dark Link + seeds).
+            rsdb_headroom: Dict[str, Tuple[int, int]] = {}
+            target_rsdbs = _discover_rsdb_tables(char_src, core_merged_mods, rando_src, romfs_dir=cfg.romfs_dir)
+            stage_rsdb_dir = os.path.join(stage_dir, "romfs", "RSDB")
+            if os.path.isdir(stage_rsdb_dir):
+                target_rsdb_set = set(target_rsdbs)
+                for fn in list(os.listdir(stage_rsdb_dir)):
+                    if fn not in target_rsdb_set and _parse_rsdb_filename(fn) is not None:
+                        _remove_path(os.path.join(stage_rsdb_dir, fn))
+            for rsdb_name in target_rsdbs:
+                base_rsdb = os.path.join(cfg.romfs_dir, "RSDB", rsdb_name)
+                base_rsdb_opt = base_rsdb if os.path.isfile(base_rsdb) else None
+                rsdb_entries: List[Tuple[str, Optional[str]]] = []
+                char_rsdb = _resolve_mod_rsdb_for_target(char_src, rsdb_name, cfg.romfs_dir)
+                if char_rsdb is not None:
+                    rsdb_entries.append(char_rsdb)
+                for m in core_merged_mods:
+                    mod_rsdb = _resolve_mod_rsdb_for_target(m.source_path, rsdb_name, cfg.romfs_dir)
+                    if mod_rsdb is not None:
+                        rsdb_entries.append(mod_rsdb)
+                rand_rsdb = _resolve_mod_rsdb_for_target(rando_src, rsdb_name, cfg.romfs_dir)
+                if rand_rsdb is not None:
+                    rsdb_entries.append(rand_rsdb)
+                if not rsdb_entries:
+                    continue
+                out_rsdb = os.path.join(stage_dir, "romfs", "RSDB", rsdb_name)
+                canon_rsdb = f"RSDB/{rsdb_name[:-3]}" if rsdb_name.lower().endswith(".zs") else f"RSDB/{rsdb_name}"
+                single_src, single_base = rsdb_entries[0]
+                promoted_rsdb = (os.path.basename(single_src) != rsdb_name) or (single_base != base_rsdb_opt)
+                if len(rsdb_entries) == 1 and not promoted_rsdb:
+                    os.makedirs(os.path.dirname(out_rsdb), exist_ok=True)
+                    if os.path.abspath(single_src) != os.path.abspath(out_rsdb):
+                        shutil.copy2(single_src, out_rsdb)
+                    raw_r, _ = read_maybe_zstd(out_rsdb, codecs)
+                    rsdb_headroom[canon_rsdb] = (len(raw_r), 0)
+                else:
+                    m_sz, max_in, applied_rows = merge_rsdb_layers(base_rsdb_opt, rsdb_entries, out_rsdb, codecs)
+                    rsdb_headroom[canon_rsdb] = (m_sz, max(0, m_sz - max_in))
+                    log(f"   + 3-way merged RSDB/{rsdb_name} ({len(rsdb_entries)} layer(s), {applied_rows} row delta(s))")
 
             # 4. Patch Havok Cloth on swapped NPC packs from character mod.
             npc_packs = list(_discover_swapped_npc_packs(char_src))
@@ -964,6 +1129,15 @@ def run_build(
             for canon_pack, sz in merged_pack_sizes.items():
                 cur = t_merged.get_size(canon_pack) or 0
                 t_merged.set_size(canon_pack, max(cur, sz))
+
+            if merged_elink_size is not None:
+                canon_elink = "ELink2/elink2.Product.110.belnk"
+                cur = t_merged.get_size(canon_elink) or 0
+                t_merged.set_size(canon_elink, max(cur, merged_elink_size))
+
+            for canon_rsdb, (m_sz, delta) in rsdb_headroom.items():
+                cur = t_merged.get_size(canon_rsdb) or 0
+                t_merged.set_size(canon_rsdb, min(256 * 1024 * 1024, max(cur + delta + 16384, m_sz + 32768)))
 
             out_rstb = os.path.join(stage_dir, RSTB_REL)
             write_maybe_zstd(out_rstb, t_merged.to_binary(), base_rstb_cctx, codecs)

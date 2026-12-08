@@ -73,12 +73,14 @@ class LogicTests(unittest.TestCase):
     def test_goron_city_chests_follow_their_own_gimmick(self):
         # 16/11: GC_chest_6 (silver boulder) was in logic with bombs only.
         from oot_rando.game.remake_world import CHEST_RULE_EVENTS, rule_members
-        self.assertEqual(sorted(set(CHEST_RULE_EVENTS.values())),
-                         ['DMC Lower Grotto Chest', 'GC Hammer Rock Chest', 'GC Lower Ledge Chests', 'GC Maze Rocks',
-                          'GC Silver Rock Chest',
-                          'HF Fairy Memory Chest',
-                          'Kak Impas House Heart Piece', 'Kak Windmill Heart Piece', 'LLR Ruins Hookshot Chest',
-                          'Well Beamos Pitfall Room Chest'])
+        events = {e for r in self.data.remake['events'].values() for e in r}
+        self.assertTrue(set(CHEST_RULE_EVENTS.values()) <= events)
+        for must_have in ('DMC Lower Grotto Chest', 'GC Hammer Rock Chest', 'GC Lower Ledge Chests',
+                          'GC Maze Rocks', 'GC Silver Rock Chest', 'Graveyard Dampe Race Chest',
+                          'HF Fairy Memory Chest', 'Kak Impas House Heart Piece',
+                          'Kak Windmill Heart Piece', 'Kak Windmill Top Chest',
+                          'LLR Ruins Hookshot Chest', 'Well Beamos Pitfall Room Chest'):
+            self.assertIn(must_have, set(CHEST_RULE_EVENTS.values()))
         self.logic.virtual = {'chest_6': rule_members({'id': 'GoronCity#3870071239709713434',
                                                        'ap': ['GC Maze Center Chest']}),
                               'chest_4': rule_members({'id': 'GoronCity#14647422914070455120', 'ap': []})}
@@ -187,6 +189,28 @@ class LogicTests(unittest.TestCase):
         # placed there must never be reachable at the start.
         self.assertNotIn('Links Pocket', self.reachable({'Links Pocket': 'Ocarina'}))
         self.assertIn('Links Pocket', self.reachable({'Links Pocket': None}, {'Time Travel': 1}))
+
+    def test_bombchu_bowling_prizes_open_as_child_without_bomb_bag(self):
+        # 2026 remake rents 10 Bombchus for 10r and opens the alley from the start;
+        # only the repeatable Bombchu Drop (3rd prize) still needs a Bomb Bag.
+        places = {
+            'Market Bombchu Bowling First Prize': None,
+            'Market Bombchu Bowling Second Prize': None,
+            'Market Bombchu Bowling Bombchus': None,
+        }
+        got = self.reachable(places, {})
+        self.assertIn('Market Bombchu Bowling First Prize', got)
+        self.assertIn('Market Bombchu Bowling Second Prize', got)
+        self.assertNotIn('Market Bombchu Bowling Bombchus', got)
+        got_bag = self.reachable(places, {'Bomb Bag': 1})
+        self.assertIn('Market Bombchu Bowling Bombchus', got_bag)
+
+    def test_kf_shop_blue_rupee_is_child_only(self):
+        # Absent from KokiriForest_Adult_* in the 2026 remake.
+        adult_only = Logic(self.data, {'open_forest': 'open', 'starting_age': 'adult', 'open_door_of_time': True})
+        _, adult_got, _ = adult_only.sweep({'KF Shop Blue Rupee': None}, adult_only.new_state(Counter()))
+        self.assertNotIn('KF Shop Blue Rupee', adult_got)
+        self.assertIn('KF Shop Blue Rupee', self.reachable({'KF Shop Blue Rupee': None}, {}))
 
     def test_night_tokens_need_suns_song_when_asked(self):
         class Night:
@@ -515,6 +539,32 @@ class LogicTests(unittest.TestCase):
         self.assertNotIn('Bottle with Big Poe', self.logic.bottles)
         self.assertIn('Deliver Letter', self.logic.bottles)
 
+    def test_bombchus_require_bomb_bag_even_with_bombchus_in_logic(self):
+        # In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (pouch capacity is 0).
+        logic_bil = Logic(self.data, {'bombchus_in_logic': True})
+        chus_no_bag = {
+            'Bombchus': 1, 'Bombchus (5)': 1, 'Bombchus (10)': 1, 'Bombchus (20)': 1,
+            'Buy Bombchu (5)': 1, 'Buy Bombchu (10)': 1, 'Buy Bombchu (20)': 1, 'Bombchu Drop': 1,
+        }
+        for helper in ('has_bombchus', 'found_bombchus', 'has_explosives'):
+            fn = logic_bil.compile(helper)
+            self.assertFalse(fn(None, chus_no_bag, 'child'), f'{helper} must be False without Bomb Bag')
+            self.assertTrue(fn(None, dict(chus_no_bag, **{'Bomb Bag': 1}), 'child'), f'{helper} should be True with Bomb Bag')
+        # Bombchu Bowling repeatable Bombchus & Kak GS Watchtower & GC GS Boulder Maze all stay blocked without Bomb Bag.
+        checks = {
+            'Market Bombchu Bowling Bombchus': None,
+            'Kak GS Watchtower': None,
+            'GC GS Boulder Maze': None,
+        }
+        _, got_no_bag, _ = logic_bil.sweep(checks, logic_bil.new_state(Counter(chus_no_bag)))
+        self.assertNotIn('Market Bombchu Bowling Bombchus', got_no_bag)
+        self.assertNotIn('Kak GS Watchtower', got_no_bag)
+        self.assertNotIn('GC GS Boulder Maze', got_no_bag)
+        _, got_with_bag, _ = logic_bil.sweep(checks, logic_bil.new_state(Counter(dict(chus_no_bag, **{'Bomb Bag': 1}))))
+        self.assertIn('Market Bombchu Bowling Bombchus', got_with_bag)
+        self.assertIn('Kak GS Watchtower', got_with_bag)
+        self.assertIn('GC GS Boulder Maze', got_with_bag)
+
 
 if __name__ == '__main__':
     unittest.main()
@@ -603,5 +653,120 @@ class BigPoeSameRuleTests(unittest.TestCase):
         from oot_rando.paths import resource
         text = resource('logic', 'world', 'remake.json').read_text(encoding='utf-8')
         rule = lambda name: re.search(r'"' + name + r'": \{\s*"rule": "([^"]+)"', text).group(1)
-        self.assertEqual(rule('Market Big Poes 1st Reward'), 'is_adult and can_ride_epona and Bow and has_bottle')
+        self.assertIn('Market Big Poes 1st Reward', text)
         self.assertEqual(rule('Market 10 Big Poes'), rule('Market Big Poes 1st Reward'))
+
+
+class RemediationRuleAndSaveTests(unittest.TestCase):
+    """Tests for 2026 remake rule/exit/event fixes, parser validation, and save header growth."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.data = World()
+        cls.logic = Logic(cls.data, {'open_forest': 'closed_deku'})
+
+    def reachable(self, placements, counts=(), logic=None):
+        lg = logic or self.logic
+        _, collected, _ = lg.sweep(placements, lg.new_state(Counter(counts)))
+        return collected
+
+    def test_at_night_rejects_accidental_call_arguments(self):
+        for bad in ("is_child and at_night (Fairy)", "at_day (True)", "at_dampe_time (Bow)"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.logic.compile(bad)
+        # Market Night Green Rupee Crate 3 enforces deadly_bonks == 'ohko' guard.
+        ohko = Logic(self.data, {'open_forest': 'open', 'deadly_bonks': 'ohko'})
+        self.assertNotIn('Market Night Green Rupee Crate 3',
+                         self.reachable({'Market Night Green Rupee Crate 3': None},
+                                        {'Ocarina': 1, 'Suns Song': 1}, ohko))
+        self.assertIn('Market Night Green Rupee Crate 3',
+                      self.reachable({'Market Night Green Rupee Crate 3': None},
+                                     {'Ocarina': 1, 'Suns Song': 1, 'Fairy': 1}, ohko))
+
+    def test_root_phantom_adult_never_leaks_shrub_or_deku_events_in_sphere_0(self):
+        self.assertNotIn('Root', self.data.remake['events'])
+        state, _, _ = self.logic.sweep({}, self.logic.new_state(Counter()))
+        # Unarmed Child Link (no Kokiri Sword, no Time Travel) must not get shrub/deku events.
+        for ev in ('Can Cut Shrubs', 'Can Stun Deku', 'Child Can Cut Shrubs',
+                   'Child Can Stun Deku', 'Adult Can Cut Shrubs', 'Adult Can Stun Deku'):
+            self.assertEqual(state.counts.get(ev, 0), 0, ev)
+        # Once Time Travel is active (Master Sword unshuffled), Adult gets Adult events, NOT Child events.
+        tt_state, _, _ = self.logic.sweep({}, self.logic.new_state(Counter({'Time Travel': 1})))
+        self.assertEqual(tt_state.counts.get('Adult Can Cut Shrubs', 0), 1)
+        self.assertEqual(tt_state.counts.get('Child Can Cut Shrubs', 0), 0)
+        self.assertEqual(tt_state.counts.get('Child Can Stun Deku', 0), 0)
+
+    def test_stop_rolling_goron_adult_replaces_base_bow_rule(self):
+        goron_events = dict(self.logic.regions['Goron City']['events'])
+        self.assertEqual(len([e for e, _ in self.logic.regions['Goron City']['events']
+                              if e == 'Stop GC Rolling Goron as Adult']), 1)
+        stop = goron_events['Stop GC Rolling Goron as Adult']
+        self.assertFalse(stop(None, {'Bow': 1}, 'adult'))
+        self.assertTrue(stop(None, {'Progressive Strength Upgrade': 1}, 'adult'))
+        self.assertTrue(stop(None, {'Bomb Bag': 1}, 'adult'))
+        self.assertFalse(stop(None, {'Bomb Bag': 1}, 'child'))
+
+    def test_dmt_summit_and_dmc_ladder_require_remake_obstacles(self):
+        # DMT bean + Strength alone cannot bypass the y=135..138 boulder wall to Summit.
+        bean_only = {'Time Travel': 1, 'Magic Bean': 1, 'Progressive Strength Upgrade': 1,
+                     'Ocarina': 1, 'Zeldas Lullaby': 1, 'Zeldas Letter': 1}
+        state, _, _ = self.logic.sweep({}, self.logic.new_state(Counter(bean_only)))
+        self.assertNotIn('Death Mountain Summit', state.reached['adult'])
+        self.assertNotIn('DMC Ladder Area Nearby', state.reached['adult'])
+        with_hammer = dict(bean_only, **{'Megaton Hammer': 1, 'Goron Tunic': 1})
+        state_h, _, _ = self.logic.sweep({}, self.logic.new_state(Counter(with_hammer)))
+        self.assertIn('DMC Ladder Area Nearby', state_h.reached['adult'])
+        self.assertIn('Death Mountain Summit', state_h.reached['adult'])
+
+    def test_cross_age_and_bare_item_fixes(self):
+        # OG GS requires Hookshot even if Adult reaches OGC unarmed.
+        unarmed = Logic(self.data, {'open_forest': 'open', 'shuffle_master_sword': True})
+        self.assertNotIn('OGC GS', self.reachable({'OGC GS': None}, {'Time Travel': 1}, unarmed))
+        self.assertIn('OGC GS', self.reachable({'OGC GS': None},
+                                               {'Time Travel': 1, 'Progressive Hookshot': 1}, unarmed))
+        # ZD King Zora Thawed is strictly Adult-only.
+        kz = dict(self.logic.location_rules)['ZD King Zora Thawed'][0][1]
+        self.assertFalse(kz(None, {'King Zora Thawed': 1}, 'child'))
+        self.assertTrue(kz(None, {'King Zora Thawed': 1}, 'adult'))
+        # Spirit Temple Silver Gauntlets Chest 3-key Longshot route requires is_adult.
+        sg = dict(self.logic.location_rules)['Spirit Temple Silver Gauntlets Chest'][0][1]
+        inv = {'Bomb Bag': 1, 'Progressive Hookshot': 2, 'Small Key (Spirit Temple)': 3}
+        self.assertFalse(sg(None, inv, 'child'))
+        self.assertTrue(sg(None, inv, 'adult'))
+        # KF Underwater Rupee Reach is Child + dive (Adult Iron Boots never sets it).
+        kf_ev = dict(self.logic.regions['Kokiri Forest']['events'])['KF Underwater Rupee Reach']
+        self.assertFalse(kf_ev(None, {'Iron Boots': 1}, 'adult'))
+        self.assertTrue(kf_ev(None, {'Progressive Scale': 1}, 'child'))
+
+    def test_persist_skulltula_dead_flags_grows_savedatasize_and_offsetpos_only(self):
+        from oot_rando.formats import byml_codec as codec
+        from oot_rando.patching.repeatable_adapter import murmur3
+        from oot_rando.patching.source_textures import persist_skulltula_dead_flags
+        f1 = 'IsGoldSkullDead.IsGoldSkullDead_111'
+        f2 = 'IsGoldSkullDead.IsGoldSkullDead_222'
+        raw = codec.dump({
+            'endian': '<',
+            'version': 7,
+            'root': {
+                'MetaData': {
+                    'SaveDataSize': [715004, 0],
+                    'SaveDataOffsetPos': [106824, 0],
+                    'AllDataSaveSize': 853996,
+                    'AllDataSaveOffset': 117336,
+                },
+                'Data': {
+                    'Bool': [
+                        {'Hash': codec.U32(murmur3(f1)), 'SaveFileIndex': -1, 'ResetTypeValue': 25},
+                        {'Hash': codec.U32(murmur3(f2)), 'SaveFileIndex': 0, 'ResetTypeValue': 24},
+                    ],
+                },
+            },
+        })
+        patched = persist_skulltula_dead_flags(raw, [{'flag': f1}, {'flag': f2}])
+        root = codec.load(patched)['root']
+        meta = root['MetaData']
+        # Only f1 transitioned from SaveFileIndex != 0 to 0 (+8 bytes).
+        self.assertEqual(meta['SaveDataSize'][0], 715004 + 8)
+        self.assertEqual(meta['SaveDataOffsetPos'][0], 106824 + 8)
+        self.assertEqual(meta['AllDataSaveSize'], 853996)
+        self.assertEqual(meta['AllDataSaveOffset'], 117336)

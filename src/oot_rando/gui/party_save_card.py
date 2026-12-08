@@ -3,7 +3,10 @@ import base64
 import io
 import math
 from pathlib import Path
-import tkinter as tk
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
 
 from oot_rando.paths import resource, state_dir
 from oot_rando.tracker import game_overlay  # noqa: F401

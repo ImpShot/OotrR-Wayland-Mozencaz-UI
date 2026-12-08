@@ -10,7 +10,10 @@ overlay_model() is pure (testable anywhere); GameHud is Windows-only.
 import ctypes
 import json
 import os
-import tkinter as tk
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
 from pathlib import Path
 from oot_rando.paths import resource, state_dir
 

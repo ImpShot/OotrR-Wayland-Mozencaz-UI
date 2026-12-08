@@ -19,9 +19,11 @@ class WorldTests(unittest.TestCase):
 
     def test_the_fingerprint_matches_the_membership_logic(self):
         # Installed seeds keep it (tracker accessibility) and Archipelago patches compare it.
-        # Gerudo Membership Card now grants access independently of the rescues.
+        # Updated for 2026 remake rules: Bombchu Bowling First/Second Prize (is_child),
+        # KF Shop Blue Rupee (is_child), Graveyard Dampe Race Chest event, Goron City fixes,
+        # and Bombchu logic gated behind Bomb Bag.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), 'bf71c161d9c5f44de6a9cc8bbe774df596f6d97de02a6beb5348d050880f6e9d')
+        self.assertEqual(self.world.fingerprint(), '565563afc07beaee6dc99e57eee92a230f5ff5d8c9082a980478affec82c374f')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)

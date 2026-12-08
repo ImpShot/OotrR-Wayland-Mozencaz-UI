@@ -32,6 +32,8 @@ ITEM_CATEGORIES: List[Tuple[str, List[Tuple[str, object]]]] = [
         ("Deku Shield", 1),
         ("Hylian Shield", 1),
         ("Mirror Shield", 1),
+        ("Goron Tunic", 1),
+        ("Zora Tunic", 1),
         ("Iron Boots", 1),
         ("Hover Boots", 1),
         ("Double Defense", 1),

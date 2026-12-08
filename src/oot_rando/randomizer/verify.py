@@ -219,11 +219,14 @@ def verify(nup_path, seed_dir):
     for placement in full:
         gid, actor = placement['id'], placement['actor']
         if gid in groups:
-            if actor != placement['before']:
-                for variant in groups[gid]:
+            for variant in groups[gid]:
+                if actor != placement['before']:
                     map_edits[variant['resource']].setdefault(variant['index'], {})['Drop__DropActor'] = actor
                     if gid == TREASURE_GAME_REWARD:
                         map_edits[variant['resource']][variant['index']]['DropViewActor'] = actor
+                sub = (variant.get('dynamic') or {}).get('Drop__DropActor_Substitute')
+                if sub is not None and actor != sub:
+                    map_edits[variant['resource']].setdefault(variant['index'], {})['Drop__DropActor_Substitute'] = actor
             continue
         entry = extra.get(gid)
         if entry is None:
@@ -241,13 +244,17 @@ def verify(nup_path, seed_dir):
                 event_edits[variant['resource']][(variant['event'], variant['param'])] = actor
             else:
                 map_edits[variant['resource']].setdefault(variant['index'], {})[variant['field']] = actor
+                if variant.get('drop_table'):
+                    map_edits[variant['resource']][variant['index']]['Drop__DropTable'] = ''
     tracking = json.loads((seed_dir / 'tracking.json').read_text(encoding='utf-8')) if manifest.get('tracking') else {}
     repeat_first, repeat_fallback = defaultdict(dict), defaultdict(list)
     textured_sources = defaultdict(dict)
-    for record in tracking.get('repeatables', []):
+    for record in tracking.get('repeatables', []) + tracking.get('skulltula_sources', []):
         for variant in record['variants']:
             if variant.get('textured_actor'):
                 textured_sources[variant['resource']][variant['index']] = variant
+    for record in tracking.get('repeatables', []):
+        for variant in record['variants']:
             # Seeds made before sources were left as they are: Presence and a vanilla copy.
             if not variant['native_once'] and 'fallback_hash' in variant:
                 repeat_first[variant['resource']][variant['index']] = record
@@ -433,7 +440,7 @@ def verify(nup_path, seed_dir):
         if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.open_completed_cells(nup.read(members[path])):
             raise ValueError('Unexpected completed fortress cell locks.')
         path = gerudo_fortress.UNLOCK_FLOW
-        if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.skip_completed_unlocks(
+        if out(path) != gerudo_fortress.skip_completed_unlocks(
                 decompress(nup.read(members[path]), d))[0]:
             raise ValueError('Unexpected completed fortress cell unlocks.')
     for option, details in openings.items():
@@ -471,8 +478,9 @@ def verify(nup_path, seed_dir):
             raise ValueError('Unexpected scene conditions in the game data.')
         opened = bool(((manifest.get('settings') or {}).get('full') or {}).get('open_door_of_time'))
         for module, key, fix in story_fixes.scene_module_fixes():
-            # Earlier seeds did not patch these shop and child gate modules.
-            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn') and key not in manifest['skips']['story_fixes']:
+            # Earlier seeds did not patch these shop, child gate, and Epona corral modules.
+            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn',
+                       'epona_song_corral', 'deku_tree_slingshot_ladder') and key not in manifest['skips']['story_fixes']:
                 continue
             expected, _ = fix(nup.read(members[module]))
             if module == story_fixes.DOOR_MODULE and opened:
@@ -548,8 +556,13 @@ def verify(nup_path, seed_dir):
                              if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')}
                     window_context[:] = skip_window_context(lambda p: decompress(nup.read(members[p]), d), names)
                 name = path[len('Event/EventFlow/'):-len('.bfevfl.zs')]
-                original, windows = add_skip_windows_with_replay(original, window_context[0],
-                                                                 window_context[1].get(name, ()))
+                base_win_name = name[:-4] if name.endswith('.110') else name
+                original, windows = add_skip_windows_with_replay(
+                    original,
+                    window_context[0],
+                    window_context[1].get(base_win_name, ()),
+                    allow_dialogue=base_win_name.startswith('Dm_'),
+                )
                 if windows != skips['cutscene_windows'][name]:
                     raise ValueError('Different skip windows: ' + path)
                 report['comfort_flows'] = report.get('comfort_flows', 0) + 1
@@ -610,6 +623,18 @@ def verify(nup_path, seed_dir):
                 if path == fixed_path and key in (skips.get('story_fixes') or {}):
                     original = fix(original)[0]
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
+            ocarina_guards = (skips.get('story_fixes') or {}).get('ocarina_guards') or {}
+            if path in ocarina_guards:
+                spec = ocarina_guards[path]
+                expected_oca = next(
+                    (default for p, ev, default in story_fixes.OCARINA_CUTSCENE_ADDS if p == path and ev == spec.get('event')),
+                    None,
+                )
+                placed_oca = event_edits.get(path, {}).get((spec.get('event'), 'Actor'), expected_oca)
+                if expected_oca is None or placed_oca != spec.get('actor') or placed_oca not in story_fixes.OCARINA_ACTORS:
+                    raise ValueError('Unexpected duplicate Ocarina guard: ' + path)
+                original = story_fixes.guard_duplicate_ocarina(original, spec['event'], placed_oca)[0]
+                report['story_fixes'] = report.get('story_fixes', 0) + 1
             if path in ((skips.get('story_fixes') or {}).get('child_castle') or {}):
                 from oot_rando.patching import child_castle_skip
                 from oot_rando.patching.quest_guard import CHALLENGES, challenge_steps
@@ -636,6 +661,8 @@ def verify(nup_path, seed_dir):
             from oot_rando.patching import quest_guard, world_openings
             if path == gerudo_fortress.SPIRIT_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
                 original = gerudo_fortress.free_remaining_carpenters(original)[0]
+            if path == gerudo_fortress.UNLOCK_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
+                original = gerudo_fortress.skip_completed_unlocks(original)[0]
             for option, quest, floor, flows in (
                     ('zora_fountain', world_openings.ZORA_QUEST, world_openings.ZORA_FLOOR,
                      world_openings.ZORA_FLOWS),
@@ -688,14 +715,18 @@ def verify(nup_path, seed_dir):
                 from oot_rando.patching import big_poes
                 if path in {f'Event/EventFlow/{big_poes.FLOW}.bfevfl.zs', f'Event/EventFlow/{big_poes.FLOW}.110.bfevfl.zs'}:
                     full_settings = (manifest.get('settings') or {}).get('full') or {}
-                    # Older seeds: the 2nd reward's count alone (the 1st left at 5).
-                    count, first = (skips['big_poes'] if isinstance(skips['big_poes'], list)
-                                    else (skips['big_poes'], big_poes.VANILLA_FIRST))
-                    from oot_rando.logic import rando_options
-                    drawn = rando_options.big_poe_counts(full_settings, manifest['seed_id'])
-                    if (first, count) != drawn:
-                        raise ValueError('Big Poe count differs from the settings.')
-                    original = big_poes.patch_flow(original, count, first)
+                    if isinstance(skips['big_poes'], list):
+                        count, first = skips['big_poes']
+                        from oot_rando.logic import rando_options
+                        drawn = rando_options.big_poe_counts(full_settings, manifest['seed_id'])
+                        if (first, count) != drawn:
+                            raise ValueError('Big Poe count differs from the settings.')
+                        original = big_poes.patch_flow(original, count, first)
+                    else:
+                        count = skips['big_poes']
+                        if count != full_settings.get('big_poe_count'):
+                            raise ValueError('Big Poe count differs from the settings.')
+                        original = big_poes.legacy_patch_flow(original, count)
                     report['big_poes'] = skips['big_poes']
             if skips.get('cuccos'):
                 if path in {f'Event/EventFlow/{cuccos.FLOW}.bfevfl.zs', f'Event/EventFlow/{cuccos.FLOW}.110.bfevfl.zs'}:
