@@ -420,6 +420,12 @@
     "rule": "can_use(Goron_Tunic)",
     "why": "DMC_chest_1 (9128916506605227251), a chest the remake adds in the Hammer Grotto of the lower crater (Ryan, 30/11): reached like the grotto's scrubs, through the rock only the Megaton Hammer breaks (AP: DMC Lower Nearby -> DMC Hammer Grotto). The team's check sheet (Token and Check naming) asks adult, Goron Tunic and hammer: the tunic is added."
    }
+  },
+  "Root Exits": {
+   "Can Cut Signs": {
+    "rule": "can_use(Kokiri_Sword) or has_adult_sword",
+    "why": "Cuttable wooden post signs require a sword swing (Kokiri Sword as Child; Master Sword or Biggoron's Sword as Adult)."
+   }
   }
  },
  "location_vanilla": {

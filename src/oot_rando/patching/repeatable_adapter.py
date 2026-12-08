@@ -35,7 +35,7 @@ from oot_rando.game.item_forms import (WORLD_CANONICAL, DROP_PREFIX, SHOP_PREFIX
                         is_derived, add_rsdb_rows, resolve_components, underwater_actor, copy_ref, pack_path)
 from oot_rando.patching.soul_adapter import FLAG_PREFIX as SOUL_FLAG_PREFIX, murmur3
 
-REPEATABLE = frozenset(('pots', 'bushes', 'rocks', 'crates', 'beehives', 'trees'))
+REPEATABLE = frozenset(('pots', 'bushes', 'rocks', 'crates', 'beehives', 'trees', 'signs'))
 EVENT_PACK = 'Pack/AI.Global.Product.111.pack.zs'
 EVENT_MEMBER = 'AI/PouchContent.event.root.ainb'
 DROP_AI_MEMBER = 'AI/DropItem.root.ainb'

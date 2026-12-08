@@ -13,7 +13,10 @@ from pathlib import Path
 
 from oot_rando.formats import byml_codec as codec
 from oot_rando.game.item_forms import resolve_components, pack_path
-from oot_rando.patching.repeatable_adapter import EVENT_PACK, EVENT_MEMBER, ainb_default, stable_guid
+from oot_rando.game.randomizer_categories import SIGN_ACTORS
+from oot_rando.patching.repeatable_adapter import (
+    ACTOR_DROP_TYPE, DROP_BLACKBOARD, DROP_PARAM_DEFAULT, EVENT_PACK, EVENT_MEMBER, ainb_default, stable_guid,
+)
 from oot_rando.patching.song_models import read_pointer, read_u16, read_u32, read_name
 from oot_rando.formats.inspect_resources import decompress
 from oot_rando.formats.inspect_resources import sarc
@@ -32,6 +35,8 @@ REMAPS = {
     'Obj_HidingHole_Beehive_A_Alb': 'random_beehive_000000001_Alb',
     'Tree_SpruceTrunk_B_01_Alb': 'random_tree_trunk_v01_Alb',
     'Obj_Tree_A_Billboard_01_Alb': 'random_tree_billboard01_Alb',
+    'Wood_SignBoard_A_Alb': 'random_signboard_Alb',
+    'Wood_SignBoard_Zora_A_Alb': 'random_signboard_zora_Alb',
 }
 
 
@@ -137,6 +142,47 @@ def visibility_ai(raw, flag, filename, materials, templates):
                 'String': [ainb_default('MaterialName', material)]}, 'Outputs': {}}
             action['Plugs'] = {'Generic': [{'Node Index': signal['Node Index'], 'Name': 'IsVisible'}]}
             children.append({'Node Index': action['Node Index'], 'Name': ''})
+    # Cuttable wooden signs: trigger OneShotDropDrop once when sliced by an effective sword hit
+    # while the check flag is still unset.
+    sign_ctrl = next((n for n in nodes if n.get('Name') == 'ExecuteCuttableSignboardControl'), None)
+    if sign_ctrl is not None and templates.get('drop') and templates.get('bool_sel'):
+        drop_act = add(templates['drop'], 'sign_drop')
+        for prop in (drop_act.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'ExecuteEveryFrame':
+                prop['Default Value'] = False
+        drop_act['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+        noop_collected = add(templates['hold'], 'sign_drop_done')
+        noop_collected['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+        uncollected_sel = add(templates['bool_sel'], 'sign_uncollected_sel')
+        uncollected_sel['Queries'] = [inverse['Node Index']]
+        uncollected_sel['Parameters'] = {
+            'Inputs': {'Bool': [{'Name': 'Input', 'Default Value': False,
+                                 'Node Index': inverse['Node Index'], 'Output Index': 0, 'Flags': []}]},
+            'Outputs': {},
+        }
+        uncollected_sel['Plugs'] = {
+            'Generic': [{'Node Index': inverse['Node Index'], 'Name': 'Input', 'Unknown 1': 0, 'Unknown 2': 0}],
+            'Child': [
+                {'Node Index': drop_act['Node Index'], 'Name': 'True'},
+                {'Node Index': noop_collected['Node Index'], 'Name': 'False'},
+            ],
+        }
+        noop_idle = add(templates['hold'], 'sign_idle')
+        noop_idle['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+        hit_sel = add(templates['bool_sel'], 'sign_hit_sel')
+        hit_sel['Parameters'] = {
+            'Inputs': {'Bool': [{'Name': 'Input', 'Default Value': False,
+                                 'Node Index': sign_ctrl['Node Index'], 'Output Index': 0, 'Flags': []}]},
+            'Outputs': {},
+        }
+        hit_sel['Plugs'] = {
+            'Generic': [{'Node Index': sign_ctrl['Node Index'], 'Name': 'Input', 'Unknown 1': 0, 'Unknown 2': 0}],
+            'Child': [
+                {'Node Index': uncollected_sel['Node Index'], 'Name': 'True'},
+                {'Node Index': noop_idle['Node Index'], 'Name': 'False'},
+            ],
+        }
+        children.append({'Node Index': hit_sel['Node Index'], 'Name': ''})
     root = add(templates['parallel'], 'root')
     root['Flags'] = ['Is Root Node']
     root['Parameters'] = {'Inputs': {}, 'Outputs': {}}
@@ -170,6 +216,11 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
         'parallel': 'Element_Simultaneous',
         'hold': 'ExecuteGenericDummyAction'}.items()}
     templates['visible'] = find(stalchild, 'OneshotModelSetMaterialVisible')
+    templates['bool_sel'] = find(event, 'Element_BoolSelector')
+    tree_pack = read_pack('Obj_Tree_A_01')
+    if tree_pack and 'AI/Obj_Tree.root.ainb' in tree_pack:
+        tree_nodes = ainb.AINB.from_binary(tree_pack['AI/Obj_Tree.root.ainb']).as_dict()['Nodes']
+        templates['drop'] = find(tree_nodes, 'OneShotDropDrop')
     files, documents, model_cache = {}, {}, {}
     row_index = {name: {r['__RowId']: r for r in rows} for name, rows in tables.items()}
     for record in records:
@@ -224,6 +275,42 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                 override = {'ModelInfoRef': '?' + model_ref, 'AIInfoRef': '?' + info_ref}
                 override['PreActorSettingRef'] = (
                     '?ActorSystem/PreActorSetting/ActorOnly.game__actor__PreActorSetting.bgyml')
+                drop_actor = record.get('actor')
+                if source in SIGN_ACTORS and drop_actor:
+                    sub_ref = f'Work/Drop/DropSubTable/{actor}.game__drop__DropSubTable.gyml'
+                    tbl_ref = f'Work/Drop/DropTable/{actor}.game__drop__DropTable.gyml'
+                    drop_param_path = f'Component/DropParam/{actor}.game__component__DropParam.bgyml'
+                    drop_item = {
+                        'BadLuckValueRate': 1.0,
+                        'DropActorName': f'Work/Actor/{drop_actor}.engine__actor__ActorParam.gyml',
+                        'DropCreateCount': codec.U32(1),
+                        'DropProbability': 100,
+                        'IsReplace': False,
+                        'MostDepletedResource': [],
+                        'Type': codec.U32(ACTOR_DROP_TYPE),
+                    }
+                    cloned[pack_path(sub_ref)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'Items': [drop_item]},
+                    })
+                    cloned[pack_path(tbl_ref)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'DropTableName': '', 'SubTableList': [sub_ref]},
+                    })
+                    cloned[drop_param_path] = codec.dump({
+                        'endian': '<', 'version': 7,
+                        'root': {'$parent': DROP_PARAM_DEFAULT, 'DropTableResourceList': [tbl_ref]},
+                    })
+                    override['DropRef'] = '?' + drop_param_path
+                    if DROP_BLACKBOARD not in cloned and tree_pack and DROP_BLACKBOARD in tree_pack:
+                        cloned[DROP_BLACKBOARD] = tree_pack[DROP_BLACKBOARD]
+                    bb_info = _merged(pack, components['BlackboardRef']) if components.get('BlackboardRef') else {}
+                    tables_list = list(bb_info.get('BlackboardParamTables') or [])
+                    drop_bb_work = 'Work/' + DROP_BLACKBOARD.replace('.bgyml', '.gyml')
+                    if drop_bb_work not in tables_list:
+                        tables_list.append(drop_bb_work)
+                    bb_info['BlackboardParamTables'] = tables_list
+                    bb_ref = f'Component/Blackboard/BlackboardInfo/{actor}.engine__component__BlackboardInfo.bgyml'
+                    cloned[bb_ref] = codec.dump({'endian': '<', 'version': 7, 'root': bb_info})
+                    override['BlackboardRef'] = '?' + bb_ref
                 cloned[f'Actor/{actor}.engine__actor__ActorParam.bgyml'] = codec.dump({
                     'endian': '<', 'version': 7, 'root': {
                         '$parent': f'Work/Actor/{source}.engine__actor__ActorParam.gyml', 'Components': override}})

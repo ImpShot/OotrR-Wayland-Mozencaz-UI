@@ -14,9 +14,9 @@ from oot_rando.game.randomizer_categories import candidate_category, CATEGORIES
 from oot_rando.game.remake_world import inaccessible_child_actor
 
 SUPPORTED_CATEGORIES = frozenset({'world_chests', 'pots', 'trees', 'bushes', 'crates',
-                                  'rocks', 'beehives', 'enemies', 'loose_items', 'scrubs'})
+                                  'rocks', 'beehives', 'signs', 'enemies', 'loose_items', 'scrubs'})
 SAFE_CATEGORIES = frozenset({'world_chests', 'pots', 'bushes', 'rocks'})
-ENVIRONMENT = frozenset({'pots', 'trees', 'bushes', 'crates', 'rocks', 'beehives', 'enemies'})
+ENVIRONMENT = frozenset({'pots', 'trees', 'bushes', 'crates', 'rocks', 'beehives', 'signs', 'enemies'})
 NATIVE_POOL = ('Obj_Rupee_Green', 'Obj_Rupee_Blue', 'Obj_Rupee_Red', 'Obj_Rupee_Purple', 'Obj_Heart')
 SAFE_NATIVE = frozenset(NATIVE_POOL) | {'Obj_Rupee_Gold', 'Obj_MagicJar_Small', 'Obj_Fairy',
     'Obj_Bomb', 'Obj_ArrowBundle_Small', 'Obj_DekuStick', 'Obj_DekuSeed', 'Animal_Insect'}

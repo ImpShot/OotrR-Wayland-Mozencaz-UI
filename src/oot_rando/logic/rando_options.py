@@ -298,6 +298,9 @@ OPTIONS = [
     Option('shuffle_trees', 'Items', 'Trees (as checks)', ((False, OK), (True, OK)), False,
            PILOT + ' About 50 trees without a drop of their own (Hyrule Field, Kokiri Forest, castle, Kakariko): '
            'the first reward falls when Link rolls into the tree.', kind='bool', experimental=(True,)),
+    Option('shuffle_signs', 'Items', 'Wooden signs (as checks)', ((False, OK), (True, OK)), False,
+           'Cutting small wooden post signs with a sword drops a randomized item the first time (separate Child and Adult checks).',
+           kind='bool', experimental=(True,)),
     Option('shuffle_frog_song_rupees', 'Items', 'Frog song rupees', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('start_inventory_from_pool', 'Items', 'Starting inventory',
            None, {}, 'Items held from the start (copies taken out of the item pool). Hearts: '
@@ -516,7 +519,7 @@ PRESETS = {
         'shuffle_master_sword': True, 'shuffle_gerudo_card': True,
         'shuffle_song_items': 'everywhere', 'blue_fire_arrows': True,
         'shuffle_pots': 'all', 'shuffle_crates': 'all', 'shuffle_beehives': True, 'shuffle_bushes': True,
-        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_scrubs': 'low'}},
+        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_signs': True, 'shuffle_scrubs': 'low'}},
     'prudent': {'label': 'Prudent (chests except keys, no souls)', 'values': {
         'shuffle_chests': True, 'shuffle_kokiri_sword': False, 'shuffle_mapcompass': 'vanilla',
         'shuffle_smallkeys': 'vanilla', 'shuffle_bosskeys': 'vanilla', 'shuffle_enemy_spawns': 'off'}},
@@ -614,7 +617,7 @@ def from_ap_yaml(text):
 
 
 REMAKE_ONLY = ('shuffle_chests', 'chest_matching', 'shuffle_remake_items', 'progressive_order',
-               'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
+               'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees', 'shuffle_signs',
                'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards')
 
 
@@ -632,6 +635,7 @@ CATEGORY_OPTIONS = {
     'crates': (('shuffle_crates', 'all', 'off'),),
     'rocks': (('shuffle_rocks', True, False),),
     'trees': (('shuffle_trees', True, False),),
+    'signs': (('shuffle_signs', True, False),),
     'beehives': (('shuffle_beehives', True, False),),
     'npc_gifts': (('shuffle_npc_gifts', True, False),),
     'minigames': (('shuffle_npc_gifts', True, False),),

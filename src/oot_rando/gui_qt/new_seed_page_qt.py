@@ -61,7 +61,7 @@ SETTING_GROUPS = (
       "shuffle_quest_rewards", "shuffle_boss_rewards", "shuffle_great_fairies", "shuffle_song_items",
       "shopsanity", "shuffle_scrubs"]),
     ("Pots, crates and scenery", "The first item of each source is shuffled, then the vanilla loot.",
-     ["shuffle_pots", "shuffle_crates", "shuffle_beehives", "shuffle_bushes", "shuffle_rocks", "shuffle_trees"]),
+     ["shuffle_pots", "shuffle_crates", "shuffle_beehives", "shuffle_bushes", "shuffle_rocks", "shuffle_trees", "shuffle_signs"]),
     ("Dungeon contents", "",
      ["shuffle_mapcompass", "shuffle_smallkeys", "key_rings", "key_rings_list", "shuffle_bosskeys"]),
     ("Enemy souls", "", ["shuffle_enemy_spawns"]),
