@@ -329,6 +329,9 @@ class Settings:
             raise ValueError('Unknown settings or invalid format.')
         if 'seed' not in value:
             raise ValueError('The seed is required.')
+        if isinstance(value.get('categories'), dict):
+            value['categories'] = dict(value['categories'])
+            value['categories'].setdefault('signs', False)
         if isinstance(value.get('full'), dict):
             value['full'] = dict(value['full'])
             value['full'].setdefault('spiritual_stones', rando_options.UNRECORDED['spiritual_stones'])
