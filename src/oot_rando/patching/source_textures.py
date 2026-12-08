@@ -348,71 +348,75 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
     return files
 
 
-def collect_skulltula_source_records(plan, maps, raw_maps):
+def collect_skulltula_source_records(plan, maps, raw_maps, options=None):
     """Build source-texture records for Skulltula bonk trees and bean soil patches.
 
-    When Gold Skulltulas are randomized, each Skulltula tree (``Gimmick_SwayingTree_Skulltula_Gold_*``)
-    and each Magic Bean soft-soil patch (``Obj_SmallFarm_A_01`` / ``Obj_SmallFarm_A_02`` beside an
-    ``Enemy_Skulltula_Gold`` with ``Enemy_Skulltula_Gold_IsMagicBeanSoil``) gets a Triforce
-    texture whose visibility is driven by the Skulltula's native ``IsGoldSkullDead.IsGoldSkullDead_<hash>``
-    flag, keeping the actor's vanilla drop table and AI group links intact.
+    Every Skulltula bonk tree (``Gimmick_SwayingTree_Skulltula_Gold_*``) gets a Triforce
+    banner driven by its Skulltula's native ``IsGoldSkullDead.IsGoldSkullDead_<hash>`` flag,
+    keeping the actor's vanilla drop table and AI group links intact. Magic Bean soft-soil
+    patches (``Obj_SmallFarm_A_01`` / ``Obj_SmallFarm_A_02`` beside an
+    ``Enemy_Skulltula_Gold`` with ``Enemy_Skulltula_Gold_IsMagicBeanSoil``) receive
+    Triforce banners only when overworld Skulltulas are randomized
+    (``tokensanity in ('overworld', 'all')``).
     """
-    shuffled_gs = {}
-    for entry in (plan or {}).get('placements', ()):
-        if entry.get('source') != 'skulltula' and '#gs#' not in str(entry.get('id', '')):
-            continue
-        for patch in entry.get('patches', ()):
-            res = patch.get('resource')
-            path = patch.get('path') or ()
-            if not res or tuple(path[:1]) != ('Actors',) or len(path) < 2 or res not in maps:
-                continue
-            actor = maps[res]['root']['Actors'][path[1]]
-            h = actor.get('Hash')
-            if isinstance(h, int):
-                shuffled_gs.setdefault(res, set()).add(h)
-    if not shuffled_gs:
+    opts = options if isinstance(options, dict) else ((plan or {}).get('settings') or {})
+    include_trees = True
+    include_beans = opts.get('tokensanity', 'off') in ('overworld', 'all')
+    skip_castle = bool(opts.get('skip_child_zelda'))
+    if not (include_trees or include_beans) or not maps:
         return []
     by_gs = {}
-    for res, gs_hashes in sorted(shuffled_gs.items()):
-        raw = raw_maps.get(res)
-        if raw is None and res in maps:
-            raw = maps[res]['raw']
-        if raw is None:
+    for res in sorted(maps):
+        if skip_castle and '/HyruleCastle/' in res:
             continue
-        root = codec.load(raw)['root']
+        if res in raw_maps and raw_maps[res] is not None:
+            root = codec.load(raw_maps[res])['root']
+        else:
+            entry = maps[res]
+            root = entry.get('root')
+            if root is None and entry.get('raw') is not None:
+                root = codec.load(entry['raw'])['root']
+        if not isinstance(root, dict):
+            continue
         actors = root.get('Actors', ())
         by_hash = {int(a['Hash']): (idx, a) for idx, a in enumerate(actors) if isinstance(a.get('Hash'), int)}
+        gs_hashes = {
+            h for h, (_, a) in by_hash.items()
+            if str(a.get('Gyaml', '')) == 'Enemy_Skulltula_Gold'
+        }
+        if not gs_hashes:
+            continue
         # 1. Skulltula bonk trees via Gimmick_SwayingTree_Skulltula_Gold_* AiGroup
-        for group in root.get('AiGroups', ()):
-            if 'SwayingTree_Skulltula_Gold' not in str(group.get('Logic', '')):
-                continue
-            refs = [int(r['Reference']) for r in group.get('References', ()) if isinstance(r.get('Reference'), int)]
-            gs_in_group = [h for h in refs if h in gs_hashes]
-            if not gs_in_group:
-                continue
-            gs_h = gs_in_group[0]
-            for oh in refs:
-                if oh == gs_h or oh not in by_hash:
+        if include_trees:
+            for group in root.get('AiGroups', ()):
+                if 'SwayingTree_Skulltula_Gold' not in str(group.get('Logic', '')):
                     continue
-                idx, actor = by_hash[oh]
-                gy = actor.get('Gyaml', '')
-                if gy.startswith(('Obj_Tree', 'Land_Tree')):
-                    by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
+                refs = [int(r['Reference']) for r in group.get('References', ()) if isinstance(r.get('Reference'), int)]
+                gs_in_group = [h for h in refs if h in gs_hashes]
+                if not gs_in_group:
+                    continue
+                gs_h = gs_in_group[0]
+                for oh in refs:
+                    if oh == gs_h or oh not in by_hash:
+                        continue
+                    idx, actor = by_hash[oh]
+                    gy = actor.get('Gyaml', '')
+                    if gy.startswith(('Obj_Tree', 'Land_Tree')):
+                        by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
         # 2. Magic Bean soft-soil patches beside Enemy_Skulltula_Gold_IsMagicBeanSoil
-        for gs_h in sorted(gs_hashes):
-            if gs_h not in by_hash:
-                continue
-            _, gs_actor = by_hash[gs_h]
-            if not (gs_actor.get('Dynamic') or {}).get('Enemy_Skulltula_Gold_IsMagicBeanSoil'):
-                continue
-            gx, gy_pos, gz = gs_actor.get('Translate', (0.0, 0.0, 0.0))
-            for idx, actor in enumerate(actors):
-                gy = actor.get('Gyaml', '')
-                if gy not in ('Obj_SmallFarm_A_01', 'Obj_SmallFarm_A_02'):
+        if include_beans:
+            for gs_h in sorted(gs_hashes):
+                _, gs_actor = by_hash[gs_h]
+                if not (gs_actor.get('Dynamic') or {}).get('Enemy_Skulltula_Gold_IsMagicBeanSoil'):
                     continue
-                ax, ay, az = actor.get('Translate', (0.0, 0.0, 0.0))
-                if (ax - gx) ** 2 + (ay - gy_pos) ** 2 + (az - gz) ** 2 < 2.25:
-                    by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
+                gx, gy_pos, gz = gs_actor.get('Translate', (0.0, 0.0, 0.0))
+                for idx, actor in enumerate(actors):
+                    gy = actor.get('Gyaml', '')
+                    if gy not in ('Obj_SmallFarm_A_01', 'Obj_SmallFarm_A_02'):
+                        continue
+                    ax, ay, az = actor.get('Translate', (0.0, 0.0, 0.0))
+                    if (ax - gx) ** 2 + (ay - gy_pos) ** 2 + (az - gz) ** 2 < 2.25:
+                        by_gs.setdefault(gs_h, []).append({'resource': res, 'index': idx, 'source': gy})
     records = []
     for gs_h, variants in sorted(by_gs.items()):
         records.append({

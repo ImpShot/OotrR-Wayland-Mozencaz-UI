@@ -54,12 +54,15 @@ class _QolInstallThread(QThread):
         intro_skip: bool,
         fast_chests: bool,
         parent: Optional[QWidget] = None,
+        *,
+        in_game_toasts: Optional[bool] = None,
     ) -> None:
         super().__init__(parent)
         self._nup = nup
         self._mods = mods
         self._intro_skip = bool(intro_skip)
         self._fast_chests = bool(fast_chests)
+        self._in_game_toasts = in_game_toasts
 
     def run(self) -> None:
         try:
@@ -70,6 +73,7 @@ class _QolInstallThread(QThread):
                 intro_skip=self._intro_skip,
                 fast_chests=self._fast_chests,
                 progress=lambda msg: self.progress.emit(str(msg)),
+                in_game_toasts=self._in_game_toasts,
             )
             self.finished_ok.emit(res)
         except Exception as exc:
@@ -226,18 +230,29 @@ class RandomizerWindow(QMainWindow):
         return cand
 
     def _resolve_longshot_binary(self) -> Optional[Path]:
-        # 1. If Midna tab is open with a configured binary, prefer its direct game binary
+        from oot_rando.longshot_v4 import find_longshot_v4_builder, is_longshot_v4_port
+
+        # 1. If Midna tab is open with a configured binary, prefer its direct game binary (or 4.0 builder)
         midna_win = getattr(self, "_midna_window", None)
         if midna_win is not None:
             cfg = getattr(midna_win, "cfg", None)
             resolved = cfg.resolve_game_binary() if (cfg is not None and hasattr(cfg, "resolve_game_binary")) else None
             if resolved and os.path.isfile(resolved):
-                return Path(resolved)
+                rp = Path(resolved)
+                if is_longshot_v4_port(rp):
+                    v4_builder = find_longshot_v4_builder(rp)
+                    if v4_builder is not None:
+                        return v4_builder
+                return rp
 
         # 2. Auto-detect from active mods_dir / Longshot installation
         try:
             from oot_rando import pc_port
-            mods_dir = getattr(self.state, "mods_dir", None)
+            mods_dir = getattr(self.state, "mods_dir", None) or getattr(self.state, "mods", None)
+            if mods_dir and is_longshot_v4_port(mods_dir):
+                v4_builder = find_longshot_v4_builder(mods_dir)
+                if v4_builder is not None:
+                    return v4_builder
             roots = []
             if mods_dir:
                 mp = Path(mods_dir)
@@ -257,6 +272,10 @@ class RandomizerWindow(QMainWindow):
                 if rp in seen:
                     continue
                 seen.add(rp)
+                if is_longshot_v4_port(r):
+                    v4_builder = find_longshot_v4_builder(r)
+                    if v4_builder is not None:
+                        return v4_builder
                 exe = pc_port.port_exe(r)
                 if exe is not None and exe.is_file():
                     return self._prefer_direct_game_binary(exe)
@@ -269,13 +288,20 @@ class RandomizerWindow(QMainWindow):
             cfg = AppConfig()
             resolved = cfg.resolve_game_binary()
             if resolved and os.path.isfile(resolved):
-                return Path(resolved)
+                rp = Path(resolved)
+                if is_longshot_v4_port(rp):
+                    v4_builder = find_longshot_v4_builder(rp)
+                    if v4_builder is not None:
+                        return v4_builder
+                return rp
         except Exception:
             pass
 
         return None
 
     def _launch_longshot(self) -> None:
+        from oot_rando.longshot_v4 import build_launch_plan
+
         binary = self._resolve_longshot_binary()
         if binary is None or not binary.is_file():
             QMessageBox.warning(
@@ -290,9 +316,10 @@ class RandomizerWindow(QMainWindow):
             env = clean_subprocess_env()
         except Exception:
             env = os.environ.copy()
-        launch_cwd = binary.parent.parent if binary.parent.name.lower() == "bin" else binary.parent
+        mods_hint = getattr(self.state, "mods_dir", None) or getattr(self.state, "mods", None)
         try:
-            subprocess.Popen([str(binary)], cwd=str(launch_cwd), env=env, close_fds=True)
+            plan = build_launch_plan(binary, mods_dir=mods_hint)
+            subprocess.Popen(plan.argv, cwd=str(plan.cwd), env=env, close_fds=True)
         except OSError as exc:
             QMessageBox.critical(
                 self,
@@ -697,7 +724,19 @@ class RandomizerWindow(QMainWindow):
         except Exception as exc:
             resolved_dir = Path(directory)
             recovered = False
-            if resolved_dir.name == "Merged_Zelda_Rando" and (resolved_dir / "manifest.json").is_file():
+            from oot_rando.longshot_v4 import MIDNA_COMPAT_OVERLAY_FOLDER, MIDNA_OVERLAY_MANIFEST_FILENAME
+            if resolved_dir.name == MIDNA_COMPAT_OVERLAY_FOLDER and (resolved_dir / MIDNA_OVERLAY_MANIFEST_FILENAME).is_file():
+                try:
+                    import json as _json
+                    ov_meta = _json.loads((resolved_dir / MIDNA_OVERLAY_MANIFEST_FILENAME).read_text(encoding="utf-8"))
+                    rando_src = str(ov_meta.get("rando_path") or "")
+                    if rando_src and Path(rando_src).is_dir():
+                        manifest, _cat = read_artifact(Path(rando_src))
+                        directory = Path(rando_src)
+                        recovered = True
+                except Exception:
+                    recovered = False
+            if not recovered and resolved_dir.name == "Merged_Zelda_Rando" and (resolved_dir / "manifest.json").is_file():
                 try:
                     import json as _json
                     raw_manifest = _json.loads((resolved_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -790,15 +829,21 @@ class RandomizerWindow(QMainWindow):
         self._midna_host_lay.addWidget(win)
         win.show()
 
-    def _install_qol_only(self, intro_skip: bool, fast_chests: bool) -> None:
+    def _install_qol_only(
+        self,
+        intro_skip: bool,
+        fast_chests: bool,
+        in_game_toasts: Optional[bool] = None,
+    ) -> None:
         if self._qol_worker is not None and self._qol_worker.isRunning():
             return
+        use_toasts = bool(fast_chests) if in_game_toasts is None else bool(in_game_toasts)
         try:
             if not self.state.nup or not Path(self.state.nup).is_file():
                 raise ValueError("Select your local .nup file in Setup first.")
             from oot_rando.randomizer.mods_folder import validate_mod_directory
             mods = validate_mod_directory(self.state.mods)
-            if not (intro_skip or fast_chests):
+            if not (intro_skip or fast_chests or use_toasts):
                 raise ValueError("Tick at least one quality-of-life option.")
         except Exception as exc:
             QMessageBox.warning(self, "Quality of life", str(exc))
@@ -807,7 +852,14 @@ class RandomizerWindow(QMainWindow):
         self.setup_page.qol_btn.setEnabled(False)
         self.state.busy_changed.emit(True)
         self.state.status_changed.emit("Installing OoT_QoL…")
-        worker = _QolInstallThread(Path(self.state.nup), mods, intro_skip, fast_chests, self)
+        worker = _QolInstallThread(
+            Path(self.state.nup),
+            mods,
+            intro_skip,
+            fast_chests,
+            self,
+            in_game_toasts=in_game_toasts,
+        )
         self._qol_worker = worker
         worker.progress.connect(self.state.status_changed.emit)
         worker.finished_ok.connect(self._on_qol_installed)
