@@ -364,11 +364,14 @@ def _classify_hyrule_field_pos(x: float, y: float, z: float, llr_label: str, lh_
     # 1. Lon Lon Ranch underground grotto + vertical entrance shaft
     if -58.0 <= x <= -28.0 and 282.0 <= z <= 312.0 and 128.0 <= y <= 153.0:
         return llr_label
-    # 2. Lon Lon Ranch raised plateau, houses, stables, and silo/tower (in ranch-aligned local coords)
+    # 2. Lon Lon Ranch raised plateau, houses, stables, and silo/tower (in ranch-aligned local coords).
+    # North gate (Land_LonLon_Gate_B_01) sits at lz ≈ -52.29; the wooden sign outside the ranch
+    # (HF_talon_house_sign_1) sits at lz ≈ -56.06 in Hyrule Field, while the first interior actor
+    # starts at lz ≈ -45.32. Keep lz >= -52.0 so standing outside the gate stays in Hyrule Field.
     dx, dz = x - _LLR_CENTER_X, z - _LLR_CENTER_Z
     lx = dx * _LLR_COS_NEG_YAW - dz * _LLR_SIN_NEG_YAW
     lz = dx * _LLR_SIN_NEG_YAW + dz * _LLR_COS_NEG_YAW
-    if -78.0 <= lx <= 72.0 and -58.5 <= lz <= 66.0 and y >= 149.5 and not (lx >= 45.5 and lz <= -5.0):
+    if -78.0 <= lx <= 72.0 and -52.0 <= lz <= 66.0 and y >= 149.5 and not (lx >= 45.5 and lz <= -5.0):
         return llr_label
     # 3. Lake Hylia (LocationArea cylinder + lakeside lab/gate + fishing pond + lake grotto)
     if math.hypot(x - (-205.4), z - 559.2) <= 199.5:

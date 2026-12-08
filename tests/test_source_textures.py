@@ -265,6 +265,99 @@ class NativeSourceTextureTests(unittest.TestCase):
             ]
             self.assertEqual(hc_textured, [], 'No HyruleCastle source should get a Triforce texture under skip_child_zelda')
 
+    def test_cuttable_signs_drop_ai_and_drop_param_verified(self):
+        import ainb
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+        from oot_rando.formats import byml_codec as codec
+        from oot_rando.randomizer import randomizer_core
+        from oot_rando.randomizer.verify import verify
+
+        nup_path = Path(os.environ['OOT_NUP'])
+        with tempfile.TemporaryDirectory() as td:
+            out_signs = Path(td) / 'seed_signs'
+            settings_signs = randomizer_core.Settings(
+                seed='SIGNSVERIFY1',
+                randomize_chests=False,
+                open_forest=True,
+                categories=dict.fromkeys(randomizer_core.CATEGORIES, False),
+                full={'shuffle_signs': True},
+            )
+            randomizer_core.generate(nup_path, out_signs, settings_signs)
+            rep = verify(nup_path, out_signs)
+            self.assertTrue(rep['beatable'])
+
+            tracking = json.loads((out_signs / 'tracking.json').read_text(encoding='utf-8'))
+            sign_recs = [r for r in (tracking.get('repeatables') or []) if '#signs#' in r.get('id', '')]
+            self.assertGreater(len(sign_recs), 30)
+
+            lon_lon_sign = next((r for r in sign_recs if r['id'] == 'HyruleField#signs#9944773521768662647'), None)
+            self.assertIsNotNone(lon_lon_sign, 'Lon Lon Ranch outside sign must be present')
+
+            checked_sources = set()
+            for rec in [lon_lon_sign, *sign_recs]:
+                v = rec['variants'][0]
+                src_name = v['source']
+                if src_name in checked_sources and rec is not lon_lon_sign:
+                    continue
+                checked_sources.add(src_name)
+                actor = v['textured_actor']
+                pack_path = out_signs / 'romfs' / 'Pack' / 'Actor' / f'{actor}.pack.zs'
+                self.assertTrue(pack_path.is_file(), f'Missing sign pack for {rec["id"]}')
+                pack = sarc(decompress(pack_path.read_bytes(), self.dictionaries))
+
+                # 1. DropParam + Drop Blackboard wired
+                self.assertIn('Component/DropParam/Default.game__component__DropParam.bgyml', pack)
+                self.assertIn('Component/Blackboard/BlackboardParamTable/Drop.engine__component__BlackboardParamTable.bgyml', pack)
+                ap = codec.load(pack[f'Actor/{actor}.engine__actor__ActorParam.bgyml'])['root']
+                self.assertIn('DropRef', ap['Components'])
+                self.assertIn('BlackboardRef', ap['Components'])
+                bb_path = ap['Components']['BlackboardRef'].lstrip('?')
+                bb = codec.load(pack[bb_path])['root']
+                self.assertIn(
+                    'Work/Component/Blackboard/BlackboardParamTable/Drop.engine__component__BlackboardParamTable.gyml',
+                    bb['BlackboardParamTables'],
+                )
+
+                # 2. AINB drop pipeline uses real Is Query hit sensors, ReserveDropItemCreate, ForceDropPos, and OneShotDropDrop
+                doc = ainb.AINB.from_binary(pack[f'AI/{actor}.root.ainb']).as_dict()
+                nodes = doc['Nodes']
+                names = {n.get('Name') for n in nodes}
+                for req in (
+                    'OneShotDropReserveDropItemCreate',
+                    'OneShotDropSetForceDropPos',
+                    'QueryActorGetHomePosition',
+                    'QueryMathAddVector3f',
+                    'QuerySensorHitIsHitTgExtention',
+                    'QueryDamageCalculatorGetDamage',
+                    'QueryLogicalDisjunction',
+                    'ExecuteGenericBoolForceResult',
+                    'OneShotDropDrop',
+                ):
+                    self.assertIn(req, names, f'{req} missing in {actor} ({src_name})')
+
+                # ExecuteGenericBoolForceResult must query real Is Query hit disjunction
+                force_nodes = [n for n in nodes if n.get('Name') == 'ExecuteGenericBoolForceResult']
+                self.assertEqual(len(force_nodes), 1)
+                for fn in force_nodes:
+                    self.assertTrue(fn.get('Queries'), f'Empty Queries on {fn}')
+                    for q_idx in fn['Queries']:
+                        self.assertIn('Is Query', nodes[q_idx].get('Flags', []))
+                        self.assertEqual(nodes[q_idx].get('Name'), 'QueryLogicalDisjunction')
+
+                # ExecuteCuttableSignboardControl must NOT be wired as a BoolSelector input
+                sign_ctrl_idx = next(n['Node Index'] for n in nodes if n.get('Name') == 'ExecuteCuttableSignboardControl')
+                for n in nodes:
+                    if n.get('Node Type') == 'Element_BoolSelector':
+                        for inp in (n.get('Parameters') or {}).get('Inputs', {}).get('Bool', []):
+                            self.assertNotEqual(inp.get('Node Index'), sign_ctrl_idx)
+
+            self.assertIn('Obj_SignBoard_A_01', checked_sources)
+            self.assertIn('Obj_Kokiri_Signboard_A_01', checked_sources)
+            self.assertIn('Obj_Zora_SignBoard_A_01', checked_sources)
+
 
 if __name__ == '__main__':
     unittest.main()

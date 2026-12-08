@@ -188,12 +188,24 @@ class BombchuGrottoAndTrackerParityTest(unittest.TestCase):
         self.assertEqual(area1, 'Hyrule Field')
         self.assertEqual(area2, 'Hyrule Field')
 
-        # Inside Lon Lon Ranch (LLR Grotto entrance & LLR GS House Window) -> Lon Lon Ranch
+        # Wooden sign outside Lon Lon Ranch north gate (HF_talon_house_sign_1) -> Hyrule Field
+        area_sign, _ = resolve_current_area(
+            {CURRENT_BANC_STR_HASH: 'HyruleField_Child'},
+            vectors_map={PLAYER_CURRENT_POS_VEC_HASH: (-56.621, 149.728, 181.382)},
+        )
+        self.assertEqual(area_sign, 'Hyrule Field')
+
+        # Inside Lon Lon Ranch (LLR Grotto entrance & LLR courtyard past north gate) -> Lon Lon Ranch
         area_llr, _ = resolve_current_area(
             {CURRENT_BANC_STR_HASH: 'HyruleField_Child'},
             vectors_map={PLAYER_CURRENT_POS_VEC_HASH: (-36.4, 150.7, 290.7)},
         )
         self.assertEqual(area_llr, 'Lon Lon Ranch')
+        area_llr_yard, _ = resolve_current_area(
+            {CURRENT_BANC_STR_HASH: 'HyruleField_Child'},
+            vectors_map={PLAYER_CURRENT_POS_VEC_HASH: (-55.7, 150.7, 192.5)},
+        )
+        self.assertEqual(area_llr_yard, 'Lon Lon Ranch')
 
         # Spirit Temple exterior hand chests on DesertColossus -> Spirit Temple
         area_hand, _ = resolve_current_area(
