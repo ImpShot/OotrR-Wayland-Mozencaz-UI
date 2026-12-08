@@ -305,6 +305,14 @@
    "DMT Summit Big Rocks Breakable": {
     "rule": "can_blast_or_smash",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): big rocks break with bombs or the hammer."
+   },
+   "DMT Biggoron Trade Broken Sword": {
+    "rule": "is_adult and Broken_Sword",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   },
+   "DMT Biggoron Trade Eyedrops": {
+    "rule": "is_adult and Eyedrops",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
    }
   },
   "Death Mountain": {
@@ -339,6 +347,10 @@
    "GV Megaton Rocks Breakable": {
     "rule": "can_use(Megaton_Hammer)",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): megaton rocks break with the hammer."
+   },
+   "GV Carpenter Trade Poachers Saw": {
+    "rule": "is_adult and Poachers_Saw",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
    }
   },
   "LW Beyond Mido": {
@@ -427,6 +439,10 @@
    "Kak Windmill Top Chest": {
     "rule": "is_adult and can_use(Longshot)",
     "why": "Team check sheet (Tracker logic, 02/12): Kak_chest_2, on top of the windmill, is reached with the Longshot."
+   },
+   "Kak Anju Trade Pocket Cucco": {
+    "rule": "is_adult and at_day and Pocket_Egg and 'Wake Up Adult Talon'",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12). Anju hands over Cojiro for the cucco the found Pocket Egg hatches into, once Talon was woken with it."
    }
   },
   "King Dodongo Boss Room": {
@@ -534,6 +550,10 @@
    }
   },
   "Graveyard Dampes Grave": {
+   "Dampes Windmill Access": {
+    "rule": "is_adult",
+    "why": "The base rule asks the Song of Time for a block between the race's end and the windmill; the remake has no such block (sot_blocks survey 05/12: no Song of Time block in the graveyard or windmill maps). The exit ledge is reached with the Hookshot or the step block every seed adds (patching/dampe_exit.py); Ryan 07/12: out into the windmill and up to its heart piece."
+   },
    "Graveyard Dampe Race Chests": {
     "rule": "is_adult",
     "why": "Team check sheet (Tracker logic, 02/12): the 2nd, 3rd and 4th chests of Dampe's race ask adult Link in the race only, not the graves' Sun's Song and fire."
@@ -567,6 +587,34 @@
    "SpT GS Big Statue Scarecrow Reach": {
     "rule": "can_use(Scarecrow)",
     "why": "Scarecrow audit (03/12): the remake's SpT GS Big Statue Scarecrow was matched to every Skulltula of the temple and asked for no song; Pierre's song is required (not checked in game)."
+   }
+  },
+  "Lost Woods": {
+   "LW Grog Trade Cojiro": {
+    "rule": "is_adult and Cojiro",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   },
+   "LW Fado Trade Odd Potion": {
+    "rule": "is_adult and Odd_Potion",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   }
+  },
+  "Kak Odd Medicine Building": {
+   "Kak Granny Trade Odd Mushroom": {
+    "rule": "is_adult and Odd_Mushroom",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   }
+  },
+  "Zoras Domain": {
+   "ZD King Zora Trade Prescription": {
+    "rule": "is_adult and 'King Zora Thawed' and Prescription",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   }
+  },
+  "LH Lab": {
+   "LH Scientist Trade Eyeball Frog": {
+    "rule": "is_adult and Eyeball_Frog",
+    "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
    }
   }
  },

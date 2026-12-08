@@ -144,13 +144,40 @@ def is_consumable(item):
     return item.startswith(CONSUMABLE_PREFIXES) or item in CONSUMABLES
 
 
-def add_entries(raw, items, dispatch=False):
+CHALLENGE_ACTOR = 'ChallengeSystemActor'
+
+
+def _ensure_actor(editor, identifier, donor):
+    """``identifier`` in the edited flow: copied, with its parameters, from the flow ``donor``."""
+    if any(str(a.identifier) == identifier for a in editor.chart.actors):
+        return
+    if donor is None:
+        raise ValueError(f'{editor.name} has no {identifier} and no flow to copy it from.')
+    from evfl.actor import Actor
+    from evfl.common import ActorIdentifier
+    from evfl.container import Container
+    from oot_rando.patching.progressive import FlowEditor
+    source = next((a for a in FlowEditor(donor, 'donor').chart.actors if str(a.identifier) == identifier), None)
+    if source is None:
+        raise ValueError(f'The donor flow has no {identifier}.')
+    owner = Actor()
+    owner.identifier = ActorIdentifier(identifier)
+    owner.concurrent_clips = getattr(source, 'concurrent_clips', 1)
+    owner.params = Container()
+    owner.params.data = dict(source.params.data) if getattr(source, 'params', None) is not None else {}
+    editor.chart.actors.append(owner)
+
+
+def add_entries(raw, items, dispatch=False, donor=None):
     """Entry point per record in Dm_SY_GetInEvent, then Got = true.
 
     ``get``: the item get of its actor (Link's pose, message). ``pickup``: the silent
     add a chest makes (GetPouchContent/GetPouchContent: ``EventTriggerAddOrRemovePouchContent``
     of the chest actor) and the pick-up window above Link (Dm_SY_Get/PouchAddItem Event45).
     ``progressive``: the tier above the highest one Link holds (progressive.add_tier_chain).
+    ``steps``: a quest moved to the record's ``steps`` ([challenge, step], …), nothing shown
+    (patching/trade_quest.py); its ``ChallengeSystemActor`` is copied from the flow ``donor``
+    (raw) when Dm_SY_GetInEvent has none.
     """
     from evfl.entry_point import EntryPoint
     from evfl.util import make_index
@@ -193,6 +220,19 @@ def add_entries(raw, items, dispatch=False):
             first, sub_flows = add_tier_chain(editor, name, record['tiers'], give_events, got)
             add_entry(name, first, sub_flows)
             continue
+        if record['style'] == 'steps':
+            # A quest moved to a step (patching/trade_quest.py): no item, no window.
+            _ensure_actor(editor, CHALLENGE_ACTOR, donor)
+            chain = [editor.action(name if index == 0 else f'{name}_Step{index}', CHALLENGE_ACTOR,
+                                   'EventExecuteProgressChallengeStep',
+                                   {'ChallengeName': challenge, 'StepName': step, 'IsIgnoreCompletedChallenge': True,
+                                    'IsWaitEnd': True, 'IsIgnoreChallengeProgressUI': True})
+                     for index, (challenge, step) in enumerate(record['steps'])]
+            for before, after in zip(chain, chain[1:]):
+                link(before, after)
+            link(chain[-1], got_event(record))
+            add_entry(name, chain[0], [])
+            continue
         if record['style'] == 'pickup':
             first = editor.action(name, 'PouchSystemActor', 'EventTriggerAddOrRemovePouchContent', {
                 'Num': 1, 'IsEquipDIrect': False, 'IsSetMessageTargetActorName': False,
@@ -233,9 +273,12 @@ def add_entries(raw, items, dispatch=False):
             chain.append(event.name)
             event = event.data.nxt.v if getattr(event.data, 'nxt', None) is not None else None
         name = record['event']
-        display_only = is_display_only(record['actor'])
-        wanted = ([name, name + '_Show', name + '_Got']
-                  if record['style'] == 'pickup' or display_only else [name, name + '_Got'])
+        if record['style'] == 'steps':
+            wanted = [name] + [f'{name}_Step{i}' for i in range(1, len(record['steps']))] + [name + '_Got']
+        else:
+            display_only = is_display_only(record['actor'])
+            wanted = ([name, name + '_Show', name + '_Got']
+                      if record['style'] == 'pickup' or display_only else [name, name + '_Got'])
         if chain != wanted:
             raise ValueError('Reception entry wrongly chained: ' + name)
     return result
@@ -302,7 +345,7 @@ def add_analyzed_rows(info_raw, items, current, dispatch=False):
     for record in items:
         if record['event'] in by_id:
             raise ValueError('GameAnalyzedEventInfo row already present: ' + record['event'])
-        row = copy.deepcopy(plain if record['style'] == 'pickup' else template)
+        row = copy.deepcopy(plain if record['style'] in ('pickup', 'steps') else template)
         row['__RowId'] = record['event']
         rows.append(row)
         by_id[record['event']] = row

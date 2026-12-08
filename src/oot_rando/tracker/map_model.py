@@ -36,6 +36,9 @@ LABELS = {'available': 'Available', 'inspectable': 'Inspectable', 'partial': 'Pa
 # Checks whose item can be seen before it can be reached. Start with the obvious ones and grow
 # the list as players confirm others in game (Master Checklist).
 INSPECTABLE_CATEGORIES = {'full_shop'}
+# Single checks seen before they can be reached: the item stands in plain view (Ryan, 07/12).
+INSPECTABLE_CHECKS = {'Kak Windmill Freestanding PoH', 'Graveyard Freestanding PoH'}
+INSPECTABLE = INSPECTABLE_CATEGORIES | INSPECTABLE_CHECKS
 SHOP_CATEGORIES = ('full_shop',)
 SHOP_ITEM = re.compile(r'\s+Item\s+\d+$', re.I)           # "KF Shop Item 7" -> the shop "KF Shop"
 SHOP_NUMBER = re.compile(r'Item\s+(\d+)$', re.I)
@@ -102,17 +105,22 @@ def is_filler_only(row):
     return row.get('logic') == 'junk'
 
 
-def check_status(row, state, inspectable=INSPECTABLE_CATEGORIES):
+def is_inspectable(category, name, kinds=INSPECTABLE):
+    """A check whose item can be seen first: its category (a shop shelf) or its own name in ``kinds``."""
+    return bool(kinds) and (category in kinds or AGE_SUFFIX.sub('', name or '') in kinds)
+
+
+def check_status(row, state, inspectable=INSPECTABLE):
     """Status of one check from its catalogue row and its tracker state (check_state)."""
     if state.get('completed'):
         return 'cleared'
     access = state.get('access', 'unknown')
-    if row.get('category') in inspectable:
-        # Seen, not yet noted (a shop shelf): blue whatever the logic says, until the player
-        # picks what it holds (item picker); then green or red like any check (Ryan, 01/12).
-        return 'inspectable'
     if access == 'available':
         return 'available'
+    if is_inspectable(row.get('category'), row.get('name'), inspectable):
+        # Seen but out of logic, not yet noted (a shop shelf): blue until the player picks
+        # what it holds (item picker), then red until in logic. In logic: green (Ryan, 07/12).
+        return 'inspectable'
     if access == 'blocked':
         return 'blocked'
     return 'unknown'                 # 'unknown', or 'partial' (an area-wide source that may be open)
@@ -147,7 +155,7 @@ def map_checks(rows, map_name, show_filler=False):
     return found
 
 
-def map_status(rows, states, map_name, show_filler=False, inspectable=INSPECTABLE_CATEGORIES):
+def map_status(rows, states, map_name, show_filler=False, inspectable=INSPECTABLE):
     """One status for a whole map, for the pin on a link to it: 'available' when every check left
     there is available, 'partial' when some are, 'unknown' when none are but some may be,
     'blocked' when none are, 'cleared' when all are done; None when the map has no checks."""
@@ -181,7 +189,7 @@ def group(checks, radius=GROUP_RADIUS):
     return markers
 
 
-def markers(rows, states, map_name, notes=None, show_filler=False, inspectable=INSPECTABLE_CATEGORIES,
+def markers(rows, states, map_name, notes=None, show_filler=False, inspectable=INSPECTABLE,
             floor=None, floor_of=None, radius=GROUP_RADIUS, groups=None, empty_groups=False):
     """Everything the map view draws on ``map_name``: Markers with their statuses. For a dungeon,
     ``floor_of(check)`` gives each check's floor and only ``floor``'s checks are drawn.

@@ -49,6 +49,7 @@ class Batch3SeedLoadoutsAndPairingTests(unittest.TestCase):
             store = SeedLoadoutStore(Path(tmp))
             full = dict(rando_options.preset("everything"))
             full["start_inventory_from_pool"] = {"Bow": 1, "Ocarina": 1}
+            full.update(bridge="medallions", bridge_medallions="random")
             store.save_loadout(
                 "Chaos Run",
                 open_forest=False,
@@ -73,6 +74,8 @@ class Batch3SeedLoadoutsAndPairingTests(unittest.TestCase):
             self.assertTrue(payload["skulltulas_always_present"])
             self.assertEqual(payload["linked_mod_loadout"], "Playable Zelda Pack")
             self.assertEqual(payload["full"]["start_inventory_from_pool"], {"Bow": 1, "Ocarina": 1})
+            self.assertEqual(payload["full"]["bridge_medallions"], "random")
+            self.assertEqual(payload["full"]["big_poe_count"], "vanilla")
 
             self.assertTrue(store.delete_loadout("Max Chaos Copy"))
             self.assertNotIn("Max Chaos Copy", store.list_loadouts())

@@ -26,7 +26,7 @@ class Units(unittest.TestCase):
     def test_settings_keep_the_2nd_above_the_1st(self):
         from oot_rando.logic import rando_options
         values = rando_options.validate({})
-        self.assertEqual((values['big_poe_first_count'], values['big_poe_count']), (5, 10))
+        self.assertEqual((values['big_poe_first_count'], values['big_poe_count']), (5, 'vanilla'))   # 10, unshuffled
         with self.assertRaises(ValueError):
             rando_options.validate({'big_poe_first_count': 6, 'big_poe_count': 6})
         old = rando_options.validate({'big_poe_count': 3})        # a settings file from before
@@ -132,6 +132,32 @@ class Units(unittest.TestCase):
         from oot_rando.archipelago.bridge import ap_option_specs
         spec = next(s for s in ap_option_specs() if s['name'] == 'big_poe_count')
         self.assertIn('random', spec['values'])
+
+    def test_vanilla_2nd_reward_is_the_default_and_not_shuffled(self):
+        """Ryan 06/12: by default the collector's gold rupee after 10 Big Poes stays as in the game."""
+        from oot_rando.logic import rando_options
+        defaults = rando_options.validate(rando_options.defaults())
+        self.assertEqual(defaults['big_poe_count'], 'vanilla')
+        self.assertFalse(rando_options.big_poe_second_shuffled(defaults))
+        self.assertEqual(rando_options.big_poe_counts(defaults, 'k'), (5, 10))
+        drawn = rando_options.with_big_poe_counts(defaults, 'k')
+        # Still vanilla once drawn (Archipelago prepares the world from drawn options);
+        # the logic asks for its 10.
+        self.assertEqual(drawn['big_poe_count'], 'vanilla')
+        self.assertFalse(rando_options.big_poe_second_shuffled(drawn))
+        self.assertEqual(rando_options.ap_settings(drawn, True)['big_poe_count'], 10)
+        self.assertEqual(rando_options.recorded(defaults)['big_poe_count'], 'vanilla')
+        # Seeds made before stored their count (10: a shuffled reward), so they keep their identity.
+        older = rando_options.validate({'big_poe_count': 10})
+        self.assertTrue(rando_options.big_poe_second_shuffled(older))
+        self.assertEqual(rando_options.recorded(older)['big_poe_count'], 10)
+        # The 1st reward stays below it.
+        with self.assertRaises(ValueError):
+            rando_options.validate({'big_poe_first_count': 10, 'big_poe_count': 'vanilla'})
+        self.assertTrue(rando_options.BY_NAME['big_poe_count'].supported('vanilla'))
+        from oot_rando.archipelago.bridge import ap_option_specs
+        spec = next(s for s in ap_option_specs() if s['name'] == 'big_poe_count')
+        self.assertIn('vanilla', spec['values'])
 
     def test_the_collector_gives_two_rewards(self):
         from oot_rando.game.extra_sources import NPC_GIFTS

@@ -32,7 +32,7 @@ def encode(settings):
     diff = {}
     for name, value in current.items():
         if name == 'full':
-            base = rando_options.stored_defaults()   # what decode() fills in
+            base = rando_options.legacy_form(rando_options.stored_defaults())   # what decode() fills in
             diff['full'] = {k: v for k, v in value.items() if base.get(k) != v}
         elif name == 'categories':
             changed = {k: v for k, v in value.items() if defaults['categories'].get(k) != v}

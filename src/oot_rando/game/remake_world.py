@@ -156,6 +156,11 @@ ACTOR_ITEMS = {
     'Item_Bottle_Letter': 'Rutos Letter',
     'Obj_Armor_Goron': 'Goron Tunic', 'Obj_Armor_Zora': 'Zora Tunic',
     'Item_Sword_Biggoron': 'Biggoron Sword',
+    # Trade quest items (Child / Adult Trading): placed like the letters.
+    'Item_WeirdEgg': 'Weird Egg', 'Item_PocketEgg': 'Pocket Egg', 'Item_PocketCucco': 'Pocket Cucco',
+    'Item_CojiroCucco': 'Cojiro', 'Item_OddMushroom': 'Odd Mushroom', 'Item_OddPowder': 'Odd Potion',
+    'Item_PoacherSaw': 'Poachers Saw', 'Item_BrokenSword': 'Broken Sword', 'Item_Prescription': 'Prescription',
+    'Item_EyeballFrog': 'Eyeball Frog', 'Item_EyeDrop': 'Eyedrops', 'Item_ClaimCheck': 'Claim Check',
     'Weapon_Sword_Master': 'Master Sword', 'Item_Rando_MasterSword': 'Master Sword',
     'Item_Token_Gerudo': 'Gerudo Membership Card',
     # Songs (pouch actors given by the song cutscenes, see patching/song_adapter.py).

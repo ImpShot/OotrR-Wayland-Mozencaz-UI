@@ -12,6 +12,7 @@ import struct
 
 MAGIC = b'MsgStdBn'
 PAD = b'\xab'
+PAGE_BREAK = b'\x0e\x00\x00\x04\x00\x00\x00'   # control tag: group 0, type 4, no parameters
 
 
 def label_hash(label, buckets):
@@ -42,6 +43,17 @@ class Msbt:
             raise ValueError('Invalid message text.')
         self.labels[label] = len(self.texts)
         self.texts.append(raw + b'\0')
+
+    def add_pages(self, label, pages):
+        """Add a new label with plain UTF-8 ``pages``, joined by the game's page-break tag
+        (``<0e> group 0, type 4``, as native signs use between pages)."""
+        if label in self.labels:
+            raise ValueError('Label already present: ' + label)
+        raws = [page.encode('utf-8') for page in pages]
+        if not raws or any(b'\0' in raw or b'\x0e' in raw or b'\x0f' in raw or b'\f' in raw for raw in raws):
+            raise ValueError('Invalid message text.')
+        self.labels[label] = len(self.texts)
+        self.texts.append(PAGE_BREAK.join(raws) + b'\0')
 
     def add_copy(self, label, source):
         """Add a new label holding the text of label ``source`` (control tags included)."""

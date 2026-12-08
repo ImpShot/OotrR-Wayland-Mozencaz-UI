@@ -25,6 +25,11 @@ def _option_class(spec):
         return type(name, (OptionSet,), attrs)
     for index, value in enumerate(spec['values']):
         attrs['option_' + bridge.ap_value_name(value)] = index
+    if spec['name'] in bridge.rando_options.LEGACY_VALUES:
+        # A switch before: true / false in a player file still mean its old values.
+        legacy = bridge.rando_options.LEGACY_VALUES[spec['name']]
+        attrs['alias_false'] = spec['values'].index(legacy[False])
+        attrs['alias_true'] = spec['values'].index(legacy[True])
     attrs['default'] = spec['values'].index(spec['default'])
     return type(name, (Choice,), attrs)
 

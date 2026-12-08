@@ -55,6 +55,26 @@ class QtShellParityBatch1BTests(unittest.TestCase):
                 preview_lbl = page._option_widgets["start_inventory_from_pool"][1]
                 self.assertNotEqual(preview_lbl.text(), "None")
 
+    def test_goal_modes_and_named_counts_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("oot_rando.gui_qt.state.STATE", Path(tmp) / "state"):
+                page = NewSeedPageQt(QtAppState())
+                full = dict(rando_options.preset("ap_defaults"), bridge="medallions",
+                            bridge_medallions="random", shuffle_ganon_bosskey="tokens",
+                            ganon_bosskey_tokens=20, big_poe_count="vanilla")
+                page.apply_settings(Settings(seed="goal-parity", full=full))
+                page._show_setting_group("Goals")
+                self.assertEqual(page._option_widgets["bridge_medallions"][1].currentData(), "random")
+                self.assertFalse(page._setting_rows["bridge_medallions"]["widget"].isHidden())
+                self.assertTrue(page._setting_rows["bridge_stones"]["widget"].isHidden())
+                self.assertEqual(page._option_widgets["ganon_bosskey_tokens"][1].value(), 20)
+                count = page._option_widgets["bridge_medallions"][1]
+                count.setCurrentIndex(count.findData(3))
+                rebuilt = page.build_settings()
+                self.assertEqual(rebuilt.full["bridge_medallions"], 3)
+                self.assertEqual(rebuilt.full["ganon_bosskey_tokens"], 20)
+                self.assertEqual(rebuilt.full["big_poe_count"], "vanilla")
+
     def test_setup_page_qol_callback_and_persistence(self):
         with tempfile.TemporaryDirectory() as tmp:
             st_dir = Path(tmp) / "state"

@@ -65,7 +65,9 @@ def coerce_full_options(raw_full: Any) -> Tuple[Dict[str, Any], List[str]]:
             else:
                 notes.append(f"Reset non-boolean {key}")
         elif opt.kind == "int":
-            if isinstance(raw_val, int) and not isinstance(raw_val, bool):
+            if isinstance(raw_val, str) and opt.supported(raw_val):
+                result[key] = raw_val
+            elif isinstance(raw_val, int) and not isinstance(raw_val, bool):
                 min_v = max(1, int(opt.minimum)) if key == "chicken_count" else int(opt.minimum)
                 clamped = max(min_v, min(int(opt.maximum), raw_val))
                 if opt.supported(clamped):

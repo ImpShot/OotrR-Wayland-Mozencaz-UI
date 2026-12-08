@@ -38,6 +38,7 @@ Wine/Proton cannot read a native Linux process.
 import bisect
 import ctypes
 import hashlib
+import math
 import os
 import struct
 import sys
@@ -829,6 +830,74 @@ class LiveGameData:
         snapshot['sha256'] = digest.hexdigest()
         return snapshot
 
+    def where(self):
+        """Link's live position, facing and map (see :func:`parse_where`); LiveUnavailable when
+        the game cannot be read. Reads only."""
+        try:
+            self.memory.attach()
+            holder = self.u64(getattr(self.memory, 'slot', GAMEDATA_SLOT))
+            manager = self.u64(holder) if holder else 0
+            if not manager:
+                raise LiveUnavailable('game data not loaded yet')
+            headers = getattr(self, '_where_headers', None)
+            if headers is None or headers[0] != manager:
+                headers = (manager, type_headers(self.memory.read(manager, HEADER_AREA)), {})
+                self._where_headers = headers
+            values = {}
+            for key, (stride, offset) in WHERE_ENTRIES.items():
+                place = self._where_entry(headers, key)
+                if place is not None:
+                    values[key] = self.memory.read(place + offset, 64 if key == CURRENT_BANC else 12)
+        except LiveUnavailable:
+            self.memory.close()
+            raise
+        except OSError as error:
+            self.memory.close()
+            raise LiveUnavailable(str(error)) from error
+        return parse_where(values)
+
+    def _where_entry(self, headers, key, stride=None):
+        """Guest address of ``key``'s entry, found in the type whose table knows it (cached)."""
+        manager, found, cache = headers
+        if key in cache:
+            return cache[key]
+        stride = stride or WHERE_ENTRIES[key][0]
+        for offset, count, entries, table, size in found:
+            try:
+                index = probe_index(lambda n: self.memory.read(table + n * 8, 8), size, key)
+            except (LiveUnavailable, OSError):
+                continue
+            if index is not None and index < count and offset != 16:   # +16: the Bools
+                cache[key] = entries + index * stride
+                return cache[key]
+        cache[key] = None
+        return None
+
+    def strings(self, keys):
+        """{hash: text or None} of String64 entries (diagnostic; reads only)."""
+        try:
+            self.memory.attach()
+            holder = self.u64(getattr(self.memory, 'slot', GAMEDATA_SLOT))
+            manager = self.u64(holder) if holder else 0
+            if not manager:
+                raise LiveUnavailable('game data not loaded yet')
+            headers = getattr(self, '_where_headers', None)
+            if headers is None or headers[0] != manager:
+                headers = (manager, type_headers(self.memory.read(manager, HEADER_AREA)), {})
+                self._where_headers = headers
+            result = {}
+            for key in keys:
+                place = self._where_entry(headers, key, STRING64_ENTRY[0])
+                raw = self.memory.read(place + STRING64_ENTRY[1], 64) if place is not None else None
+                result[key] = raw.split(b'\0', 1)[0].decode('utf-8', 'replace') if raw is not None else None
+        except LiveUnavailable:
+            self.memory.close()
+            raise
+        except OSError as error:
+            self.memory.close()
+            raise LiveUnavailable(str(error)) from error
+        return result
+
     def _scalar_table(self, manager, mgr_offset, entry_size, val_offset, *, signed, probe=None):
         count = self.u32(manager + mgr_offset + 0x08)
         entries = self.u64(manager + mgr_offset + 0x10)
@@ -862,6 +931,72 @@ class LiveGameData:
                 return flags, raw
         self._bool64_offset = None
         raise LiveUnavailable('Bool64bitKey flags not found (game version?)')
+
+
+# Where Link is (read only). GameData keeps its other types the way it keeps the Bools: per
+# type a header (u32 count, u64 entries at +8, u64 (hash, index) table at +16, its u32 size at
+# +28) somewhere in the GameDataMgr's first 0x1000 bytes; the Bool header is the one at +16.
+# Three of these entries are never saved and follow Link as he moves (names murmur3-hashed;
+# all three are in our GameData survey, types and default values matching):
+PLAYER_POS = 0x960AD56A     # Player_Pos_For_Map, Vector3: x, y, z in metres (actors' Translate)
+PLAYER_ROT = 0xA4AEE8CD     # Player_Rot_For_Map, Float: facing
+CURRENT_BANC = 0x1D6189DA   # Sequence_CurrentBanc, String64: 'Area/Map', e.g. 'LostWood/LostWood_Child'
+WHERE_ENTRIES = {           # hash: (entry size, value offset)
+    PLAYER_POS: (64, 36),
+    PLAYER_ROT: (40, 28),
+    CURRENT_BANC: (264, 116),
+}
+HEADER_AREA = 0x1000
+STRING64_ENTRY = (264, 116)   # any String64: entry size, text offset
+BANC_CHARS = frozenset('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/')
+
+
+def type_headers(raw):
+    """[(offset, count, entries, table, size)] of the plausible type headers in the manager's
+    first bytes ``raw`` (pure)."""
+    found = []
+    for offset in range(0, len(raw) - 32 + 1, 8):
+        count, entries, table, size = (struct.unpack_from('<I', raw, offset)[0],
+                                       *struct.unpack_from('<QQ', raw, offset + 8),
+                                       struct.unpack_from('<I', raw, offset + 28)[0])
+        if (0 < count <= MAX_BOOLS and 0 < size <= MAX_TABLE and entries and table
+                and not entries & 3 and not table & 3):
+            found.append((offset, count, entries, table, size))
+    return found
+
+
+def probe_index(read_slot, size, key):
+    """Index of ``key`` in an open-addressing (hash, index) table, or None. ``read_slot(n)``:
+    the 8 bytes of slot n (pure)."""
+    for probe in range(size):
+        found, index = struct.unpack('<II', read_slot((key + probe) % size))
+        if not found:
+            return None
+        if found == key:
+            return index
+    return None
+
+
+def parse_banc(raw):
+    """'Area/Map' from a String64's bytes, or None when it is not a map name (pure)."""
+    text = raw.split(b'\0', 1)[0].decode('ascii', 'replace')
+    return text if text and set(text) <= BANC_CHARS else None
+
+
+def parse_where(values):
+    """{'pos': (x, y, z) | None, 'rot': float | None, 'banc': str | None, 'map': str | None}
+    from the raw values read (pure)."""
+    pos = rot = None
+    raw = values.get(PLAYER_POS)
+    if raw is not None:
+        xyz = struct.unpack_from('<3f', raw)
+        pos = xyz if all(math.isfinite(v) and abs(v) < 1e6 for v in xyz) else None
+    raw = values.get(PLAYER_ROT)
+    if raw is not None:
+        value = struct.unpack_from('<f', raw)[0]
+        rot = value if math.isfinite(value) else None
+    banc = parse_banc(values[CURRENT_BANC]) if values.get(CURRENT_BANC) is not None else None
+    return {'pos': pos, 'rot': rot, 'banc': banc, 'map': banc.rsplit('/', 1)[-1] if banc else None}
 
 
 def bool_slot(table, size, key):
@@ -926,8 +1061,76 @@ class LiveEventState:
         return event_playing_from(holder, manager, word)
 
 
-def main():
+def where_main(seconds=40.0, interval=1.0):
+    """``python -m oot_rando memory --where``: Link's position, facing and map, once a second
+    while you walk around (reads only)."""
+    data, last = LiveGameData(), None
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            where = data.where()
+        except LiveUnavailable as error:
+            line = f'Cannot read the game: {error}'
+        else:
+            pos = where['pos'] and ', '.join(f'{v:.2f}' for v in where['pos'])
+            rot = None if where['rot'] is None else f"{where['rot']:.3f}"
+            line = f"map={where['banc']}  pos=({pos})  rot={rot}"
+        if line != last:
+            print(time.strftime('%H:%M:%S'), line, flush=True)
+            last = line
+        time.sleep(interval)
+
+
+def watch_main(names, seconds=30.0, interval=0.05):
+    """``python -m oot_rando memory --watch NAME…``: String64 game data (``PlayerStatus.EquipBoot``…)
+    printed each time one changes, 20 times a second (reads only)."""
+    from oot_rando.catalog.hashing import murmur3
+    keys = {murmur3(name): name for name in names}
+    data, last = LiveGameData(), None
+    start = time.monotonic()
+    while time.monotonic() - start < seconds:
+        try:
+            values = data.strings(list(keys))
+            line = '  '.join(f'{keys[k]}={values[k]!r}' for k in keys)
+        except LiveUnavailable as error:
+            line = f'Cannot read the game: {error}'
+        if line != last:
+            print(f'{time.monotonic() - start:6.2f}s  {line}', flush=True)
+            last = line
+        time.sleep(interval)
+
+
+def changes_main(seconds=30.0, interval=0.05):
+    """``python -m oot_rando memory --changes``: every Bool of the game data that changes, as it
+    changes (hash and new value), 20 times a second, plus PlayerStatus.EquipBoot (reads only)."""
+    from oot_rando.catalog.hashing import murmur3
+    boot = murmur3('PlayerStatus.EquipBoot')
+    data, before, start = LiveGameData(), None, time.monotonic()
+    while time.monotonic() - start < seconds:
+        try:
+            now = dict(data.snapshot()['bool'])
+            now['EquipBoot'] = data.strings([boot])[boot]
+        except LiveUnavailable as error:
+            print(f'Cannot read the game: {error}', flush=True)
+            time.sleep(1.0)
+            continue
+        if before is not None:
+            changed = sorted((k for k in now if before.get(k) != now[k]), key=str)
+            if changed:
+                print(f'{time.monotonic() - start:6.2f}s  ' + '  '.join(f'{k}={now[k]}' for k in changed), flush=True)
+        before = now
+        time.sleep(interval)
+
+
+def main(argv=()):
     """Diagnostic (game running; reads only): ``python -m oot_rando memory``."""
+    argv = list(argv)
+    if '--changes' in argv:
+        return changes_main()
+    if '--where' in argv:
+        return where_main()
+    if '--watch' in argv:
+        return watch_main(argv[argv.index('--watch') + 1:] or ['PlayerStatus.EquipBoot'])
     try:
         data = LiveGameData().snapshot()
     except LiveUnavailable as error:

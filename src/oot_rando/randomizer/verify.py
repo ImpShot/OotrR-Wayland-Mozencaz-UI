@@ -174,6 +174,20 @@ def _undo_replaced_events(after, rows, path):
         after[name][param] = original_value
 
 
+def _ganon_key_watcher(main_update, manifest, nup, members):
+    """``main_update`` with Ganon's Boss Key watcher when the seed gives the key on a goal, then
+    the adult trade watchers (patching/trade_quest.py), in the generator's order."""
+    if manifest.get('skips', {}).get('ganon_key'):
+        from oot_rando.patching import ganon_key
+        main_update = ganon_key.patch_main_update(main_update, nup.read(members[ganon_key.QUERY_MODULE]))
+    trade = manifest.get('skips', {}).get('trade_quest')
+    if trade:
+        from oot_rando.patching import trade_quest
+        main_update = trade_quest.patch_main_update(main_update, nup.read(members[trade_quest.QUERY_MODULE]),
+                                                    trade['items'])
+    return main_update
+
+
 def verify(nup_path, seed_dir):
     seed_dir = Path(seed_dir)
     manifest, checks = read_artifact(seed_dir)
@@ -214,6 +228,10 @@ def verify(nup_path, seed_dir):
                                   seed_key=(manifest['settings'].get('archipelago') or {}).get('seed_key')
                                   or manifest['seed_id'])
     tokens, natives = plan['progressive']['tokens'], plan['progressive']['natives']
+    # The options as drawn for the seed (a random bridge), from the settings and the seed key alone.
+    from oot_rando.logic import rando_options as _options
+    drawn = _options.with_drawn(_options.validate(manifest['settings']['full']),
+                                (manifest['settings'].get('archipelago') or {}).get('seed_key') or manifest['seed_id'])
     # Fake item traps: in chests and ground checks (never gifts or shops), as their own actor.
     from oot_rando.catalog.traps import is_trap_item, trap_actor
     from oot_rando.game.extra_sources import EVENT_SOURCES
@@ -349,6 +367,7 @@ def verify(nup_path, seed_dir):
         if watch:
             from oot_rando.patching import progressive
             main_update = progressive.patch_main_update(main_update, watch['tokens'])
+        main_update = _ganon_key_watcher(main_update, manifest, nup, members)
         if (seed_dir / 'romfs' / ap_mailbox.MAIN_UPDATE).read_bytes() != main_update:
             raise ValueError('Unexpected global sequence (Archipelago reception).')
         rows = {r['__RowId']: r for r in Byml(out(ap_mailbox.EVENT_SETTINGS)).root}
@@ -372,14 +391,70 @@ def verify(nup_path, seed_dir):
         if watch['tokens'] != all_tokens:
             raise ValueError('Progressive token watchers differ from the spoiler.')
         if mailbox is None:
-            if (seed_dir / 'romfs' / progressive.MAIN_UPDATE).read_bytes() != progressive.patch_main_update(
-                    nup.read(members[progressive.MAIN_UPDATE]), all_tokens):
+            if (seed_dir / 'romfs' / progressive.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
+                    progressive.patch_main_update(nup.read(members[progressive.MAIN_UPDATE]), all_tokens),
+                    manifest, nup, members):
                 raise ValueError('Unexpected global sequence (progressive tokens).')
         row = {r['__RowId']: r for r in Byml(out(progressive.EVENT_SETTINGS)).root}.get(progressive.WATCH_EVENT)
         if not row or row.get('EntryPointName') != progressive.CONVERTER_ENTRY or not row.get(
                 'FlowchartFileName', '').endswith('/' + progressive.ACTION_GUIDE + '.evfc'):
             raise ValueError('Missing progressive converter event row.')
         report['progressive_watch'] = len(all_tokens)
+    ganon_skip = manifest.get('skips', {}).get('ganon_key')
+    ganon_goal = rando_options.ganon_key_requirement(drawn)
+    if (list(ganon_goal) if ganon_goal else None) != ([ganon_skip['mode'], ganon_skip['count']] if ganon_skip else None):
+        raise ValueError("Ganon's Boss Key goal differs from the settings.")
+    if ganon_skip:
+        # Ganon's Boss Key on its goal: condition, saved receipt, event row, global watcher.
+        from oot_rando.patching import ganon_key
+        if not ganon_key.expressions_applied(out(GAMEDATA), *ganon_goal):
+            raise ValueError("Unexpected Ganon's Boss Key condition in the game data.")
+        row = {r['__RowId']: r for r in Byml(out(EVENT_SETTINGS_PATH)).root}.get(ganon_key.EVENT)
+        if not row or row.get('EntryPointName') != ganon_key.EVENT:
+            raise ValueError("Missing Ganon's Boss Key event row.")
+        if (manifest.get('skips', {}).get('ap_mailbox') is None
+                and not manifest.get('skips', {}).get('progressive_watch')):
+            if (seed_dir / 'romfs' / ganon_key.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
+                    nup.read(members[ganon_key.MAIN_UPDATE]), manifest, nup, members):
+                raise ValueError("Unexpected global sequence (Ganon's Boss Key).")
+        report['ganon_key'] = 1
+    trade_skip = manifest.get('skips', {}).get('trade_quest')
+    trade_items = rando_options.adult_trade_items(drawn)
+    if (trade_skip['items'] if trade_skip else []) != trade_items:
+        raise ValueError('Adult trade start items differ from the settings.')
+    if trade_skip:
+        # Adult trade start items: conditions, saved receipts, timer, event rows, global watchers.
+        from oot_rando.patching import trade_quest
+        if not trade_quest.expressions_applied(out(GAMEDATA), decompress(nup.read(members[GAMEDATA]), d),
+                                               trade_items):
+            raise ValueError('Unexpected adult trade quest conditions in the game data.')
+        rows = {r['__RowId']: r for r in Byml(out(EVENT_SETTINGS_PATH)).root}
+        for item in trade_items:
+            event = trade_quest.names(item)['event']
+            if not rows.get(event) or rows[event].get('EntryPointName') != event:
+                raise ValueError('Missing adult trade quest event row: ' + item)
+        if (manifest.get('skips', {}).get('ap_mailbox') is None
+                and not manifest.get('skips', {}).get('progressive_watch')
+                and not manifest.get('skips', {}).get('ganon_key')):
+            if (seed_dir / 'romfs' / trade_quest.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
+                    nup.read(members[trade_quest.MAIN_UPDATE]), manifest, nup, members):
+                raise ValueError('Unexpected global sequence (adult trade quest).')
+        report['trade_quest'] = len(trade_items)
+    trade_shuffle = drawn.get('adult_trade') == 'shuffle'
+    if bool(manifest.get('skips', {}).get('trade_shuffle')) != trade_shuffle:
+        raise ValueError('Adult Trading "Shuffled" differs from the settings.')
+    if trade_shuffle:
+        from oot_rando.patching import trade_quest
+        if not trade_quest.timer_off_applied(out(GAMEDATA)):
+            raise ValueError('Adult trade timers still counting (Shuffled).')
+        report['trade_shuffle'] = 1
+    if manifest.get('skips', {}).get('gear_cycle'):
+        # Quick gear switching: the item button counter graph with its D-pad branches.
+        from oot_rando.patching import gear_cycle
+        if (seed_dir / 'romfs' / gear_cycle.COUNTER_MODULE).read_bytes() != gear_cycle.patch_counter(
+                nup.read(members[gear_cycle.COUNTER_MODULE])):
+            raise ValueError('Unexpected item button counter graph (quick gear switching).')
+        report['gear_cycle'] = 1
     blue_arrows = bool((manifest['settings'].get('full') or {}).get('blue_fire_arrows', False))
     if bool(manifest.get('skips', {}).get('blue_fire_arrows')) != blue_arrows:
         raise ValueError('Blue-fire arrow patch differs from the settings.')
@@ -494,7 +569,7 @@ def verify(nup_path, seed_dir):
         report['story_fixes'] = report.get('story_fixes', 0) + 1
     if (manifest.get('skips', {}).get('story_fixes') or {}).get('scene_conditions') is not None:
         from oot_rando.logic import rando_options
-        bridge = rando_options.stored_value((manifest.get('settings') or {}).get('full') or {}, 'bridge')
+        bridge = rando_options.drawn_bridge(drawn)
         if not story_fixes.scene_expressions_applied(out(GAMEDATA), bridge):
             raise ValueError('Unexpected scene conditions in the game data.')
         opened = bool(((manifest.get('settings') or {}).get('full') or {}).get('open_door_of_time'))
@@ -598,6 +673,9 @@ def verify(nup_path, seed_dir):
                           if p['ap_item'].startswith('Small Key Ring (')
                           or is_key_actor(p.get('reward_actor', p['actor']).removeprefix('Obj_Rando_').removeprefix('Obj_RandoWater_')
                                           .removeprefix('Shop_Rando_'))}
+                if skips.get('ganon_key'):     # Ganon's Boss Key on its goal: its own actor too
+                    from oot_rando.patching.ganon_key import KEY_ITEM as ganon_key_item
+                    placed.add(ganon_key_item)
                 records = key_records(received | placed)
                 if records != skips['key_items']['records']:
                     raise ValueError('Dungeon keys differ from the spoiler.')
@@ -716,6 +794,17 @@ def verify(nup_path, seed_dir):
                 # Archipelago reception: the item-get entry the global sequence starts.
                 original = ap_mailbox.add_entries(original, skips['ap_mailbox']['items'],
                                                  dispatch='signal' in skips['ap_mailbox'])
+            if path == ap_mailbox.FLOW_PATH and skips.get('ganon_key'):
+                # Ganon's Boss Key on its goal: its item get, after the reception's entries.
+                from oot_rando.patching import ganon_key
+                original = ap_mailbox.add_entries(original, [ganon_key.record()])
+            if path == ap_mailbox.FLOW_PATH and skips.get('trade_quest'):
+                # Adult trade start items: their quest jumps, after Ganon's Boss Key.
+                from oot_rando.patching import trade_quest
+                from oot_rando.patching.event_info import flow_path as trade_flow_path
+                original = ap_mailbox.add_entries(
+                    original, [trade_quest.record(item) for item in skips['trade_quest']['items']],
+                    donor=decompress(nup.read(members[trade_flow_path(trade_quest.DONOR_FLOW)]), d))
             if skips.get('big_poes'):
                 from oot_rando.patching import big_poes
                 if path in {f'Event/EventFlow/{big_poes.FLOW}.bfevfl.zs', f'Event/EventFlow/{big_poes.FLOW}.110.bfevfl.zs'}:
@@ -757,6 +846,12 @@ def verify(nup_path, seed_dir):
                     original, details = free_scarecrow.patch_flow(original)
                     if json.loads(json.dumps(details)) != story['free_scarecrow']:
                         raise ValueError('Free scarecrow differs from the spoiler.')
+                    report['story_fixes'] = report.get('story_fixes', 0) + 1
+            if skips.get('trade_shuffle'):
+                from oot_rando.patching import trade_quest
+                if path == trade_quest.ANJU_FLOW:
+                    # Adult Trading "Shuffled": Anju trades whenever the cucco is in the pouch.
+                    original = trade_quest.anju_any_order(original)[0]
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
             if path in trial_flows:
                 original = ganon_trials.add_entries(original, trial_flows[path])
@@ -900,6 +995,33 @@ def verify(nup_path, seed_dir):
             if actual_fallbacks != expected_fallbacks:
                 raise ValueError('Return to the original loot does not match: ' + path)
             after = dict(after, Actors=[a for a in after['Actors'] if a.get('Hash') not in expected_fallbacks])
+        sign = (manifest.get('skips', {}).get('story_fixes') or {}).get('bridge_sign')
+        if sign and path == sign['map']:
+            # The sign before the rainbow bridge, copied from a native sign.
+            from oot_rando.patching import bridge_sign
+            template = Byml(decompress(nup.read(members[bridge_sign.TEMPLATE_MAP]), d)).root['Actors']
+            expected_sign = {'map': bridge_sign.MAP, 'template': bridge_sign.TEMPLATE_MAP,
+                             'template_index': bridge_sign.template_index(template), 'hash': bridge_sign.SIGN_HASH,
+                             'name': bridge_sign.NAME,
+                             'text': bridge_sign.sign_text(rando_options.drawn_bridge(drawn),
+                                                           rando_options.ganon_key_requirement(drawn))}
+            if sign != expected_sign:
+                raise ValueError('Unexpected bridge sign: ' + path)
+            actor = bridge_sign.sign_actor(template[expected_sign['template_index']])
+            before = dict(before, Actors=list(before['Actors']) + [json.loads(json.dumps(actor))])
+            report['story_fixes'] = report.get('story_fixes', 0) + 1
+        block = (manifest.get('skips', {}).get('story_fixes') or {}).get('dampe_exit')
+        if block and path == block['map']:
+            # Dampé's race: the Song of Time block at the finish, copied from a native one.
+            from oot_rando.patching import dampe_exit
+            template = Byml(decompress(nup.read(members[dampe_exit.TEMPLATE_MAP]), d)).root['Actors']
+            expected_block = {'map': dampe_exit.MAP, 'template': dampe_exit.TEMPLATE_MAP,
+                              'template_index': dampe_exit.template_index(template), 'hash': dampe_exit.BLOCK_HASH}
+            if block != expected_block:
+                raise ValueError("Unexpected Dampé race exit block: " + path)
+            actor = dampe_exit.block_actor(template[expected_block['template_index']])
+            before = dict(before, Actors=list(before['Actors']) + [json.loads(json.dumps(actor))])
+            report['story_fixes'] = report.get('story_fixes', 0) + 1
         if path in repeat_boards:
             # Shuffled shelves: a native sold out board linked behind each one.
             from oot_rando.patching.repeatable_adapter import add_sold_out_board

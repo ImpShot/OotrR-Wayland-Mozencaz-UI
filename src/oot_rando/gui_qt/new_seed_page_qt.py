@@ -50,6 +50,10 @@ SETTING_GROUPS = (
     ("Open world", "Zones and quests open from the start.",
      ["game:open_forest", "starting_age", "open_kakariko", "open_door_of_time", "door_of_time_requirement",
       "spiritual_stones", "zora_fountain", "gerudo_fortress", "open_gerudo_valley_bridge", "skip_child_zelda"]),
+    ("Goals", "What opens the Rainbow Bridge and grants Ganon's Boss Key.",
+     ["bridge", *(row[0] for row in rando_options.GOAL_COUNTS.values()),
+      "shuffle_ganon_bosskey", *(row[1] for row in rando_options.GOAL_COUNTS.values()),
+      "ganon_trials", "trials", "medallion_locked_trials"]),
     ("Logic and accessibility", "",
      ["accessibility", "logic_no_night_tokens_without_suns_song", "game:skulltulas_always_present"]),
     ("Item pool", "What is shuffled and what you start with.",
@@ -67,6 +71,13 @@ SETTING_GROUPS = (
     ("Enemy souls", "", ["shuffle_enemy_spawns"]),
     ("Minigames", "", ["big_poe_count", "chicken_count"]),
 )
+
+DEPENDENT_OPTION_ROWS = {
+    **{row[0]: ("bridge", mode) for mode, row in rando_options.GOAL_COUNTS.items()},
+    **{row[1]: ("shuffle_ganon_bosskey", mode) for mode, row in rando_options.GOAL_COUNTS.items()},
+    "adult_trade_count": ("adult_trade", "reduced"),
+    "key_rings_list": ("key_rings", "choose"),
+}
 
 HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests")
 
@@ -953,7 +964,7 @@ class NewSeedPageQt(QWidget):
             if info_btn is not None:
                 top.addWidget(info_btn)
 
-            if opt.kind == "int":
+            if opt.kind == "int" and not (opt.named or opt.random):
                 spin = QSpinBox(row_wrap)
                 min_v = max(1, int(opt.minimum)) if opt.name == "chicken_count" else int(opt.minimum)
                 spin.setRange(min_v, int(opt.maximum))
@@ -964,7 +975,10 @@ class NewSeedPageQt(QWidget):
             else:
                 combo = QComboBox(row_wrap)
                 combo.setMinimumWidth(230)
-                for val, text, reason in opt.values:
+                options = opt.values if opt.kind != "int" else (
+                    (value, str(value).capitalize(), None) for value in opt.allowed() if opt.supported(value)
+                )
+                for val, text, reason in options:
                     if reason is not None:
                         continue
                     if opt.name == "spiritual_stones" and val == "door":
@@ -998,14 +1012,12 @@ class NewSeedPageQt(QWidget):
         query = self.setting_search.text().strip().casefold()
         hits: Dict[str, int] = {}
         for name, rec in self._setting_rows.items():
-            match = (not query) or (query in rec["search"])
+            dependency = DEPENDENT_OPTION_ROWS.get(name)
+            enabled = dependency is None or self._full_values.get(dependency[0]) == dependency[1]
+            match = enabled and ((not query) or (query in rec["search"]))
             if match:
                 hits[rec["group"]] = hits.get(rec["group"], 0) + 1
-            if name == "key_rings_list":
-                val = str(self._full_values.get("key_rings") or "").strip().lower()
-                rec["widget"].setVisible(match and val == "choose")
-            else:
-                rec["widget"].setVisible(match)
+            rec["widget"].setVisible(match)
 
         for g_title, card in self._group_cards.items():
             if query:
