@@ -55,6 +55,14 @@ BOOL64_TYPE = 0xC58                       # GameDataMgr offset of the Bool64bitK
 BOOL64_SCAN = range(0xC08, 0xD08, 8)      # other offsets tried if the game's layout moved
 BOOL64_RECORD = 16
 BOOL64_PROBE = 0xECDC46B409ED7D38         # the game's first Gold Skulltula: every save knows it
+INT_MGR_OFFSET = 0xC8
+INT_ENTRY_SIZE = 40
+INT_VAL_OFFSET = 28
+INT_PROBE = 0xA77921D7
+ENUM_MGR_OFFSET = 0x248
+ENUM_ENTRY_SIZE = 56
+ENUM_VAL_OFFSET = 28
+ENUM_PROBE = 0xBC32CE24
 from oot_rando.system import (  # noqa: F401  (moved to oot_rando.system, re-exported)
     EMULATOR_EXES,
     EXTRA_EMULATORS_KEY,
@@ -78,6 +86,30 @@ GUEST_CODE = range(0x80000000, 0x84000000, 0x1000)   # where emulators load the 
 
 class LiveUnavailable(Exception):
     pass
+
+
+def parse_scalars(table, entries, count, entry_size, val_offset, signed=True):
+    """{hash: int} from a GameDataMgr open-addressing (hash, index) table and typed entries."""
+    fmt = "<i" if signed else "<I"
+    result = {}
+    max_entries = (len(entries) // entry_size) if entry_size > 0 else 0
+    limit = min(count, max_entries)
+    usable = len(table) - (len(table) % 8)
+    for offset in range(0, usable, 8):
+        key, index = struct.unpack_from("<II", table, offset)
+        if key and index < limit:
+            result[key] = struct.unpack_from(fmt, entries, index * entry_size + val_offset)[0]
+    return result
+
+
+def parse_ints(table, entries, count):
+    """{hash: int} from GameDataMgr Int table (40-byte entries, signed s32 at +28)."""
+    return parse_scalars(table, entries, count, INT_ENTRY_SIZE, INT_VAL_OFFSET, signed=True)
+
+
+def parse_enums(table, entries, count):
+    """{hash: int} from GameDataMgr Enum table (56-byte entries, unsigned u32 at +28)."""
+    return parse_scalars(table, entries, count, ENUM_ENTRY_SIZE, ENUM_VAL_OFFSET, signed=False)
 
 
 def parse_bools(table, entries, count):
@@ -446,6 +478,50 @@ def linux_port_pids(proc='/proc', own=None):
             or is_port_process(linux_exe_path(proc, pid))]
 
 
+def linux_game_port_pids(proc='/proc', own=None):
+    """Native port PIDs that have a guest memory window mapped (excludes launchers, crash
+    watchers, and PyInstaller wrapper processes)."""
+    ignore = {os.getpid()}
+    if own is not None:
+        ignore.add(own)
+    if hasattr(os, 'getppid'):
+        ignore.add(os.getppid())
+    self_exe = linux_exe_path(proc, os.getpid())
+    active = []
+    for pid in linux_port_pids(proc, own=own):
+        if pid in ignore:
+            continue
+        pid_dir = Path(proc, str(pid))
+        if not pid_dir.is_dir():
+            active.append(pid)
+            continue
+        exe = linux_exe_path(proc, pid)
+        if self_exe and exe and exe == self_exe:
+            continue
+        fd_dir = pid_dir / 'fd'
+        has_guest = False
+        try:
+            for entry in os.listdir(fd_dir):
+                if entry.isdigit() and is_guest_memfd(os.readlink(str(fd_dir / entry))):
+                    has_guest = True
+                    break
+        except OSError:
+            pass
+        if has_guest:
+            active.append(pid)
+            continue
+        try:
+            maps_text = (pid_dir / 'maps').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            maps_text = ''
+        if maps_text and (
+            memfd_mappings(maps_text)
+            or covers(readable_regions(parse_maps(maps_text)), HOST_BASE + GAMEDATA_SLOT)
+        ):
+            active.append(pid)
+    return active
+
+
 def ptrace_scope(proc='/proc'):
     """Yama's kernel.yama.ptrace_scope (0 to 3), or None without Yama."""
     try:
@@ -737,6 +813,20 @@ class LiveGameData:
             digest.update(raw_records)
         except LiveUnavailable as error:
             snapshot['bool64_status'] = str(error)
+        try:
+            snapshot['int'], raw_ints = self._scalar_table(
+                manager, INT_MGR_OFFSET, INT_ENTRY_SIZE, INT_VAL_OFFSET, signed=True, probe=INT_PROBE
+            )
+            digest.update(raw_ints)
+        except (LiveUnavailable, OverflowError) as error:
+            snapshot['int_status'] = str(error)
+        try:
+            snapshot['enum'], raw_enums = self._scalar_table(
+                manager, ENUM_MGR_OFFSET, ENUM_ENTRY_SIZE, ENUM_VAL_OFFSET, signed=False, probe=ENUM_PROBE
+            )
+            digest.update(raw_enums)
+        except (LiveUnavailable, OverflowError) as error:
+            snapshot['enum_status'] = str(error)
         snapshot['sha256'] = digest.hexdigest()
         return snapshot
 
@@ -807,6 +897,22 @@ class LiveGameData:
             self.memory.close()
             raise LiveUnavailable(str(error)) from error
         return result
+
+    def _scalar_table(self, manager, mgr_offset, entry_size, val_offset, *, signed, probe=None):
+        count = self.u32(manager + mgr_offset + 0x08)
+        entries = self.u64(manager + mgr_offset + 0x10)
+        table = self.u64(manager + mgr_offset + 0x18)
+        size = self.u32(manager + mgr_offset + 0x24)
+        if not (table and entries and 0 < size <= MAX_TABLE and 0 < count <= MAX_BOOLS):
+            raise LiveUnavailable('unexpected GameData scalar table')
+        raw_table = self.memory.read(table, size * 8)
+        raw_entries = self.memory.read(entries, count * entry_size)
+        values = parse_scalars(raw_table, raw_entries, count, entry_size, val_offset, signed=signed)
+        if probe is not None and probe not in values:
+            raise LiveUnavailable('GameData scalar probe not found')
+        pack_fmt = "<Ii" if signed else "<II"
+        packed = b"".join(struct.pack(pack_fmt, k, values[k]) for k in sorted(values))
+        return values, packed
 
     def _bool64(self, manager):
         """({key: True} of the set Bool64bitKey flags, raw records), or LiveUnavailable."""

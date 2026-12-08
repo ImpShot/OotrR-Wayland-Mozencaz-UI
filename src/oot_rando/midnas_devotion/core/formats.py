@@ -1,0 +1,820 @@
+"""Nintendo Switch binary format parsers, Zstd dictionary codecs, and N-way mod mergers.
+
+Supports Longshot's ``ZsDic.pack.zs`` dictionaries, SARC/BLARC archives, BNTX
+texture containers, BARS/AMTA audio tables, Havok cloth stripping for swapped
+NPC actors, and RESTBL size-table merging.
+"""
+from __future__ import annotations
+
+import io
+import os
+import re
+import struct
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Tuple
+
+import byml
+import oead
+import zstandard as zstd
+
+BARS_EXTS = (".bars.zs", ".bars")
+
+
+import threading
+
+
+class _ThreadLocalDecompressor:
+    """Thread-safe wrapper giving each thread its own zstd.ZstdDecompressor C context."""
+
+    def __init__(self, dict_bytes: Optional[bytes] = None) -> None:
+        self._dict_bytes = dict_bytes
+        self._tls = threading.local()
+
+    def _instance(self) -> zstd.ZstdDecompressor:
+        inst = getattr(self._tls, "dctx", None)
+        if inst is None:
+            if self._dict_bytes is not None:
+                zdict = zstd.ZstdCompressionDict(self._dict_bytes)
+                self._tls.zdict = zdict
+                inst = zstd.ZstdDecompressor(dict_data=zdict)
+            else:
+                inst = zstd.ZstdDecompressor()
+            self._tls.dctx = inst
+        return inst
+
+    def decompress(self, data: bytes, *args, **kwargs) -> bytes:
+        return self._instance().decompress(data, *args, **kwargs)
+
+    def stream_reader(self, source, *args, **kwargs):
+        return self._instance().stream_reader(source, *args, **kwargs)
+
+
+class _ThreadLocalCompressor:
+    """Thread-safe wrapper giving each thread its own zstd.ZstdCompressor C context."""
+
+    def __init__(self, level: int = 19, dict_bytes: Optional[bytes] = None) -> None:
+        self._level = level
+        self._dict_bytes = dict_bytes
+        self._tls = threading.local()
+
+    def _instance(self) -> zstd.ZstdCompressor:
+        inst = getattr(self._tls, "cctx", None)
+        if inst is None:
+            if self._dict_bytes is not None:
+                zdict = zstd.ZstdCompressionDict(self._dict_bytes)
+                self._tls.zdict = zdict
+                inst = zstd.ZstdCompressor(level=self._level, dict_data=zdict)
+            else:
+                inst = zstd.ZstdCompressor(level=self._level)
+            self._tls.cctx = inst
+        return inst
+
+    def compress(self, data: bytes) -> bytes:
+        return self._instance().compress(data)
+
+
+class CodecBundle:
+    """Loads Longshot ZsDic dictionaries once and provides thread-safe raw, zs, and pack Zstd codecs."""
+
+    def __init__(self, romfs_dir: str) -> None:
+        self.dctx_raw = _ThreadLocalDecompressor(None)
+        self.cctx_raw = _ThreadLocalCompressor(level=19, dict_bytes=None)
+
+        zs_dic_path = os.path.join(romfs_dir, "Pack", "ZsDic.pack.zs")
+        with open(zs_dic_path, "rb") as f:
+            raw_dic = f.read()
+        try:
+            sarc_bytes = self.dctx_raw.decompress(raw_dic)
+        except zstd.ZstdError:
+            with self.dctx_raw.stream_reader(io.BytesIO(raw_dic)) as reader:
+                sarc_bytes = reader.read()
+        dic_sarc = oead.Sarc(sarc_bytes)
+
+        pack_entry = dic_sarc.get_file("pack.zsdic")
+        zs_entry = dic_sarc.get_file("zs.zsdic")
+        if pack_entry is None or zs_entry is None:
+            raise ValueError("ZsDic.pack.zs is missing pack.zsdic or zs.zsdic")
+        pack_bytes = bytes(pack_entry.data)
+        zs_bytes = bytes(zs_entry.data)
+
+        self.dctx_pack = _ThreadLocalDecompressor(pack_bytes)
+        self.cctx_pack = _ThreadLocalCompressor(level=19, dict_bytes=pack_bytes)
+        self.dctx_zs = _ThreadLocalDecompressor(zs_bytes)
+        self.cctx_zs = _ThreadLocalCompressor(level=19, dict_bytes=zs_bytes)
+
+        self.codecs = [
+            (self.dctx_raw, self.cctx_raw),
+            (self.dctx_zs, self.cctx_zs),
+            (self.dctx_pack, self.cctx_pack),
+        ]
+
+    def decompress_bytes(self, raw: bytes) -> Tuple[bytes, zstd.ZstdCompressor]:
+        """Decompress a Zstd buffer by probing raw, ``zs.zsdic``, and ``pack.zsdic`` dictionaries."""
+        for dec, comp in self.codecs:
+            try:
+                return dec.decompress(raw), comp
+            except zstd.ZstdError:
+                # Some Switch Zstd frames omit content size in the header; stream_reader handles those.
+                try:
+                    with dec.stream_reader(io.BytesIO(raw)) as reader:
+                        return reader.read(), comp
+                except zstd.ZstdError:
+                    continue
+        raise RuntimeError("Could not decompress Zstd buffer with raw, zs, or pack dictionary")
+
+    def detect_zstd(self, path: str) -> Tuple[bytes, zstd.ZstdCompressor]:
+        """Read and decompress a ``.zs`` file, returning ``(plain_bytes, matching_compressor)``."""
+        with open(path, "rb") as f:
+            raw = f.read()
+        try:
+            return self.decompress_bytes(raw)
+        except RuntimeError as exc:
+            raise RuntimeError(f"Could not decompress {path}") from exc
+
+
+def read_maybe_zstd(path: str, codecs: CodecBundle) -> Tuple[bytes, Optional[zstd.ZstdCompressor]]:
+    """Read a file that may be Zstd-compressed (``.zs``) or plain binary."""
+    if path.lower().endswith(".zs"):
+        return codecs.detect_zstd(path)
+    with open(path, "rb") as f:
+        return f.read(), None
+
+
+def write_maybe_zstd(
+    path: str,
+    raw: bytes,
+    cctx: Optional[zstd.ZstdCompressor],
+    codecs: CodecBundle,
+) -> None:
+    """Write ``raw`` to ``path``, compressing with Zstd whenever ``path`` ends in ``.zs``."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, "wb") as f_out:
+        if path.lower().endswith(".zs"):
+            compressor = cctx or codecs.cctx_raw
+            f_out.write(compressor.compress(raw))
+        else:
+            f_out.write(raw)
+
+
+def patch_npc_cloth(pack_path: str, codecs: CodecBundle) -> bool:
+    """Strip Havok cloth simulation entries from a swapped NPC actor pack to prevent skeleton crashes."""
+    if not os.path.exists(pack_path):
+        return False
+    raw_sarc, cctx = read_maybe_zstd(pack_path, codecs)
+    m_sarc = oead.Sarc(raw_sarc)
+    writer = oead.SarcWriter.from_sarc(m_sarc)
+    modified = False
+
+    for key in list(writer.files.keys()):
+        if key.startswith("Phive/ControllerSetParam/") and key.endswith(".bgyml"):
+            csp_raw = bytes(writer.files[key])
+            ver = int.from_bytes(csp_raw[2:4], "little")
+            csp_doc = byml.Byml(csp_raw).parse()
+            csp_changed = False
+            # Note: "ClothAdvandecOption" is Nintendo's literal spelling inside the BGYML schema.
+            for cloth_key in ("Cloth", "ClothAdvandecOption", "ClothList", "ClothReaction"):
+                if cloth_key in csp_doc and len(csp_doc[cloth_key]) > 0:
+                    csp_doc[cloth_key] = []
+                    csp_changed = True
+            if csp_changed:
+                writer.files[key] = byml.Writer(csp_doc, be=False, version=ver).get_bytes()
+                modified = True
+
+    for internal_path in list(writer.files.keys()):
+        if internal_path.startswith(("Phive/ClothParam/", "Phive/ClothReaction/")):
+            del writer.files[internal_path]
+            modified = True
+
+    if modified:
+        _, sarc_bytes = writer.write()
+        write_maybe_zstd(pack_path, bytes(sarc_bytes), cctx, codecs)
+    return modified
+
+
+def _merge_dict_three_way(base_d: dict, dst_d: dict, src_d: dict) -> dict:
+    """Recursively 3-way merge nested BYML/BGYML dicts relative to ``base_d``."""
+    merged = dict(dst_d)
+    for k, src_v in src_d.items():
+        in_base = k in base_d
+        base_v = base_d.get(k)
+        if in_base and base_v == src_v:
+            continue
+        dst_v = merged.get(k)
+        if (
+            in_base
+            and isinstance(base_v, dict)
+            and isinstance(dst_v, dict)
+            and isinstance(src_v, dict)
+        ):
+            merged[k] = _merge_dict_three_way(base_v, dst_v, src_v)
+        else:
+            merged[k] = src_v
+    for k in list(merged.keys()):
+        if k in base_d and k not in src_d and merged[k] == base_d[k]:
+            del merged[k]
+    return merged
+
+
+def _byml_dicts_conflict(base_d: dict, dicts: List[dict]) -> bool:
+    """Return True if 2+ dicts modify the same leaf key in ``base_d`` to different values."""
+    all_keys = set()
+    for d in dicts:
+        all_keys.update(d.keys())
+    for k in all_keys:
+        in_base = k in base_d
+        base_v = base_d.get(k)
+        changed = []
+        for d in dicts:
+            if k not in d:
+                if in_base:
+                    changed.append(("__DEL__", None))
+            elif not in_base or d[k] != base_v:
+                changed.append(("__SET__", d[k]))
+        if len(changed) < 2:
+            continue
+        if (
+            in_base
+            and isinstance(base_v, dict)
+            and all(kind == "__SET__" and isinstance(val, dict) for kind, val in changed)
+        ):
+            if _byml_dicts_conflict(base_v, [val for _, val in changed]):
+                return True
+            continue
+        first_kind, first_val = changed[0]
+        if any(kind != first_kind or val != first_val for kind, val in changed[1:]):
+            return True
+    return False
+
+
+def _merge_bgyml_three_way(base_raw: bytes, dst_raw: bytes, src_raw: bytes) -> bytes:
+    """Recursively 3-way merge a BGYML dict when multiple layers edit the same entry."""
+    try:
+        ver = int.from_bytes(dst_raw[2:4], "little")
+        base_doc = byml.Byml(base_raw).parse()
+        dst_doc = byml.Byml(dst_raw).parse()
+        src_doc = byml.Byml(src_raw).parse()
+    except Exception:
+        return src_raw
+    if not (isinstance(base_doc, dict) and isinstance(dst_doc, dict) and isinstance(src_doc, dict)):
+        return src_raw
+    merged = _merge_dict_three_way(base_doc, dst_doc, src_doc)
+    return bytes(byml.Writer(merged, be=False, version=ver).get_bytes())
+
+
+def analyze_actor_pack_compatibility(
+    base_raw: bytes,
+    layer_blobs: List[Tuple[str, bytes]],
+) -> Tuple[bool, List[str], List[str]]:
+    """Check whether overlapping ``Pack/Actor/*.pack*`` SARC layers can 3-way merge without subfile conflicts."""
+    s_base = oead.Sarc(base_raw)
+    base_map = {f.name: bytes(f.data) for f in s_base.get_files()}
+
+    touched_by_entry: Dict[str, List[Tuple[str, bytes]]] = {}
+    for owner_name, blob in layer_blobs:
+        s_layer = oead.Sarc(blob)
+        for entry in s_layer.get_files():
+            data = bytes(entry.data)
+            if data != base_map.get(entry.name):
+                touched_by_entry.setdefault(entry.name, []).append((owner_name, data))
+
+    conflicts: List[str] = []
+    used_bgyml_merge = False
+    for entry_name, edits in sorted(touched_by_entry.items()):
+        if len(edits) < 2:
+            continue
+        first_bytes = edits[0][1]
+        if all(b == first_bytes for _, b in edits[1:]):
+            continue
+        base_entry = base_map.get(entry_name)
+        if base_entry is not None and entry_name.lower().endswith((".bgyml", ".byml")):
+            try:
+                base_doc = byml.Byml(base_entry).parse()
+                edit_docs = [byml.Byml(b).parse() for _, b in edits]
+                if isinstance(base_doc, dict) and all(isinstance(d, dict) for d in edit_docs):
+                    if not _byml_dicts_conflict(base_doc, edit_docs):
+                        used_bgyml_merge = True
+                        continue
+            except Exception:
+                pass
+        conflicts.append(entry_name)
+
+    if conflicts:
+        return False, [], conflicts
+    reason = "Actor pack (3-way SARC + BGYML)" if used_bgyml_merge else "Actor pack (3-way SARC)"
+    return True, [reason], []
+
+
+def merge_actor_pack_layers(
+    base_p: str,
+    layer_paths: List[str],
+    rando_p: Optional[str],
+    out_p: str,
+    codecs: CodecBundle,
+) -> Tuple[int, int]:
+    """3-way merge Pack/Actor SARC archives across character, visual mods, and randomizer."""
+    base_raw, base_cctx = read_maybe_zstd(base_p, codecs)
+    s_base = oead.Sarc(base_raw)
+    base_map = {f.name: bytes(f.data) for f in s_base.get_files()}
+
+    first_raw, first_cctx = read_maybe_zstd(layer_paths[0], codecs)
+    writer = oead.SarcWriter.from_sarc(oead.Sarc(first_raw))
+
+    def _apply_layer(layer_path: str) -> int:
+        raw, _ = read_maybe_zstd(layer_path, codecs)
+        applied = 0
+        for entry in oead.Sarc(raw).get_files():
+            data = bytes(entry.data)
+            base_data = base_map.get(entry.name)
+            if data == base_data:
+                continue
+            existing = bytes(writer.files[entry.name]) if entry.name in writer.files else None
+            if (
+                base_data is not None
+                and existing is not None
+                and existing != base_data
+                and entry.name.lower().endswith((".bgyml", ".byml"))
+            ):
+                writer.files[entry.name] = _merge_bgyml_three_way(base_data, existing, data)
+            else:
+                writer.files[entry.name] = data
+            applied += 1
+        return applied
+
+    applied_count = 0
+    for extra_p in layer_paths[1:]:
+        applied_count += _apply_layer(extra_p)
+    if rando_p and os.path.exists(rando_p):
+        applied_count += _apply_layer(rando_p)
+
+    _, merged_bytes = writer.write()
+    merged_raw = bytes(merged_bytes)
+    os.makedirs(os.path.dirname(out_p), exist_ok=True)
+    write_maybe_zstd(out_p, merged_raw, base_cctx or first_cctx or codecs.cctx_pack, codecs)
+    return len(merged_raw), applied_count
+
+
+def splice_non_overlapping_diffs(base_b: bytes, ui_b: bytes, rando_b: bytes) -> Tuple[bytes, int]:
+    """Splice byte spans changed in ``ui_b`` onto ``rando_b`` where surrounding 8-byte context still matches ``base_b``."""
+    out = bytearray(rando_b)
+    if len(base_b) != len(ui_b):
+        return bytes(out), 0
+    diffs = [i for i in range(len(base_b)) if base_b[i] != ui_b[i]]
+    spans: List[List[int]] = []
+    for idx in diffs:
+        if spans and idx == spans[-1][1]:
+            spans[-1][1] = idx + 1
+        else:
+            spans.append([idx, idx + 1])
+    applied = 0
+    for a, b in spans:
+        pre = max(0, a - 8)
+        if (
+            b + 8 <= len(out)
+            and out[a:b] == base_b[a:b]
+            and out[pre:a] == base_b[pre:a]
+            and out[b : b + 8] == base_b[b : b + 8]
+        ):
+            out[a:b] = ui_b[a:b]
+            applied += b - a
+    return bytes(out), applied
+
+
+def merge_blarc(base_p: str, ui_p: str, rando_p: str, out_p: str, codecs: CodecBundle) -> Tuple[int, int, int]:
+    """3-way merge a single UI ``.blarc``/``.blarc.zs`` layout archive with randomizer edits."""
+    base_raw, cctx = read_maybe_zstd(base_p, codecs)
+    ui_raw, _ = read_maybe_zstd(ui_p, codecs)
+    rando_raw, _ = read_maybe_zstd(rando_p, codecs)
+
+    base_map = {f.name: bytes(f.data) for f in oead.Sarc(base_raw).get_files()}
+    ui_sarc = oead.Sarc(ui_raw)
+    ui_map = {f.name: bytes(f.data) for f in ui_sarc.get_files()}
+    writer = oead.SarcWriter.from_sarc(ui_sarc)
+    spliced_bytes = 0
+
+    for f in oead.Sarc(rando_raw).get_files():
+        r_data = bytes(f.data)
+        b_data = base_map.get(f.name)
+        if r_data == b_data:
+            continue
+        u_data = ui_map.get(f.name)
+        if b_data is not None and u_data is not None and u_data != b_data:
+            merged_sub, applied = splice_non_overlapping_diffs(b_data, u_data, r_data)
+            writer.files[f.name] = merged_sub
+            spliced_bytes += applied
+        else:
+            writer.files[f.name] = r_data
+
+    _, out_sarc = writer.write()
+    out_bytes = bytes(out_sarc)
+    write_maybe_zstd(out_p, out_bytes, cctx, codecs)
+    return len(out_bytes), max(len(ui_raw), len(rando_raw)), spliced_bytes
+
+
+def parse_bntx(data: bytes) -> Dict[str, Tuple[int, int, bytes]]:
+    """Parse a Nintendo Switch BNTX binary container into ``{tex_name: (data_offset, size, brti_header)}``."""
+    if len(data) < 0x30 or data[:4] != b"BNTX":
+        raise ValueError("Not a valid BNTX texture archive")
+    cnt, ptrs_off = struct.unpack_from("<IQ", data, 0x24)
+    if ptrs_off + cnt * 8 > len(data):
+        raise ValueError(f"BNTX texture pointer table out of bounds (count={cnt}, off=0x{ptrs_off:x})")
+
+    out: Dict[str, Tuple[int, int, bytes]] = {}
+    for i in range(cnt):
+        p = struct.unpack_from("<Q", data, ptrs_off + i * 8)[0]
+        if p + 0x78 > len(data):
+            raise ValueError(f"BNTX BRTI entry {i} out of bounds at 0x{p:x}")
+        sz = struct.unpack_from("<I", data, p + 0x50)[0]
+        noff = struct.unpack_from("<Q", data, p + 0x60)[0]
+        poff = struct.unpack_from("<Q", data, p + 0x70)[0]
+        if noff + 2 > len(data) or poff + 8 > len(data):
+            raise ValueError(f"BNTX metadata pointers out of bounds for entry {i}")
+        nlen = struct.unpack_from("<H", data, noff)[0]
+        if noff + 2 + nlen > len(data):
+            raise ValueError(f"BNTX texture name out of bounds for entry {i}")
+        name = data[noff + 2 : noff + 2 + nlen].decode("utf-8", "replace")
+        doff = struct.unpack_from("<Q", data, poff)[0]
+        if doff + sz > len(data):
+            raise ValueError(f"BNTX pixel data out of bounds for texture {name!r}")
+        out[name] = (doff, sz, data[p : p + 0x54])
+    return out
+
+
+def merge_bntx(
+    base_p: str,
+    ui_p: str,
+    rando_p: str,
+    out_p: str,
+    codecs: CodecBundle,
+    prefer_rando_logo: bool = False,
+) -> Tuple[int, List[str]]:
+    """3-way merge a single UI ``.bntx``/``.bntx.zs`` texture archive with randomizer textures."""
+    base_raw, cctx = read_maybe_zstd(base_p, codecs)
+    ui_raw, _ = read_maybe_zstd(ui_p, codecs)
+    rando_raw, _ = read_maybe_zstd(rando_p, codecs)
+
+    b_tex, u_tex, r_tex = parse_bntx(base_raw), parse_bntx(ui_raw), parse_bntx(rando_raw)
+    out = bytearray(ui_raw)
+    patched: List[str] = []
+
+    for name, (r_off, r_sz, r_hdr) in r_tex.items():
+        r_px = rando_raw[r_off : r_off + r_sz]
+        b_info = b_tex.get(name)
+        if b_info and base_raw[b_info[0] : b_info[0] + b_info[1]] == r_px:
+            continue
+        u_info = u_tex.get(name)
+        if not u_info or u_info[1] != r_sz or u_info[2] != r_hdr:
+            continue
+        u_px = ui_raw[u_info[0] : u_info[0] + u_info[1]]
+        ui_changed = not (b_info and base_raw[b_info[0] : b_info[0] + b_info[1]] == u_px)
+        if not ui_changed or prefer_rando_logo:
+            out[u_info[0] : u_info[0] + r_sz] = r_px
+            patched.append(name)
+
+    out_bytes = bytes(out)
+    write_maybe_zstd(out_p, out_bytes, cctx, codecs)
+    return len(out_bytes), patched
+
+
+# --- BARS Audio Archive Parsing & 3-Way Merging ---
+
+@dataclass
+class BarsEntry:
+    """Single CRC-indexed audio entry pairing an AMTA metadata block with its optional audio asset."""
+
+    crc: int
+    amta: bytes
+    asset: Optional[bytes]  # None when asset_off == 0xFFFFFFFF
+
+
+@dataclass
+class BarsArchive:
+    """Parsed representation of a little-endian Nintendo BARS audio table."""
+
+    version: int
+    bom: int
+    entries: Dict[int, BarsEntry]
+
+
+def extract_amta_name(amta: bytes, crc: int) -> str:
+    """Extract the trailing track name from an AMTA v4/v5 block, falling back to hex CRC."""
+    m = re.search(rb"([A-Za-z][A-Za-z0-9_.\-]{2,})\x00+$", amta)
+    if m:
+        return m.group(1).decode("ascii", "replace")
+    return f"track_{crc:08x}"
+
+
+def parse_bars(data: bytes) -> BarsArchive:
+    """Parse a little-endian BARS audio archive into CRC-indexed AMTA and asset slices."""
+    if len(data) < 0x10 or data[:4] != b"BARS":
+        raise ValueError("Not a valid BARS archive")
+    _magic, _fsize, bom, ver, count = struct.unpack_from("<4sIHHI", data, 0)
+    if bom != 0xFEFF:
+        raise ValueError(f"Unsupported BARS byte order: 0x{bom:04x}")
+
+    crc_off = 0x10
+    tbl_off = crc_off + count * 4
+    if tbl_off + count * 8 > len(data):
+        raise ValueError(f"BARS offset table out of bounds (count={count})")
+
+    crcs = struct.unpack_from(f"<{count}I", data, crc_off)
+    pairs = [struct.unpack_from("<II", data, tbl_off + i * 8) for i in range(count)]
+
+    valid_asset_offs = sorted({so for _, so in pairs if so != 0xFFFFFFFF})
+    if valid_asset_offs and valid_asset_offs[-1] > len(data):
+        raise ValueError(f"BARS asset offset 0x{valid_asset_offs[-1]:x} exceeds archive length {len(data)}")
+
+    asset_bounds: Dict[int, int] = {}
+    for idx, so in enumerate(valid_asset_offs):
+        asset_bounds[so] = valid_asset_offs[idx + 1] if idx + 1 < len(valid_asset_offs) else len(data)
+
+    entries: Dict[int, BarsEntry] = {}
+    for crc, (amta_off, asset_off) in zip(crcs, pairs):
+        if amta_off + 12 > len(data) or data[amta_off : amta_off + 4] != b"AMTA":
+            raise ValueError(f"Invalid AMTA block at 0x{amta_off:x} for CRC 0x{crc:08x}")
+        amta_sz = struct.unpack_from("<I", data, amta_off + 8)[0]
+        if amta_sz < 12 or amta_off + amta_sz > len(data):
+            raise ValueError(f"Truncated AMTA block (size={amta_sz}) at 0x{amta_off:x} for CRC 0x{crc:08x}")
+        amta_bytes = data[amta_off : amta_off + amta_sz]
+        asset_bytes = None if asset_off == 0xFFFFFFFF else data[asset_off : asset_bounds[asset_off]]
+        entries[crc] = BarsEntry(crc=crc, amta=amta_bytes, asset=asset_bytes)
+
+    return BarsArchive(version=ver, bom=bom, entries=entries)
+
+
+def build_bars(archive: BarsArchive) -> bytes:
+    """Rebuild a little-endian BARS archive with sorted CRCs, 4B AMTA alignment, and 64B asset alignment."""
+    sorted_crcs = sorted(archive.entries.keys())
+    count = len(sorted_crcs)
+    header_size = 0x10 + count * 4 + count * 8
+
+    out = bytearray(header_size)
+
+    def _pad(align: int) -> None:
+        rem = len(out) % align
+        if rem:
+            out.extend(b"\x00" * (align - rem))
+
+    amta_offsets: List[int] = []
+    for crc in sorted_crcs:
+        _pad(4)
+        amta_offsets.append(len(out))
+        out.extend(archive.entries[crc].amta)
+
+    asset_offset_cache: Dict[bytes, int] = {}
+    asset_offsets: List[int] = []
+    for crc in sorted_crcs:
+        asset = archive.entries[crc].asset
+        if asset is None:
+            asset_offsets.append(0xFFFFFFFF)
+        elif asset in asset_offset_cache:
+            # Deduplicate identical audio blobs to keep rebuilt archives compact.
+            asset_offsets.append(asset_offset_cache[asset])
+        else:
+            _pad(0x40)
+            off = len(out)
+            asset_offset_cache[asset] = off
+            asset_offsets.append(off)
+            out.extend(asset)
+
+    struct.pack_into("<4sIHHI", out, 0, b"BARS", len(out), archive.bom, archive.version, count)
+    crc_off = 0x10
+    for idx, crc in enumerate(sorted_crcs):
+        struct.pack_into("<I", out, crc_off + idx * 4, crc)
+    tbl_off = crc_off + count * 4
+    for idx, (ao, so) in enumerate(zip(amta_offsets, asset_offsets)):
+        struct.pack_into("<II", out, tbl_off + idx * 8, ao, so)
+
+    return bytes(out)
+
+
+def read_bars_raw(path: str, codecs: CodecBundle) -> Tuple[bytes, Optional[zstd.ZstdCompressor]]:
+    """Read a ``.bars`` or ``.bars.zs`` file, returning plain BARS bytes and optional compressor."""
+    return read_maybe_zstd(path, codecs)
+
+
+def bars_changed_entries(van_arc: BarsArchive, mod_arc: BarsArchive) -> Dict[int, str]:
+    """Return ``{crc: track_name}`` for every entry modified or added in ``mod_arc`` vs. ``van_arc``."""
+    changed: Dict[int, str] = {}
+    for crc, ment in mod_arc.entries.items():
+        vent = van_arc.entries.get(crc)
+        if vent is None or ment.amta != vent.amta or ment.asset != vent.asset:
+            changed[crc] = extract_amta_name(ment.amta, crc)
+    return changed
+
+
+def analyze_bars_compatibility(
+    base_raw: bytes,
+    mod_blobs: List[Tuple[str, bytes]],
+) -> Tuple[bool, List[str], List[str]]:
+    """Compare 2+ BARS blobs against vanilla ``base_raw``.
+
+    Returns ``(is_cleanly_mergeable, merged_track_labels, conflicting_track_labels)``.
+    """
+    van_arc = parse_bars(base_raw)
+    crc_owners: Dict[int, List[str]] = {}
+    crc_names: Dict[int, str] = {}
+    crc_payloads: Dict[int, List[Tuple[bytes, Optional[bytes]]]] = {}
+
+    for mod_name, raw in mod_blobs:
+        mod_arc = parse_bars(raw)
+        changed = bars_changed_entries(van_arc, mod_arc)
+        for crc, tname in changed.items():
+            ent = mod_arc.entries[crc]
+            crc_owners.setdefault(crc, []).append(mod_name)
+            crc_names[crc] = tname
+            crc_payloads.setdefault(crc, []).append((ent.amta, ent.asset))
+
+    merged_labels: List[str] = []
+    conflict_labels: List[str] = []
+    for crc, owners in crc_owners.items():
+        tname = crc_names[crc]
+        if len(owners) > 1:
+            # Identical edits by two mods do not actually conflict.
+            unique_payloads = set(crc_payloads[crc])
+            if len(unique_payloads) > 1:
+                conflict_labels.append(f"{tname} ({' vs '.join(owners)})")
+                continue
+        merged_labels.append(f"{tname} ({owners[-1]})")
+
+    return (len(conflict_labels) == 0), merged_labels, conflict_labels
+
+
+def merge_bars_files(
+    base_p: str,
+    mod_sources: List[Tuple[str, str]],
+    out_p: str,
+    codecs: CodecBundle,
+) -> Tuple[int, int, List[str], List[str]]:
+    """3-way merge multiple mods' BARS files against vanilla ``base_p``.
+
+    Returns ``(merged_size, vanilla_size, applied_tracks, overwritten_conflicts)``.
+    """
+    base_raw, cctx = read_bars_raw(base_p, codecs)
+    van_arc = parse_bars(base_raw)
+    merged_entries: Dict[int, BarsEntry] = dict(van_arc.entries)
+
+    touched_by: Dict[int, Tuple[str, BarsEntry]] = {}
+    applied_tracks: List[str] = []
+    conflicts: List[str] = []
+
+    for mod_name, mod_p in mod_sources:
+        mod_raw, _ = read_bars_raw(mod_p, codecs)
+        mod_arc = parse_bars(mod_raw)
+        changed = bars_changed_entries(van_arc, mod_arc)
+        for crc, tname in changed.items():
+            ent = mod_arc.entries[crc]
+            if crc in touched_by:
+                prev_mod, prev_ent = touched_by[crc]
+                if prev_ent.amta != ent.amta or prev_ent.asset != ent.asset:
+                    conflicts.append(f"{tname}: {mod_name} overwrote {prev_mod}")
+            touched_by[crc] = (mod_name, ent)
+            merged_entries[crc] = ent
+            applied_tracks.append(f"{tname} [{mod_name}]")
+
+    merged_raw = build_bars(BarsArchive(version=van_arc.version, bom=van_arc.bom, entries=merged_entries))
+    write_maybe_zstd(out_p, merged_raw, cctx, codecs)
+
+    return len(merged_raw), len(base_raw), applied_tracks, conflicts
+
+
+def merge_restbl_from_mod(mod_romfs: str, t_src, t_dst, codecs: CodecBundle) -> int:
+    """Copy higher RESTBL allocation entries from ``t_src`` into ``t_dst`` for every asset shipped in ``mod_romfs``."""
+    count = 0
+    for root, _, files in os.walk(mod_romfs):
+        for filename in files:
+            full_path = os.path.join(root, filename)
+            # RESTBL canonical keys always use forward slashes even on Windows.
+            rel_path = os.path.relpath(full_path, mod_romfs).replace("\\", "/")
+            if "ResourceSizeTable" in rel_path or rel_path.startswith("Mals/"):
+                continue
+
+            canon_paths = [rel_path[:-3] if rel_path.endswith(".zs") else rel_path]
+            low = rel_path.lower()
+            if low.endswith((".pack.zs", ".sarc.zs", ".blarc.zs", ".pack", ".sarc", ".blarc")):
+                sarc_data, _ = read_maybe_zstd(full_path, codecs)
+                canon_paths.extend(
+                    f.name[:-3] if f.name.endswith(".zs") else f.name
+                    for f in oead.Sarc(sarc_data).get_files()
+                )
+
+            for cp in canon_paths:
+                size = t_src.get_size(cp)
+                if size is not None:
+                    cur = t_dst.get_size(cp)
+                    if cur is None or size > cur:
+                        t_dst.set_size(cp, size)
+                        count += 1
+    return count
+
+
+def merge_blarc_layers(
+    base_p: str,
+    ui_paths: List[str],
+    rando_p: Optional[str],
+    out_p: str,
+    codecs: CodecBundle,
+) -> Tuple[int, int, int]:
+    """Stack 1+ UI ``.blarc``/``.blarc.zs`` mods in load order and splice Randomizer edits on top."""
+    base_raw, cctx = read_maybe_zstd(base_p, codecs)
+    base_map = {f.name: bytes(f.data) for f in oead.Sarc(base_raw).get_files()}
+
+    all_layers = [p for p in ui_paths if p and os.path.isfile(p)]
+    if rando_p and os.path.isfile(rando_p):
+        all_layers.append(rando_p)
+    if not all_layers:
+        write_maybe_zstd(out_p, base_raw, cctx, codecs)
+        return len(base_raw), len(base_raw), 0
+
+    cur_raw, _ = read_maybe_zstd(all_layers[0], codecs)
+    max_in = max(len(base_raw), len(cur_raw))
+    spliced_bytes = 0
+
+    for next_p in all_layers[1:]:
+        next_raw, _ = read_maybe_zstd(next_p, codecs)
+        max_in = max(max_in, len(next_raw))
+        cur_sarc = oead.Sarc(cur_raw)
+        cur_map = {f.name: bytes(f.data) for f in cur_sarc.get_files()}
+        writer = oead.SarcWriter.from_sarc(cur_sarc)
+
+        for f in oead.Sarc(next_raw).get_files():
+            n_data = bytes(f.data)
+            b_data = base_map.get(f.name)
+            if n_data == b_data:
+                continue
+            c_data = cur_map.get(f.name)
+            if b_data is not None and c_data is not None and c_data != b_data:
+                merged_sub, applied = splice_non_overlapping_diffs(b_data, c_data, n_data)
+                writer.files[f.name] = merged_sub
+                spliced_bytes += applied
+            else:
+                writer.files[f.name] = n_data
+
+        _, out_sarc = writer.write()
+        cur_raw = bytes(out_sarc)
+
+    write_maybe_zstd(out_p, cur_raw, cctx, codecs)
+    return len(cur_raw), max_in, spliced_bytes
+
+
+def merge_bntx_layers(
+    base_p: str,
+    ui_paths: List[str],
+    rando_p: Optional[str],
+    out_p: str,
+    codecs: CodecBundle,
+    prefer_rando_logo: bool = False,
+) -> Tuple[int, List[str]]:
+    """Stack 1+ UI ``.bntx``/``.bntx.zs`` texture archives in load order and apply Randomizer textures."""
+    base_raw, cctx = read_maybe_zstd(base_p, codecs)
+    b_tex = parse_bntx(base_raw)
+
+    valid_ui = [p for p in ui_paths if p and os.path.isfile(p)]
+    if not valid_ui:
+        src_raw = read_maybe_zstd(rando_p, codecs)[0] if (rando_p and os.path.isfile(rando_p)) else base_raw
+        write_maybe_zstd(out_p, src_raw, cctx, codecs)
+        return len(src_raw), []
+
+    first_raw, _ = read_maybe_zstd(valid_ui[0], codecs)
+    out = bytearray(first_raw)
+    out_tex = parse_bntx(first_raw)
+    ui_modified: set[str] = set()
+
+    for name, (o_off, o_sz, _hdr) in out_tex.items():
+        b_info = b_tex.get(name)
+        if not (b_info and base_raw[b_info[0] : b_info[0] + b_info[1]] == first_raw[o_off : o_off + o_sz]):
+            ui_modified.add(name)
+
+    for next_p in valid_ui[1:]:
+        n_raw, _ = read_maybe_zstd(next_p, codecs)
+        n_tex = parse_bntx(n_raw)
+        for name, (n_off, n_sz, n_hdr) in n_tex.items():
+            n_px = n_raw[n_off : n_off + n_sz]
+            b_info = b_tex.get(name)
+            if b_info and base_raw[b_info[0] : b_info[0] + b_info[1]] == n_px:
+                continue
+            o_info = out_tex.get(name)
+            if o_info and o_info[1] == n_sz and o_info[2] == n_hdr:
+                out[o_info[0] : o_info[0] + n_sz] = n_px
+                ui_modified.add(name)
+
+    patched: List[str] = []
+    if rando_p and os.path.isfile(rando_p):
+        r_raw, _ = read_maybe_zstd(rando_p, codecs)
+        r_tex = parse_bntx(r_raw)
+        for name, (r_off, r_sz, r_hdr) in r_tex.items():
+            r_px = r_raw[r_off : r_off + r_sz]
+            b_info = b_tex.get(name)
+            if b_info and base_raw[b_info[0] : b_info[0] + b_info[1]] == r_px:
+                continue
+            o_info = out_tex.get(name)
+            if not o_info or o_info[1] != r_sz or o_info[2] != r_hdr:
+                continue
+            if name not in ui_modified or prefer_rando_logo:
+                out[o_info[0] : o_info[0] + r_sz] = r_px
+                patched.append(name)
+
+    out_bytes = bytes(out)
+    write_maybe_zstd(out_p, out_bytes, cctx, codecs)
+    return len(out_bytes), patched

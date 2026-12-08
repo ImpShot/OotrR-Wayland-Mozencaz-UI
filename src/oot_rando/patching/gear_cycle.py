@@ -297,4 +297,3 @@ def patch_counter(raw):
     if len(check) != len(document['Nodes']) or false != [document['Nodes'][HOLD_R_NODE]['Plugs']['Child'][1]['Node Index']]:
         raise ValueError('Quick gear switching not written as expected.')
     return result
-

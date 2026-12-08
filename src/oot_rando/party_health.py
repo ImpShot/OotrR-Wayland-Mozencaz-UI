@@ -1,4 +1,5 @@
 """Seed/party health diagnostics and non-destructive preflight checks for mods/ operations."""
+import json
 import logging
 import os
 from pathlib import Path
@@ -93,7 +94,7 @@ def preflight_mods_operation(
     }
 
 
-def check_party_health(library, ident):
+def check_party_health(library, ident, *, stage_root=None):
     """Inspect a party bundle, manifest, checks, saves, archived merge, and live mods state."""
     checks = []
 
@@ -172,6 +173,26 @@ def check_party_health(library, ident):
             else:
                 add("ok", "saves_empty", "Archived save folder exists (not started yet).")
 
+    arch_root = library.folder(ident) / "midna_merged"
+    arch_merged = arch_root / "Merged_Zelda_Rando"
+    arch_meta = arch_root / "meta.json"
+    if arch_merged.is_dir():
+        try:
+            meta = json.loads(arch_meta.read_text(encoding="utf-8")) if arch_meta.is_file() else {}
+            if meta.get("seed_id") == party.get("seed_id"):
+                add("ok", "archived_merge", "Archived Merged_Zelda_Rando ready for auto-restore.")
+            else:
+                add("warn", "archived_merge_stale", "Archived Merged_Zelda_Rando seed_id does not match party.")
+        except Exception:
+            add("warn", "archived_merge_corrupt", "Archived Merged_Zelda_Rando metadata is unreadable.")
+
+    if stage_root is not None:
+        sr = Path(stage_root)
+        if sr.is_dir():
+            leftover = [p.name for p in sr.iterdir() if p.is_dir() and not p.name.startswith(".")]
+            if leftover:
+                add("warn", "staged_leftovers", "Staged mods awaiting re-merge: " + ", ".join(sorted(leftover)))
+
     ok = not any(c["level"] == "error" for c in checks)
     return {
         "ok": ok,
@@ -180,3 +201,122 @@ def check_party_health(library, ident):
         "active": active,
         "checks": checks,
     }
+
+
+_PLAIN_CHECK_EXPLANATIONS = {
+    "party_meta": (
+        "Could not read this adventure's saved metadata.",
+        "Check that the My Games library folder is still accessible on disk.",
+    ),
+    "seed_missing": (
+        "The stored randomizer seed backup for this adventure is missing.",
+        "Re-import the seed folder or regenerate this adventure from Home / New seed.",
+    ),
+    "seed_mismatch": (
+        "The stored seed files do not match this adventure's ID.",
+        "Activate another adventure or re-import the matching seed folder.",
+    ),
+    "manifest_invalid": (
+        "The seed's manifest.json file could not be read.",
+        "Regenerate the seed so a clean manifest is written.",
+    ),
+    "manifest": ("Seed files and randomizer rules are intact.", ""),
+    "tracking_file": ("Location tracker data is ready.", ""),
+    "checks_file": ("Location check list is ready.", ""),
+    "checks_missing": (
+        "Tracker location file is missing from this seed backup.",
+        "The game will still run, or you can regenerate the seed to restore live tracking.",
+    ),
+    "mods_missing": (
+        "The game's mods folder could not be found at its previous location.",
+        "Open Setup and re-select your Longshot or emulator mods folder.",
+    ),
+    "mods_readonly": (
+        "The game's mods folder is read-only or locked by another program.",
+        "Close the game and check folder permissions.",
+    ),
+    "mods_dir": ("Game mods folder is reachable and writable.", ""),
+    "live_merged": ("Installed in game mods/ (merged with Midna's Devotion).", ""),
+    "live_seed": ("Installed in game mods/ and ready to launch.", ""),
+    "live_missing": (
+        "This adventure is marked Active, but its seed folder is not currently inside mods/.",
+        "Click Park, then Activate again (or click MERGE NOW in Midna's Devotion) to put it back.",
+    ),
+    "path_length": (
+        "One of your game or save folder paths is very deep and close to Windows path limits.",
+        "Move your Longshot folder closer to the drive root (for example C:/Games/Longshot) or enable Windows Long Paths.",
+    ),
+    "saves_missing": (
+        "Save folder was not found yet.",
+        "Launch the game once and save after the opening cutscene so the folder is created.",
+    ),
+    "saves_present": ("Save progress files are present and linked.", ""),
+    "saves_snapshot_only": (
+        "The live save folder is currently empty, though your backup snapshot still has saves.",
+        "Park and Activate this adventure again to restore its backed-up save files.",
+    ),
+    "saves_empty": ("Save folder is ready (no in-game save written yet).", ""),
+    "archived_merge": ("Saved Midna's Devotion mod merge is ready for automatic restore.", ""),
+    "archived_merge_stale": (
+        "An older Midna mod merge was saved from a previous seed.",
+        "Open Midna's Devotion and click MERGE NOW to refresh your mods for this seed.",
+    ),
+    "archived_merge_corrupt": (
+        "The saved Midna mod merge metadata could not be read.",
+        "Open Midna's Devotion and click MERGE NOW to rebuild cleanly.",
+    ),
+    "staged_leftovers": (
+        "Extra mods were temporarily parked during seed setup and are waiting to be re-merged.",
+        "Open Midna's Devotion and click MERGE NOW before starting the game.",
+    ),
+}
+
+
+def format_party_health_plain(report: dict) -> tuple[str, str]:
+    nl = chr(10)
+    party_name = str(report.get("name") or "Adventure").strip()
+    is_active = bool(report.get("active"))
+    checks = list(report.get("checks") or [])
+
+    errors = [c for c in checks if c.get("level") == "error"]
+    warns = [c for c in checks if c.get("level") == "warn"]
+    oks = [c for c in checks if c.get("level") == "ok"]
+
+    if errors:
+        title = "Adventure Check — Needs Attention"
+        headline = f"{party_name}: {len(errors)} problem(s) need to be fixed before playing."
+    elif warns:
+        title = "Adventure Check — Playable with Notes"
+        headline = f"{party_name}: playable, with {len(warns)} helpful note(s) below."
+    else:
+        title = "Adventure Check — Healthy & Ready"
+        state_lbl = "currently installed and ready to play" if is_active else "safely stored and ready whenever you activate it"
+        headline = f"{party_name} is {state_lbl}."
+
+    sections = [headline]
+
+    if errors or warns:
+        issue_lines = []
+        for item in errors + warns:
+            code = str(item.get("code") or "")
+            raw_msg = str(item.get("message") or "")
+            icon = "✕" if item.get("level") == "error" else "⚠"
+            friendly, fix_tip = _PLAIN_CHECK_EXPLANATIONS.get(code, (raw_msg, ""))
+            line = f"{icon} {friendly}"
+            if code in ("staged_leftovers", "path_length") and raw_msg:
+                line += f" ({raw_msg})"
+            if fix_tip:
+                line += f"{nl}   How to fix: {fix_tip}"
+            issue_lines.append(line)
+        sections.append("What to check:" + nl + nl.join(issue_lines))
+
+    if oks:
+        ok_lines = []
+        for item in oks:
+            code = str(item.get("code") or "")
+            raw_msg = str(item.get("message") or "")
+            friendly, _ = _PLAIN_CHECK_EXPLANATIONS.get(code, (raw_msg, ""))
+            ok_lines.append(f"✓ {friendly}")
+        sections.append("Verified:" + nl + nl.join(ok_lines))
+
+    return title, (nl + nl).join(sections)
