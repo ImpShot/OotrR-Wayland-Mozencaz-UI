@@ -54,16 +54,18 @@ class MinigameRewards(unittest.TestCase):
         source = self.read(m.BOWLING_FLOW)
         raw, report = m.bowling_all_prizes(source)
         events = self.chart(raw)
-        self.assertEqual(self.follow(events, 'Event309'), ['Event309', 'Event76'])
+        # First win starts at First Prize (Event76 -> Event304/Event306) -> Second Prize (Event143) -> Bombchus (Event309) -> Event93
+        self.assertEqual(events['Event73'].data.cases[1].v.name, 'Event76')
         self.assertEqual({c.v.name for c in events['Event76'].data.cases.values()}, {'Event304', 'Event306'})
-        self.assertEqual(self.follow(events, 'Event304')[:3], ['Event304', 'Event143', 'Event93'])
-        self.assertEqual(self.follow(events, 'Event306')[:3], ['Event306', 'Event143', 'Event93'])
-        self.assertEqual(self.follow(events, 'Event143')[:2], ['Event143', 'Event93'])
+        self.assertEqual(self.follow(events, 'Event304')[:4], ['Event304', 'Event143', 'Event309', 'Event93'])
+        self.assertEqual(self.follow(events, 'Event306')[:4], ['Event306', 'Event143', 'Event309', 'Event93'])
+        self.assertEqual(self.follow(events, 'Event143')[:3], ['Event143', 'Event309', 'Event93'])
+        self.assertEqual(self.follow(events, 'Event309')[:2], ['Event309', 'Event93'])
         self.assertEqual(self.follow(events, 'Event89'),
                          ['Event89', 'RandoBowlingClearSecond', 'RandoBowlingClearThird', 'Event92'])
         for name, flag in (('RandoBowlingClearSecond', m.BOWLING_FLAGS[1]), ('RandoBowlingClearThird', m.BOWLING_FLAGS[2])):
             self.assertEqual(events[name].data.params.data, {'GameDataName': flag, 'Index': -1, 'Value': True})
-        self.assertEqual(report['chain'], ['Event309', 'Event76', 'Event143'])
+        self.assertEqual(report['chain'], ['Event76', 'Event143', 'Event309'])
         self.check_kept(source, raw)
         with self.assertRaises(ValueError):    # never applied twice
             m.bowling_all_prizes(raw)
@@ -100,11 +102,11 @@ class MinigameRewards(unittest.TestCase):
                                                     'Event143': 'RandoTest_Heart'})
         raw, _ = m.bowling_all_prizes(marked)
         events = self.chart(raw)
-        self.assertEqual(self.follow(events, 'Event304')[:4],
-                         ['Event304', 'RandoCollected_Event304', 'Event143', 'RandoCollected_Event143'])
+        self.assertEqual(self.follow(events, 'Event304')[:5],
+                         ['Event304', 'RandoCollected_Event304', 'Event143', 'RandoCollected_Event143', 'Event309'])
         self.assertEqual(self.follow(events, 'Event306')[:3],
                          ['Event306', 'RandoCollected_Event306', 'Event143'])
-        self.assertIn('Event93', self.follow(events, 'Event143'))    # still ends in the clear count
+        self.assertIn('Event93', self.follow(events, 'Event143'))    # still ends in the clear count via Event309
 
     def test_registered_as_story_fixes(self):
         keys = {key: path for path, key, _ in story_fixes.flow_fixes(story_fixes.escape_stones({}))}

@@ -47,7 +47,15 @@ class Units(unittest.TestCase):
         self.assertEqual((entry['kind'], entry['ap'], entry['vanilla']),
                          ('exact', [LOCATION], 'Piece of Heart'))
         self.assertNotIn(LOCATION, unmatched)
-        context = full_randomizer.prepare(data, rando_options.defaults(),
+        # When NPC gifts and minigames are vanilla (default), the Treasure Chest Game keeps its Piece of Heart.
+        self.assertNotIn(GID, full_randomizer.prepare(
+            data, rando_options.defaults(), {GID: [prize_variant()]}, [], 'prize').shuffled)
+        # Legacy seeds that already placed an item at GID remain replay-compatible.
+        self.assertIn(GID, full_randomizer.prepare(
+            data, rando_options.defaults(), {GID: [prize_variant()]}, [], 'prize', forced={GID}).shuffled)
+
+        enabled_opts = dict(rando_options.defaults(), shuffle_npc_gifts=True)
+        context = full_randomizer.prepare(data, enabled_opts,
                                           {GID: [prize_variant()]}, [], 'prize')
         self.assertIn(GID, context.shuffled)
         self.assertEqual(context.pool.count('Piece of Heart'), 1)
@@ -58,7 +66,7 @@ class Units(unittest.TestCase):
         inventory['Lens of Truth'] = 1
         state, _, _ = context.logic.sweep({}, context.logic.new_state(inventory))
         self.assertTrue(context.logic.accessible(state, LOCATION))
-        off = dict(rando_options.defaults(), shuffle_chests=False)
+        off = dict(enabled_opts, shuffle_chests=False)
         self.assertNotIn(GID, full_randomizer.prepare(
             data, off, {GID: [prize_variant()]}, [], 'prize').shuffled)
 

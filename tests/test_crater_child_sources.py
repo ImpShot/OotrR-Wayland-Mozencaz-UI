@@ -24,7 +24,9 @@ class CraterChildSources(unittest.TestCase):
         state, collected, _ = logic.sweep(vanilla_placements(data, logic), logic.new_state(items))
         self.assertNotIn('DMC GS Crate', collected)
         self.assertNotIn('DMC GS Bean Patch', collected)
-        self.assertNotIn('DMC Deku Scrub', collected)
+        # DMC Deku Scrub sits at the entrance ladder below Death Mountain Summit and is reachable
+        # directly by Child Link without entering any excluded child DMC region.
+        self.assertIn('DMC Deku Scrub', collected)
         self.assertFalse([r for r in state.reached['child'] if r.startswith('DMC ')])
         self.assertIn('DMC Upper Nearby', state.reached['adult'])
         self.assertIn('DMC Wall Freestanding PoH', collected)
