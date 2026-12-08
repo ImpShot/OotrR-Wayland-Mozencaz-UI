@@ -291,7 +291,8 @@ class Settings:
             if f.name in ('pool', 'excluded_checks'):
                 value = sorted(value)
             elif f.name == 'categories':
-                value = {name: value.get(name, False) for name in sorted(CATEGORIES)}
+                value = {name: value.get(name, False) for name in sorted(CATEGORIES)
+                         if name != 'signs' or value.get(name, False)}
             elif f.name == 'full':
                 value = dict(sorted(rando_options.recorded(rando_options.validate(value)).items()))
             recorded[f.name] = value
