@@ -46,21 +46,29 @@ def _same_path(a, b):
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def _is_linked_entry(entry):
+    try:
+        attributes = getattr(entry.lstat(), 'st_file_attributes', 0)
+        return entry.is_symlink() or bool(attributes & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0))
+    except FileNotFoundError:
+        return False
+
+
+def _plain_ancestors(path):
+    """Ensure ``path`` and all its parent directories are real directories (not symlinks/junctions)."""
+    p = Path(path)
+    for entry in (p, *p.parents):
+        if _is_linked_entry(entry):
+            raise ValueError('Linked folders cannot be used for parties: ' + str(entry))
+
+
 def _plain_tree(path):
     """Do not follow symlinks/junctions while copying or exchanging user files."""
     path = Path(path)
-    def linked(entry):
-        try:
-            attributes = getattr(entry.lstat(), 'st_file_attributes', 0)
-            return entry.is_symlink() or bool(attributes & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0))
-        except FileNotFoundError:
-            return False
-    for entry in (path, *path.parents):
-        if linked(entry):
-            raise ValueError('Linked folders cannot be used for parties: ' + str(entry))
+    _plain_ancestors(path)
     if path.exists():
         for entry in path.rglob('*'):
-            if linked(entry):
+            if _is_linked_entry(entry):
                 raise ValueError('Linked files cannot be used for parties: ' + str(entry))
 
 
@@ -128,6 +136,7 @@ def _operation(function):
                 finally:
                     self._lock_depth = 0
                     if os.name == 'nt':
+                        handle.seek(0)
                         msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
                     else:
                         fcntl.flock(handle, fcntl.LOCK_UN)
@@ -205,7 +214,7 @@ class PartyLibrary:
 
     def _targets(self, mods, saves):
         from oot_rando.path_safety import SAVE_ACCOUNT_HEADROOM, SEED_ROMFS_HEADROOM, validate_path_headroom
-        _plain_tree(mods)
+        _plain_ancestors(mods)
         mods = validate_mod_directory(mods)
         saves = validate_save_root(saves)
         validate_path_headroom(mods, max_relative_len=SEED_ROMFS_HEADROOM, label="Mods folder")
@@ -290,7 +299,12 @@ class PartyLibrary:
                 copy_verified(Path(saves), destination / 'save')
             else:
                 (destination / 'save').mkdir()
-            _write(destination / 'snapshot.json', {'version': 1, 'saves': _hashes(destination / 'save')})
+            snap_doc = {'version': 1, 'saves': _hashes(destination / 'save')}
+            ms_dir = _modstore_account_dir(saves) if saves is not None else None
+            if ms_dir is not None and ms_dir.is_dir():
+                copy_verified(ms_dir, destination / 'modstore')
+                snap_doc['modstore'] = _hashes(destination / 'modstore')
+            _write(destination / 'snapshot.json', snap_doc)
             updated = dict(party, revision=revision, seed_id=manifest['seed_id'],
                            updated=datetime.now(timezone.utc).isoformat())
             _write(self.folder(party['id']) / 'party.json', updated)
@@ -500,10 +514,14 @@ class PartyLibrary:
             replacements[out_mods / outgoing['mod_name']] = None
         if out_saves.exists():
             replacements[out_saves] = None
+        out_ms = _modstore_account_dir(out_saves)
+        if out_ms is not None and out_ms.exists():
+            replacements[out_ms] = None
         if replacements:
             self._install(replacements, None)
         else:
             _write(self.index_path, {'version': 1, 'active': None, 'transaction': uuid.uuid4().hex})
+        _sync_party_mod_in_profile(out_mods, outgoing['mod_name'], party_name=outgoing['name'], enabled=False)
         _clear_sibling_save_work_slots(out_saves)
         return outgoing
 
@@ -533,6 +551,9 @@ class PartyLibrary:
         if (integrity.get('version') != 1 or not (incoming / 'save').is_dir()
                 or _hashes(incoming / 'save') != integrity.get('saves')):
             raise ValueError('The stored saves are incomplete or modified. Restore the previous snapshot before switching.')
+        if 'modstore' in integrity:
+            if not (incoming / 'modstore').is_dir() or _hashes(incoming / 'modstore') != integrity.get('modstore'):
+                raise ValueError('The stored mod save data is incomplete or modified. Restore the previous snapshot before switching.')
         outgoing = self.get(self.active_id) if self.active_id else None
         owned_mod = Path(outgoing['mods']) / outgoing['mod_name'] if outgoing else None
         if mods.exists():
@@ -568,54 +589,72 @@ class PartyLibrary:
                 replacements[Path(outgoing['mods']) / outgoing['mod_name']] = None
             if Path(outgoing['saves']).exists():
                 replacements[Path(outgoing['saves'])] = None
+            out_ms = _modstore_account_dir(Path(outgoing['saves']))
+            if out_ms is not None and out_ms.exists():
+                replacements[out_ms] = None
         replacements[mods / target['mod_name']] = incoming / 'seed'
         replacements[saves] = incoming / 'save'
+        in_ms = _modstore_account_dir(saves)
+        if in_ms is not None:
+            if (incoming / 'modstore').is_dir():
+                replacements[in_ms] = incoming / 'modstore'
+            elif in_ms.exists():
+                replacements[in_ms] = None
         paths = list(replacements)
         if any(a in b.parents or b in a.parents for i, a in enumerate(paths) for b in paths[i + 1:]):
             raise ValueError('Party destinations overlap. Choose separate save accounts and mods folders.')
         if (mods / target['mod_name']).exists() and mods / target['mod_name'] != owned_mod:
             raise ValueError('The target mod folder already exists and is not managed by this party.')
         self._install(replacements, ident)
+        if outgoing and not outgoing_mods_missing and Path(outgoing['mods']) != mods:
+            _sync_party_mod_in_profile(Path(outgoing['mods']), outgoing['mod_name'], party_name=outgoing['name'], enabled=False)
+        _sync_party_mod_in_profile(mods, target['mod_name'], party_name=target['name'], enabled=True)
         return target
 
     def _install(self, replacements, ident):
         """Write intent before renames; library.json is the commit point."""
+        import contextlib
         transaction = uuid.uuid4().hex
         operations = []
-        try:
-            for destination, source in replacements.items():
-                _plain_tree(destination)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                stage = destination.with_name('.party-stage-' + uuid.uuid4().hex)
-                backup = destination.with_name('.party-backup-' + uuid.uuid4().hex)
-                operations.append({'destination': str(destination), 'stage': str(stage),
-                                   'backup': str(backup), 'had_original': destination.exists(), 'prepared': False})
-            # Persist intent before staging too: a crash while copying must not leave
-            # an orphan mod which would later conflict with every seed installation.
-            journal = {'id': transaction, 'operations': operations}
-            _write(self.journal, journal)
-            for op, source in zip(operations, replacements.values()):
-                if source is not None:
-                    copy_verified(source, Path(op['stage']))
-                    op['prepared'] = True
-                    _write(self.journal, journal)
-            self._closed()
-            for op in operations:
-                destination, stage, backup = (Path(op[key]) for key in ('destination', 'stage', 'backup'))
-                if op['had_original']:
-                    destination.rename(backup)
-                if stage.exists():
-                    stage.rename(destination)
-            _write(self.index_path, {'version': 1, 'active': ident, 'transaction': transaction})
-        except Exception:
-            if self.journal.exists():
-                self.recover()
-            else:
+        lock_owners = _collect_save_lock_owners(replacements.keys())
+        with contextlib.ExitStack() as lock_stack:
+            from oot_rando.longshot_v4 import save_transfer_lock
+            for owner_dir in lock_owners:
+                lock_stack.enter_context(save_transfer_lock(owner_dir))
+            try:
+                for destination, source in replacements.items():
+                    _plain_tree(destination)
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    stage = destination.with_name('.party-stage-' + uuid.uuid4().hex)
+                    backup = destination.with_name('.party-backup-' + uuid.uuid4().hex)
+                    operations.append({'destination': str(destination), 'stage': str(stage),
+                                       'backup': str(backup), 'had_original': destination.exists(), 'prepared': False})
+                # Persist intent before staging too: a crash while copying must not leave
+                # an orphan mod which would later conflict with every seed installation.
+                journal = {'id': transaction, 'operations': operations}
+                _write(self.journal, journal)
+                for op, source in zip(operations, replacements.values()):
+                    if source is not None:
+                        copy_verified(source, Path(op['stage']))
+                        op['prepared'] = True
+                        _write(self.journal, journal)
+                self._closed()
                 for op in operations:
-                    stage = Path(op['stage'])
+                    destination, stage, backup = (Path(op[key]) for key in ('destination', 'stage', 'backup'))
+                    if op['had_original']:
+                        destination.rename(backup)
                     if stage.exists():
-                        shutil.rmtree(stage)
-            raise
+                        stage.rename(destination)
+                _write(self.index_path, {'version': 1, 'active': ident, 'transaction': transaction})
+            except Exception:
+                if self.journal.exists():
+                    self.recover()
+                else:
+                    for op in operations:
+                        stage = Path(op['stage'])
+                        if stage.exists():
+                            shutil.rmtree(stage)
+                raise
         self.recover()
 
     @_operation
@@ -626,8 +665,13 @@ class PartyLibrary:
         self._closed()
         journal = json.loads(self.journal.read_text(encoding='utf-8'))
         committed = self.index().get('transaction') == journal['id']
-        allowed = {path for party in self.list() for path in
-                   (Path(party['mods']) / party['mod_name'], Path(party['saves']))}
+        allowed = set()
+        for party in self.list():
+            allowed.add(Path(party['mods']) / party['mod_name'])
+            allowed.add(Path(party['saves']))
+            ms_allowed = _modstore_account_dir(Path(party['saves']))
+            if ms_allowed is not None:
+                allowed.add(ms_allowed)
         for op in journal['operations']:
             destination = Path(op['destination'])
             if destination not in allowed:
@@ -692,4 +736,63 @@ def _clear_sibling_save_work_slots(saves_path):
                 shutil.rmtree(child, ignore_errors=True)
     except OSError:
         pass
+
+
+def _modstore_account_dir(saves_path):
+    """Return Longshot 4.0.0's per-save script storage dir ``<saves>/modstore/save/<uid>`` for ``<saves>/save/<uid>``."""
+    if saves_path is None:
+        return None
+    p = normalize_save_account_path(saves_path)
+    if not p.name or p.name.startswith("slot_") or p.parent.name.lower() != "save":
+        return None
+    if any(anc.name.lower() == "nand" for anc in p.parents):
+        return None
+    return p.parent.parent / "modstore" / "save" / p.name
+
+
+def _collect_save_lock_owners(paths):
+    """Collect unique Longshot profile/save owner directories needing ``.longshot-save-transfer.lock``."""
+    from oot_rando.longshot_v4 import resolve_save_lock_owner_dir
+    owners = []
+    seen = set()
+    for raw in paths:
+        p = Path(raw)
+        anc_names = {a.name.lower() for a in (p, *p.parents)}
+        if not (anc_names & {"saves", "save", "save-work", "modstore"}):
+            continue
+        if "nand" in anc_names:
+            continue
+        owner = resolve_save_lock_owner_dir(p)
+        key = os.path.normcase(str(owner))
+        if key not in seen:
+            seen.add(key)
+            owners.append(owner)
+    return owners
+
+
+def _sync_party_mod_in_profile(mods_dir, mod_folder_name, *, party_name="", enabled=True):
+    """Keep ``mod.toml`` and ``<profile>/profile.json['mods']`` synchronized when Parties swaps seeds."""
+    import contextlib
+    from oot_rando.longshot_v4 import (
+        MIDNA_COMPAT_OVERLAY_FOLDER,
+        make_mod_id,
+        register_single_mod_in_profile,
+    )
+    mdir = Path(mods_dir)
+    if not mdir.is_dir():
+        return
+    has_thin_overlay = (mdir / MIDNA_COMPAT_OVERLAY_FOLDER / "mod.toml").is_file()
+    order = "normal" if has_thin_overlay else "last"
+    display = f"OoT Randomizer ({party_name})" if party_name else mod_folder_name
+    with contextlib.suppress(Exception):
+        register_single_mod_in_profile(
+            mdir,
+            mod_folder_name,
+            mod_id=make_mod_id(mod_folder_name, owner="local"),
+            name=display,
+            order=order,
+            enabled=enabled,
+            disable_other_seeds=enabled,
+        )
+
 

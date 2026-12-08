@@ -11,30 +11,64 @@ import os
 import re
 from pathlib import Path
 
-KNOWN_EXES = ('hookshot.exe', 'longshot.exe', 'impshot.exe')
-KNOWN_NAMES = tuple(Path(exe).stem for exe in KNOWN_EXES)   # native Linux builds: no '.exe'
+KNOWN_EXES = ('longshot-game.exe', 'longshot.exe', 'hookshot.exe', 'impshot.exe')
+KNOWN_NAMES = (
+    'longshot-game',
+    'longshot',
+    'hookshot',
+    'impshot',
+    'longshot.x86_64',
+)   # native Linux builds (both original bin/longshot and split Longshot.x86_64 + builds/<id>/longshot-game)
 DEFAULT_OPTIONS = 'hookshot_options.ini'
 
 
 def is_port_folder(folder):
-    """True when ``folder`` holds a built port: ``image.bin`` and ``romfs/``."""
+    """True when ``folder`` holds a built port: ``image.bin`` + ``romfs/``, ``data/image.bin``, or Longshot's ``longshot_build.json`` / ``builds/`` layout."""
     if not folder:
         return False
     folder = Path(folder)
     try:
-        return (folder / 'image.bin').is_file() and (folder / 'romfs').is_dir()
+        if (folder / 'image.bin').is_file() and (folder / 'romfs').is_dir():
+            return True
+        if (folder / 'data' / 'image.bin').is_file():
+            return True
+        if (folder / 'longshot_build.json').is_file():
+            return True
+        if (folder / 'builds').is_dir() and any(
+            (folder / marker).is_file()
+            for marker in ('version.json', 'longshot_release.json', 'source.json')
+        ):
+            return True
+        return False
     except OSError:
         return False
 
 
-EXE_FOLDERS = ('.', 'bin')   # where a port keeps its exe, relative to the game folder
+# Check built game output locations (both legacy builds/<id>/bin/longshot and split builds/<id>/longshot-game,
+# then standalone bin/longshot) BEFORE '.' so a root supervisor (Longshot.exe / Longshot.x86_64) or shell
+# launcher script (./longshot) never shadows the actual game executable.
+EXE_FOLDERS = ('builds/default/bin', 'builds/default', 'bin', '.')
+
+
+def _exe_places(folder):
+    folder = Path(folder)
+    places = [folder / 'builds' / 'default' / 'bin', folder / 'builds' / 'default']
+    builds_dir = folder / 'builds'
+    try:
+        if builds_dir.is_dir():
+            for sub in sorted(p for p in builds_dir.iterdir() if p.is_dir() and p.name != 'default'):
+                places.append(sub / 'bin')
+                places.append(sub)
+    except OSError:
+        pass
+    places.extend((folder / 'bin', folder))
+    return places
 
 
 def port_exe(folder):
-    """The game exe of a port folder (or its ``bin/``): a known name first (Windows, then native
-    Linux), else the first other ``*.exe``."""
-    folder = Path(folder)
-    places = [folder / sub for sub in EXE_FOLDERS]
+    """The game exe of a port folder (its ``builds/<variant>/[bin/]``, ``bin/``, or root): a known
+    game binary first (Windows, then native Linux), else the first other ``*.exe``."""
+    places = _exe_places(folder)
     for place in places:
         for name in KNOWN_EXES + KNOWN_NAMES:
             if (place / name).is_file():
@@ -50,11 +84,18 @@ def port_exe(folder):
 
 
 def game_folder(image_path):
-    """The port folder of a running exe: its own folder, or the one above ``bin/``; else None."""
+    """The port folder of a running exe: its own folder, above ``bin/``, or above ``builds/<variant>/[bin/]``; else None."""
     if not image_path:
         return None
     parent = Path(image_path).parent
-    for folder in (parent, parent.parent if parent.name.lower() == 'bin' else None):
+    candidates = [parent]
+    if parent.name.lower() == 'bin':
+        candidates.append(parent.parent)
+        if parent.parent.parent.name.lower() == 'builds':
+            candidates.append(parent.parent.parent.parent)
+    if parent.parent.name.lower() == 'builds':
+        candidates.append(parent.parent.parent)
+    for folder in candidates:
         if folder is not None and folder != Path('.') and is_port_folder(folder):
             return folder
     return None
@@ -62,27 +103,68 @@ def game_folder(image_path):
 
 def is_port_process(image_path):
     """True when a process image (full path, or bare name) is a port's game exe: a Windows
-    ``.exe``, or a native Linux executable (no suffix)."""
+    ``.exe``, or a native Linux executable (no suffix or ``.x86_64``)."""
     if not image_path:
         return False
     path = Path(image_path)
-    if path.suffix.lower() not in ('.exe', ''):
+    if path.suffix.lower() not in ('.exe', '.x86_64', ''):
         return False
     if path.name.lower() in KNOWN_EXES + KNOWN_NAMES:
         return True
     stem = path.stem.lower()
-    if stem.startswith(('oot-randomizer', 'oot_rando', 'python', 'crash')) or 'launcher' in stem or 'crash' in stem:
+    if stem.startswith(('oot-randomizer', 'oot_rando', 'python', 'crash')) or 'launcher' in stem or 'builder' in stem or 'crash' in stem:
         return False
     return path.parent != Path('.') and game_folder(path) is not None
 
 
+def is_longshot_profile_folder(folder):
+    """True when ``folder`` is a Longshot 2.0 / 4.0.0 profile directory."""
+    if not folder:
+        return False
+    p = Path(folder)
+    try:
+        return p.is_dir() and (
+            (p / 'profile.json').is_file()
+            or (p / 'settings.ini').is_file()
+            or (p / 'settings' / 'settings.toml').is_file()
+            or (p / 'settings' / 'settings.ini').is_file()
+        )
+    except OSError:
+        return False
+
+
 def options_ini(folder):
-    """The port's options ini: ``<exe stem>_options.ini``, else any ``*_options.ini``, else Hookshot's."""
+    """The port's settings file: Longshot 4.0.0 ``settings/settings.toml``, Longshot 2.0 ``settings.ini`` / ``config/settings.ini``, ``<exe stem>_options.ini``, any ``*_options.ini``, else Hookshot's."""
     folder = Path(folder)
+    try:
+        toml_in_prof = folder / 'settings' / 'settings.toml'
+        if toml_in_prof.is_file() and toml_in_prof.stat().st_size > 0:
+            return toml_in_prof
+        ini_in_settings = folder / 'settings' / 'settings.ini'
+        if ini_in_settings.is_file():
+            return ini_in_settings
+        if (folder / 'settings.ini').is_file():
+            return folder / 'settings.ini'
+        if (folder / 'profile.json').is_file():
+            from oot_rando.longshot_v4 import is_longshot_v4_port
+            if (folder / 'settings').is_dir() or is_longshot_v4_port(folder):
+                return toml_in_prof
+            return folder / 'settings.ini'
+        standalone_toml = folder / 'profile' / 'settings' / 'settings.toml'
+        if standalone_toml.is_file() and standalone_toml.stat().st_size > 0:
+            return standalone_toml
+        if (folder / 'config' / 'settings.ini').is_file():
+            return folder / 'config' / 'settings.ini'
+    except OSError:
+        pass
     exe = port_exe(folder) if folder.is_dir() else None
     own = folder / (exe.stem.lower() + '_options.ini') if exe else folder / DEFAULT_OPTIONS
     if own.exists():
         return own
+    for legacy_name in ('longshot_options.ini', 'hookshot_options.ini'):
+        cand = folder / legacy_name
+        if cand.is_file():
+            return cand
     try:
         found = sorted(folder.glob('*_options.ini'))
     except OSError:

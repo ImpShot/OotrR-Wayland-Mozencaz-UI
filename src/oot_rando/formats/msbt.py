@@ -430,17 +430,26 @@ def _split_pouch_stem(label):
 def ensure_pouch_shop_captions(pouch_msbt_bytes, actor_aliases=None):
     """Populate missing ``<actor>_Name`` and ``<actor>_ShopCaption`` labels in ``ActorMsg/PouchContent.msbt``.
 
-    Ensures randomized items placed on shop shelves (including ``TBox_Rupee_*``,
-    souls, keys, progressive tokens, fake traps, AP items, and quest items) display
-    proper names and descriptions in ``ShopBuy_00`` and shopkeeper dialogue.
+    Ensures randomized items placed on shop shelves or freestanding/repeatable pickups
+    (including ``TBox_Rupee_*``, ``Obj_Rando*``, ``Shop_Rando*``, souls, keys,
+    progressive tokens, fake traps, AP items, and quest items) display proper names
+    and descriptions in ``ShopBuy_00``, shopkeeper dialogue, and HUD banners.
     """
     message = load(pouch_msbt_bytes)
     aliases = dict(DEFAULT_POUCH_ACTOR_ALIASES)
     if actor_aliases:
         for k, v in actor_aliases.items():
             ks, vs = str(k or ''), str(v or '')
-            if ks and vs and ks != vs and not ks.startswith(('Obj_Rando', 'Shop_Rando')):
+            if ks and vs and ks != vs:
                 aliases.setdefault(ks, vs)
+
+    def _resolve_alias(actor_key: str) -> str | None:
+        cur = aliases.get(actor_key)
+        seen = {actor_key}
+        while cur and cur in aliases and aliases[cur] not in seen:
+            seen.add(cur)
+            cur = aliases[cur]
+        return cur
 
     added = 0
     for src_actor, dst_actor in sorted(DEFAULT_POUCH_ACTOR_ALIASES.items()):
@@ -456,12 +465,13 @@ def ensure_pouch_shop_captions(pouch_msbt_bytes, actor_aliases=None):
         stem, suffix = _split_pouch_stem(lbl)
         if stem and suffix:
             stems.add(stem)
-    for src_actor, dst_actor in aliases.items():
-        if dst_actor in stems:
+    for src_actor in aliases:
+        resolved = _resolve_alias(src_actor)
+        if resolved and resolved in stems:
             stems.add(src_actor)
 
     for actor in sorted(stems):
-        alias = aliases.get(actor)
+        alias = _resolve_alias(actor)
         name_lbl = f'{actor}_Name'
         if name_lbl not in message.labels and alias and f'{alias}_Name' in message.labels:
             message.add_copy(name_lbl, f'{alias}_Name')

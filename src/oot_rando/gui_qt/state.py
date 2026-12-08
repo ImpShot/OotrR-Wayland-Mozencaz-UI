@@ -9,6 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from PySide6.QtCore import QObject, Signal
 
 from oot_rando import pc_port
+from oot_rando.patching.item_toasts import (
+    DEFAULT_TOAST_DURATION,
+    TOAST_PLACEMENTS,
+    normalize_toast_duration,
+    normalize_toast_placement,
+)
 from oot_rando.patching.randomize_kokiri import TITLE
 from oot_rando.paths import data_dir, state_dir
 from oot_rando.tracker import auto_tracker
@@ -206,6 +212,12 @@ class QtAppState(QObject):
 
         self.qol_intro_skip: bool = self.app_state.get("qol_intro_skip", True) is not False
         self.qol_fast_chests: bool = self.app_state.get("qol_fast_chests", True) is not False
+        self.qol_in_game_toasts: bool = self.app_state.get("qol_in_game_toasts", True) is not False
+        self.in_game_toasts: bool = self.app_state.get("in_game_toasts", True) is not False
+        self.toast_placement: str = normalize_toast_placement(self.app_state.get("toast_placement", "top_right"))
+        self.toast_duration: float = normalize_toast_duration(
+            self.app_state.get("toast_duration", DEFAULT_TOAST_DURATION)
+        )
 
         self.artifact: Optional[Path] = None
         self.artifact_manifest: Optional[Dict[str, Any]] = None
@@ -483,6 +495,10 @@ class QtAppState(QObject):
         theme_border_color: Optional[str] = None,
         theme_accent_color: Optional[str] = None,
         theme_text_color: Optional[str] = None,
+        *,
+        in_game_toasts: Optional[bool] = None,
+        toast_placement: Optional[str] = None,
+        toast_duration: Optional[float] = None,
     ) -> None:
         updates: Dict[str, Any] = {}
         for k in self.HUD_SECTION_KEYS:
@@ -586,9 +602,82 @@ class QtAppState(QObject):
                 updates["hud_theme_border_color"] = new_bd
                 updates["hud_theme_accent_color"] = new_ac
                 updates["hud_theme_text_color"] = new_tx
+        toast_changed = False
+        if in_game_toasts is not None:
+            igt = bool(in_game_toasts)
+            if igt != self.in_game_toasts:
+                self.in_game_toasts = igt
+                updates["in_game_toasts"] = igt
+                toast_changed = True
+        if toast_placement is not None:
+            tpl = normalize_toast_placement(toast_placement)
+            if tpl != self.toast_placement:
+                self.toast_placement = tpl
+                updates["toast_placement"] = tpl
+                toast_changed = True
+        if toast_duration is not None:
+            tdur = normalize_toast_duration(toast_duration)
+            if tdur != self.toast_duration:
+                self.toast_duration = tdur
+                updates["toast_duration"] = tdur
+                toast_changed = True
         if updates:
             self.write_app_state(**updates)
+            if toast_changed:
+                self._sync_toast_companion_bridge()
             self.hud_sections_changed.emit()
+
+    def _sync_toast_companion_bridge(self) -> None:
+        """Push toast settings into `<profile>/mods/ootr-toasts/src/bridge_state.json` on Longshot 4.0.0."""
+        try:
+            if not self.mods:
+                return
+            from oot_rando.longshot_v4 import TOAST_COMPANION_FOLDER, profile_dir_for_mods
+            from oot_rando.tracker.hos_control import write_companion_bridge_state
+            prof = profile_dir_for_mods(self.mods)
+            if prof is None or not (prof / "mods" / TOAST_COMPANION_FOLDER).is_dir():
+                return
+            placement_idx = TOAST_PLACEMENTS.index(self.toast_placement) if self.toast_placement in TOAST_PLACEMENTS else 0
+            write_companion_bridge_state(
+                prof,
+                {
+                    "toasts_enabled": bool(self.in_game_toasts),
+                    "toast_placement": int(placement_idx),
+                    "toast_duration": float(self.toast_duration),
+                },
+            )
+        except Exception:
+            pass
+
+    def set_in_game_toasts(self, enabled: bool) -> None:
+        val = bool(enabled)
+        if val == self.in_game_toasts:
+            return
+        self.in_game_toasts = val
+        self.write_app_state(in_game_toasts=val)
+        self._sync_toast_companion_bridge()
+        self.hud_sections_changed.emit()
+        self.state_changed.emit()
+
+    def set_toast_placement(self, placement: str) -> None:
+        val = normalize_toast_placement(placement)
+        if val == self.toast_placement:
+            return
+        self.toast_placement = val
+        self.write_app_state(toast_placement=val)
+        self._sync_toast_companion_bridge()
+        self.hud_sections_changed.emit()
+        self.state_changed.emit()
+
+    def set_toast_duration(self, duration: Any) -> None:
+        val = normalize_toast_duration(duration)
+        if val == self.toast_duration:
+            return
+        self.toast_duration = val
+        self.write_app_state(toast_duration=val)
+        self._sync_toast_companion_bridge()
+        self.hud_sections_changed.emit()
+        self.state_changed.emit()
 
     def set_hud_show_songs(self, enabled: bool) -> None:
         self.set_hud_section("songs", enabled)
@@ -942,17 +1031,49 @@ def discover_parties_root(saved_root: str = "") -> Path:
 
 
 def find_installed_seed_dir(mods_dir: str) -> Optional[Path]:
-    """Detect an active randomizer seed installed directly in mods_dir (including Midna Merged_Zelda_Rando)."""
+    """Detect an active randomizer seed installed directly in mods_dir (including Midna Thin Overlay & Merged_Zelda_Rando)."""
     if not mods_dir:
         return None
     mpath = Path(mods_dir)
     if not mpath.is_dir():
         return None
+    from oot_rando.longshot_v4 import (
+        MIDNA_COMPAT_OVERLAY_FOLDER,
+        MIDNA_OVERLAY_MANIFEST_FILENAME,
+        profile_dir_for_mods,
+        read_profile_json,
+    )
     from oot_rando.randomizer.artifact import is_randomizer_seed
+
+    overlay_manifest = mpath / MIDNA_COMPAT_OVERLAY_FOLDER / MIDNA_OVERLAY_MANIFEST_FILENAME
+    if overlay_manifest.is_file():
+        try:
+            ov = json.loads(overlay_manifest.read_text(encoding="utf-8"))
+            rpath = Path(str(ov.get("rando_path") or ""))
+            if rpath.is_dir() and is_randomizer_seed(rpath):
+                return rpath
+        except Exception:
+            pass
+
+    disabled_rel_paths: set[str] = set()
+    prof = profile_dir_for_mods(mpath)
+    if prof is not None and (prof / "profile.json").is_file():
+        try:
+            pdoc = read_profile_json(prof)
+            for ent in pdoc.get("mods") or []:
+                if isinstance(ent, dict) and ent.get("on") is False and isinstance(ent.get("path"), str):
+                    disabled_rel_paths.add(ent["path"].replace("\\", "/"))
+        except Exception:
+            pass
+
     seeds = []
     try:
         for entry in mpath.iterdir():
             if not entry.is_dir():
+                continue
+            if entry.name.startswith(".") or entry.name.endswith((".building", ".staging", ".tmp", ".bak", ".old")):
+                continue
+            if f"mods/{entry.name}" in disabled_rel_paths:
                 continue
             if is_randomizer_seed(entry) or (entry.name == "Merged_Zelda_Rando" and (entry / "manifest.json").is_file()):
                 try:
@@ -966,6 +1087,6 @@ def find_installed_seed_dir(mods_dir: str) -> Optional[Path]:
         seeds.sort(key=lambda item: item[0], reverse=True)
         return seeds[0][1]
     merged = mpath / "Merged_Zelda_Rando"
-    if (merged / "manifest.json").is_file():
+    if (merged / "manifest.json").is_file() and "mods/Merged_Zelda_Rando" not in disabled_rel_paths:
         return merged
     return None

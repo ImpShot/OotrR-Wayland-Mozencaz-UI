@@ -21,6 +21,8 @@ datas = [
     # Title screen badge image (patching/title_badge.py).
     (str(PKG / 'patching' / 'title_badge.rgba.zlib'), 'oot_rando/patching'),
     (str(PKG / 'patching' / 'source_textures'), 'oot_rando/patching/source_textures'),
+    # Bundled Longshot 4.0.0 headless toast companion mod (ootr/toasts).
+    (str(PKG / 'assets' / 'longshot_toasts'), 'oot_rando/assets/longshot_toasts'),
     # Icon extraction: in process (Pillow and texture2ddecoder are bundled), or by path with
     # HookshotBuilder's Python.
     (str(PKG / 'tracker' / 'icon_extract.py'), 'oot_rando/tracker'),
