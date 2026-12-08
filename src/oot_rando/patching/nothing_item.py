@@ -8,7 +8,7 @@ inventory or pause menu.
 """
 from __future__ import annotations
 
-from oot_rando.catalog.filler_drops import NOTHING_ACTOR, NOTHING_ITEM
+from oot_rando.catalog.filler_drops import NOTHING_ACTOR
 from oot_rando.catalog.hashing import murmur3
 from oot_rando.formats import byml_codec
 from oot_rando.patching.soul_adapter import MODEL, RSDB_FILES, build_item_files

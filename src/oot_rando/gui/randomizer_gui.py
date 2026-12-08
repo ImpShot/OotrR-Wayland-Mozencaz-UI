@@ -187,6 +187,7 @@ OPTION_TIPS = {
                       'shuffled item. The scrub still announces its vanilla item; you get the placed one. '
                       'Low price: 10 rupees. Remake price: 40 and 100 rupees (100 needs the Adult\'s Wallet). '
                       'Refill scrubs and Dream World scrubs are not included. To be confirmed in game.',
+    'shuffle_cows': 'Playing Epona\'s Song for a cow grants a randomized item the first time, then refills milk.',
     'shopsanity': 'Up to 8 slots of each shop sell shuffled items for 10 rupees (the Market bazaar, potion '
                   'shop and bombchu shop count as three shops). One copy of every purchase required by '
                   'the logic stays on sale, except with "Whole shops": every slot is shuffled and refills '
@@ -317,7 +318,7 @@ SETTING_GROUPS = (
      ['shuffle_chests', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'chest_matching', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
       'shuffle_child_trade', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
       'shuffle_quest_rewards', 'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_song_items',
-      'shopsanity', 'shuffle_scrubs']),
+      'shopsanity', 'shuffle_scrubs', 'shuffle_cows']),
     ('Pots, crates and scenery', 'The first item of each source is shuffled, then the vanilla loot.',
      ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
       'keep_minor_when_full']),
@@ -2532,7 +2533,7 @@ class Application(PartiesPage):
                   if option.name in self.full_vars}
         if 'fast_chests' in values:
             values['fast_chests'] = self.options['skip_chest_cutscenes'].get()
-        if 'auto_skip_cutscenes' in values:
+        if 'auto_skip_cutscenes' in values and 'auto_skip_cutscenes' in self.options:
             values['auto_skip_cutscenes'] = self.options['auto_skip_cutscenes'].get()
         return values
 

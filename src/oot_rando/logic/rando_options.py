@@ -276,7 +276,9 @@ OPTIONS = [
            '(100 needs the Adult\'s Wallet). The scrub still announces its vanilla item; the item given '
            'is the placed one. Refill scrubs (3 items) and Dream World scrubs not included.',
            experimental=('low', 'regular', 'random')),
-    Option('shuffle_cows', 'Items', 'Cows', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
+    Option('shuffle_cows', 'Items', 'Cows', ((False, OK), (True, OK)), False,
+           'Playing Epona\'s Song for a cow grants a randomized item the first time, then refills milk.',
+           kind='bool'),
     Option('shuffle_ocarinas', 'Items', 'Ocarinas', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('shuffle_child_trade', 'Items', 'Child Trading',
            (('vanilla', 'Vanilla', OK), ('shuffle', 'Shuffled', OK), ('skip_child_zelda', 'Skip Zelda', NO_EVENT)), 'vanilla',
@@ -776,7 +778,7 @@ PRESETS = {
         'shuffle_master_sword': True, 'shuffle_gerudo_card': True,
         'shuffle_song_items': 'everywhere', 'blue_fire_arrows': True,
         'shuffle_pots': 'all', 'shuffle_crates': 'all', 'shuffle_beehives': True, 'shuffle_bushes': True,
-        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_scrubs': 'low'}},
+        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_scrubs': 'low', 'shuffle_cows': True}},
     'prudent': {'label': 'Prudent (chests except keys, no souls)', 'values': {
         'shuffle_chests': True, 'shuffle_kokiri_sword': False, 'shuffle_mapcompass': 'vanilla',
         'shuffle_smallkeys': 'vanilla', 'shuffle_bosskeys': 'vanilla', 'shuffle_enemy_spawns': 'off'}},
@@ -913,6 +915,7 @@ CATEGORY_OPTIONS = {
     'loose_items': (('shuffle_freestanding_items', 'all', 'off'),),
     'dungeon_items': (('shuffle_mapcompass', 'dungeon', 'vanilla'), ('shuffle_bosskeys', 'dungeon', 'vanilla')),
     'scrubs': (('shuffle_scrubs', 'low', 'off'),),
+    'cows': (('shuffle_cows', True, False),),
 }
 
 

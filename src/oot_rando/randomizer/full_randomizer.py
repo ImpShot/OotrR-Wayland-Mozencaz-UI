@@ -3,7 +3,7 @@
 Placement only; writing game files is done by :func:`build` callers. The RNG is
 SHA-256 counter based (rejection sampling), independent of Python's ``random``.
 """
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 import hashlib
 from dataclasses import dataclass
 from typing import Callable
@@ -183,6 +183,7 @@ def enabled_sources(options):
                                 ('npc', 'shuffle_npc_gifts', False), ('boss', 'shuffle_boss_rewards', False),
                                 ('bossheart', 'shuffle_boss_rewards', False), ('fairy', 'shuffle_great_fairies', False),
                                 ('quest', 'shuffle_quest_rewards', False), ('scrub', 'shuffle_scrubs', 'off'),
+                                ('cow', 'shuffle_cows', False),
                                 ('master_sword', 'shuffle_master_sword', False),
                                 ('gerudo_card', 'shuffle_gerudo_card', False),
                                 ('song', 'shuffle_song_items', 'song')):

@@ -418,6 +418,7 @@ def verify(nup_path, seed_dir):
             raise ValueError('Missing Gossip Stone int record in GameData.')
         if any(murmur3(n) not in gd_floats for n in exp_f):
             raise ValueError('Missing Gossip Stone stall float in GameData.')
+        from oot_rando.formats import msbt
         for mpath in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
             lang = mpath.split('/', 1)[1].split('.', 1)[0]
             mals_files = sarc(out(mpath))
@@ -1297,8 +1298,9 @@ def verify(nup_path, seed_dir):
     if manifest.get('skips', {}).get('bow_gated_arrows'):
         from oot_rando.patching import bow_gated_arrows
         soul_actors.update(bow_gated_arrows.HELD_ACTORS.values())
-    source_actors = {variant['textured_actor'] for variants in textured_sources.values()
-                     for variant in variants.values()}
+    source_actors = ({variant['textured_actor'] for variants in textured_sources.values()
+                      for variant in variants.values()}
+                     | {record['actor'] for record in cow_records})
     from oot_rando.catalog.traps import SENSOR_ACTOR, sprung_flag
     sensor_actors = {SENSOR_ACTOR} if placed_trap_items else set()
     generated = soul_actors | derived | master_actors | source_actors | sensor_actors

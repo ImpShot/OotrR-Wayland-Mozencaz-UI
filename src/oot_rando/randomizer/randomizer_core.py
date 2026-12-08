@@ -1707,8 +1707,27 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     effect_users = item_effects.apply_pouch_effects(
         lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
         modified, new, pouch_effect_actors)
+    # Tier 4: Cow shuffle adapter (per-cow cloned actor packs, ReplaceEventParam & banc Gyaml swaps;
+    # EventSetting/EventFlow/GameAnalyzedEventInfo/flags are finalized right after complete_event_info).
+    from oot_rando.patching import cow_adapter
+    from oot_rando.patching import chest_flags as _cow_rows
+    cow_settings_raw = (modified[_cow_rows.EVENT_SETTINGS] if _cow_rows.EVENT_SETTINGS in modified
+                        else decompress(read(_cow_rows.EVENT_SETTINGS), dictionaries_))
+    cow_settings_rows = {row['__RowId']: row for row in Byml(cow_settings_raw).root}
+    cow_records = cow_adapter.plan_records(
+        plan['placements'], extra, lambda p: maps[p]['root'], settings_identity(settings), cow_settings_rows
+    )
+    if cow_records:
+        report(f'Building {len(cow_records)} shuffled cows…')
+        for resource, edits in sorted(cow_adapter.map_edits(cow_records).items()):
+            if resource not in raw_maps:
+                sources[resource] = sha256(maps[resource]['compressed'])
+            raw_maps[resource] = patch_strings(raw_maps.get(resource, maps[resource]['raw']), edits)
+        for r in cow_records:
+            plan['matches'][r['id']]['tracking_flag'] = r['flag']
+        plan['cows'] = cow_records
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
-    if derived or repeatables:
+    if derived or repeatables or cow_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1740,6 +1759,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             new, tables['ActorInfo'], derived, repeatables)
         report('Building unchecked source textures…')
         new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        if cow_records:
+            new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
     if effect_users:

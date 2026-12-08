@@ -39,7 +39,6 @@ from oot_rando.catalog.souls import soul_actor
 from oot_rando.formats import byml_codec, msbt
 from oot_rando.formats.inspect_resources import sarc
 from oot_rando.game.tracking_metadata import (
-    GAMEDATA,
     add_saved_flags,
     add_saved_floats,
     add_saved_ints,
@@ -749,7 +748,12 @@ def patch_mals_archive(raw_archive: bytes, language: str, steps: list[dict], cfg
         raise ValueError('GossipStone messages missing from Mals archive: ' + language)
     msg = msbt.load(files[GOSSIP_MSG_FILE])
     for label, text in sorted(message_labels(steps, cfg, language).items()):
-        msg.set_raw(label, GOSSIP_VOICE_PREFIX + text.encode('utf-8') + b'\0')
+        payload = GOSSIP_VOICE_PREFIX + text.encode('utf-8') + b'\0'
+        if label in msg.labels:
+            msg.texts[msg.labels[label]] = payload
+        else:
+            msg.labels[label] = len(msg.texts)
+            msg.texts.append(payload)
     files[GOSSIP_MSG_FILE] = msbt.dump(msg)
     return byml_codec.build_sarc(files)
 
