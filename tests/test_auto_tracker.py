@@ -179,5 +179,38 @@ class AutoTrackerTests(unittest.TestCase):
             # Not "partial": the adult part of the area may be reachable, the save cannot tell.
             self.assertEqual(session.check_state('adult_area')['access'], 'unknown')
 
+    def test_group_cardinality_caps_across_all_cluster_gids_and_upgrader_souls_preservation(self):
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+        from oot_rando.tracker.logic_upgrader import compute_group_cardinality_caps, upgrade_tracker_logic
+
+        lg = Logic(World())
+        lg.virtual['Remake|g1'] = ['Child|GC Maze Right Chest', 'Adult|GC Maze Left Chest']
+        lg.virtual['Remake|g2'] = ['Adult|GC Maze Right Chest', 'Adult|GC Maze Left Chest']
+        meta = {
+            'checks': {
+                'GoronCity#1': {'logic': 'group', 'location': 'Remake|g1'},
+                'GoronCity#2': {'logic': 'group', 'location': 'Remake|g2'},
+            }
+        }
+        st_now, _, _ = lg.sweep({}, lg.new_state({'Bomb Bag': 1}))
+        st_best, _, _ = lg.sweep({}, lg.new_state({'Bomb Bag': 1, 'Time Travel': 1, 'Megaton Hammer': 1}))
+        result = {'GoronCity#1': 'partial', 'GoronCity#2': 'partial'}
+        caps = compute_group_cardinality_caps(lg, st_now, st_best, meta, set(), result)
+        self.assertEqual(caps['GoronCity#1'][1], 1)
+        self.assertEqual(caps['GoronCity#2'][1], 1)
+
+        result2 = {'GoronCity#1': 'available', 'GoronCity#2': 'partial'}
+        compute_group_cardinality_caps(lg, st_now, st_best, meta, {'GoronCity#1'}, result2)
+        self.assertEqual(result2['GoronCity#2'], 'unknown')
+
+        lg2 = Logic(World())
+        lg2.virtual['Remake|HyruleCastle#crates#1'] = ['Region|Market', 'Souls|Can Break Crate']
+        up_checks = [{'id': 'HyruleCastle#crates#1', 'name': 'Castle Crate (child)', 'places': [{'age': 'child'}]}]
+        up_meta = {'checks': {'HyruleCastle#crates#1': {'logic': 'area', 'location': 'Remake|HyruleCastle#crates#1'}}}
+        upgrade_tracker_logic(up_checks, up_meta, lg2)
+        self.assertIn('Souls|Child Can Break Crate', lg2.virtual['Remake|HyruleCastle#crates#1'])
+
+
 if __name__ == '__main__':
     unittest.main()
