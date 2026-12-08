@@ -47,6 +47,11 @@ class Units(unittest.TestCase):
         self.assertTrue(can_take('Item_Dungeon_SmallKey', 'chest', actor='Obj_TBox_A_01'))
         self.assertEqual(form_actor('Item_Soul_Keese', 'world'), 'Obj_Rando_Item_Soul_Keese')
         self.assertTrue(can_take('Item_Longshot', 'world'))
+        # Pouch-gated ammo refills cannot land on shuffled shop shelves (DisplayShop Event318/303).
+        for ammo in ('Item_BombBundle_Small', 'TBox_ArrowBundle_Small', 'TBox_DekuSeedBundle', 'Item_BombchuBundle_Small'):
+            self.assertFalse(can_take(ammo, 'shop'), ammo)
+            self.assertTrue(can_take(ammo, 'chest'), ammo)
+            self.assertTrue(can_take(ammo, 'world'), ammo)
 
     def test_ocarinas_never_get_the_hold_up_pose(self):
         # Chests, NPC hand-overs and shops play the item-get pose: it crashes with an ocarina.
@@ -110,9 +115,10 @@ class Units(unittest.TestCase):
         self.assertEqual((rock['before'], rock['vanilla'], rock['form'], rock['reason']),
                          (None, 'Rupee (1)', 'world', None))
         self.assertEqual(rock['variants'][0]['before'], None)
-        # Empty pots and crates take a drop too (Discord 14/11); drop tables and
+        # Empty pots/rocks and non-reset Drop__DropTable rocks (Tier 3) take a drop;
         # actors without the instance parameter stay untouched.
-        self.assertEqual(set(entries), {'HyruleField#rocks#1', 'HyruleField#pots#4'})
+        self.assertEqual(set(entries), {'HyruleField#rocks#1', 'HyruleField#rocks#2', 'HyruleField#pots#4'})
+        self.assertEqual(entries['HyruleField#rocks#2']['variants'][0]['drop_table'], 'DropTable_Obj_Bomb')
         self.assertEqual(entries['HyruleField#pots#4']['vanilla'], 'Rupee (1)')
 
     def test_trees_receive_a_drop(self):

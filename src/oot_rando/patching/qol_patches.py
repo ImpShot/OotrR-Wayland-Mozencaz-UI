@@ -648,11 +648,12 @@ def skip_action_class(actor, action, params):
 class _SkipAnalysis:
     """Classifies regions of one flow; ``load_flow(name)`` gives other flows (or None)."""
 
-    def __init__(self, chart, load_flow=None):
+    def __init__(self, chart, load_flow=None, allow_dialogue=False):
         self.memo = {}
         self.chart = chart
         self.entries = {e.name: e for e in chart.entry_points}
         self.load_flow = load_flow
+        self.allow_dialogue = allow_dialogue
         self.foreign = {}
         self.foreign_world = {}  # (flow, entry) -> may change the world (unknown: True)
 
@@ -664,12 +665,12 @@ class _SkipAnalysis:
         chart = self.load_flow(flow_name) if self.load_flow else None
         entry = next((e for e in chart.entry_points if e.name == entry_name), None) if chart else None
         ok = False
-        if entry is not None and depth < 4 and not dialogue_actions(chart):
-            sub = _SkipAnalysis(chart, self.load_flow)
+        if entry is not None and depth < 4 and (self.allow_dialogue or not dialogue_actions(chart)):
+            sub = _SkipAnalysis(chart, self.load_flow, allow_dialogue=self.allow_dialogue)
             sub.foreign = self.foreign
             sub.foreign_world = self.foreign_world
             info = sub.region(entry.main_event.v, None, depth + 1)
-            ok = not info['barrier'] and not info['writes']
+            ok = not info['barrier'] and not info['writes'] and not info['dialogue_events']
             self.foreign_world[key] = info['world']
         self.foreign[key] = ok
         return ok
@@ -677,7 +678,7 @@ class _SkipAnalysis:
     def region(self, start, stop, depth=0, active=frozenset()):
         """Every event reachable from ``start`` before ``stop`` (local sub-flows expanded)."""
         from evfl.event import ActionEvent, SwitchEvent, SubFlowEvent
-        info = {'barrier': [], 'writes': [], 'content': False, 'world': False}
+        info = {'barrier': [], 'writes': [], 'dialogue_events': [], 'content': False, 'world': False}
         seen, stack = set(), [start]
         while stack:
             event = stack.pop()
@@ -696,8 +697,11 @@ class _SkipAnalysis:
                     info['barrier'].append(f'{actor}.{action}')
                 elif kind == 'replay':
                     info['writes'].append(event)
-                elif params.get('IsWaitEnd') or action == 'EventTalk':
-                    info['content'] = True
+                else:
+                    if action in DIALOGUE_ACTIONS:
+                        info['dialogue_events'].append(event)
+                    if params.get('IsWaitEnd') or action in DIALOGUE_ACTIONS:
+                        info['content'] = True
             elif isinstance(data, SwitchEvent):
                 query = data.actor_query.v.v
                 if any(word in query for word in SKIP_INPUT_QUERIES):
@@ -720,6 +724,7 @@ class _SkipAnalysis:
                             sub['barrier'].append('parameterised write')
                         info['barrier'] += sub['barrier']
                         info['writes'] += sub['writes']
+                        info['dialogue_events'] += sub['dialogue_events']
                         info['content'] = info['content'] or sub['content']
                         info['world'] = info['world'] or sub['world']
             # depth first along the chain: writes are listed in execution order
@@ -854,8 +859,15 @@ def _redirect(unit, target, chart):
         stack.extend(next_events(event))
 
 
-def add_skip_windows_with_replay(raw, load_flow=None, external_entries=()):
-    """Returns (bytes, report). ``external_entries``: entries other flows call as sub-flows."""
+def add_skip_windows_with_replay(raw, load_flow=None, external_entries=(), allow_dialogue=False):
+    """Returns (bytes, report). ``external_entries``: entries other flows call as sub-flows.
+
+    When ``allow_dialogue`` is True (used for ``Dm_*`` cutscene flows), non-choice
+    ``DIALOGUE_ACTIONS`` inside a skippable window mark ``IsNotOpenIfSkipedMostRecent``
+    and, when skipped, close any active message dialog via
+    ``GameSystemActor.EventCloseMessageDialog`` and fade the screen back in before
+    replaying state writes.
+    """
     import sys
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 20000))
     from evfl.actor import Actor
@@ -871,11 +883,11 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=()):
         holder = getattr(event.data, 'actor_action', None) or getattr(event.data, 'actor_query', None)
         if holder is not None and 'Skip' in holder.v.v:
             raise ValueError('Flow already handles skipping.')
-    if dialogue_actions(chart):
+    if not allow_dialogue and dialogue_actions(chart):
         raise ValueError('Flow with dialogue: no skip window.')
     called = {e.data.entry_point_name for e in chart.events
               if isinstance(e.data, SubFlowEvent) and not e.data.res_flowchart_name}
-    analysis = _SkipAnalysis(chart, load_flow)
+    analysis = _SkipAnalysis(chart, load_flow, allow_dialogue=allow_dialogue)
     plans = []
     for entry in chart.entry_points:
         if entry.name in called or entry.name in external_entries or entry.main_event.v is None:
@@ -887,7 +899,13 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=()):
                 return
             infos = [u[3] for u in run]
             if any(i['content'] for i in infos):
-                plans.append((entry, run_prev, [u[:3] for u in run], [w for i in infos for w in i['writes_ok']]))
+                plans.append((
+                    entry,
+                    run_prev,
+                    [u[:3] for u in run],
+                    [w for i in infos for w in i['writes_ok']],
+                    [d for i in infos for d in i['dialogue_events']],
+                ))
         infos = [analysis.region(unit[0], unit[1]) for unit in units]
         if any(info['world'] for info in infos):
             continue  # whole cutscene unskippable (a skip before the change is not proven safe)
@@ -914,21 +932,27 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=()):
         close(run, run_prev)
     if not plans:
         raise ValueError('No sequence safely skippable.')
-    system = next((a for a in chart.actors if a.identifier.name == 'EventSystemActor'
-                   and a.identifier.sub_name == ''), None)
-    if system is None:
-        system = Actor()
-        system.identifier = ActorIdentifier('EventSystemActor')
-        system.concurrent_clips = 1
-        system.params = Container()
-        system.params.data = dict(GAMEDATA_ACTOR_PARAMS)
-        chart.actors.append(system)
+
+    def ensure_actor(actor_name):
+        found = next((a for a in chart.actors if a.identifier.name == actor_name
+                      and a.identifier.sub_name == ''), None)
+        if found is None:
+            found = Actor()
+            found.identifier = ActorIdentifier(actor_name)
+            found.concurrent_clips = 1
+            found.params = Container()
+            found.params.data = dict(GAMEDATA_ACTOR_PARAMS)
+            chart.actors.append(found)
+        return found
+
     def holder(collection, name):
         found = next((a for a in collection if a.v == name), None)
         if found is None:
             found = StringHolder(name)
             collection.append(found)
         return found
+
+    system = ensure_actor('EventSystemActor')
     start_action = holder(system.actions, 'EventTriggerSkipAcceptStart')
     end_action = holder(system.actions, 'EventTriggerSkipEnd')
     skipped_query = holder(system.queries, 'EventQueryIsEventSkipedMostRecent')
@@ -944,11 +968,22 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=()):
         expected[event.name] = dict(params)
         return event
     report = []
-    for entry, previous, run, writes in plans:
+    for entry, previous, run, writes, win_dialogues in plans:
         first, last = run[0], run[-1]
         exit_ = last[1]
+        has_dlg = bool(win_dialogues)
+        if has_dlg:
+            for d_ev in win_dialogues:
+                if d_ev.data.params is not None and 'IsNotOpenIfSkipedMostRecent' in d_ev.data.params.data:
+                    d_ev.data.params.data['IsNotOpenIfSkipedMostRecent'] = True
+                    expected[d_ev.name]['IsNotOpenIfSkipedMostRecent'] = True
         start = new_action('RandoSkipStart', system, start_action, {'SpecialEventActionType': 3})
-        end = new_action('RandoSkipEnd', system, end_action, {'SpecialEventActionType': 4, 'FadeInType': 0})
+        end = new_action(
+            'RandoSkipEnd',
+            system,
+            end_action,
+            {'SpecialEventActionType': 4, 'FadeInType': SKIP_END_FADE_IN_TYPE if has_dlg else 0},
+        )
         # predecessor of the run -> start
         if previous is None:
             entry.main_event = make_index(start)
@@ -957,26 +992,41 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=()):
         start.data.nxt = make_index(first[0])
         _redirect(last, end, chart)
         after = exit_
+        on_skip_steps = []
+        if has_dlg:
+            gs_actor = ensure_actor('GameSystemActor')
+            close_dlg_act = holder(gs_actor.actions, 'EventCloseMessageDialog')
+            ui_actor = ensure_actor('UISystemActor')
+            fade_in_act = holder(ui_actor.actions, 'EventEventFadeIn')
+            on_skip_steps.append(new_action('RandoSkipCloseDialog', gs_actor, close_dlg_act, {'IsWaitEnd': True}))
+            on_skip_steps.append(new_action('RandoSkipFadeIn', ui_actor, fade_in_act, dict(SKIP_FADE_IN_PARAMS)))
         if writes:
-            clones = [new_action('RandoSkipReplay', w.data.actor.v, w.data.actor_action.v,
-                                 w.data.params.data if w.data.params is not None else {}) for w in writes]
-            for a, b in zip(clones, clones[1:]):
+            on_skip_steps.extend(
+                new_action('RandoSkipReplay', w.data.actor.v, w.data.actor_action.v,
+                           w.data.params.data if w.data.params is not None else {})
+                for w in writes
+            )
+        if on_skip_steps:
+            for a, b in zip(on_skip_steps, on_skip_steps[1:]):
                 a.data.nxt = make_index(b)
-            clones[-1].data.nxt = make_index(exit_)
+            on_skip_steps[-1].data.nxt = make_index(exit_)
             counter[0] += 1
             check = Event()
             check.name, check.data = f'RandoSkipCheck_{counter[0]}', SwitchEvent()
             check.data.actor, check.data.actor_query = make_rindex(system), make_rindex(skipped_query)
             check.data.params = None
-            check.data.cases = {0: make_index(clones[0])}
+            check.data.cases = {0: make_index(on_skip_steps[0])}
             if exit_ is not None:
                 check.data.cases[1] = make_index(exit_)
             chart.events.append(check)
             expected[check.name] = None
             after = check
         end.data.nxt = make_index(after)
-        report.append({'entry': entry.name, 'from': first[0].name, 'to': last[0].name,
-                       'replayed': [w.name for w in writes]})
+        rec = {'entry': entry.name, 'from': first[0].name, 'to': last[0].name,
+               'replayed': [w.name for w in writes]}
+        if has_dlg:
+            rec['closed_dialogue'] = True
+        report.append(rec)
     stream = io.BytesIO()
     flow.write(stream)
     result = stream.getvalue()
@@ -1028,16 +1078,21 @@ def skip_window_context(read_flow, flow_names):
     return load_flow, external
 
 
-def cutscene_window_files(read_flow, flow_names, candidates):
+def cutscene_window_files(read_flow, flow_names, candidates, allow_dialogue=True):
     """``read_flow(path)`` gives original decompressed flows. Returns ({path: bytes}, report)."""
     load_flow, external = skip_window_context(read_flow, set(flow_names))
     files, report = {}, {}
     for name in candidates:
         if load_flow(name) is None:
             continue
+        base_name = name[:-4] if name.endswith('.110') else name
         try:
-            raw, windows = add_skip_windows_with_replay(read_flow(flow_path(name)), load_flow,
-                                                        external.get(name, ()))
+            raw, windows = add_skip_windows_with_replay(
+                read_flow(flow_path(name)),
+                load_flow,
+                external.get(base_name, ()),
+                allow_dialogue=(allow_dialogue and base_name.startswith('Dm_')),
+            )
         except ValueError:
             continue  # nothing safely skippable, or the flow already handles skips
         files[flow_path(name)], report[name] = raw, windows
@@ -1611,7 +1666,14 @@ def cutscene_files(read):
     return files, report
 
 
-def patch_dialogues(raw, step_start=True, areas=True):
+CUTSCENE_WINDOW_PAUSE_LISTS = {
+    'NoPauseEvent': 'FlowchartEvent',
+    'NPCTalkNoPause': 'FlowchartEvent',
+    'NPCTalk': 'FlowchartEvent',
+}
+
+
+def patch_dialogues(raw, step_start=True, areas=True, cutscene_flows=()):
     """Return (patched RSDB EventSetting table, summary)."""
     if sha256(raw) != EVENT_SETTINGS_SOURCE_SHA:
         raise ValueError('Unsupported EventSetting table.')
@@ -1627,12 +1689,25 @@ def patch_dialogues(raw, step_start=True, areas=True):
     expected = copy.deepcopy(b.root)
     patched = bytearray(raw)
     presentations = {'Work/' + FLOWS + name + '.evfc' for name in AREA_PRESENTATIONS}
+    windowed_dm = {
+        'Work/' + FLOWS + (name[:-4] if name.endswith('.110') else name) + '.evfc'
+        for name in cutscene_flows
+        if name.startswith('Dm_')
+    }
     areas_to = {}
     if areas:
         for source, target in AREA_PRESENTATION_LISTS.items():
             if _work(target) not in index:
                 raise ValueError('Target component list missing: ' + target)
             areas_to[_work(source)] = (source, index[_work(target)])
+    cutscenes_to = {}
+    if windowed_dm:
+        for source, target in CUTSCENE_WINDOW_PAUSE_LISTS.items():
+            if _work(source) in index:
+                if _work(target) not in index:
+                    raise ValueError('Target component list missing: ' + target)
+                cutscenes_to[_work(source)] = (source, index[_work(target)])
+    cutscene_rows = 0
     for i, row in enumerate(b.root):
         current = row.get('EventSettingComponentList')
         if current in areas_to and row.get('FlowchartFileName') in presentations:
@@ -1641,6 +1716,12 @@ def patch_dialogues(raw, step_start=True, areas=True):
             expected[i]['EventSettingComponentList'] = b.strings[string]
             summary['area_rows'] += 1
             continue
+        if current in cutscenes_to and row.get('FlowchartFileName') in windowed_dm:
+            source, string = cutscenes_to[current]
+            struct.pack_into('<I', patched, slot(b, [i, 'EventSettingComponentList']), string)
+            expected[i]['EventSettingComponentList'] = b.strings[string]
+            cutscene_rows += 1
+            continue
         if current not in targets:
             continue
         source, string = targets[current]
@@ -1648,6 +1729,8 @@ def patch_dialogues(raw, step_start=True, areas=True):
         expected[i]['EventSettingComponentList'] = b.strings[string]
         summary['rows'] += 1
         summary['by_list'][source] = summary['by_list'].get(source, 0) + 1
+    if cutscene_rows:
+        summary['cutscene_rows'] = cutscene_rows
     patched = bytes(patched)
     if len(patched) != len(raw) or Byml(patched).root != expected:
         raise ValueError('Semantic check of the dialogues failed.')

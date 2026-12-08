@@ -154,18 +154,39 @@ class RepeatableSourceTests(unittest.TestCase):
         self.assertEqual(len(actors), 2)
 
     def test_shop_goods_of_shuffled_slots_are_sold_once(self):
-        def good(actor):
-            return {'Actor': f'Work/Actor/{actor}.engine__actor__ActorParam.gyml', 'StockNum': -1}
-        param = {'GoodsList': [good('Shop_Heart'), good('Shop_DekuStick'), good('Shop_DekuNutBundle_01')]}
+        def good(actor, **extra):
+            return {'Actor': f'Work/Actor/{actor}.engine__actor__ActorParam.gyml', 'StockNum': -1, **extra}
+        param = {'GoodsList': [
+            good('Shop_Heart'),
+            good('Shop_DekuStick'),
+            good('Shop_BombchuBundle_02'),
+            good('Shop_Weapon_Shield_Hylian',
+                 ConditionalPriceOffsetList=[{'GameDataFlag': 'Npc_Hylia_Soldier_003_GateOpen', 'PriceOffset': -20}]),
+            good('Shop_BombBundle_01',
+                 Release={'IsCheckSoldOutGameData': True, 'SoldOutGameData': 'Get_StoneOfFire_IsCompleted_Exp'}),
+        ]}
         pack = byml_codec.build_sarc({
             'Component/ShopParam/Npc.game__component__ShopParam.bgyml':
                 byml_codec.dump({'endian': '<', 'version': 7, 'root': param}),
             'Actor/Npc.engine__actor__ActorParam.bgyml': b'other'})
-        raw, changed = limit_shop_stock(pack, {1: 'Shop_DekuStick'})
-        self.assertEqual(changed, [1])
+        prices = {'Shop_Heart': 5, 'Shop_DekuStick': 10, 'Shop_BombchuBundle_02': 240,
+                  'Shop_Weapon_Shield_Hylian': 80, 'Shop_BombBundle_01': 35}
+        raw, changed = limit_shop_stock(
+            pack,
+            {1: 'Shop_DekuStick', 2: 'Shop_BombchuBundle_02', 3: 'Shop_Weapon_Shield_Hylian', 4: 'Shop_BombBundle_01'},
+            vanilla_prices=prices,
+        )
+        self.assertEqual(changed, [1, 2, 3, 4])
         files = sarc(raw)
         goods = byml_codec.load(files['Component/ShopParam/Npc.game__component__ShopParam.bgyml'])['root']['GoodsList']
-        self.assertEqual([g['StockNum'] for g in goods], [-1, 1, -1])
+        self.assertEqual([g['StockNum'] for g in goods], [-1, 1, 1, 1, 1])
+        self.assertEqual(goods[1]['PriceOffset'], 0)      # 10 + 0 = 10
+        self.assertEqual(goods[2]['PriceOffset'], -230)   # 240 - 230 = 10
+        self.assertEqual(goods[3]['PriceOffset'], -70)    # 80 - 70 = 10
+        self.assertEqual(goods[3]['ConditionalPriceOffsetList'], [])
+        self.assertEqual(goods[4]['PriceOffset'], -25)    # 35 - 25 = 10
+        self.assertFalse(goods[4]['Release']['IsCheckSoldOutGameData'])
+        self.assertEqual(goods[4]['Release']['SoldOutGameData'], '')
         self.assertEqual(files['Actor/Npc.engine__actor__ActorParam.bgyml'], b'other')
         with self.assertRaisesRegex(ValueError, 'not found'):
             limit_shop_stock(pack, {2: 'Shop_DekuStick'})   # another shelf in that slot
@@ -645,14 +666,14 @@ class LocalGraphTests(unittest.TestCase):
                         if state['valid']:
                             drops.append('vanilla')
                         self.assertEqual(drops, [], 'Collecting the shuffled reward emits a second, vanilla drop')
-                        self.assertEqual(state['flag'], bool(minor and room))
+                        self.assertEqual(state['flag'], bool(minor))
                     else:
                         self.assertEqual(drops, ['vanilla'], 'Later source respawns retain the vanilla refill')
 
     def test_minor_drop_marks_its_check_on_spawn(self):
-        """A minor reward's short pick-up runs no get event: its drop sets the check flag
-        when it spawns, after the test that removes an already collected one, if the
-        pouch can take the reward then."""
+        """A minor reward's short pick-up runs no get event: its drop unconditionally
+        sets the check flag when it spawns (even with a full wallet/pouch), after
+        the test that removes an already collected one."""
         import ainb
         from oot_rando.formats.inspect_nup import Nup
         from oot_rando.formats.inspect_resources import dictionaries
@@ -671,24 +692,17 @@ class LocalGraphTests(unittest.TestCase):
                                                          pack[EVENT_MEMBER], mark_on_spawn='TBox_Rupee_Red')).as_dict()
         self.assertEqual(before['Commands'], after['Commands'])
         count = len(before['Nodes'])
-        query, delete, keep, selector, can_add, setter, later, mark = after['Nodes'][count:]
+        query, delete, keep, selector, setter = after['Nodes'][count:]
         changed = [i for i in range(count) if before['Nodes'][i] != after['Nodes'][i]]
         self.assertEqual(len(changed), 1)
         start = after['Nodes'][changed[0]]
         self.assertEqual([p['Node Index'] for p in start['Plugs']['Child'][:2]],
-                         [selector['Node Index'], mark['Node Index']])
+                         [selector['Node Index'], setter['Node Index']])
         self.assertEqual(start['Plugs']['Child'][2:], before['Nodes'][changed[0]]['Plugs']['Child'])
         self.assertEqual(setter['Name'], 'OneShotSetNonStructGameDataBool')
         inputs = setter['Parameters']['Inputs']
         self.assertEqual((inputs['String'][0]['Default Value'], inputs['Bool'][0]['Default Value']),
                          ('Rando.Check.test', True))
-        # Only when the pouch can take the reward then: a full wallet keeps the check.
-        self.assertEqual(can_add['Name'], 'QueryPouchMgrIsEnablePushToPouch')
-        self.assertEqual(can_add['Parameters']['Inputs']['String'][0]['Default Value'], 'TBox_Rupee_Red')
-        self.assertEqual(mark['Queries'], [can_add['Node Index']])
-        self.assertEqual({p['Name']: p['Node Index'] for p in mark['Plugs']['Child']},
-                         {'True': setter['Node Index'], 'False': later['Node Index']})
-        self.assertEqual(later['Name'], 'OneshotDoNothing')
         # The test before it reads the flag once, on entering: setting it does not
         # delete the pickup that has just spawned.
         self.assertIs({p['Name']: p['Default Value'] for p in query['Properties']['Bool']}['OutputOnlyOnEnter'], True)

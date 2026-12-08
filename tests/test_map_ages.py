@@ -59,6 +59,13 @@ class MapAgeTests(unittest.TestCase):
         placements = dict(c.base)
         if not time_travel:
             placements['Master Sword Pedestal'] = None
+        # With mock map sources (no boss entries), prevent unshuffled dungeon bosses from
+        # handing out missing Spiritual Stones (e.g. King Dodongo via remake Bombchu Bowling).
+        for boss, stone in (('Queen Gohma', 'Kokiri Emerald'),
+                            ('King Dodongo', 'Goron Ruby'),
+                            ('Barinade', 'Zora Sapphire')):
+            if stone not in counts:
+                placements[boss] = None
         for gid in c.logic_locations:
             placements.setdefault(vname(gid), None)
         _, found, _ = c.logic.sweep(placements, c.logic.new_state(Counter(counts) + c.starting))

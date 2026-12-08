@@ -140,3 +140,18 @@ def planned_traps(pool, level):
 
 def sprung_flag(actor):
     return SPRUNG_PREFIX + actor[len(ACTOR_PREFIX):]
+
+
+EVENT_PREFIX = 'RandoTrap'
+
+
+def trap_event_name(actor):
+    return EVENT_PREFIX + '_' + actor[len(ACTOR_PREFIX):] + '.event.root'
+
+
+def trap_event_member(actor):
+    return 'AI/' + trap_event_name(actor) + '.ainb'
+
+
+def trap_event_ain(actor):
+    return 'Work/AI/Root/Event/' + trap_event_name(actor) + '.ain'

@@ -27,11 +27,16 @@ SELECTED = 'Shop_SelectItemName'
 # switch event -> (event of a plain item, event of bottle contents)
 BRANCHES = {'Event318': ('Event310', 'Event325'), 'Event27': ('Event77', 'Event47')}
 PREFIX = 'RandoFullBottle_'
+# Vanilla DisplayShop locks bomb/bombchu purchases (SelectItem_CheckAvailable Event327 and
+# Outofstock_SelectBomb Event372) behind Dodongo's Cavern completion instead of owning a Bomb Bag.
+BOMB_STORY_GATES = ('Event327', 'Event372')
+BOMB_STORY_FLAG = 'Get_StoneOfFire_IsCompleted_Exp'
+BOMB_BAG_FLAG = 'IsGet.Item_BombBag_Small'
 
 
 def patch_display_shop(raw):
     """Return ``(bytes, report)``: the edited ``DisplayShop`` flow."""
-    from evfl.util import make_index
+    from evfl.util import make_index, make_rindex
     flow = _Chart(raw)
     report = {}
     for name, (plain_name, contents_name) in BRANCHES.items():
@@ -49,6 +54,18 @@ def patch_display_shop(raw):
                                     {'GameDataName': SELECTED, 'Index': -1, 'Value': actor}, plain, following)
         switch.data.cases[BOTTLE_CATEGORY] = make_index(following)
         report[name] = {'plain': plain_name, 'contents': contents_name, 'guard': following.name}
+    gamedata_actor = flow.actor('GameDataActor')
+    bool_query = flow.holder(gamedata_actor.queries, 'EventQueryIsGameDataBool')
+    for gate_name in BOMB_STORY_GATES:
+        gate = flow.event(gate_name, 'SwitchEvent')
+        if (gate.data.actor_query.v.v != 'EventQueryIsGameDataBoolExp'
+                or gate.data.params.data.get('GameDataName') != BOMB_STORY_FLAG):
+            raise ValueError('Unexpected bomb shop gate: ' + gate_name)
+        gate.data.actor = make_rindex(gamedata_actor)
+        gate.data.actor_query = make_rindex(bool_query)
+        gate.data.params.data = {'GameDataName': BOMB_BAG_FLAG, 'Index': -1}
+        flow.expected[gate_name] = {'GameDataName': BOMB_BAG_FLAG, 'Index': -1}
+        report[gate_name] = {'before': BOMB_STORY_FLAG, 'after': BOMB_BAG_FLAG}
     result, events = flow.write()
     for name, (plain_name, contents_name) in BRANCHES.items():
         guard = case_target(events[name], BOTTLE_CATEGORY)
@@ -59,4 +76,9 @@ def patch_display_shop(raw):
             guard = case_target(guard, 1)
         if guard is None or guard.name != contents_name:
             raise ValueError('Bottle contents branch lost: ' + name)
+    for gate_name in BOMB_STORY_GATES:
+        gate = events[gate_name]
+        if (gate.data.actor_query.v.v != 'EventQueryIsGameDataBool'
+                or gate.data.params.data != {'GameDataName': BOMB_BAG_FLAG, 'Index': -1}):
+            raise ValueError('Bomb shop gate not updated: ' + gate_name)
     return result, report
