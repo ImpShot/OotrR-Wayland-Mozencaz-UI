@@ -152,7 +152,8 @@ class PartyLibrary:
         self._lock_depth = 0
         self.unreadable = []        # (folder, error) of the parties ``list`` could not read
         self.root.mkdir(parents=True, exist_ok=True)
-        self.recover()
+        if self.journal.exists():
+            self.recover()
 
     def index(self):
         if not self.index_path.exists():
@@ -288,7 +289,7 @@ class PartyLibrary:
             raise ValueError('A party already has this name.')
         return name
 
-    def _snapshot(self, party, seed, saves=None):
+    def _snapshot(self, party, seed, saves=None, *, modstore=None):
         revision = uuid.uuid4().hex
         destination = self.folder(party['id']) / 'snapshots' / revision
         destination.mkdir(parents=True)
@@ -300,7 +301,7 @@ class PartyLibrary:
             else:
                 (destination / 'save').mkdir()
             snap_doc = {'version': 1, 'saves': _hashes(destination / 'save')}
-            ms_dir = _modstore_account_dir(saves) if saves is not None else None
+            ms_dir = Path(modstore) if modstore is not None else (_modstore_account_dir(saves) if saves is not None else None)
             if ms_dir is not None and ms_dir.is_dir():
                 copy_verified(ms_dir, destination / 'modstore')
                 snap_doc['modstore'] = _hashes(destination / 'modstore')
@@ -334,6 +335,7 @@ class PartyLibrary:
         seed = Path(seed).resolve()
         manifest, _ = read_artifact(seed)
         continued_saves = None
+        continued_modstore = None
         if continue_active:
             if not self.active_id:
                 raise ValueError('There is no active party to continue.')
@@ -344,6 +346,9 @@ class PartyLibrary:
                     or Settings.from_dict(old_manifest['settings']).to_dict() != Settings.from_dict(manifest['settings']).to_dict()):
                 raise ValueError('Only a regeneration with the same settings can continue the active save.')
             continued_saves = self.bundle(active) / 'save'
+            ms_cand = self.bundle(active) / 'modstore'
+            if ms_cand.is_dir():
+                continued_modstore = ms_cand
         if capture:
             if self.active_id or seed.parent != mods:
                 raise ValueError('Only an unmanaged installed seed can be adopted.')
@@ -372,7 +377,12 @@ class PartyLibrary:
                     imported = json.loads((folder / 'imported-tracker.json').read_text(encoding='utf-8'))
                     imported['seed_id'] = manifest['seed_id']
                     _write(folder / 'imported-tracker.json', imported)
-            party = self._snapshot(party, seed, saves if capture else continued_saves)
+            party = self._snapshot(
+                party,
+                seed,
+                saves if capture else continued_saves,
+                modstore=None if capture else continued_modstore,
+            )
             if capture:
                 _write(self.index_path, {'version': 1, 'active': party['id']})
             return party

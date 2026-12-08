@@ -375,7 +375,7 @@ def _old_style_lock_held(text: str, now_epoch: int) -> bool:
         at = int(parts[1])
     except ValueError:
         return False
-    if pid <= 0:
+    if pid <= 0 or pid == os.getpid():
         return False
     age = now_epoch - at
     return 0 <= age <= OLD_LOCK_HELD_SECS
