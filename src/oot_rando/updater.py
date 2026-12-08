@@ -119,6 +119,12 @@ def _get(url, timeout, accept='application/octet-stream', limit=MAX_ARCHIVE):
             data = response.read(limit + 1)
     except OSError as error:   # URLError, timeouts, SSL errors
         raise UpdateError(f'Cannot reach GitHub: {getattr(error, "reason", error)}') from None
+    except ModuleNotFoundError as error:
+        if error.name != 'certifi':
+            raise
+        fix = ('Reinstall the portable application.' if FROZEN
+               else 'Run: python -m pip install -r requirements.txt')
+        raise UpdateError(f'The certifi package is missing. {fix}') from None
     if len(data) > limit:
         raise UpdateError('The download is unexpectedly large.')
     return data

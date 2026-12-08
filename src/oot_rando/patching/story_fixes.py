@@ -1414,6 +1414,38 @@ DEFEAT_GANON_STEPS = ('Ready', 'Step01', 'Step02', 'Step03', 'Step04', 'Step05',
                       'Step08', 'Step09')
 GANON_PAST_REVELATION = 'Defeat_Ganon_IsAfter_Step01_Exp'
 
+# --- Vanilla v1.1.1 Epona / "Malon's Friend" softlock fix (patched in 1.1.2) ---
+# In v1.1.1, LonLonRanch_Child_NoTerrain_Prefab_5286 spawns the daytime corral sensor
+# (Area_9a63, which clears Forbid_MelodyGet_Epona while Child Malon stands in the corral
+# and sets it True at night) ONLY while Challenge Get_Epona == ReadyForGetEponaSong.
+# Talking to Adult Malon before learning Epona's Song rolls Get_Epona back to
+# GuideToLonLonRanchAdult (Event177), and in a randomizer winning Epona early advances
+# Get_Epona past ReadyForGetEponaSong: in both cases Area_9a63 never spawns, repeat talks
+# to Child Malon never clear Forbid_MelodyGet_Epona, and Epona's Song (or its shuffled
+# reward) is softlocked forever.
+# Four-layer fix (also repairs already-broken saves):
+# 1. BoolExp RandoEponaSong_Ready: Goto_HyruleCastle_IsAfter_Step03_02_Exp AND NOT
+#    HavePlayedEvent.Dm_MelodyGet_Epona; Prefab_5286 Node 4 reads it instead of IsEqual.
+# 2. Npc_Hylia_Malon_Child daytime corral repeat talks (Event80/85/86) chain to Event72
+#    (Forbid_MelodyGet_Epona = False) while Dm_MelodyGet_Epona has not played.
+# 3. Npc_Hylia_Malon_Adult Event177 (GuideToLonLonRanchAdult) skipped once Talon is back,
+#    preventing Adult Malon from rolling ReadyForGetEponaSong backwards.
+# 4. Dm_MelodyGet_Epona Event82 (AfterGetEponaSong) guarded against rolling Get_Epona
+#    backwards once already past AfterGetEponaSong or Complete.
+EPONA_CORRAL_MODULE = 'Logic/LonLonRanch_Child_NoTerrain_Prefab_5286.logic.module.ainb'
+EPONA_SONG_READY = 'RandoEponaSong_Ready'
+EPONA_TALON_BACK = 'Goto_HyruleCastle_IsAfter_Step03_02_Exp'
+EPONA_SONG_PLAYED = 'HavePlayedEvent.Dm_MelodyGet_Epona'
+EPONA_FORBID_FLAG = 'Forbid_MelodyGet_Epona'
+MALON_CHILD_FLOW = 'Event/EventFlow/Npc_Hylia_Malon_Child.bfevfl.zs'
+MALON_ADULT_FLOW = 'Event/EventFlow/Npc_Hylia_Malon_Adult.bfevfl.zs'
+EPONA_SONG_DEMO_FLOW = 'Event/EventFlow/Dm_MelodyGet_Epona.bfevfl.zs'
+GET_EPONA_STEPS = ('Ready', 'GuideToLonLonRanch', 'GuideToLonLonRanchAdult',
+                   'ReadyForGetEponaSong', 'AfterGetEponaSong', 'ReadyForGambleRace',
+                   'AfterTalkMalon', 'GambleRacePlaying', 'AfterWonGambleRace')
+EPONA_PAST_SONG = 'Get_Epona_IsAfter_AfterGetEponaSong_Exp'
+EPONA_COMPLETED = 'Get_Epona_IsCompleted_Exp'
+
 
 def _door_song_program(requirement):
     """The native ocarina invalid-condition: already opened OR missing stones.
@@ -1484,11 +1516,12 @@ def _scene_programs(bridge='vanilla'):
     return {
         WATER_GATE_OPEN: [[10, murmur3(WATER_GATE_STEP)], [0, murmur3(CHILDHOOD)], [5], [4]],
         BRIDGE_READY: _bridge_program(bridge),
+        EPONA_SONG_READY: [[10, murmur3(EPONA_TALON_BACK)], [0, murmur3(EPONA_SONG_PLAYED)], [5], [3]],
     }
 
 
 def scene_expressions(gamedata_raw, bridge='vanilla'):
-    """GameData with :data:`WATER_GATE_OPEN` and :data:`BRIDGE_READY` (``bridge`` option). Returns (bytes, report)."""
+    """GameData with :data:`WATER_GATE_OPEN`, :data:`BRIDGE_READY`, and :data:`EPONA_SONG_READY`. Returns (bytes, report)."""
     from oot_rando.patching.soul_adapter import murmur3
     document = byml_codec.load(gamedata_raw)
     data = document['root']['Data']
@@ -1498,9 +1531,9 @@ def scene_expressions(gamedata_raw, bridge='vanilla'):
     expressions = {int(e['Hash']) for e in data['BoolExp']}
     if any(murmur3(name) in known for name in programs):
         raise ValueError('Scene conditions already present.')
-    flags = {CHILDHOOD, BRIDGE_PLAYED, *BRIDGE_MEDALS, *BRIDGE_REWARDS.get(bridge, ())}
+    flags = {CHILDHOOD, BRIDGE_PLAYED, EPONA_SONG_PLAYED, *BRIDGE_MEDALS, *BRIDGE_REWARDS.get(bridge, ())}
     if (any(murmur3(name) not in bools for name in flags)
-            or any(murmur3(name) not in expressions for name in (WATER_GATE_STEP, BRIDGE_VANILLA))):
+            or any(murmur3(name) not in expressions for name in (WATER_GATE_STEP, BRIDGE_VANILLA, EPONA_TALON_BACK))):
         raise ValueError('Scene conditions: flag missing from the game data.')
     for name, program in programs.items():
         data['BoolExp'].append({'Hash': byml_codec.U32(murmur3(name)), 'ResetTypeValue': 0, 'SaveFileIndex': -1,
@@ -1715,6 +1748,112 @@ def revelation_keeps_ganon_quest(raw):
     return result, report
 
 
+def epona_song_corral_always_ready(raw):
+    """``LonLonRanch_Child_NoTerrain_Prefab_5286``: node 4 reads :data:`EPONA_SONG_READY`.
+
+    Replaces the brittle ``Get_Epona == ReadyForGetEponaSong`` IsEqual check so Child
+    Malon's daytime corral sensor manages ``Forbid_MelodyGet_Epona`` until
+    ``Dm_MelodyGet_Epona`` has played, fixing the vanilla v1.1.1 softlock (patched in 1.1.2).
+    Returns (bytes, report)."""
+    def check(nodes):
+        step = nodes[4] if len(nodes) == 5 else {}
+        strings = {p['Name']: p['Default Value']
+                   for p in step.get('Parameters', {}).get('Inputs', {}).get('String', [])}
+        if (step.get('Name') != 'HoldChallengeCurrentStepCheckOrder'
+                or strings != {'ChallengeName': 'Work/Challenge/Get_Epona.game__challenge__Challenge.gyml',
+                               'ChallengeStepName': 'ReadyForGetEponaSong'}
+                or nodes[0].get('Name') != 'ActorLogicAreaActor'):
+            raise ValueError('Unexpected Lon Lon Ranch Epona corral module (already patched?).')
+        if sorted(_links_to(nodes, 4)) != [(0, 'Logic_Create', 2)]:
+            raise ValueError('Unexpected Lon Lon Ranch Epona corral wiring.')
+
+    def edit(nodes):
+        nodes[4]['Name'] = 'HoldGameDataGetBoolExpSimple'
+        nodes[4]['Parameters'] = {
+            'Inputs': {'String': [{'Name': 'GameDataNameBoolExp', 'Default Value': EPONA_SONG_READY,
+                                   'Node Index': -1, 'Output Index': 0, 'Flags': ['Uses Default']}]},
+            'Outputs': {'Bool': [{'Name': 'Bool', 'Is Output': True}]}}
+        create = next(p for p in nodes[0]['Parameters']['Inputs']['Bool'] if p['Name'] == 'Logic_Create')
+        create['Output Index'] = 0
+    return edit_ainb_module(raw, check, edit), {'module': EPONA_CORRAL_MODULE, 'gate': EPONA_SONG_READY}
+
+
+def malon_child_clears_forbid(raw):
+    """``Npc_Hylia_Malon_Child``: repeat daytime corral talks clear ``Forbid_MelodyGet_Epona``.
+
+    In v1.1.1 only the very first corral talk (``Event71 -> Event72``) cleared
+    ``Forbid_MelodyGet_Epona``; repeat talks (``Event80``, ``Event85``, ``Event86``) left it
+    stuck True if ``Area_9a63`` had failed to spawn. Chaining them to ``Event72`` inside
+    the daytime corral branch (``Event66`` case 1, ``Event74`` case 1 = not yet played) also
+    repairs already-broken saves immediately on talking to Child Malon. Returns (bytes, report)."""
+    from evfl.util import make_index
+    flow = _Chart(raw)
+    played = flow.event('Event74', 'SwitchEvent')
+    clear = flow.event('Event72', 'ActionEvent')
+    if (event_params_of(played) != {'Index': -1, 'GameDataName': EPONA_SONG_PLAYED}
+            or case_target(played, 1) is None or case_target(played, 1).name != 'Event79'
+            or event_params_of(clear) != {'Index': -1, 'GameDataName': EPONA_FORBID_FLAG, 'Value': False}):
+        raise ValueError('Unexpected Child Malon Epona song flow.')
+    chained = ('Event80', 'Event85', 'Event86')
+    for name in chained:
+        talk = flow.event(name, 'ActionEvent')
+        if (talk.data.actor_action.v.v != 'EventTalk'
+                or getattr(talk.data.nxt, 'v', None) is not None):
+            raise ValueError(f'Unexpected Child Malon repeat talk {name} (already patched?).')
+        talk.data.nxt = make_index(clear)
+    result, events = flow.write()
+    if any(getattr(events[name].data.nxt, 'v', None) is None
+           or events[name].data.nxt.v.name != 'Event72' for name in chained):
+        raise ValueError('Child Malon repeat talks wrongly chained.')
+    return result, {'flow': MALON_CHILD_FLOW, 'chained': list(chained), 'target': 'Event72'}
+
+
+def malon_adult_keeps_epona_step(raw):
+    """``Npc_Hylia_Malon_Adult``: never roll ``Get_Epona`` back to ``GuideToLonLonRanchAdult``.
+
+    Talking to Adult Malon before ``AfterGetEponaSong`` fired ``Event177`` even when Talon
+    had already returned (``Get_Epona == ReadyForGetEponaSong``), rolling the quest backwards
+    in v1.1.1. Skip ``Event177`` once Talon is back. Returns (bytes, report)."""
+    from evfl.util import make_index
+    flow = _Chart(raw)
+    check = flow.event('Event179', 'SwitchEvent')
+    step = flow.event('Event177', 'ActionEvent')
+    if (event_params_of(check) != {'GameDataName': 'Get_Epona_IsAfter_ReadyForGetEponaSong_Exp'}
+            or case_target(check, 1) is not step
+            or step.data.actor_action.v.v != 'EventExecuteProgressChallengeStep'
+            or event_params_of(step).get('ChallengeName') != 'Get_Epona'
+            or event_params_of(step).get('StepName') != 'GuideToLonLonRanchAdult'):
+        raise ValueError('Unexpected Adult Malon Epona step check (already patched?).')
+    guard = flow.switch('RandoMalonAdultTalonBack', 'EventQueryIsGameDataBoolExp',
+                        {'GameDataName': EPONA_TALON_BACK}, None, step)
+    check.data.cases[1] = make_index(guard)
+    result, events = flow.write()
+    cases = events['RandoMalonAdultTalonBack'].data.cases
+    if (events['Event179'].data.cases[1].v.name != 'RandoMalonAdultTalonBack'
+            or 0 in cases or cases[1].v.name != 'Event177'):
+        raise ValueError('Adult Malon Epona step wrongly guarded.')
+    return result, {'flow': MALON_ADULT_FLOW, 'switch': 'RandoMalonAdultTalonBack', 'flag': EPONA_TALON_BACK}
+
+
+def epona_song_keeps_quest_forward(raw):
+    """``Dm_MelodyGet_Epona``: ``AfterGetEponaSong`` skipped once past it or completed.
+
+    Keeps the forward progression from ``GuideToLonLonRanchAdult`` / ``ReadyForGetEponaSong``
+    to ``AfterGetEponaSong`` while preventing a late song-check collection in a randomizer
+    from rolling ``Get_Epona`` back from ``ReadyForGambleRace`` / ``AfterTalkMalon`` / ``Complete``.
+    Returns (bytes, report)."""
+    from oot_rando.patching import quest_guard
+    steps = {'Get_Epona': list(GET_EPONA_STEPS)}
+    result, past = quest_guard.guard_requests(raw, 'Get_Epona', steps, ('AfterGetEponaSong',),
+                                              EPONA_PAST_SONG, prefix='RandoEponaForward0_')
+    result, done = quest_guard.guard_requests(result, 'Get_Epona', steps, ('AfterGetEponaSong',),
+                                              EPONA_COMPLETED, prefix='RandoEponaForward1_')
+    if len(past['guarded']) != 1 or len(done['guarded']) != 1:
+        raise ValueError('Dm_MelodyGet_Epona: expected one AfterGetEponaSong request.')
+    return result, {'flow': EPONA_SONG_DEMO_FLOW, 'guarded': past['guarded'],
+                    'expressions': [EPONA_PAST_SONG, EPONA_COMPLETED]}
+
+
 def scene_module_fixes():
     """((logic module path, report key, fix(raw) -> (bytes, report)), ...) of these fixes."""
     from oot_rando.patching.world_openings import PEDESTAL_MODULE as CHILD_PEDESTAL, pedestal_before_sages
@@ -1727,6 +1866,7 @@ def scene_module_fixes():
             (lost_dog.POOL_MODULE, 'lost_dog_pool', lost_dog.pool_from_start),
             (link_goron.MODULE, 'link_goron_spawn', link_goron.spawn_from_first_entry),
             (WATER_GATE_MODULE, 'water_gate', water_gate_for_adult),
+            (EPONA_CORRAL_MODULE, 'epona_song_corral', epona_song_corral_always_ready),
             (KAKARIKO_CLOSED_MODULE, 'kakariko_gate_closed',
              lambda raw: kakariko_gate_on_letter(raw, False)),
             (KAKARIKO_OPEN_MODULE, 'kakariko_gate_open',
@@ -1843,6 +1983,9 @@ def flow_fixes(stones, npc_gifts=None):
         (FIRE_STONE_FLOW, 'darunia_gift', darunia_gift_after_dungeon),
         (DARUNIA_GIFT_FLOW, 'fire_quest_forward', keep_fire_quest_forward),
         (EPONA_FLOW, 'second_malon', second_malon_after_talon),
+        (MALON_CHILD_FLOW, 'epona_malon_child_forbid', malon_child_clears_forbid),
+        (MALON_ADULT_FLOW, 'epona_malon_adult_step', malon_adult_keeps_epona_step),
+        (EPONA_SONG_DEMO_FLOW, 'epona_song_forward', epona_song_keeps_quest_forward),
         (BOWLING_FLOW, 'bombchu_bowling', open_bombchu_bowling),
         (FAIRY_CALL_FLOW, 'great_fairies', open_and_count_great_fairies),
         *((fairy_flow(name), 'great_fairy_' + name.lower(), _fairy_reward_flag(name, reward, actor))

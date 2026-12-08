@@ -7,7 +7,7 @@ from oot_rando.formats.inspect_resources import Byml
 import os
 
 from oot_rando.game.item_forms import (GROUND_LIFT, LIFT_MARGIN, MAX_WORLD_SCALE, MODEL_BOTTOM, SMALL_MODELS, WORLD_SIZE,
-                                       ground_lift, lifted, world_scale)
+                                       ground_lift, lifted, world_scale, MIN_WORLD_LIFT)
 
 
 def _map():
@@ -50,18 +50,36 @@ class WorldScaleTests(unittest.TestCase):
             self.assertEqual(world_scale(actor), 1.0, actor)
 
     def test_derived_pickup_lifted_by_its_model_bottom(self):
-        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Hookshot'), 0.152 + LIFT_MARGIN)
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Hookshot'), MIN_WORLD_LIFT)   # 0.202 < token's
         self.assertAlmostEqual(ground_lift('Obj_Rupee_Red', 'Obj_Rando_Item_Arrow_Light'), 0.377 + LIFT_MARGIN)
-        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Prog_Hookshot_1'), 0.152 + LIFT_MARGIN)
-        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_AP_Medal'), 0.183 + LIFT_MARGIN)
-        self.assertEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Stone_Forest'), 0.0)
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Prog_Hookshot_1'), MIN_WORLD_LIFT)
+        self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_AP_Medal'), MIN_WORLD_LIFT)
+        self.assertEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Stone_Forest'), MIN_WORLD_LIFT)
+
+    def test_shop_item_raised_by_its_model_above_the_shelf(self):
+        # Medallions and maps hung through the shelf board, half under it (Discord, 04/12).
+        from oot_rando.game.item_forms import SHELF_MARGIN
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', 'Shop_Rando_Item_Medal_Light'), 0.183 + SHELF_MARGIN)
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', 'Shop_Rando_Item_Dungeon_Map'), 0.213 + SHELF_MARGIN)
+        self.assertEqual(ground_lift('Shop_Rando_Item_Medal_Light', 'Shop_Rando_Item_Medal_Light'), 0.0)
+        # Gold Skulltula tokens sank into the shelf too; in the world they keep the token's own lift.
+        self.assertAlmostEqual(ground_lift('Shop_ArrowBundle_01', 'Shop_Rando_Item_Token_Gold'), 0.14 + SHELF_MARGIN)
+        self.assertEqual(ground_lift('Obj_Rupee_Red', 'Obj_Token_Gold'), GROUND_LIFT['Obj_Token_Gold'])
+
+    def test_no_world_pickup_sits_lower_than_the_gold_token(self):
+        # KF Bean Platform Rupee 4: a Key Ring (no lift) and Ruto's Letter (0.17) could not be
+        # picked up on a sunk spot where the token (0.25) could (Discord, 02/12).
+        self.assertEqual(ground_lift('Obj_Rupee_Red', 'Obj_Rando_Item_KeyRing_GerudoTrainingGround'), MIN_WORLD_LIFT)
+        self.assertEqual(ground_lift('Obj_Rupee_Red', 'Obj_Rando_Item_Bottle_Letter'), MIN_WORLD_LIFT)
+        self.assertEqual(MIN_WORLD_LIFT, ground_lift('Obj_Rupee_Red', 'Obj_Token_Gold'))
+        self.assertGreater(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Arrow_Light'), MIN_WORLD_LIFT)  # deep models keep theirs
         self.assertEqual(ground_lift('Obj_Rando_Item_Hookshot', 'Obj_Rando_Item_Hookshot'), 0.0)
         self.assertEqual(ground_lift('Obj_Heart_Piece', 'Obj_RandoDrop_Item_Hookshot'), 0.0)
 
     def test_scaled_model_lifted_by_its_scaled_bottom(self):
         scale = world_scale('Obj_Rando_Item_Range_SlingShot')
         self.assertAlmostEqual(ground_lift('Obj_Heart_Piece', 'Obj_Rando_Item_Range_SlingShot'),
-                               0.09 * scale + LIFT_MARGIN, places=3)
+                               max(0.09 * scale + LIFT_MARGIN, MIN_WORLD_LIFT), places=3)
 
     def test_scale_added_as_a_new_float_array(self):
         raw = patch_strings(_map(), [

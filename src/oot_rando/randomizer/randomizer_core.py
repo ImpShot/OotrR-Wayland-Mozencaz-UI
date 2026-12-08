@@ -21,7 +21,7 @@ from oot_rando.patching.qol_patches import (STATIC, STATIC_SOURCE_SHA256, DYNAMI
                          patch_forest, patch_baked_wall, sha256, cutscene_files, patch_dialogues,
                          quick_chest, CHEST_FLOW,
                          quick_small_chest, SMALL_CHEST_FLOW,
-                         KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, open_kokiri_shop,
+                         KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop,
                          release_kokiri_shop_goods, BOMB_LIFT_PACKS, free_bomb_lift,
                          DC_BOULDER_MODULE, let_bombs_break_dc_boulder, SCRUB_FLOW, keep_one_scrub_good,
                          ACTION_GUIDE_FLOW, ocarina_guide_on_get,
@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.28'  # custom soul, key and harp models; Poe soul and progression item auras
+GENERATOR_VERSION = '0.12.30'  # keep_minor_when_full recorded (off) in new settings; custom soul/key/harp models & auras
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
 PATCH_REVISION = 1
@@ -194,6 +194,7 @@ class Settings:
     excluded_checks: list[str] = field(default_factory=list)
     avoid_vanilla: bool = True
     open_forest: bool = True
+    economy_preset: str = 'vanilla'
     # Omitted from ``to_dict`` while False. ``skip_locked_cutscenes`` covers the intro
     # and every other locked cutscene (area presentations never play: always on).
     skip_locked_cutscenes: bool = False
@@ -202,6 +203,7 @@ class Settings:
     skip_chest_cutscenes: bool = False
     # Night-only gold skulltulas present day and night (the logic stays unchanged).
     skulltulas_always_present: bool = False
+    custom_rupee_replacements: dict[str, list[str]] = field(default_factory=dict)
     categories: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, False))
     full: dict | None = None
     # Archipelago patch (``.aprmk`` content): the placements come from a multiworld.
@@ -212,6 +214,10 @@ class Settings:
         # filled in, lists in canonical order): validate() and to_dict() only read them.
         if isinstance(self.full, dict):
             self.full = rando_options.validate(self.full)
+        if isinstance(self.custom_rupee_replacements, dict):
+            self.custom_rupee_replacements = {
+                key: [values] if isinstance(values, str) else values
+                for key, values in self.custom_rupee_replacements.items()}
 
     def validate(self):
         """Raise ValueError unless the settings are consistent; returns ``self`` unchanged."""
@@ -254,11 +260,34 @@ class Settings:
             for ident, original in CHESTS.items():
                 if str(ident) not in self.excluded_checks and not [v for v in self.pool if not self.avoid_vanilla or v != original]:
                     raise ValueError('The pool cannot fill every active chest.')
+        self._validate_economy()
         if not (self.full is not None or any(self.categories.values()) or self.open_forest
                 or any(getattr(self, name) for name in OPTIONAL_SKIPS)
                 or (self.randomize_chests and len(self.excluded_checks) < len(CHESTS))):
             raise ValueError('Enable at least one option or chest to randomize to generate a mod.')
         return self
+
+    def _validate_economy(self):
+        from oot_rando.patching import item_replacements as economy
+        if not isinstance(self.custom_rupee_replacements, dict):
+            raise ValueError('Custom rupee replacements must be a dictionary.')
+        for source, targets in self.custom_rupee_replacements.items():
+            if source not in economy.CUSTOM_RUPEE_SOURCES:
+                raise ValueError(f'Unknown custom rupee source: {source!r}.')
+            if (not isinstance(targets, list)
+                    or any(item not in economy.CUSTOM_RUPEE_TARGETS for item in targets)):
+                raise ValueError(f'Unknown or invalid custom rupee replacement for {source!r}: {targets!r}.')
+            if len(set(targets)) != len(targets):
+                raise ValueError(f'Duplicate items found in custom rupee replacement for {source!r}.')
+        if not isinstance(self.economy_preset, str):
+            raise ValueError('Unknown Economy preset.')
+        rules = economy.economy_replacements(self.economy_preset, self.custom_rupee_replacements)
+        if self.economy_preset == economy.DEFAULT_ECONOMY_PRESET:
+            return
+        if self.full is None or self.archipelago is not None:
+            raise ValueError('Rupee Mania needs the complete randomizer, without Archipelago.')
+        if not economy.keeps_rupee_income(rules):
+            raise ValueError('Keep a source of rupees: green, blue and red rupees cannot all be replaced.')
 
     def validate_supported(self):
         self.validate()
@@ -280,12 +309,17 @@ class Settings:
         unset, the ``OPTIONAL_SKIPS`` while false, and the complete-mode options that
         ``rando_options.recorded`` leaves out. Lists are sorted. Never changes ``self``."""
         self.validate()
+        from oot_rando.patching.item_replacements import DEFAULT_ECONOMY_PRESET
         recorded = {}
         for f in fields(self):
             value = getattr(self, f.name)
             if f.name in ('full', 'archipelago') and value is None:
                 continue
             if f.name in OPTIONAL_SKIPS and not value:
+                continue
+            if f.name == 'economy_preset' and value == DEFAULT_ECONOMY_PRESET:
+                continue
+            if f.name == 'custom_rupee_replacements' and not value:
                 continue
             if f.name in ('pool', 'excluded_checks'):
                 value = sorted(value)
@@ -500,6 +534,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
     replaces an older one (randomizer/save_patch.py, ``saves_from``)."""
     from oot_rando.path_safety import validate_path_headroom
     settings.validate_supported()
+    from oot_rando.patching import item_replacements
+    rules = item_replacements.economy_replacements(settings.economy_preset, settings.custom_rupee_replacements)
+    raw_cache: dict[str, bytes] | None = {} if rules else None
     output = Path(output)
     if output.exists():
         raise ValueError("The output folder already exists. Choose a new folder.")
@@ -523,13 +560,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         world = {'checks': [], 'placements': [], 'coverage': {}}
         if any(settings.categories.values()):
             report('Randomizing the selected categories…')
-            world = build_world(nup, d, settings.categories, settings_identity(settings), settings.avoid_vanilla, report)
+            world = build_world(nup, d, settings.categories, settings_identity(settings), settings.avoid_vanilla,
+                                report, raw_cache=raw_cache)
             raw_maps.update(world['raw_maps'])
             sources.update(world['sources'])
         full = None
         extra_raw, new_files = {}, {}
         if settings.full is not None:
-            full, extra_raw, new_files = _build_full(nup, d, members, settings, raw_maps, sources, read, report)
+            full, extra_raw, new_files = _build_full(
+                nup, d, members, settings, raw_maps, sources, read, report, raw_cache=raw_cache)
         chests = []
         active = settings.randomize_chests and len(settings.excluded_checks) < len(CHESTS)
         if active or settings.open_forest:
@@ -584,7 +623,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 current = raw_maps.get(path)
                 if current is None:
                     current = decompress(read(path), d)
-                patched, count = open_kokiri_shop(current, marker_name)
+                patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
                 if count:
                     raw_maps[path], opened = patched, opened + count
             if not opened:
@@ -684,6 +723,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 from oot_rando.patching.quest_guard import challenge_steps
                 castle_steps = challenge_steps(decompress(read(CHALLENGE_TABLE), d))
                 story['child_castle'] = {}
+                # The castle Talon only while asleep: no awake copy beside the ranch one.
+                talon_map = child_castle_skip.CASTLE_TALON_MAP
+                raw_maps[talon_map], talon_index = child_castle_skip.hide_awake_castle_talon(
+                    raw_maps.get(talon_map) or decompress(read(talon_map), d))
+                story['castle_talon'] = {'map': talon_map, 'actor': talon_index}
                 for path in child_castle_skip.GUARDED_FLOWS:
                     extra_raw[path], story['child_castle'][path] = child_castle_skip.guard_flow(
                         path, extra_raw.get(path) or decompress(read(path), d), castle_steps)
@@ -790,8 +834,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         fairy_flags = {**great_fairy_saved_flags(), **dampe_saved_flags()} if settings.full is not None else {}
         # Save Warp request (patching/save_warp.py): never true in a save.
         from oot_rando.patching.save_warp import SAVE_WARP_FLAG
+        shop_flags = {KOKIRI_SHORT_STOCK_HIDDEN: True} if settings.full is not None else {}
         extra_raw[GAMEDATA] = add_saved_flags(gamedata_source, {marker_name: False, SAVE_WARP_FLAG: False,
-                                                                **fairy_flags,
+                                                                **fairy_flags, **shop_flags,
                                                                 **({goal_name: False} if goal_name else {})})
         # Bind a save only when the actual new-game opening completes. A True
         # default would incorrectly bind an old save when its missing flags initialize.
@@ -872,6 +917,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 for path in cuccos.message_paths(members):
                     extra_raw[path], _ = cuccos.patch_messages(
                         extra_raw.get(path) or decompress(read(path), d), cucco_count)
+            # Free scarecrow: the ocarina taken out in his area calls Pierre (patching/free_scarecrow.py).
+            if settings.full.get('free_scarecrow'):
+                from oot_rando.patching import free_scarecrow
+                path = free_scarecrow.FLOW_PATH
+                extra_raw[path], story['free_scarecrow'] = free_scarecrow.patch_flow(
+                    extra_raw[path] if path in extra_raw else decompress(read(path), d))
         skips = {'title_badge': title_badge}
         if settings.full is not None:
             skips['ocarina_guide'] = ocarina_guide
@@ -1035,6 +1086,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for path, fix in blue_fire_arrows.resource_fixes():
                 extra_raw[path] = fix(extra_raw.get(path) or decompress(read(path), d))
             skips['blue_fire_arrows'] = True
+        replacement_stats = None
+        if rules:
+            replacement_stats = item_replacements.apply_to_generation(
+                nup, members, raw_maps, extra_raw, plain_raw, new_files, d, read, report,
+                economy_preset=settings.economy_preset,
+                custom_rupee_replacements=settings.custom_rupee_replacements, raw_cache=raw_cache,
+                seed=settings.seed, owned=full['economy_owned'])
+            raw_cache.clear()
+            skips['item_replacements'] = replacement_stats
         from oot_rando.patching import magic_capacity
         skips['magic_capacity'] = magic_capacity.apply(
             extra_raw, new_files, lambda path: decompress(read(path), d))
@@ -1077,6 +1137,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     'coverage': world['coverage'], 'skips': skips, 'progression_randomized': full is not None,
                     'complete_randomizer': False,
                     'validation': 'Static checks done; this composed seed is still to be tested in game.'}
+        if settings.full is not None:
+            manifest['kokiri_shop_flag'] = KOKIRI_SHORT_STOCK_HIDDEN   # older seeds: the seed marker
         if save_seed_id:
             manifest['save_seed_id'] = save_seed_id
         if saves_from:
@@ -1126,6 +1188,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                                   + ([dict(p, category='full_' + ('chests' if p['source'] == 'chest' else p['source']))
                                       for p in full['spoiler']] if full else []),
                    'playthrough': full['playthrough'] if full else []}
+        if replacement_stats and replacement_stats['greg_exception']:
+            spoiler['greg_exception'] = list(replacement_stats['greg_exception'])
 
         def tracking_read(path):
             if path in extra_raw:
@@ -1151,6 +1215,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 if row:
                     actor = placement.get('after', '')
                     row['reward'] = reward_label(actor_item(actor, placement.get('folder', '')), actor)
+        if replacement_stats:
+            item_replacements.relabel_tracker(tracking, full, replacement_stats)
         tracking_bytes = json.dumps(tracking, ensure_ascii=False, indent=2).encode('utf-8')
         manifest['tracking'] = {'schema_version': 1, 'sha256': sha256(tracking_bytes),
                                 'new_save_required': True, 'mode': 'save'}
@@ -1168,14 +1234,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         nup.stream.close()
 
 
-def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, report):
+def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, report, raw_cache=None):
     """Plan and compose the complete randomizer. Returns (plan, modified, new)."""
     from collections import defaultdict
     from oot_rando.randomizer import full_randomizer
 
     report('Reading the remake logic…')
     data = World()
-    maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report)
+    maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
@@ -1193,18 +1259,27 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                                'remote': patch['remote'], 'spheres': bridge.patch_spheres(patch)}
     else:
         report('Glitchless placement and independent check…')
+        from oot_rando.patching import item_replacements
+        rules = item_replacements.economy_replacements(settings.economy_preset, settings.custom_rupee_replacements)
+        cycle = item_replacements.ReplacementCycle(rules) if rules else None
         plan = full_randomizer.plan(data, settings.full, groups, enemies, settings_identity(settings),
-                                    settings.open_forest, report, extra=extra)
+                                    settings.open_forest, report, extra=extra,
+                                    substitute=cycle.next_target if cycle else None)
+        if rules:
+            plan['economy_owned'] = item_replacements.owned_sources(plan, maps)
     from oot_rando.game import map_places
     plan['skulltula_spots'] = map_places.skulltula_spots(extra, data, skip=set(plan['matches']))
     plan['event_places'] = map_places.event_places(plan['matches'], maps)     # NPC gifts: where the NPC stands
     from oot_rando.patching.repeatable_adapter import (prepare_repeatables, patch_repeatable_sources,
                                      build_repeatable_packs, register_repeatable_flags)
-    repeatables = prepare_repeatables(plan, maps)
+    repeatables = prepare_repeatables(
+        plan, maps, keep_when_full=rando_options.stored_value(settings.full, 'keep_minor_when_full'))
     repeatable_actors = {r['actor'] for r in repeatables}
     plan['repeatables'] = repeatables
     for record in repeatables:
         plan['matches'][record['id']]['tracking_flag'] = record['flag']
+        if record.get('seen_flag'):   # a rupee or heart kept for later (full pouch) has dropped
+            plan['matches'][record['id']]['seen_flag'] = record['seen_flag']
         for row in plan['spoiler']:
             if row['id'] == record['id']:
                 row['reward_actor'] = row['actor']

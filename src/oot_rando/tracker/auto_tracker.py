@@ -783,11 +783,30 @@ class TrackerSession:
         self._logic, self._logic_error, self._fixed, self._earned = None, '', {}, frozenset()
         self._observed, self._goal = False, False
         self._link = 'none'   # see ``link``
+        # A rupee or heart kept for later (full wallet or hearts) checks its row off anyway.
+        self._check_off_saved = True
         self._source_path = ''
         self._good_summary = None
         self._summary = {'status': 'Choose a save to enable automatic tracking.',
                          'updated_at': '', 'automatic': 0, 'available': 0, 'blocked': 0,
                          'unknown': len(self.checks)}
+
+    @property
+    def check_off_saved(self):
+        return self._check_off_saved
+
+    @check_off_saved.setter
+    def check_off_saved(self, value):
+        with self._lock:
+            self._check_off_saved = bool(value)
+            self._fingerprint = None             # read the save again
+
+    def _row_collected(self, row, snapshot):
+        """A row's own flag, or (check off saved) the flag of its minor reward having dropped."""
+        if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True:
+            return True
+        return bool(self._check_off_saved and row.get('seen')
+                    and self._collected(row['seen'], snapshot, self.metadata) is True)
 
     @property
     def link(self):
@@ -1352,8 +1371,7 @@ class TrackerSession:
                 if self._good_summary:
                     self._summary = dict(self._good_summary)
                 return dict(self._summary)
-            automatic = {gid for gid, row in self.metadata['checks'].items()
-                         if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True}
+            automatic = {gid for gid, row in self.metadata['checks'].items() if self._row_collected(row, snapshot)}
             goal_key = self.metadata.get('goal_marker')
             goal = bool(goal_key) and snapshot['bool'].get(int(goal_key)) is True
             access = self._availability(snapshot, self.metadata)

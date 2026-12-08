@@ -355,6 +355,9 @@ class WithGame(unittest.TestCase):
                 manifest = json.loads(archive.read('oot_remake/archipelago.json'))
             self.assertIn('oot_remake/__init__.py', names)
             self.assertIn('oot_remake/vendor/oot_rando/logic/world/items.json', names)
+            self.assertIn('oot_remake/docs/setup_en.md', names)
+            self.assertIn('oot_remake/docs/en_OoT Remake.md', names)
+            self.assertFalse(any(name.startswith('oot_remake/docs/archipelago/') for name in names))
             self.assertNotIn('oot_remake/vendor/oot_rando/formats/inspect_resources.py', names)
             self.assertEqual(manifest['game'], bridge.GAME)
             script = (
@@ -386,13 +389,14 @@ class WithGame(unittest.TestCase):
                 'class Location:\n    def __init__(self, *a): pass\n'
                 'class Region:\n    def __init__(self, *a): pass\n'
                 'class ItemClassification:\n    progression = useful = filler = 0\n'
-                'class LocationProgressType:\n    EXCLUDED = 0\n'),
+                'class LocationProgressType:\n    EXCLUDED = 0\n'
+                'class Tutorial:\n    def __init__(self, *a, **k): pass\n'),
             'Options.py': (
                 'class Toggle: pass\nclass DefaultOnToggle(Toggle): pass\nclass Choice: pass\n'
                 'class OptionError(Exception): pass\nclass StartInventoryPool: pass\n'
                 'class PerGameCommonOptions: pass\nclass OptionSet: pass\n'),
             'worlds/__init__.py': '',
-            'worlds/AutoWorld.py': 'class World: pass\n',
+            'worlds/AutoWorld.py': 'class World: pass\nclass WebWorld: pass\n',
             # Archipelago's container classes, reduced to what the world uses.
             'worlds/Files.py': (
                 'import abc, json, zipfile\n'

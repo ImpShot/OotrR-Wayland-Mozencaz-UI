@@ -156,11 +156,15 @@ def build_tracking(seed_id, checks, full, read_raw):
                 collection = {'type': 'bool64', 'hash': str(ident)}
         if entry.get('tracking_flag'):
             collection = {'type': 'bool', 'hash': str(murmur3(entry['tracking_flag']))}
+        # Pots, rocks...: the minor reward dropped, even if a full pouch kept it for later.
+        seen = {'type': 'bool', 'hash': str(murmur3(entry['seen_flag']))} if entry.get('seen_flag') else None
         item = placement.get('item', entry.get('vanilla', ''))
         actor = placement.get('reward_actor', placement.get('after', entry.get('before', '')))
         rows[gid] = {'collection': collection, 'reward': reward_label(item, actor) if item else '',
                      'item': item, 'actor': actor, 'logic': check.get('logic', 'unknown'),
                      'location': 'Remake|' + gid if entry else None}
+        if seen:
+            rows[gid]['seen'] = seen
     inventory = []
     actors = dict(ACTOR_ITEMS)
     actors.update({actor: item for actor, item in TRADE_ACTORS.items() if actor not in actors})

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import _src_path  # noqa: F401
 from oot_rando.archipelago.bridge import to_ap_yaml
-from oot_rando.gui.randomizer_gui import Application, OPTIONS, SKIP_OPTIONS
+from oot_rando.gui.randomizer_gui import Application, GAME_CHOICE_OPTIONS, OPTIONS, SKIP_OPTIONS
 from oot_rando.logic import rando_options
 from oot_rando.randomizer.randomizer_core import Settings
 from oot_rando.randomizer import settings_string
@@ -21,6 +21,15 @@ class QolOptionsTests(unittest.TestCase):
         self.tcl = tk.Tcl()
         self.app = Application.__new__(Application)
         self.app.seed = tk.StringVar(self.tcl, 'qol-options')
+        self.app.game_choice_vars = {
+            name: tk.StringVar(self.tcl, option.default)
+            for name, option in GAME_CHOICE_OPTIONS.items()
+        }
+        self.app.game_choice_displays = {
+            name: tk.StringVar(self.tcl, next(label for value, label, _ in option.values
+                                              if value == option.default))
+            for name, option in GAME_CHOICE_OPTIONS.items()
+        }
         self.app.options = {name: tk.BooleanVar(self.tcl, True) for name, _ in OPTIONS}
         self.app.options['randomize_chests'].set(False)
         self.app.full_enabled = tk.BooleanVar(self.tcl, False)
@@ -28,6 +37,44 @@ class QolOptionsTests(unittest.TestCase):
                               for option in rando_options.OPTIONS if option.kind == 'bool'}
         self.app.pool, self.app.excluded, self.app.categories = {}, {}, {}
         self.app.update_category_states = Mock()
+        self.app.economy_preset = tk.StringVar(self.tcl, 'vanilla')
+        self.app.economy_display = tk.StringVar(self.tcl, 'Vanilla')
+
+    def test_economy_preset_round_trips_through_seed_settings(self):
+        self.app.game_choice_vars['economy_preset'].set('vanilla')
+        settings = self.app.get_settings()
+        self.assertEqual(settings.economy_preset, 'vanilla')
+
+        full = rando_options.preset('ap_defaults')
+        self.app.apply_full = Mock()
+        self.app.apply_settings(Settings('reloaded', randomize_chests=False, full=full,
+                                         economy_preset='better_rupees'))
+        self.assertEqual(self.app.game_choice_vars['economy_preset'].get(), 'better_rupees')
+        self.assertEqual(
+            self.app.game_choice_displays['economy_preset'].get(),
+            next(label for value, label, _ in GAME_CHOICE_OPTIONS['economy_preset'].values
+                 if value == 'better_rupees'))
+
+    def test_custom_settings_are_loaded_and_only_emitted_in_custom_mode(self):
+        values = {'Rupee (1)': ['Bombs (5)']}
+        full = rando_options.preset('ap_defaults')
+        self.app.apply_full = Mock()
+        self.app.rupee_custom_panel = Mock()
+        self.app.rupee_custom_panel.get_settings.return_value = values
+        self.app.apply_settings(Settings('custom', randomize_chests=False, economy_preset='custom',
+                                         full=full, custom_rupee_replacements=values))
+        self.app.rupee_custom_panel.apply_settings.assert_called_once_with(values)
+        # Without the complete mode, Rupee Mania is left out.
+        self.app.full_enabled.set(False)
+        self.app.options['open_forest'].set(True)
+        self.assertEqual(self.app.get_settings().economy_preset, 'vanilla')
+        self.app.full_enabled.set(True)
+        self.app.full_values = Mock(return_value=full)
+        self.assertEqual(self.app.get_settings().custom_rupee_replacements, values)
+        for preset in ('vanilla', 'gold_rush'):
+            with self.subTest(preset=preset):
+                self.app.economy_preset.set(preset)
+                self.assertEqual(self.app.get_settings().custom_rupee_replacements, {})
 
     def test_each_skip_combination_round_trips_without_forcing_on(self):
         for flags in itertools.product((False, True), repeat=len(SKIP_OPTIONS)):
@@ -82,6 +129,11 @@ class QolOptionsTests(unittest.TestCase):
         self.assertTrue(turbo.step(True, False, 0.46, event=True, enabled=False))
         self.assertFalse(turbo.step(False, False, 0.47, event=True, enabled=False))
 
+
+    def test_game_choice_options_keys_in_copy(self):
+        from oot_rando.gui.randomizer_gui import GAME_OPTION_COPY
+        for key in GAME_CHOICE_OPTIONS:
+            self.assertIn(key, GAME_OPTION_COPY)
 
 if __name__ == '__main__':
     unittest.main()

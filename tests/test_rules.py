@@ -70,10 +70,10 @@ class LogicTests(unittest.TestCase):
         from oot_rando.game.remake_world import CHEST_RULE_EVENTS, rule_members
         self.assertEqual(sorted(set(CHEST_RULE_EVENTS.values())),
                          ['DMC Lower Grotto Chest', 'GC Hammer Rock Chest', 'GC Lower Ledge Chests', 'GC Maze Rocks',
-                          'GC Silver Rock Chest',
-                          'HF Fairy Memory Chest',
-                          'Kak Impas House Heart Piece', 'Kak Windmill Heart Piece', 'LLR Ruins Hookshot Chest',
-                          'Well Beamos Pitfall Room Chest'])
+                          'GC Silver Rock Chest', 'GV Ledge Chest', 'GV Silver Boulder Chest', 'GV Storms Grotto Chests',
+                          'Graveyard Dampe Race Chests', 'HF Fairy Memory Chest', 'HF Redead Grotto',
+                          'Kak Impas House Heart Piece', 'Kak Windmill Heart Piece', 'Kak Windmill Top Chest',
+                          'LH Grotto Chest', 'LLR Ruins Hookshot Chest', 'Well Beamos Pitfall Room Chest'])
         self.logic.virtual = {'chest_6': rule_members({'id': 'GoronCity#3870071239709713434',
                                                        'ap': ['GC Maze Center Chest']}),
                               'chest_4': rule_members({'id': 'GoronCity#14647422914070455120', 'ap': []})}
@@ -88,6 +88,54 @@ class LogicTests(unittest.TestCase):
         finally:
             self.logic.virtual = {}
         self.assertEqual(rule_members({'id': 'Other#1', 'ap': ['KF Kokiri Sword Chest']}), ['KF Kokiri Sword Chest'])
+
+    def test_adult_rolling_goron_needs_strength_or_explosives(self):
+        # The remake has no bomb flower on his ring: the bow and Din's Fire cannot stop him.
+        rule = dict(self.logic.regions['Goron City']['events'])['Stop GC Rolling Goron as Adult']
+
+        def stops(counts):
+            state = self.logic.new_state(Counter(counts))
+            return rule(state, state.counts, 'adult')
+
+        self.assertFalse(stops({'Bow': 1}))
+        self.assertFalse(stops({'Dins Fire': 1, 'Magic Meter': 1}))
+        self.assertTrue(stops({'Progressive Strength Upgrade': 1}))
+        self.assertTrue(stops({'Bomb Bag': 1}))
+
+    def test_dmc_scarecrow_rupees_need_the_scarecrow_song(self):
+        # Dropping from the upper crater onto Pierre's platform is not enough without the song.
+        rule = dict(self.logic.regions['DMC Pierre Platform']['locations'])['DMC Adult Red Rupee']
+
+        def gets(counts):
+            state = self.logic.new_state(Counter(counts))
+            return rule(state, state.counts, 'adult')
+
+        self.assertFalse(gets({}))
+        self.assertFalse(gets({'Scarecrow Song': 1}))
+        self.assertTrue(gets({'Ocarina': 1, 'Scarecrow Song': 1}))
+
+    def test_free_scarecrow_needs_the_ocarina_only(self):
+        free = Logic(self.data, {'open_forest': 'closed_deku', 'free_scarecrow': True})
+        rule = dict(free.regions['DMC Pierre Platform']['locations'])['DMC Adult Red Rupee']
+
+        def gets(counts):
+            state = free.new_state(Counter(counts))
+            return rule(state, state.counts, 'adult')
+
+        self.assertFalse(gets({}))
+        self.assertTrue(gets({'Ocarina': 1}))
+        # The rule asks for the Ocarina alone: no Scarecrow Song is handed out.
+        self.assertEqual(free.new_state().counts.get('Scarecrow Song', 0), 0)
+        # The near-scarecrow chest guard (game/remake_world.py) waives the song too.
+        guard = 'Souls|Progressive Hookshot|Ocarina|Scarecrow Song'
+        tools = Counter({'Progressive Hookshot': 1, 'Ocarina': 1})
+        self.assertTrue(free.accessible(free.new_state(tools), guard))
+        self.assertFalse(self.logic.accessible(self.logic.new_state(tools), guard))
+        self.assertFalse(free.accessible(free.new_state(Counter({'Progressive Hookshot': 1})), guard))
+        # Pierre himself is then off, as in the AP rules.
+        pierre = dict(free.regions['Lake Hylia']['locations'])['Pierre']
+        state = free.new_state(Counter({'Bonooru': 1, 'Time Travel': 1}))
+        self.assertFalse(pierre(state, state.counts, 'adult'))
 
     def test_dmc_upper_grotto_chest_needs_the_goron_tunic(self):
         bombs = {'Bomb Bag': 1, 'Ocarina': 1, 'Time Travel': 1, 'Progressive Strength Upgrade': 1}
@@ -574,14 +622,27 @@ class N64PotNameTests(unittest.TestCase):
         from oot_rando.logic.rules import Logic
         from oot_rando.logic.world import World
         logic = Logic(World(), {})
+        events = {event for region in logic.remake_events.values() for event in region}
         for pattern, member in N64_POT_NAMES:
             with self.subTest(pattern=pattern):
                 if member.startswith('Region|'):
                     self.assertIn(member[len('Region|'):], logic.regions)
                 elif member.startswith('Souls|'):
-                    self.assertIn(member[len('Souls|'):], logic.referenced | {'HF Northwest Storms Grotto'})
+                    self.assertIn(member[len('Souls|'):], logic.referenced | events)
                 else:
                     self.assertIn(member, logic.location_region)
+
+
+class PotionShopBottleTests(unittest.TestCase):
+    def test_the_bug_bottle_is_a_child_npc_gift(self):
+        """Big Brayn, 05/12: the bottle of the child Market potion shop's bug tutorial is a check."""
+        import re
+        from oot_rando.game.extra_sources import NPC_GIFTS
+        from oot_rando.paths import resource
+        text = resource('logic', 'world', 'remake.json').read_text(encoding='utf-8')
+        self.assertEqual(re.search(r'"Market Potion Shop Bottle": \{\s*"rule": "([^"]+)"', text).group(1), 'is_child')
+        self.assertIn(((), ('Souls|Market Potion Shop Bottle',), 'Npc_Hylia_020_Shop_Child',
+                       (('Event171', 'Item_Bottle'),)), NPC_GIFTS)
 
 
 class BigPoeSameRuleTests(unittest.TestCase):

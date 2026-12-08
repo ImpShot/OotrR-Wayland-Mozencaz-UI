@@ -1,0 +1,38 @@
+"""Option classes for OoT Remake.
+
+They live in a module whose name ends in "Options" on purpose: Archipelago's
+RestrictedUnpickler (Utils.py) only lets option classes through when their
+module name ends with "Options", and the WebHost / generator pickles them by
+reference (module + class name). Defined in the package root they were rejected
+with: PicklingError: global 'worlds.oot_remake.<Option>' is forbidden.
+"""
+from dataclasses import make_dataclass
+
+from Options import Choice, DefaultOnToggle, OptionSet, PerGameCommonOptions, StartInventoryPool, Toggle
+
+from oot_rando.archipelago import bridge
+
+SPECS = bridge.ap_option_specs()
+
+
+def _option_class(spec):
+    name = ''.join(part.title() for part in spec['name'].split('_'))
+    attrs = {'__doc__': spec['help'] or spec['label'], 'display_name': spec['label'], '__module__': __name__}
+    if spec['kind'] == 'bool':
+        return type(name, (DefaultOnToggle if spec['default'] else Toggle,), attrs)
+    if spec['kind'] == 'list':
+        attrs.update(valid_keys=frozenset(spec['values']), default=frozenset(spec['default']))
+        return type(name, (OptionSet,), attrs)
+    for index, value in enumerate(spec['values']):
+        attrs['option_' + bridge.ap_value_name(value)] = index
+    attrs['default'] = spec['values'].index(spec['default'])
+    return type(name, (Choice,), attrs)
+
+
+OPTION_CLASSES = {spec['name']: _option_class(spec) for spec in SPECS}
+for _cls in OPTION_CLASSES.values():
+    globals()[_cls.__name__] = _cls
+RemakeOptions = make_dataclass('RemakeOptions', [(name, cls) for name, cls in OPTION_CLASSES.items()]
+                               + [('start_inventory_from_pool', StartInventoryPool)],
+                               bases=(PerGameCommonOptions,))
+RemakeOptions.__module__ = __name__

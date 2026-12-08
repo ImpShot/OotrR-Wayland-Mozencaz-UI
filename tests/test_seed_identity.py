@@ -18,9 +18,9 @@ EXPECTED = {
     'no_chests': 'bbd0ec1f72cc2708fb351baef03e79c6be9b6e1d09805bf8a553584bfbbe9cff',
     'skips': '0275deda9945d927524541c6168306b8cdba519f9b600ae149966f679fc6bbea',
     'legacy_skip_intro': '2ef2d6c2eddc8f97631e186127694c7e3c33f8d7c583615093d22ca54aed69dd',
-    'full_ap_defaults': '3a885cc92851f1309bd110281820631da628714af0cf8fa066c6de0cc600978d',
-    'full_everything': '567d59f414cf25c5113fc8c5e71ebbd704fd51ec35fa050448fddd73d2b22f0f',
-    'full_prudent': '8632b101e0c42192e5e4b2264a37e0d50ee300cc26375b5ffe5f54db9afa91fc',
+    'full_ap_defaults': '32bef1dc651e84fec6b32fd27abcea9d6f5e3c0727598f17129e950f854a7c69',
+    'full_everything': '09087195f85605f03e8e48d177d4d9470e5e1a72b0d025347aeced0a9b384198',
+    'full_prudent': '5146a427c79f718d6e0730ba61020749cfc3055b6f6eb99ba270dd638fe2dc14',
 }
 
 

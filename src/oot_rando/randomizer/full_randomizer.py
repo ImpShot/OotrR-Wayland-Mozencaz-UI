@@ -266,6 +266,59 @@ class DetRandom:
             values[index], values[other] = values[other], values[index]
         return values
 
+    def weighted(self, values, weights):
+        """One value, each with a chance proportional to its (positive, integer) weight."""
+        pick = self.below(sum(weights))
+        for value, weight in zip(values, weights):
+            if pick < weight:
+                return value
+            pick -= weight
+        raise ValueError('Tirage pondere vide.')
+
+
+# ``fill_hardness``: (exponent of the depth weight, gating level a major item must exceed).
+# Integers only: the weights stay exact whatever the platform. Measured on 20 seeds of the
+# small presets: (2, 1) placed the major items no deeper than medium, (3, 2) about 10 %
+# deeper; stronger settings gained little on small worlds and lost depth on large ones.
+FILL_HARDNESS = {'medium': (1, 0), 'hard': (3, 2)}
+
+
+def gating_profile(progression, logic_locations, sweep):
+    """How much the world depends on each progression item.
+
+    Returns ``(impact, requires, goal)``: ``impact[item]`` is the number of logic locations
+    that become unreachable when every copy of the item is missing, ``requires[gid]`` the
+    number of distinct progression items the location cannot be reached without (0: free
+    from the start, higher: deeper in the game), ``goal`` the items the game cannot be
+    finished without (Light Arrows, the bridge medallions…), whatever their impact.
+    """
+    everything = Counter(progression)
+    _, full, _ = sweep({}, +everything)
+    reachable = [g for g in logic_locations if vname(g) in full]
+    impact, requires, goal = {}, Counter(), set()
+    for item in sorted(set(progression)):
+        state, got, _ = sweep({}, +Counter({i: n for i, n in everything.items() if i != item}))
+        lost = [g for g in reachable if vname(g) not in got]
+        impact[item] = len(lost)
+        requires.update(lost)
+        if not state.has('Triforce'):
+            goal.add(item)
+    return impact, requires, goal
+
+
+def major_items(impact, goal):
+    """``(major, rank)``: the items placed first and kept deep, and their placing weight.
+
+    Major: the upper half of the items by impact, plus every item the goal needs. A goal
+    item ranks at least as high as the threshold, so a low location count (Light Arrows
+    only open Ganon's tower) does not send it to the end of the order.
+    """
+    positive = sorted(v for v in impact.values() if v > 0)
+    threshold = positive[len(positive) // 2] if positive else 1
+    major = {item for item, value in impact.items() if value > 0 and value >= threshold} | set(goal)
+    rank = {item: max(value, threshold) if item in goal else value for item, value in impact.items()}
+    return major, rank
+
 
 def vname(group_id):
     return 'Remake|' + group_id
@@ -731,11 +784,15 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         is_key=is_key, is_mapcompass=is_mapcompass)
 
 
-def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None):
+def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None,
+         substitute=None):
     """Return the complete placement plan. Raises if no beatable seed is found.
 
     With ``forced`` (group id → item), no fill is done: the given placements are
     swept from scratch and the sphere of every chest is returned (``replay``).
+
+    ``substitute(item, accept=...)`` may exchange a filler item once placed (Rupee
+    Mania); the beatability check below sees the result.
     """
     c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra)
     options, logic, matches, shuffled, pool = c.options, c.logic, c.matches, c.shuffled, c.pool
@@ -758,6 +815,12 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                 'matches': c.matches,
                 'required_trials': list(logic.settings.get('required_trials', TRIALS))}
 
+    hardness = options.get('fill_hardness', 'easy')
+    impact = requires = major = None
+    if hardness in FILL_HARDNESS:
+        impact, requires, goal = gating_profile(progression, logic_locations, sweep)
+        major, impact = major_items(impact, goal)
+
     last_error = 'no attempt'
     for attempt in range(MAX_ATTEMPTS):
         placed = {gid: CASTLE_JUNK for gid in c.castle_junk}
@@ -779,6 +842,13 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             continue
         ordered = (rng.shuffle([i for i in progression if i in restricted_dungeon])
                    + rng.shuffle([i for i in progression if i not in restricted_dungeon]))
+        if impact is not None:
+            # The items the world depends on most go first: placed first, they see the
+            # widest choice and end up the deepest. The noise keeps the order random.
+            noisy = [impact.get(item, 0) * (500 + rng.below(1000)) for item in ordered]
+            fixed = sum(1 for item in ordered if item in restricted_dungeon)
+            body = sorted(range(fixed, len(ordered)), key=lambda index: -noisy[index])
+            ordered = ordered[:fixed] + [ordered[index] for index in body]
         remaining = Counter(ordered)
         for item in ordered:
             remaining[item] -= 1
@@ -795,7 +865,14 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                 deep = [g for g in options_here if vname(g) not in early]
                 if deep:
                     options_here = deep
-            placed[rng.choice(options_here)] = item
+            if impact is None:
+                placed[rng.choice(options_here)] = item
+            else:
+                exponent, free_level = FILL_HARDNESS[hardness]
+                if item in major:
+                    # Major items stay out of the shallow locations whenever the logic allows it.
+                    options_here = [g for g in options_here if requires[g] > free_level] or options_here
+                placed[rng.weighted(options_here, [(1 + requires[g]) ** exponent for g in options_here])] = item
         if failed:
             continue
         # Fake item traps (chests and ground checks, item_forms.can_take): placed
@@ -816,6 +893,13 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         if len(free) != len(filler):
             raise FillError('Item and chest counts do not match.')
         placed.update(zip(free, filler))
+        if substitute is not None:
+            # After the fill: the random draws, so other seeds, are unaffected. The
+            # junk reserved for checks that never play stays.
+            for gid in sorted(g for g in placed if g not in c.castle_junk):
+                target = substitute(placed[gid], accept=lambda item: allowed(item, gid))
+                if target is not None:
+                    placed[gid] = target
         # --- independent verification -----------------------------------------
         child_missing = child_door_missing(c, placed)
         if child_missing:

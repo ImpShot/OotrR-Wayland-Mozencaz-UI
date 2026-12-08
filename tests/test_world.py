@@ -19,9 +19,10 @@ class WorldTests(unittest.TestCase):
 
     def test_the_fingerprint_matches_the_membership_logic(self):
         # Installed seeds keep it (tracker accessibility) and Archipelago patches compare it.
-        # Gerudo Membership Card now grants access independently of the rescues.
+        # Team tracker logic sheet (02/12): GV/Kak/HF/Graveyard chests, DT, GS rules.
+        # Free scarecrow (03/12): helper can_call_scarecrow, the Ocarina alone with the option.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), 'bf71c161d9c5f44de6a9cc8bbe774df596f6d97de02a6beb5348d050880f6e9d')
+        self.assertEqual(self.world.fingerprint(), '5e0326ea0820a5a27bbeeaba6b52415fd96e98ed540cc9c497d4359c4332040e')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)

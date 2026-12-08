@@ -50,7 +50,8 @@ def _pick(values, key):
         counter += 1
 
 
-def build_world(nup, dictionaries, categories, seed_key, avoid_vanilla=True, progress=None):
+def build_world(nup, dictionaries, categories, seed_key, avoid_vanilla=True, progress=None,
+                raw_cache: dict[str, bytes] | None = None):
     """Return uncompressed maps plus explicit changed/preserved coverage.
 
     The caller owns build validation, composition with other adapters, compression
@@ -116,7 +117,12 @@ def build_world(nup, dictionaries, categories, seed_key, avoid_vanilla=True, pro
     for index, path in enumerate(map_names):
         report(f'Analysing world rewards: {index + 1}/{len(map_names)}')
         compressed = nup.read(members[path])
-        raw = decompress(compressed, dictionaries)
+        if raw_cache is not None and path in raw_cache:
+            raw = raw_cache[path]
+        else:
+            raw = decompress(compressed, dictionaries)
+            if raw_cache is not None:
+                raw_cache[path] = raw
         root = Byml(raw).root
         maps[path] = {'raw': raw, 'compressed_sha256': hashlib.sha256(compressed).hexdigest(), 'root': root}
         region = path.split('/')[1]

@@ -147,6 +147,33 @@ def output_invariants(nup, members, seed_dir, d):
     return {'grown_resources': grown, 'new_resources': new, 'new_flag_references': flags}
 
 
+def _economy_edits(manifest):
+    """The vanilla rewards Rupee Mania replaced, each allowed by the seed's own rules.
+
+    Returns ``(maps, events)``: path -> recorded rows."""
+    from oot_rando.patching import item_replacements as economy
+    settings = manifest.get('settings') or {}
+    rules = economy.economy_replacements(settings.get('economy_preset', economy.DEFAULT_ECONOMY_PRESET),
+                                         settings.get('custom_rupee_replacements'))
+    recorded = (manifest.get('skips', {}).get('item_replacements') or {}).get('edits') or {}
+    maps, events = recorded.get('maps', {}), recorded.get('events', {})
+    for table, before, after in ((maps, 2, 3), (events, 2, 3)):
+        for path, rows in table.items():
+            folder = path.split('/')[1] if table is maps else ''
+            if path not in manifest['files'] or any(
+                    not economy.is_replacement(row[before], row[after], folder, rules) for row in rows):
+                raise ValueError('Rupee replacement outside the rules: ' + path)
+    return maps, events
+
+
+def _undo_replaced_events(after, rows, path):
+    """Rupee Mania: put the game's values back, then compare everything as usual."""
+    for name, param, original_value, value in rows:
+        if after[name][param] != value:
+            raise ValueError('Rupee replacement missing: ' + path)
+        after[name][param] = original_value
+
+
 def verify(nup_path, seed_dir):
     seed_dir = Path(seed_dir)
     manifest, checks = read_artifact(seed_dir)
@@ -163,6 +190,7 @@ def verify(nup_path, seed_dir):
     members = effective_members(nup)
     out = lambda path: decompress((seed_dir / 'romfs' / path).read_bytes(), d)
     invariants = output_invariants(nup, members, seed_dir, d)
+    replaced_maps, replaced_events = _economy_edits(manifest)
     full = [p for p in spoiler['placements'] if str(p.get('category', '')).startswith('full_')]
     # Reconstruct both alternate-talk rewards from the spoiler, rather than
     # accepting the generator's fallback configuration as independent evidence.
@@ -471,8 +499,8 @@ def verify(nup_path, seed_dir):
             raise ValueError('Unexpected scene conditions in the game data.')
         opened = bool(((manifest.get('settings') or {}).get('full') or {}).get('open_door_of_time'))
         for module, key, fix in story_fixes.scene_module_fixes():
-            # Earlier seeds did not patch these shop and child gate modules.
-            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn') and key not in manifest['skips']['story_fixes']:
+            # Earlier seeds did not patch these shop, child gate, and Epona corral modules.
+            if key in ('kakariko_gate_closed', 'kakariko_gate_open', 'bombchu_shop_open', 'link_goron_spawn', 'epona_song_corral') and key not in manifest['skips']['story_fixes']:
                 continue
             expected, _ = fix(nup.read(members[module]))
             if module == story_fixes.DOOR_MODULE and opened:
@@ -515,6 +543,10 @@ def verify(nup_path, seed_dir):
     if set(manifest.get('skips', {}).get('master_sword_flows', {})) != set(master_flows):
         raise ValueError('Master Sword flow reports differ from the settings.')
     window_context = [None, None]
+    from oot_rando.patching import free_scarecrow
+    if (((manifest.get('settings') or {}).get('full') or {}).get('free_scarecrow')
+            and free_scarecrow.FLOW_PATH not in manifest['files']):
+        raise ValueError('Free scarecrow flow missing.')
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
@@ -715,6 +747,17 @@ def verify(nup_path, seed_dir):
                 check_song_ops({path: song_flows[path]}, event_edits)
                 original = patch_song_flow(original, song_flows[path])
                 report['song_flows'] = report.get('song_flows', 0) + 1
+            if path == free_scarecrow.FLOW_PATH:
+                # Free scarecrow: the player's ocarina calls Pierre in his areas.
+                wanted = bool(((manifest.get('settings') or {}).get('full') or {}).get('free_scarecrow'))
+                story = skips.get('story_fixes') or {}
+                if wanted != ('free_scarecrow' in story):
+                    raise ValueError('Free scarecrow differs from the settings.')
+                if wanted:
+                    original, details = free_scarecrow.patch_flow(original)
+                    if json.loads(json.dumps(details)) != story['free_scarecrow']:
+                        raise ValueError('Free scarecrow differs from the spoiler.')
+                    report['story_fixes'] = report.get('story_fixes', 0) + 1
             if path in trial_flows:
                 original = ganon_trials.add_entries(original, trial_flows[path])
             if path in chest_flows:
@@ -722,6 +765,7 @@ def verify(nup_path, seed_dir):
                 original = add_entries(original, chest_flows[path])
             before = _event_snapshot(original)
             after = _event_snapshot(out(path))
+            _undo_replaced_events(after, replaced_events.get(path, ()), path)
             for (name, param), actor in event_edits.get(path, {}).items():
                 before[name][param] = actor
                 report['events'] += 1
@@ -821,6 +865,12 @@ def verify(nup_path, seed_dir):
             continue
         before = Byml(decompress(nup.read(members[path]), d)).root
         after = Byml(out(path)).root
+        for position, field, original_value, value, _ in replaced_maps.get(path, ()):
+            actor = after['Actors'][position]
+            target = actor if field == 'Gyaml' else actor['Dynamic']
+            if target[field] != value:
+                raise ValueError('Rupee replacement missing: ' + path)
+            target[field] = original_value
         shop_actors = (manifest.get('skips', {}).get('story_fixes') or {}).get('bombchu_shop_actors') or {}
         if path in shop_actors:
             from oot_rando.formats.byml_writer import patch_strings
@@ -876,10 +926,19 @@ def verify(nup_path, seed_dir):
             if path in KOKIRI_SHOP_MAPS and shop_presence.get('FlagName') == KOKIRI_SHOP_FLAG                     and shop_actor(a2.get('Gyaml', '')):
                 # Kokiri shop opened from the start: full stock always, short stock hidden.
                 if shop_presence.get('IsNegation'):
-                    shop_presence['FlagName'] = save_marker(manifest)
+                    # Seeds up to 0.8.7 hid it with the seed marker.
+                    shop_presence['FlagName'] = manifest.get('kokiri_shop_flag') or save_marker(manifest)
                 else:
                     del a2['Presence']
                 report['kokiri_shop'] = report.get('kokiri_shop', 0) + 1
+            talon_fix = (manifest.get('skips', {}).get('story_fixes') or {}).get('castle_talon')
+            if talon_fix and path == talon_fix['map'] and index == talon_fix['actor']:
+                # Castle Talon only while asleep (patching/child_castle_skip.py).
+                from oot_rando.patching import child_castle_skip
+                if a2.get('Hash') != child_castle_skip.CASTLE_TALON_HASH or 'Presence' in a2:
+                    raise ValueError('Unexpected castle Talon: ' + path)
+                a2['Presence'] = dict(child_castle_skip.CASTLE_TALON_PRESENCE)
+                report['story_fixes'] = report.get('story_fixes', 0) + 1
             if always_skulltulas and is_nocturnal_skulltula(a2):
                 a2['Dynamic'][NOCTURNAL_FIELD] = False
                 report['skulltulas_always_present'] = report.get('skulltulas_always_present', 0) + 1

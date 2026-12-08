@@ -7,6 +7,7 @@ tell apart two actors that stand on the same spot (a child copy and an adult cop
 only appears after a flag...). Prints names and numbers only: no game art.
 
     python tools/actor_survey.py GAME.nup SpiritTemple/SpiritTemple --at 0,100,-3 --radius 16
+    python tools/actor_survey.py GAME.nup ALL --match Talon      # every map, by actor name
 """
 import argparse
 import json
@@ -47,6 +48,8 @@ def main():
     parser.add_argument('layout', help='Area/Map, e.g. SpiritTemple/SpiritTemple')
     parser.add_argument('--at', default='0,0,0', help='x,y,z')
     parser.add_argument('--radius', type=float, default=16.0)
+    parser.add_argument('--match', nargs='+', metavar='WORD',
+                        help='only actors whose Gyaml contains one of these words (any distance)')
     parser.add_argument('--report', default='actor_survey.txt')
     args = parser.parse_args()
     at = [float(v) for v in args.at.split(',')]
@@ -55,18 +58,36 @@ def main():
     try:
         members = effective_members(nup)
         dicts = dictionaries(nup)
-        for kind in ('Static', 'Dynamic'):
-            path = f'Banc/{args.layout}_{kind}.bcett.byml.zs'
+        if args.layout.upper() == 'ALL':      # every map, with --match
+            if not args.match:
+                parser.error('ALL needs --match')
+            layouts = sorted({m[len('Banc/'):-len('_Static.bcett.byml.zs')] for m in members
+                              if m.startswith('Banc/') and m.endswith('_Static.bcett.byml.zs')})
+        else:
+            layouts = [args.layout]
+        for layout, kind in ((lay, k) for lay in layouts for k in ('Static', 'Dynamic')):
+            path = f'Banc/{layout}_{kind}.bcett.byml.zs'
             if path not in members:
+                if len(layouts) > 1:
+                    continue
                 lines.append(f'== {path}: not in the game')
+                word = args.layout.split('/')[-1].lower()
+                near = sorted(m for m in members if m.startswith('Banc/') and word in m.lower()
+                              and m.endswith('.bcett.byml.zs'))
+                for m in near[:40]:
+                    lines.append('   did you mean: ' + m)
                 continue
             root = Byml(decompress(nup.read(members[path]), dicts)).root
+            header = len(lines)
             lines.append(f'== {path}')
             for index, actor in enumerate(root.get('Actors', [])):
                 position = actor.get('Translate')
                 if not (isinstance(position, list) and len(position) == 3):
                     continue
-                if sum((position[i] - at[i]) ** 2 for i in range(3)) ** 0.5 > args.radius:
+                if args.match:
+                    if not any(w.lower() in str(actor.get('Gyaml', '')).lower() for w in args.match):
+                        continue
+                elif sum((position[i] - at[i]) ** 2 for i in range(3)) ** 0.5 > args.radius:
                     continue
                 dynamic = actor.get('Dynamic') if isinstance(actor.get('Dynamic'), dict) else {}
                 others = sorted(k for k in actor if k not in ('Gyaml', 'Hash', 'Translate', 'Dynamic',
@@ -76,12 +97,14 @@ def main():
                 if actor.get('Presence'):
                     lines.append('      Presence: ' + json.dumps(plain(actor['Presence'])))
                 if dynamic:
-                    lines.append('      Dynamic: ' + ', '.join(sorted(map(str, dynamic))))
+                    lines.append('      Dynamic: ' + json.dumps(plain(dynamic))[:400])
                 if others:
                     lines.append('      Other fields: ' + ', '.join(map(str, others)))
                 for key in ('Phive', 'Links', 'ExternalParameter'):
                     if key in actor:
                         lines.append(f'      {key}: ' + json.dumps(plain(actor[key]))[:300])
+            if len(layouts) > 1 and len(lines) == header + 1:
+                lines.pop()                   # no match in this map
     finally:
         nup.stream.close()
     text = '\n'.join(lines)

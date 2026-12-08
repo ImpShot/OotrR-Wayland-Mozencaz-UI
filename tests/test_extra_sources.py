@@ -397,3 +397,24 @@ class LabelRuleTests(unittest.TestCase):
             self.assertIn(region, regions, pattern)
             if event:
                 self.assertIn(event, events, pattern)
+
+    def test_scarecrow_skulltulas_need_their_event(self):
+        # Scarecrow audit (03/12): matched to every Skulltula of their dungeon, they asked no song.
+        import json
+        from oot_rando.game.extra_sources import GROUP_LABEL_EVENTS, apply_label_rules
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+        from oot_rando.paths import resource
+        events = {e for block in json.loads(resource('logic', 'world', 'remake.json').read_text(encoding='utf-8'))['events'].values()
+                  for e in block}
+        for _, event in GROUP_LABEL_EVENTS:
+            self.assertIn(event, events)
+        logic = Logic(World(), {})
+        entries = {label: {'id': label, 'kind': 'group', 'ap': ['Spirit Temple GS Lobby'], 'guards': [],
+                           'variants': [{'label': label}]}
+                   for label in ('DC GS Scarecrow', 'SpT GS Big Statue Scarecrow', 'SpT GS Big Statue Right Side')}
+        apply_label_rules(entries, logic)
+        apply_label_rules(entries, logic)              # applied twice: still one guard
+        self.assertEqual(entries['DC GS Scarecrow']['guards'], ['Souls|DC GS Scarecrow Reach'])
+        self.assertEqual(entries['SpT GS Big Statue Scarecrow']['guards'], ['Souls|SpT GS Big Statue Scarecrow Reach'])
+        self.assertEqual(entries['SpT GS Big Statue Right Side']['guards'], [])

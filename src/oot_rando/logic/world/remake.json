@@ -42,12 +42,12 @@
    "why": "The lost dog quest and Market dog/chase module are enabled from the first child visit (patching/lost_dog.py). Return Richard at night; the one-time reward reads its own saved receipt, independent of the Kakariko gate and quest progress."
   },
   "Song from Malon": {
-   "rule": "is_child and (Zeldas_Letter or skip_child_zelda) and Ocarina and at_day",
-   "why": "Malon and Talon are back at Lon Lon Ranch once Talon was woken at the castle (Entry_LonLonRanch: Goto_HyruleCastle_IsAfter_Step04_Exp), the letter is the base world's stand-in for it. With the child castle skipped (patching/child_castle_skip.py) Talon is awake from the start and the letter is shuffled."
+   "rule": "is_child and 'Met Zelda' and Ocarina and at_day",
+   "why": "The base rule uses Zelda's Letter as the sign that Zelda was met. The remake reads the castle quest, never the letter item (only the Kakariko guard does), so the letter can leave the pool with the gate open."
   },
   "LLR Talons Chickens": {
-   "rule": "is_child and at_day and (Zeldas_Letter or skip_child_zelda)",
-   "why": "Same as Song from Malon: Talon is at the ranch once woken at the castle, from the start with the child castle skipped."
+   "rule": "is_child and at_day and 'Met Zelda'",
+   "why": "Talon's cucco game depends on the castle quest (Minigame_FindOutCucco: Goto_HyruleCastle past Step03_02), not on Zelda's Letter held."
   },
   "Song from Saria": {
    "rule": "is_child and 'Kakariko Village Gate Open' and at('GC Darunias Chamber', is_child)",
@@ -105,13 +105,85 @@
    "rule": "is_adult and can_trigger_lacs",
    "why": "The patched adult Temple of Time trigger checks the Shadow and Spirit Medallions held, independently of the sages' awakening scenes."
   },
-  "Song from Malon": {
-   "rule": "is_child and 'Met Zelda' and Ocarina and at_day",
-   "why": "The base rule uses Zelda's Letter as the sign that Zelda was met. The remake reads the castle quest, never the letter item (only the Kakariko guard does), so the letter can leave the pool with the gate open."
+  "Deku Tree Compass Chest": {
+   "rule": "can_use(Slingshot) or can_use(Boomerang) or has_bombchus",
+   "why": "Team check sheet (Tracker logic, 02/12): the remake's Deku Tree top floor (compass room) needs the Slingshot, the Boomerang or bombchus (DT_Top_Access); the N64 asks nothing there."
   },
-  "LLR Talons Chickens": {
-   "rule": "is_child and at_day and 'Met Zelda'",
-   "why": "Talon's cucco game depends on the castle quest (Minigame_FindOutCucco: Goto_HyruleCastle past Step03_02), not on Zelda's Letter held."
+  "Deku Tree Compass Room Side Chest": {
+   "rule": "can_use(Slingshot) or can_use(Boomerang) or has_bombchus",
+   "why": "Team check sheet (Tracker logic, 02/12): DT_room3_chest_1, the compass room crawlspace chest, is on the top floor (DT_Top_Access)."
+  },
+  "Deku Tree GS Compass Room": {
+   "rule": "can_use(Slingshot) or can_use(Boomerang)",
+   "why": "Team check sheet (Tracker logic, 02/12): DT_room3_gs_1 needs a ranged weapon (Kokiri Sword and Deku Shield come with the entry)."
+  },
+  "Deku Tree GS Basement Vines": {
+   "rule": "can_use(Slingshot) or can_use(Boomerang)",
+   "why": "Team check sheet (Tracker logic, 02/12): DT_room4_gs_1 needs the Slingshot or the Boomerang."
+  },
+  "Deku Tree GS Basement Back Room": {
+   "rule": "can_use(Slingshot) and can_use(Kokiri_Sword) and can_use(Deku_Shield)",
+   "why": "Team check sheet (Tracker logic, 02/12): DT_room11_gs_1, 'remove current logic': child Link with the Slingshot, the Kokiri Sword and the Deku Shield, no fire, explosives or Boomerang (moved to the basement, see location_regions)."
+  },
+  "ZR GS Above Bridge": {
+   "rule": "can_use(Longshot) and at_night",
+   "why": "Team check sheet (Tracker logic, 02/12): ZR_gs_3 (adult) needs the Longshot; the Hookshot does not reach it in the remake."
+  },
+  "Colossus GS Hill": {
+   "rule": "is_adult and at_night and here(can_plant_bean)",
+   "why": "Team check sheet (Tracker logic, 02/12): Colossus_gs_3, near the great fairy: the bean planted as child (Requiem), ridden as adult; no Longshot route."
+  },
+  "Forest Temple GS Raised Island Courtyard": {
+   "rule": "can_use(Scarecrow)",
+   "why": "Team check sheet (Tracker logic, 02/12): FoT room 14 GS, 'Garden Scarecrow East': the Hookshot and Pierre's song."
+  },
+  "OGC GS": {
+   "rule": "can_use(Hookshot)",
+   "why": "Team check sheet (Tracker logic, 02/12): the Skulltula outside Ganon's Castle needs adult Link's Hookshot."
+  },
+  "Sheik in Crater": {
+   "rule": "is_adult and can_use(Goron_Tunic) and (can_use(Hookshot) or can_play(Bolero_of_Fire))",
+   "why": "Team check sheet (Tracker logic, 02/12): adult, Goron Tunic and Hookshot (like the other adult crater checks). The Bolero of Fire warp pad lands on the same platform."
+  },
+  "DMC Great Fairy Reward": {
+   "rule": "can_play(Zeldas_Lullaby) and can_use(Goron_Tunic)",
+   "why": "Team check sheet (Tracker logic, 02/12): adult, Goron Tunic and hammer (the hammer opens the fountain: base exit)."
+  },
+  "GF Chest": {
+   "rule": "can_use(Hover_Boots) or can_use(Scarecrow)",
+   "why": "Team check sheet (Tracker logic, 02/12): the Fortress top floor chest is reached with the Hookshot and Pierre's song or the Hover Boots; the Longshot alone is not enough."
+  },
+  "GF Above Jail Crate": {
+   "rule": "is_adult and can_break_crate and has_gerudo_membership",
+   "why": "Team check sheet (Tracker logic, 02/12): GF crate 1, above Link's jail, needs the Gerudo Membership Card."
+  },
+  "DMC Adult Green Rupee 1": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
+  },
+  "DMC Adult Green Rupee 2": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
+  },
+  "DMC Adult Green Rupee 3": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
+  },
+  "DMC Adult Green Rupee 4": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
+  },
+  "DMC Adult Green Rupee 5": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
+  },
+  "DMC Adult Green Rupee 6": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
+  },
+  "DMC Adult Red Rupee": {
+   "rule": "is_adult and can_call_scarecrow",
+   "why": "DMC Lower Scarecrow Rupees (in-game report, 03/12): the rupees on Pierre's platform are only in logic with Pierre (an Ocarina and the Scarecrow Song, the Ocarina alone with free_scarecrow), even when dropping from the upper crater."
   }
  },
  "exit_rules": {
@@ -190,6 +262,10 @@
   "SFM Entryway -> SFM Wolfos Grotto": {
    "rule": "can_open_storm_grotto",
    "why": "The remake hides the Wolfos grotto under a cover the Song of Storms lifts (Discord 16/11), not under a bombable rock as in the base world."
+  },
+  "Deku Tree Lobby -> Deku Tree Basement": {
+   "rule": "deku_tree_shortcuts or can_use(Slingshot) or can_use(Boomerang) or has_bombchus or can_use(Dins_Fire)",
+   "why": "Team check sheet (Tracker logic, 02/12): DT_Bottom_Access = the top floor (Slingshot, Boomerang or bombchus, to drop on the web) or Din's Fire to burn it."
   }
  },
  "events": {
@@ -209,6 +285,10 @@
    "LH Underwater Rupees Reach": {
     "rule": "can_use(Iron_Boots) or (Progressive_Scale, 2)",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12): the rupees lie deep by the Water Temple."
+   },
+   "LH Outside ZD Rupees Reach": {
+    "rule": "is_child and can_dive",
+    "why": "LH Outside ZD Rupee 1-2 (child map) lie under water beside Ruto's Letter, at its depth (y 125): the bottle's own rule (Mikus64, Discord #map-tracker-bugs, 03/12: shown available without a scale)."
    },
    "LH Scarecrow Rupee Reach": {
     "rule": "Scarecrow",
@@ -249,6 +329,10 @@
    "GV Big Rock Breakable": {
     "rule": "can_blast_or_smash",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): big rocks break with bombs or the hammer."
+   },
+   "GV Ledge Chest": {
+    "rule": "True",
+    "why": "Team check sheet (Tracker logic, 02/12): GV_chest_4 is reached by both ages from the valley's Hyrule Field side."
    }
   },
   "GV Fortress Side": {
@@ -277,6 +361,10 @@
    "Well Big Rocks Breakable": {
     "rule": "can_blast_or_smash",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): big rocks break with bombs (the child has no hammer)."
+   },
+   "Well Water Drained": {
+    "rule": "can_play(Zeldas_Lullaby)",
+    "why": "Team check sheet (Tracker logic, 02/12): the underwater pots of the moat and the front pool need Zelda's Lullaby (water drained)."
    }
   },
   "Fire Temple Upper": {
@@ -289,6 +377,10 @@
    "Colossus Silver Boulder Chest Reach": {
     "rule": "is_adult and Silver_Gauntlets",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the chest is behind a silver boulder."
+   },
+   "Colossus Plateau Reach": {
+    "rule": "is_adult and here(can_plant_bean)",
+    "why": "Team check sheet (Tracker logic, 02/12): the plateau rocks are reached on the bean plant (planted as child, ridden as adult)."
    }
   },
   "Ice Cavern Spinning Blades": {
@@ -315,6 +407,10 @@
    "HF Fairy Memory Chest": {
     "rule": "is_child and at('Hyrule Field', is_adult)",
     "why": "Obj_TBox_A_01_memo11 (2967378296224661060, HF_chest_1): HrlField_Note_11 exists only as adult. Reading it sets HaveReadHrlField_Note11; the native HrlField_Note_11_Treaurebox only opens as child after that memory. Conservatively require the prior adult visit even when chest tracking replaces the native opening dialogue."
+   },
+   "HF Redead Grotto": {
+    "rule": "can_open_storm_grotto",
+    "why": "Team check sheet (Tracker logic, 02/12): HF_chest_4, the ReDead grotto near Kakariko, opens with the Song of Storms (chest: remake_world.CHEST_RULE_EVENTS)."
    }
   },
   "HC Garden Locations": {
@@ -327,6 +423,10 @@
    "Cojiro Access": {
     "rule": "is_adult and at_day and 'Wake Up Adult Talon'",
     "why": "Talon's brother only hands over Cojiro by day."
+   },
+   "Kak Windmill Top Chest": {
+    "rule": "is_adult and can_use(Longshot)",
+    "why": "Team check sheet (Tracker logic, 02/12): Kak_chest_2, on top of the windmill, is reached with the Longshot."
    }
   },
   "King Dodongo Boss Room": {
@@ -415,10 +515,58 @@
     "why": "The Poe collector's 1st reward (the bottle, Event329: flow read 01/12). Team sheet (Token and Check naming): Adult and Epona and Bow; plus a bottle to carry the Big Poes (Ryan, 01/12). Same rule as Market 10 Big Poes, whatever the count."
    }
   },
+  "Market Potion Shop": {
+   "Market Potion Shop Bottle": {
+    "rule": "is_child",
+    "why": "The remake's bug-catching bottle (Npc_Hylia_020_Shop_Child Event171, flow read 05/12): the child Market potion shop keeper hands over a bottle to catch his bug (then refills it with a Red Potion, Event172). Big Brayn's request, Ryan 05/12: child in the Market potion shop (the exit rule already asks a child)."
+   }
+  },
   "DMC Hammer Grotto": {
    "DMC Lower Grotto Chest": {
     "rule": "can_use(Goron_Tunic)",
     "why": "DMC_chest_1 (9128916506605227251), a chest the remake adds in the Hammer Grotto of the lower crater (Ryan, 30/11): reached like the grotto's scrubs, through the rock only the Megaton Hammer breaks (AP: DMC Lower Nearby -> DMC Hammer Grotto). The team's check sheet (Token and Check naming) asks adult, Goron Tunic and hammer: the tunic is added."
+   }
+  },
+  "LH Grotto": {
+   "LH Grotto Chest": {
+    "rule": "has_fire_source",
+    "why": "Team check sheet (Tracker logic, 02/12): LH_chest_2 needs a fire source (Din's Fire or Fire Arrows)."
+   }
+  },
+  "Graveyard Dampes Grave": {
+   "Graveyard Dampe Race Chests": {
+    "rule": "is_adult",
+    "why": "Team check sheet (Tracker logic, 02/12): the 2nd, 3rd and 4th chests of Dampe's race ask adult Link in the race only, not the graves' Sun's Song and fire."
+   }
+  },
+  "GV Storms Grotto": {
+   "GV Storms Grotto Chests": {
+    "rule": "True",
+    "why": "Team check sheet (Tracker logic, 02/12): GV_chest_1 and 2 are in the Song of Storms grotto past the bridge, not behind the hammer rocks (the hidden one keeps its Lens guard)."
+   }
+  },
+  "GV Octorok Grotto": {
+   "GV Silver Boulder Chest": {
+    "rule": "can_use(Iron_Boots)",
+    "why": "Team check sheet (Tracker logic, 02/12): GV_chest_5 is behind the silver boulder (grotto exit) and under water: Silver Gauntlets and Iron Boots."
+   }
+  },
+  "Deku Tree Lobby": {
+   "DT Top Floor Reach": {
+    "rule": "can_use(Slingshot) or can_use(Boomerang) or has_bombchus",
+    "why": "Team check sheet (Tracker logic, 02/12): the top floor hearts (DT_room0) need DT_Top_Access: Slingshot, Boomerang or bombchus."
+   }
+  },
+  "Dodongos Cavern Lower Right Side": {
+   "DC GS Scarecrow Reach": {
+    "rule": "can_use(Scarecrow)",
+    "why": "Scarecrow audit (03/12): the remake's DC GS Scarecrow was matched to every Skulltula of the cavern and asked for no song. Pierre's song is required (stricter than the N64's Longshot route until checked in game)."
+   }
+  },
+  "Spirit Temple Central Chamber": {
+   "SpT GS Big Statue Scarecrow Reach": {
+    "rule": "can_use(Scarecrow)",
+    "why": "Scarecrow audit (03/12): the remake's SpT GS Big Statue Scarecrow was matched to every Skulltula of the temple and asked for no song; Pierre's song is required (not checked in game)."
    }
   }
  },
@@ -437,6 +585,11 @@
    "from": "LW Near Shortcuts Grotto",
    "to": "Lost Woods",
    "why": "Same chest: on a ledge of the Lost Woods, not in the grotto."
+  },
+  "Deku Tree GS Basement Back Room": {
+   "from": "Deku Tree Basement Back Room",
+   "to": "Deku Tree Basement",
+   "why": "Team check sheet (Tracker logic, 02/12): the remake's back room Skulltula needs no torch nor bombable wall (rule in location_rules)."
   }
  }
 }

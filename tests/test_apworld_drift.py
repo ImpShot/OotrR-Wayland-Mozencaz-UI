@@ -33,6 +33,8 @@ class ApworldDriftTest(unittest.TestCase):
         from oot_rando.paths import resource
         expected = {f'{package}/vendor/{name}': source for name, source in apworld_build.vendored_files()}
         expected[f'{package}/__init__.py'] = resource(apworld_build.TEMPLATE)
+        expected[f'{package}/Options.py'] = resource(apworld_build.OPTIONS)
+        expected.update({f'{package}/docs/{name}': source for name, source in apworld_build.doc_files()})
         return expected
 
     def test_members(self):

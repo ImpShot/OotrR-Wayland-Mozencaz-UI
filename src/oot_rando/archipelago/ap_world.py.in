@@ -14,7 +14,6 @@ import json
 import os
 import pkgutil
 import sys
-from dataclasses import make_dataclass
 
 _VENDOR = os.path.join(os.path.dirname(__file__), 'vendor')
 if _VENDOR not in sys.path:
@@ -26,40 +25,17 @@ if os.path.normcase(os.path.abspath(os.path.dirname(os.path.dirname(_vendored.__
     raise ImportError('OoT Remake: another copy of oot_rando is loaded (' + str(_vendored.__file__)
                       + '). Keep a single oot_remake.apworld in custom_worlds.')
 
-from BaseClasses import Item, ItemClassification, Location, LocationProgressType, Region  # noqa: E402
-from Options import (Choice, DefaultOnToggle, OptionError, OptionSet, PerGameCommonOptions,  # noqa: E402
-                     StartInventoryPool, Toggle)
-from worlds.AutoWorld import World  # noqa: E402
+from BaseClasses import Item, ItemClassification, Location, LocationProgressType, Region, Tutorial  # noqa: E402
+from Options import OptionError  # noqa: E402
+from worlds.AutoWorld import World, WebWorld  # noqa: E402
 from worlds.Files import APPlayerContainer, AutoPatchRegister  # noqa: E402
 
 from oot_rando.archipelago import bridge  # noqa: E402
 
 CATALOG = json.loads(pkgutil.get_data(__name__, 'catalog.json').decode('utf-8'))
-SPECS = bridge.ap_option_specs()
 GAME = bridge.GAME
 
-
-def _option_class(spec):
-    name = ''.join(part.title() for part in spec['name'].split('_'))
-    attrs = {'__doc__': spec['help'] or spec['label'], 'display_name': spec['label'], '__module__': __name__}
-    if spec['kind'] == 'bool':
-        return type(name, (DefaultOnToggle if spec['default'] else Toggle,), attrs)
-    if spec['kind'] == 'list':
-        attrs.update(valid_keys=frozenset(spec['values']), default=frozenset(spec['default']))
-        return type(name, (OptionSet,), attrs)
-    for index, value in enumerate(spec['values']):
-        attrs['option_' + bridge.ap_value_name(value)] = index
-    attrs['default'] = spec['values'].index(spec['default'])
-    return type(name, (Choice,), attrs)
-
-
-OPTION_CLASSES = {spec['name']: _option_class(spec) for spec in SPECS}
-for _cls in OPTION_CLASSES.values():
-    globals()[_cls.__name__] = _cls
-RemakeOptions = make_dataclass('RemakeOptions', [(name, cls) for name, cls in OPTION_CLASSES.items()]
-                               + [('start_inventory_from_pool', StartInventoryPool)],
-                               bases=(PerGameCommonOptions,))
-RemakeOptions.__module__ = __name__
+from .Options import OPTION_CLASSES, SPECS, RemakeOptions  # noqa: E402
 
 CLASSIFICATION = {'progression': ItemClassification.progression, 'useful': ItemClassification.useful,
                   'filler': ItemClassification.filler}
@@ -210,3 +186,19 @@ class OoTRemakeWorld(World):
 
     def fill_slot_data(self):
         return {'patch_version': bridge.PATCH_VERSION, 'scan': CATALOG['scan'], 'seed_key': self.remake.seed_key}
+
+class OoTRemakeWeb(WebWorld):
+    rich_text_options_doc = True
+    bug_report_page = "https://github.com/Mozencaz/OotrR/issues"
+    setup_en = Tutorial(
+        "Multiworld Setup Guide",
+        "A guide to playing OoT Remake with Archipelago",
+        "English",
+        "setup_en.md",
+        "setup/en",
+        ["Tyeia"],
+    )
+    tutorials = [setup_en]
+
+
+OoTRemakeWorld.web = OoTRemakeWeb()

@@ -377,7 +377,18 @@ OPTIONS = [
     Option('fast_chests', 'Quality of life', 'Fast chest opening', ((False, OK), (True, OK)), False,
            'Same patch as "Chests without cutscene" in the setup: the lid opens and Link holds the item up.',
            kind='bool'),
-    Option('free_scarecrow', 'Quality of life', 'Free scarecrow', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
+    Option('keep_minor_when_full', 'Quality of life', 'Save rupees and hearts if wallet and hearts are full',
+           ((False, OK), (True, OK)), False,
+           'Shuffled pots, crates, rocks, bushes, trees and beehives keep their rupees, recovery hearts and '
+           'ammunition while your wallet, hearts or ammo are full: come back later for them. Off (default): '
+           'the check is done once you collect it, even if the reward is wasted; a reward you leave on the '
+           'ground comes back with the source. The tracker can check saved ones off anyway.',
+           kind='bool'),
+    Option('free_scarecrow', 'Quality of life', 'Free Scarecrows', ((False, OK), (True, OK)), False,
+           'No need to learn Scarecrow\'s Song: taking the ocarina out where a scarecrow can appear '
+           'calls him there (once he stands there, the ocarina plays as usual). Logic: every scarecrow '
+           'spot needs the ocarina only. Not validated in game.',
+           kind='bool', experimental=(True,)),
     Option('big_poe_first_count', 'Quality of life', 'Big Poes to bring back: 1st reward', None, 5,
            'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5). To be confirmed in game.',
            kind='int', minimum=1, maximum=9, supported_ints=tuple(range(1, 10)) + ('random',),
@@ -386,6 +397,18 @@ OPTIONS = [
            'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10). To be confirmed in game.',
            kind='int', minimum=2, maximum=10, supported_ints=tuple(range(2, 11)) + ('random',),
            experimental=tuple(range(2, 10)) + ('random',), random=True),
+    Option('fill_hardness', 'Items', 'Placement difficulty',
+           (('easy', 'Easy (standard placement)', OK),
+            ('medium', 'Medium (major items deeper)', OK),
+            ('hard', 'Hard (major items much deeper)', OK)), 'easy',
+           'How the progression items are placed. The logic is the same, so every seed stays beatable. '
+           'Medium and hard place the major items first (those many locations depend on, and every '
+           'item the goal needs, such as the Light Arrows) and favour locations that need many other '
+           'items: they come later and the early locations hold more filler. Medium keeps the major '
+           'items out of the locations that need nothing, hard out of those that need two items or '
+           'fewer, whenever the logic allows it. Hard is only slightly deeper than medium. '
+           'Not available for Archipelago (its own fill places the items).',
+           experimental=('medium', 'hard')),
     Option('chicken_count', 'Quality of life', 'Cuccos to bring back', None, 7,
            'The cucco lady in Kakariko gives her reward after this many cuccos. Not validated in game.',
            kind='int', minimum=0, maximum=7, supported_ints=tuple(range(1, 8)), experimental=tuple(range(1, 7))),
@@ -397,10 +420,14 @@ OUT_OF_SCOPE = ('Entrance shuffle, Master Quest, multiworld and gossip stone hin
 
 
 # Options added after a release, left out of the stored settings at this value: stored settings
-# without the option mean it, and seeds made before the option keep their identity.
+# without the option mean it, and seeds made before the option keep their identity. A value
+# may differ from the option's default (keep_minor_when_full: older seeds kept the reward, new
+# settings do not): ``validate`` fills a missing option with it, presets and the interface with
+# the default.
 UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'blue_fire_arrows': False,
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
-              'ganon_trials': 'set', 'medallion_locked_trials': False}
+              'ganon_trials': 'set', 'medallion_locked_trials': False,
+              'fill_hardness': 'easy', 'keep_minor_when_full': True}
 
 
 def recorded(values):
@@ -417,6 +444,12 @@ def escape_requirement(values):
     """Independent escape choice; linked older seeds retain their original rules."""
     value = stored_value(values, 'spiritual_stones')
     return stored_value(values, 'door_of_time_requirement') if value == 'door' else value
+
+
+def stored_defaults():
+    """What stored settings mean by a missing option: :func:`defaults`, but for the options
+    added after a release, at their ``UNRECORDED`` value (what seeds did before them)."""
+    return dict(defaults(), **UNRECORDED)
 
 
 def defaults():
@@ -455,7 +488,7 @@ def validate(values, supported_only=False):
     unknown = set(values) - set(BY_NAME)
     if unknown:
         raise ValueError('Unknown options: ' + ', '.join(sorted(unknown)))
-    result = defaults()
+    result = stored_defaults()
     result.update(values)
     if 'big_poe_first_count' not in values and type(result['big_poe_count']) is int:
         # Settings from before the 1st reward (01/12): keep it below the 2nd.

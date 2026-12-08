@@ -23,6 +23,10 @@ CASES = {
     'everything_qol': {'full': 'everything', 'skip_locked_cutscenes': True, 'skip_auto_dialogues': True,
                        'skip_chest_cutscenes': True, 'skulltulas_always_present': True},
     'prudent': {'full': 'prudent'},
+    # The weighted fills (fill_hardness) have their own placement code: one small and one
+    # large world, so both are exercised.
+    'fill_medium': {'full': 'ap_defaults', 'options': {'fill_hardness': 'medium'}},
+    'fill_hard': {'full': 'everything', 'options': {'fill_hardness': 'hard'}},
 }
 VOLATILE = ('app_version',)
 
@@ -84,7 +88,7 @@ def run(nup, cases, check, keep=None):
             temporary = keep
         for name in cases:
             spec = dict(CASES[name])
-            spec['full'] = rando_options.preset(spec['full'])
+            spec['full'] = dict(rando_options.preset(spec['full']), **spec.pop('options', {}))
             settings = Settings.from_dict({'seed': 'golden-' + name, 'randomize_chests': False, **spec})
             output = Path(temporary) / name
             start = time.perf_counter()

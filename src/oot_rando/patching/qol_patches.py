@@ -1664,6 +1664,11 @@ KOKIRI_SHOP_MAPS = (
     'Banc/KokiriForest/KokiriForest_Adult_Dynamic.bcett.byml.zs',
 )
 KOKIRI_SHOP_FLAG = 'Meet_DekuTree_IsAfter_Step02_Exp'
+# Hides the short stock (and its shopkeeper). Saved, default True: every save shows the
+# full stock only. Seeds up to 0.8.7 used the seed marker, false in a save without it
+# (another seed's, or a game started before the seed was installed): both stocks, two
+# shopkeepers and two items per shelf spot (Thonius, Discord, 05/12).
+KOKIRI_SHORT_STOCK_HIDDEN = 'RandoKokiriShopFullStock'
 
 
 def shop_actor(name):
@@ -1673,8 +1678,8 @@ def shop_actor(name):
 def open_kokiri_shop(raw, hidden_flag):
     """Full stock always present; short stock and its sold-out boards hidden.
 
-    ``hidden_flag`` must be a saved bool that is True during play (the seed
-    marker set at the end of the opening). Actors are never removed, so no
+    ``hidden_flag`` must be a saved bool that is True during play
+    (:data:`KOKIRI_SHORT_STOCK_HIDDEN`, default True). Actors are never removed, so no
     reference, group or patched index changes. Returns (raw, changed count).
     """
     document = byml_codec.load(raw)
