@@ -410,7 +410,7 @@ class FillContext:
 
 
 def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None,
-            extra=None):
+            extra=None, npcs=None):
     """Everything before the fill: matched sources, shuffled locations, item pool and rules.
 
     Shared by :func:`plan` (built-in fill) and the Archipelago world (AP fill).
@@ -450,6 +450,23 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 entry['guards'] = list(entry['guards']) + [DEEP_GUARD]
         matches.update(chosen)
     souls = plan_souls(options['shuffle_enemy_spawns'], enemies, data.regions)
+    from oot_rando.patching.npc_soul_adapter import plan_languages, plan_npc_souls
+    npc_souls = plan_npc_souls(options.get('shuffle_npc_souls', 'off'), npcs or ())
+    lang_plan = plan_languages(options.get('shuffle_languages', 'off'))
+    if npc_souls['items'] or lang_plan['items']:
+        souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
+        souls['edits'] = list(souls['edits']) + list(npc_souls['edits'])
+        for loc, reqs in npc_souls['location_requirements'].items():
+            souls['location_requirements'].setdefault(loc, [])
+            for req in reqs:
+                if req not in souls['location_requirements'][loc]:
+                    souls['location_requirements'][loc].append(req)
+        for loc, reqs in lang_plan['location_requirements'].items():
+            souls['location_requirements'].setdefault(loc, [])
+            for req in reqs:
+                if req not in souls['location_requirements'][loc]:
+                    souls['location_requirements'][loc].append(req)
+    souls['languages'] = list(lang_plan['tribes'])
     location_requirements = {k: set(v) for k, v in souls['location_requirements'].items()}
     # Scrubs keep their remake price with 'regular': above the child wallet, buying
     # needs the first wallet upgrade (the AP rules do not know these prices).
@@ -868,8 +885,160 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         is_key=is_key, is_mapcompass=is_mapcompass)
 
 
+def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total_traps):
+    """Constructive forward bootstrap fallback for tight multi-item bottleneck seeds."""
+    unplaced = Counter(c.progression)
+    raw_reqs = list(c.logic.extra_exit_requirements.values()) + list(c.logic.extra_location_requirements.values())
+    bundles = [tuple(sorted(i for i in reqs if i in unplaced)) for reqs in raw_reqs]
+    bundles = [b for b in bundles if 1 < len(b) <= 8]
+    bundles.extend([
+        ('Ocarina', 'Song of Time'),
+        ('Ocarina', 'Zeldas Lullaby'),
+        ('Soul (Beamos)', 'Soul (Lizalfos)', 'Soul (Dodongo)'),
+        ('Kokiri Emerald', 'Goron Ruby', 'Zora Sapphire'),
+        ('Goron Ruby', 'Zora Sapphire'),
+        ('Shadow Medallion', 'Spirit Medallion'),
+        ('Forest Medallion', 'Fire Medallion', 'Water Medallion'),
+        ('Progressive Hookshot', 'Progressive Hookshot'),
+        ('Progressive Strength Upgrade', 'Progressive Strength Upgrade'),
+        ('Progressive Strength Upgrade', 'Progressive Strength Upgrade', 'Progressive Strength Upgrade'),
+        ('Progressive Scale', 'Progressive Scale'),
+    ])
+    bundles = sorted({b for b in bundles if all(i in unplaced for i in b)}, key=lambda b: (len(b), b))
+
+    while sum(unplaced.values()) > 0:
+        st, col, _ = c.sweep(placed)
+        free_reach = [g for g in c.logic_locations if g not in placed and vname(g) in col]
+        if not free_reach:
+            return False
+        cur_reach_cnt = sum(1 for g in c.logic_locations if vname(g) in col)
+        cur_tl_cnt = sum(1 for g in c.logic_locations if g in trap_locs and vname(g) in col)
+        free_tl = sum(1 for g in trap_locs if g not in placed)
+        rem_tl_only = sum(cnt for it, cnt in unplaced.items() if elig[it] <= trap_locs)
+
+        if cur_reach_cnt == len(c.logic_locations):
+            by_t = defaultdict(list)
+            for it in (+unplaced).elements():
+                by_t[(0 if it in c.restricted_dungeon else 1, len(elig[it]))].append(it)
+            for tk in sorted(by_t):
+                for it in rng.shuffle(by_t[tk]):
+                    free_now = [g for g in c.logic_locations if g not in placed and vname(g) in col]
+                    free_tl = sum(1 for g in trap_locs if g not in placed)
+                    rem_tl_only = sum(cnt for x, cnt in unplaced.items() if elig[x] <= trap_locs)
+                    valid = [g for g in free_now if g in elig[it]]
+                    if not (elig[it] <= trap_locs) and free_tl <= total_traps + rem_tl_only:
+                        non_tl = [g for g in valid if g not in trap_locs]
+                        if non_tl:
+                            valid = non_tl
+                    if not valid:
+                        return False
+                    placed[rng.choice(valid)] = it
+                    unplaced[it] -= 1
+            return True
+
+        def pick_slot(item, pool_slots, forbid_tl_for_non_tl=False):
+            valid = [g for g in pool_slots if g in elig[item]]
+            if not valid:
+                return None
+            if not (elig[item] <= trap_locs):
+                non_tl = [g for g in valid if g not in trap_locs]
+                if non_tl and (rem_tl_only > 0 or (total_traps and free_tl <= total_traps + rem_tl_only)):
+                    return rng.choice(non_tl)
+                if forbid_tl_for_non_tl and rem_tl_only > 0:
+                    return None
+            return rng.choice(valid)
+
+        best_loc = []
+        best_reg = []
+        base_reg_ev = (len(st.reached['child']) + len(st.reached['adult'])
+                       + sum(1 for k, v in st.counts.items() if v > 0))
+        for item in rng.shuffle([i for i, cnt in unplaced.items() if cnt > 0]):
+            g_try = pick_slot(item, free_reach, forbid_tl_for_non_tl=False)
+            if g_try is None:
+                continue
+            st2, col2, _ = c.sweep(placed, Counter({item: 1}))
+            g_loc = sum(1 for g in c.logic_locations if vname(g) in col2) - cur_reach_cnt
+            g_tl = sum(1 for g in c.logic_locations if g in trap_locs and vname(g) in col2) - cur_tl_cnt
+            effective_ok = (g_tl > 0) if (g_try in trap_locs and rem_tl_only > 0) else (g_loc > 0)
+            if effective_ok:
+                uses_tl = 1 if (g_try in trap_locs and not (elig[item] <= trap_locs) and rem_tl_only > 0) else 0
+                best_loc.append((-uses_tl, g_tl, g_loc, item, g_try))
+            else:
+                g_reg = ((len(st2.reached['child']) + len(st2.reached['adult'])
+                          + sum(1 for k, v in st2.counts.items() if v > 0))
+                         - base_reg_ev - (1 if not st.has(item) else 0))
+                if g_loc > 0 or g_reg > 0:
+                    g_safe = pick_slot(item, free_reach, forbid_tl_for_non_tl=True)
+                    if g_safe is not None:
+                        best_reg.append((g_loc, g_reg, item, g_safe))
+
+        if best_loc:
+            best_loc.sort(reverse=True)
+            chosen_item, chosen_g = best_loc[0][3], best_loc[0][4]
+            placed[chosen_g] = chosen_item
+            unplaced[chosen_item] -= 1
+            continue
+
+        bundle_placed = False
+        for b in rng.shuffle(bundles):
+            need_cnt = Counter(b) - Counter({i: st.count(i) for i in set(b)})
+            needed = list((+need_cnt).elements())
+            if (not needed or any(unplaced[i] < need_cnt[i] for i in need_cnt)
+                    or len(needed) > len(free_reach)):
+                continue
+            temp_slots = list(free_reach)
+            assign = {}
+            ok_b = True
+            for it in sorted(needed, key=lambda x: len(elig[x])):
+                g_it = pick_slot(it, temp_slots, forbid_tl_for_non_tl=False)
+                if g_it is None:
+                    ok_b = False
+                    break
+                assign[g_it] = it
+                temp_slots.remove(g_it)
+            if not ok_b:
+                continue
+            _, col_next, _ = c.sweep(placed, need_cnt)
+            gain = sum(1 for g in c.logic_locations if vname(g) in col_next) - cur_reach_cnt
+            tl_spent = sum(1 for g_it in assign if g_it in trap_locs)
+            tl_gain = sum(1 for g in c.logic_locations if g in trap_locs and vname(g) in col_next) - cur_tl_cnt
+            if gain > 0 and (tl_spent == 0 or tl_gain >= tl_spent or rem_tl_only == 0):
+                for g_it, it in assign.items():
+                    placed[g_it] = it
+                    unplaced[it] -= 1
+                bundle_placed = True
+                break
+        if bundle_placed:
+            continue
+
+        if best_reg:
+            best_reg.sort(reverse=True)
+            _, _, chosen_item, chosen_g = best_reg[0]
+            placed[chosen_g] = chosen_item
+            unplaced[chosen_item] -= 1
+            continue
+
+        fit_safe = rng.shuffle([i for i, cnt in unplaced.items()
+                                if cnt > 0 and pick_slot(i, free_reach, forbid_tl_for_non_tl=True) is not None])
+        if fit_safe:
+            fit_safe.sort(key=lambda i: (0 if i in c.restricted_dungeon else 1, len(witness_sets[i]), len(elig[i])))
+            chosen_item = fit_safe[0]
+            placed[pick_slot(chosen_item, free_reach, forbid_tl_for_non_tl=True)] = chosen_item
+            unplaced[chosen_item] -= 1
+            continue
+        fit_any = rng.shuffle([i for i, cnt in unplaced.items()
+                               if cnt > 0 and pick_slot(i, free_reach, forbid_tl_for_non_tl=False) is not None])
+        if not fit_any:
+            return False
+        fit_any.sort(key=lambda i: (0 if i in c.restricted_dungeon else 1, len(witness_sets[i]), len(elig[i])))
+        chosen_item = fit_any[0]
+        placed[pick_slot(chosen_item, free_reach, forbid_tl_for_non_tl=False)] = chosen_item
+        unplaced[chosen_item] -= 1
+    return True
+
+
 def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None,
-         substitute=None):
+         substitute=None, npcs=None):
     """Return the complete placement plan. Raises if no beatable seed is found.
 
     With ``forced`` (group id → item), no fill is done: the given placements are
@@ -878,7 +1047,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
     ``substitute(item, accept=...)`` may exchange a filler item once placed (Rupee
     Mania); the beatability check below sees the result.
     """
-    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra)
+    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra, npcs=npcs)
     options, logic, matches, shuffled, pool = c.options, c.logic, c.matches, c.shuffled, c.pool
     relevant, progression, logic_locations = c.relevant, c.progression, c.logic_locations
     restricted_dungeon, allowed, sweep, base, souls = c.restricted_dungeon, c.allowed, c.sweep, c.base, c.souls
@@ -1106,7 +1275,7 @@ def starting_actors(starting):
 
 
 def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_forest=True, progress=None,
-                  extra=None, labels=None, starting=()):
+                  extra=None, labels=None, starting=(), npcs=None):
     """Plan with placements chosen elsewhere (Archipelago): gid → item, every shuffled gid.
 
     Items of other players are given as a stand-in by the caller. Victory is not
@@ -1114,7 +1283,7 @@ def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_fores
     starting items (AP names), collected from the start; progressive copies among
     them take the lowest levels.
     """
-    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, extra=extra)
+    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, extra=extra, npcs=npcs)
     if set(assigned) != set(c.shuffled):
         extra_ids = sorted(set(assigned) - set(c.shuffled))[:3]
         missing = sorted(set(c.shuffled) - set(assigned))[:3]

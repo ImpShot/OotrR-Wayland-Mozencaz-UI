@@ -427,6 +427,15 @@ OPTIONS = [
            'An enemy only appears once its soul is obtained (OoTR Dev-Rob). Logic: each dungeon or boss '
            'room requires the souls present there. A new save is required.',
            experimental=('bosses', 'regional', 'all')),
+    Option('shuffle_npc_souls', 'Souls', 'NPC souls',
+           (('off', 'Off', OK), ('regional', 'One soul per region', OK), ('named', 'Key NPCs', OK),
+            ('all', 'All NPCs', OK)), 'off',
+           'NPCs only spawn once their matching NPC Soul item is obtained (requires a new save).'),
+    Option('shuffle_languages', 'Souls', 'Languages',
+           (('off', 'Off', OK),
+            ('four', '4 languages (Hylian, Gerudo, Zora, Goron — Kokiri understood)', OK),
+            ('all', '5 languages (Hylian, Gerudo, Zora, Goron, Kokiri)', OK)), 'off',
+           'NPCs speak gibberish until you find their tribe\'s Language item (requires a new save).'),
     # -------------------------------------------------------- Quality of life
     Option('skip_child_zelda', 'Quality of life', 'Skip child Hyrule Castle', ((False, OK), (True, OK)), False,
            'A new game starts as if Malon, Talon, Zelda and Impa had already been met: Zelda\'s Letter '
@@ -523,6 +532,7 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'bridge_hearts': 20, 'ganon_bosskey_stones': 3, 'ganon_bosskey_medallions': 6,
               'ganon_bosskey_rewards': 9, 'ganon_bosskey_tokens': 100, 'ganon_bosskey_hearts': 20,
               'adult_trade': 'vanilla', 'adult_trade_count': 1, 'auto_skip_cutscenes': False,
+              'shuffle_npc_souls': 'off', 'shuffle_languages': 'off',
               'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
               'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none'}
 
@@ -868,7 +878,8 @@ def from_ap_yaml(text):
 
 
 REMAKE_ONLY = ('shuffle_chests', 'chest_matching', 'shuffle_remake_items', 'progressive_order',
-               'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
+               'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages',
+               'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
                'shuffle_boss_rewards', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'shuffle_great_fairies',
                'shuffle_quest_rewards', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
                'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask')

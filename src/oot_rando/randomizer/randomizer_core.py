@@ -653,6 +653,18 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
+            if full.get('souls', {}).get('languages'):
+                from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
+                active_lang_set = set(full['souls']['languages'])
+                report(f"Patching NPC talk flows for {len(active_lang_set)} languages…")
+                for m_path in sorted(members):
+                    tribe = flow_tribe_of(m_path)
+                    if tribe not in active_lang_set:
+                        continue
+                    raw_flow = extra_raw.get(m_path) or decompress(read(m_path), d)
+                    patched_flow, wrapped_count = patch_npc_talk_flow(raw_flow, tribe)
+                    if wrapped_count > 0:
+                        extra_raw[m_path] = patched_flow
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -1334,6 +1346,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     report('Reading the remake logic…')
     data = World()
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
+    from oot_rando.patching.npc_soul_adapter import scan_npcs
+    npcs = scan_npcs(maps)
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
@@ -1345,7 +1359,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         plan = full_randomizer.plan_assigned(data, settings.full, groups, enemies, patch['seed_key'],
                                              bridge.assigned_items(patch), settings.open_forest, report,
                                              extra=extra, labels=bridge.foreign_labels(patch),
-                                             starting=patch.get('precollected', ()))
+                                             starting=patch.get('precollected', ()), npcs=npcs)
         plan['archipelago'] = {'starting': plan['starting'], 'seed_name': patch.get('seed_name'), 'slot_name': patch.get('slot_name'),
                                'player': patch.get('player'), 'location_ids': patch.get('location_ids', {}),
                                'remote': patch['remote'], 'spheres': bridge.patch_spheres(patch)}
@@ -1356,7 +1370,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         cycle = item_replacements.ReplacementCycle(rules) if rules else None
         plan = full_randomizer.plan(data, settings.full, groups, enemies, settings_identity(settings),
                                     settings.open_forest, report, extra=extra,
-                                    substitute=cycle.next_target if cycle else None)
+                                    substitute=cycle.next_target if cycle else None, npcs=npcs)
         if rules:
             plan['economy_owned'] = item_replacements.owned_sources(plan, maps)
     from oot_rando.game import map_places
@@ -1452,6 +1466,16 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         from oot_rando.patching.soul_adapter import GAMEDATA as _GAMEDATA, add_soul_expressions
         modified[_GAMEDATA] = add_soul_expressions(
             modified.get(_GAMEDATA) or decompress(read(_GAMEDATA), dictionaries_), plan['souls']['edits'])
+        if plan['souls'].get('languages'):
+            from oot_rando.patching.npc_soul_adapter import patch_language_messages
+            lang_tribes = tuple(plan['souls']['languages'])
+            for m_path in messages:
+                lang_code = m_path.split('/', 1)[1].split('.', 1)[0]
+                modified[m_path] = patch_language_messages(
+                    modified.get(m_path) or decompress(read(m_path), dictionaries_),
+                    lang_code,
+                    lang_tribes,
+                )
     # Dungeon-specific keys (key rings, boss keys found outside their dungeon).
     from oot_rando.patching.key_adapter import (build_key_files, check_dungeon_data, check_got_flags, is_key_actor,
                                                key_records)

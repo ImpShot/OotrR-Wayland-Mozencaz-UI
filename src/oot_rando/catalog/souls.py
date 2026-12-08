@@ -105,11 +105,56 @@ REGION_CODES = {'BottomOfTheWell': 'Well', 'DeathMountainCrater': 'DMCrater', 'D
                 'DesertColossus': 'Colossus', 'GerudoFortress': 'GFortress', 'GerudoTrainingGround': 'GTG',
                 'InsideGanonCastle': 'GanonCastle', 'InsideJabuJabuBelly': 'JabuJabu',
                 'InsideTheDekuTree': 'DekuTree', 'SacredForestMeadow': 'SFMeadow',
-                'KakarikoVillage': 'Kakariko', 'HountedWasteland': 'Wasteland'}
+                'KakarikoVillage': 'Kakariko', 'HountedWasteland': 'Wasteland',
+                'KokiriForest': 'Kokiri', 'HyruleField': 'HField', 'HyruleCastle': 'HCastle',
+                'GerudoValley': 'GValley', 'LakeHylia': 'LHylia', 'GoronCity': 'GCity',
+                'ZoraDomain': 'ZDomain', 'ZoraRiver': 'ZRiver', 'ZoraFountain': 'ZFount',
+                'LostWood': 'LWoods', 'Graveyard': 'Grave'}
+
+LANGUAGES = ('Hylian', 'Gerudo', 'Zora', 'Goron', 'Kokiri')
+LANGUAGE_LABELS_FR = {
+    'Hylian': 'Hylien', 'Gerudo': 'Gerudo', 'Zora': 'Zora', 'Goron': 'Goron', 'Kokiri': 'Kokiri',
+}
+NPC_FAMILY_LABELS = {
+    'Saria': ('Saria', 'Saria'),
+    'Malon': ('Malon', 'Malon'),
+    'Talon': ('Talon', 'Talon'),
+    'Ingo': ('Ingo', 'Ingo'),
+    'Zelda': ('Zelda (Enfant)', 'Child Zelda'),
+    'Impa': ('Impa', 'Impa'),
+    'Sheik': ('Sheik', 'Sheik'),
+    'Darunia': ('Darunia', 'Darunia'),
+    'DaruniaJr': ('Link le Goron', 'Darunia Jr.'),
+    'Biggoron': ('Biggoron', 'Biggoron'),
+    'Medigoron': ('Medigoron', 'Medigoron'),
+    'KingZora': ('Roi Zora', 'King Zora'),
+    'Ruto': ('Princesse Ruto', 'Princess Ruto'),
+    'Dampe': ('Igor', 'Dampe'),
+    'Anju': ('Anju', 'Anju'),
+    'PoeCollector': ('Marchand d’Esprits', 'Poe Collector'),
+    'Skulltula': ('Famille Skulltula', 'Skulltula Family'),
+    'SkullKid': ('Skull Kid', 'Skull Kid'),
+    'Fishman': ('Pêcheur', 'Fishing Owner'),
+    'RunningMan': ('Marathonien', 'Running Man'),
+    'Nabooru': ('Nabooru', 'Nabooru'),
+    'Shopkeepers': ('Marchands', 'Shopkeepers'),
+    'KokiriFolk': ('Villageois Kokiri', 'Kokiri Townsfolk'),
+    'HylianFolk': ('Villageois Hyliens', 'Hylian Townsfolk'),
+    'GoronFolk': ('Villageois Gorons', 'Goron Townsfolk'),
+    'ZoraFolk': ('Villageois Zoras', 'Zora Townsfolk'),
+    'GerudoFolk': ('Gardes Gerudo', 'Gerudo Townsfolk'),
+}
 
 
 def soul_actor(item):
     key = item[len('Soul ('):-1]
+    if key.startswith('Lang:'):
+        return 'Item_Soul_Lang_' + key[5:]
+    if key.startswith('NPC:Region:'):
+        folder = key[11:]
+        return 'Item_Soul_NR_' + REGION_CODES.get(folder, folder)
+    if key.startswith('NPC:'):
+        return 'Item_Soul_N_' + key[4:]
     if key.startswith('Region:'):
         folder = key[len('Region:'):]
         return 'Item_Soul_R_' + REGION_CODES.get(folder, folder)
@@ -117,6 +162,11 @@ def soul_actor(item):
 
 
 def soul_label(item):
+    key = item[len('Soul ('):-1]
+    if key.startswith('Lang:'):
+        return 'Language: ' + soul_name(item, False)
+    if key.startswith('NPC:'):
+        return 'NPC Soul: ' + soul_name(item, False)
     return 'Soul: ' + soul_name(item, False)
 
 
@@ -127,6 +177,18 @@ def _spaced(name):
 def soul_name(item, french=True):
     """Display name of the soul (without the "Soul" prefix)."""
     key = item[len('Soul ('):-1]
+    if key.startswith('Lang:'):
+        tribe = key[5:]
+        return LANGUAGE_LABELS_FR.get(tribe, tribe) if french else tribe
+    if key.startswith('NPC:Region:'):
+        folder = key[11:]
+        return REGION_LABELS.get(folder, folder) if french else ENGLISH_REGIONS.get(folder, _spaced(folder))
+    if key.startswith('NPC:'):
+        npc_id = key[4:]
+        pair = NPC_FAMILY_LABELS.get(npc_id)
+        if pair:
+            return pair[0] if french else pair[1]
+        return _spaced(npc_id)
     if key.startswith('Region:'):
         folder = key[7:]
         return REGION_LABELS.get(folder, folder) if french else ENGLISH_REGIONS.get(folder, _spaced(folder))
