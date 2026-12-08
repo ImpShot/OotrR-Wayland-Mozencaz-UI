@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.34'  # Goals and trades without the reverted models and Qt merge.
+GENERATOR_VERSION = '0.12.35'  # Dedicated soul, key and harp models.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -1123,7 +1123,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         for path, (raw, template) in sorted(new_files.items()):
             compress(path, raw, read(template))
             # A copy of a resource (model, texture) needs at least the original's allocation.
-            new_sizes[path] = max((len(raw) + 0x1000 + 4095) & ~4095, allocation(rest_raw, template) or 0)
+            # These custom meshes need additional room for the model's runtime heap.
+            custom_model = path.startswith(('Model/Soul_', 'Model/Rando_BossKey_', 'Model/Rando_KeyRing_Well.',
+                                            'Model/Item_Harp_'))
+            headroom = max(0x40000, len(raw) // 8) if custom_model else 0x1000
+            new_sizes[path] = max((len(raw) + headroom + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
         if settings.skip_locked_cutscenes:
             report('Skippable cutscenes…')
@@ -1351,6 +1355,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             plan['souls']['items'], messages)
         modified.update(soul_modified)
         new.update(soul_new)
+        from oot_rando.patching import soul_models
+        model_tables, model_packs, model_files = soul_models.build_files(
+            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+            lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            plan['souls']['items'])
+        modified.update(model_tables)
+        for path, pack in model_packs.items():
+            new[path] = (pack, new[path][1])
+        new.update(model_files)
         # Enemies with their own Presence read "soul AND vanilla condition" BoolExps.
         from oot_rando.patching.soul_adapter import GAMEDATA as _GAMEDATA, add_soul_expressions
         modified[_GAMEDATA] = add_soul_expressions(
@@ -1383,6 +1396,14 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         check_got_flags(key_modified[_GAMEDATA], plan['key_items'])
         modified.update(key_modified)
         new.update(key_new)
+        from oot_rando.patching import key_models
+        model_tables, model_packs, model_files = key_models.build_files(
+            key_read, lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            [record['actor'] for record in plan['key_items']])
+        modified.update(model_tables)
+        for path, pack in model_packs.items():
+            new[path] = (pack, new[path][1])
+        new.update(model_files)
     if settings.archipelago is not None:
         from oot_rando.archipelago.bridge import foreign_items
         from oot_rando.patching.ap_item import build_ap_files
@@ -1528,12 +1549,12 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         if path in modified or path in new:
             raise ValueError('Shopkeeper pack already modified: ' + seller)
         modified[path], _ = limit_shop_stock(decompress(read(path), dictionaries_), slots)
-    # Songs in chests or as pickups: drawn as Sheik's harp in their colour (patching/song_models.py).
+    # Songs in chests or as pickups: Sheik's harp with their emblem (patching/song_models.py).
     harp_songs = sorted({_reward(p) for p in plan['placements']
-                         if p['form'] in ('chest', 'world') and _reward(p) in song_models.SONG_COLOURS})
+                         if p['form'] in ('chest', 'world') and _reward(p) in song_models.SONG_HARPS})
     plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
     if harp_songs:
-        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
+        report(f'Building {len(harp_songs)} song harps (one emblem per song)…')
         harp_modified, harp_new = song_models.build_files(
             lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
         modified.update(harp_modified)

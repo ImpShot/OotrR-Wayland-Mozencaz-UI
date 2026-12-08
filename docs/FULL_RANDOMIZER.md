@@ -145,14 +145,10 @@ the melody of the current `MelodyType`) and also adds it silently
   chests and pickups too (`everywhere`: also chests, freestanding spots, pots, crates,
   gold skulltulas… when shuffled). Never in shops or NPC gifts. Never at Queen Gohma
   either (her gift is given back after the cutscene with a pose).
-* **Harp in the song's colour** (`song_models.py`, `everywhere` only): a song in a
-  chest or as a pickup is held up or stands in the world, so it gets the model of
-  Sheik's harp. Each placed song has its own copy of the harp
-  (`Model/Item_Harp_<song>.Item_Harp_Sheik.bfres`) whose material `Mt_Harp_Sheik`
-  has its six colour parameters (`ns_param_color0`–`5`, white in the game) set to the
-  song's colour of the ocarina menu; its ModelInfo and ActorInfo row name that
-  project, and its pickups (`Obj_Rando_Item_Melody_*`) copy them. The pickup is
-  raised by the harp's depth below its origin (0.25 m).
+* **Harp with the song's emblem and colour** (`song_models.py`, `everywhere` only):
+  placed songs use a copy of Sheik's harp with their own albedo, normal and
+  roughness textures. The strings and ribbon stay white. Chests and pickups
+  use the same model; this does not change song placement or logic.
 * **Text only**: a song is given by the silent add followed by
   `GetPouchContent/DisplayGetByActorName`, the game's get window without pose
   ("You learned Saria's Song!" and its caption; the same call Saria's ocarina gift
@@ -359,6 +355,9 @@ structure `DungeonInfo.<folder>` (RSDB `DungeonParam` rows): `.SmallKeyNum`,
 * **Boss keys = Any dungeon / Anywhere**: `Item_BossKey_<dungeon>`.
 * Items are built like souls (key item template of the Forest Medallion, 3D model
   of the native key, texts in 16 languages, `IsGet` flag).
+* Shuffled dungeon boss keys have per-dungeon gem colors and textures; the
+  Bottom of the Well key ring has its own five-key model (`key_models.py`).
+  Other key rings keep the native model.
 * Effect: every item get ends with `ActionGuide/ActionGuide`; this flow first checks
   each key of the seed (`IsExistInPouch`): key ring not applied yet →
   `AddOrSubGameDataInt DungeonInfo.<d>.SmallKeyNum +N` then flag `RandoKeyRing.<d>`;
@@ -401,7 +400,8 @@ away. Every copy is now a *token* that becomes the next level in game:
 Modes `bosses`, `regional`, `all` (8 boss souls, 26 regional souls or 47 family souls
 in the current build). `Presence` is added to
 enemies without an existing condition; `Item_Soul_*` items (key item template of
-the Forest Medallion, 3D model of the Poe soul); RSDB rows `ActorInfo`,
+the Forest Medallion; custom monster or boss head models for 46 families,
+while Iron Knuckle and regional souls keep the native Poe model); RSDB rows `ActorInfo`,
 `GameActorInfo`, `PouchActorInfo`; saved flags `IsGet.Item_Soul_*`; RESTBL entries;
 get texts (`<actor>_Name/_Caption/_GetMessage/_GetCaption` in
 `ActorMsg/PouchContent.msbt` of the 16 languages, via `msbt.py`) — without them
