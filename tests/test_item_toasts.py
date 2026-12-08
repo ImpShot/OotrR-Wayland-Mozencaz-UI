@@ -63,7 +63,8 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             report['dm_sy_shop_get']['extra_actors'],
             ['Item_AP_123456789abc', 'Item_Soul_Stalfos'],
         )
-        # Lens of Truth ActorInfo.ActorName ('Armor_GlassTruth') and dynamic shop actors must dispatch to DisplayGetByActorName
+        # Lens of Truth ActorInfo.ActorName ('Armor_GlassTruth'), built-in Enemy Souls, and dynamic shop actors
+        # must dispatch to DisplayGetByActorName
         shop_chart = parse_flow(extra_raw[item_toasts.DM_SY_SHOP_GET_FLOW]).flowchart
         shop_eps = {e.name: e for e in shop_chart.entry_points}
         shop_reached = reachable(shop_eps['ShopGet_Common'].main_event.v)
@@ -72,7 +73,15 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             for ev in shop_reached
             if getattr(ev.data, 'params', None) is not None and ev.data.params.data.get('GameDataName') == 'Shop_SelectItemName'
         }
-        for actor in ('Armor_GlassTruth', 'Obj_Rupee_Purple', 'Obj_ArrowBundle_Medium', 'Item_Soul_Stalfos', 'Item_AP_123456789abc'):
+        for actor in (
+            'Armor_GlassTruth',
+            'Obj_Rupee_Purple',
+            'Obj_ArrowBundle_Medium',
+            'Item_Soul_Stalfos',
+            'Item_Soul_Tailpasaran',
+            'Item_Soul_Tektite',
+            'Item_AP_123456789abc',
+        ):
             self.assertIn(actor, dispatched)
         self.assertNotIn('Item_Prog_Bow_1', dispatched)
 

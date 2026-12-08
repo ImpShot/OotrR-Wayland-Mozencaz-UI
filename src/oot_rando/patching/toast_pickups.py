@@ -10,7 +10,7 @@ from evfl.common import Argument
 from evfl.event import SubFlowEvent
 from evfl.util import make_index
 
-from oot_rando.catalog import forging, keys
+from oot_rando.catalog import forging, keys, souls
 from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
 from oot_rando.catalog.tokens import is_token
 from oot_rando.game.remake_world import ACTOR_ITEMS
@@ -61,6 +61,8 @@ SHOP_TOAST_ACTORS = tuple(sorted({
     *(keys.map_actor(f) for f in keys.MAP_DUNGEONS),
     *(keys.compass_actor(f) for f in keys.MAP_DUNGEONS),
     *(part.actor for recipe in forging.RECIPES for part in recipe.parts),
+    *(souls.soul_actor(souls.soul_item(key)) for key in souls.BY_ID),
+    *(souls.soul_actor(souls.soul_item(key)) for key in souls.REGION_LABELS),
 } - {''}))
 
 
