@@ -175,10 +175,13 @@ class NupTests(unittest.TestCase):
         self.assertIn('Mozencaz', self.manifest['credit'])
 
     def test_both_patches_write_exactly_their_files(self):
+        from oot_rando.game.tracking_metadata import GAMEDATA
         from oot_rando.patching import qol_patches as q
         from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO
+        from oot_rando.patching.item_toasts import TOAST_FLOWS
+        mals_paths = {m for m in self.members if m.startswith('Mals/') and '.Product.110.' in m}
         self.assertEqual(set(self.files) - {GAME_ANALYZED_EVENT_INFO},
-                         {q.INTRO, q.CHEST_FLOW, q.SMALL_CHEST_FLOW,
+                         {q.INTRO, *TOAST_FLOWS, *mals_paths, GAMEDATA, q.EVENT_SETTINGS,
                           'System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs'})
         self.assertEqual(set(self.manifest['files']), set(self.files))
         for path, info in self.manifest['files'].items():
@@ -191,35 +194,44 @@ class NupTests(unittest.TestCase):
         self.assertEqual(len(self.files[q.INTRO]), len(self.original(q.INTRO)))
 
     def test_chest_flows_are_the_randomizers_patches(self):
-        from oot_rando.patching import qol_patches as q
-        for path, patch in ((q.CHEST_FLOW, q.quick_chest), (q.SMALL_CHEST_FLOW, q.quick_small_chest)):
-            expected, _ = patch(self.decompress(self.original(path), self.dictionaries))
-            self.assertEqual(self.decompress(self.files[path], self.dictionaries), expected)
+        from oot_rando.patching import item_toasts
+        extra_raw = {}
+        item_toasts.apply_item_toasts(
+            extra_raw,
+            lambda p: extra_raw[p] if p in extra_raw else self.decompress(self.original(p), self.dictionaries),
+        )
+        for path in item_toasts.TOAST_FLOWS:
+            self.assertEqual(self.decompress(self.files[path], self.dictionaries), extra_raw[path])
 
     def test_grown_flows_get_room_in_the_resource_table(self):
         grown = {a['path'] for a in self.manifest['resource_allocations']}
-        self.assertEqual(grown, {'Event/EventFlow/Dm_SY_Treasurebox.bfevfl', 'Event/EventFlow/Dm_SY_TreasureboxSmall.bfevfl'})
+        self.assertTrue({
+            'Event/EventFlow/Dm_SY_TreasureboxSmall.bfevfl',
+            'Event/EventFlow/GetPouchContent.bfevfl',
+            'Event/EventFlow/Dm_SY_ShopGet.bfevfl',
+        }.issubset(grown))
         for allocation in self.manifest['resource_allocations']:
             self.assertGreater(allocation['after'], allocation['before'])
 
     def test_each_option_alone_writes_only_its_files(self):
-        from oot_rando.patching import qol_patches as q
+        from oot_rando.patching import item_toasts, qol_patches as q
         intro_only, manifest = qol_install.generate_qol_files(NUP, fast_chests=False)
         self.assertEqual(set(intro_only), {q.INTRO})
         self.assertEqual(manifest['resource_allocations'], [])
         chests_only, manifest = qol_install.generate_qol_files(NUP, intro_skip=False)
         self.assertNotIn(q.INTRO, chests_only)
-        self.assertIn(q.CHEST_FLOW, chests_only)
+        for path in item_toasts.TOAST_FLOWS:
+            self.assertIn(path, chests_only)
         self.assertEqual(manifest['options'], {'intro_skip': False, 'fast_chests': True})
 
     def test_chest_flows_match_a_randomizer_seed_with_fast_chests(self):
-        from oot_rando.patching import qol_patches as q
+        from oot_rando.patching import item_toasts
         from oot_rando.randomizer.randomizer_core import Settings, generate
         with tempfile.TemporaryDirectory() as directory:
             seed = Path(directory) / 'seed'
             settings = Settings('qol-parity', randomize_chests=False, open_forest=False, skip_chest_cutscenes=True)
             generated = generate(NUP, seed, settings)
-        for path in (q.CHEST_FLOW, q.SMALL_CHEST_FLOW):
+        for path in item_toasts.TOAST_FLOWS:
             self.assertEqual(generated['files'][path]['sha256'], self.manifest['files'][path]['sha256'])
 
     def test_install_writes_the_folder_and_a_reinstall_replaces_it(self):

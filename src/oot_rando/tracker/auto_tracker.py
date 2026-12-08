@@ -49,6 +49,11 @@ def snapshot_rupees(snapshot):
     return None
 
 
+from oot_rando.catalog.hashing import murmur3
+
+CURRENT_BANC_STR_HASH = murmur3('Sequence_CurrentBanc')
+PLAYER_CURRENT_POS_VEC_HASH = murmur3('PlayerStatus.CurrentPos')
+
 _SONG_STRING_TOKENS = {
     'Song_Lullaby': 'Zeldas Lullaby',
     'Song_Epona': 'Eponas Song',
@@ -64,12 +69,68 @@ _SONG_STRING_TOKENS = {
     'Song_Prelude': 'Prelude of Light',
     'Song_Scarecrow': 'Scarecrows Song',
     'Item_Melody_Lullaby': 'Zeldas Lullaby',
+    'Item_Melody_ZeldaLullaby': 'Zeldas Lullaby',
     'Item_Melody_EponaSong': 'Eponas Song',
     'Item_Melody_SariaSong': 'Sarias Song',
     'Item_Melody_SunSong': 'Suns Song',
     'Item_Melody_TimeSong': 'Song of Time',
     'Item_Melody_StormSong': 'Song of Storms',
+    'Item_Melody_ForestMinuet': 'Minuet of Forest',
+    'Item_Melody_FireBolero': 'Bolero of Fire',
+    'Item_Melody_WaterSerenade': 'Serenade of Water',
+    'Item_Melody_SpiritRequiem': 'Requiem of Spirit',
+    'Item_Melody_ShadowNocturne': 'Nocturne of Shadow',
+    'Item_Melody_LightPrelude': 'Prelude of Light',
+    'Item_Melody_ScarecrowSong': 'Scarecrows Song',
 }
+
+_SONG_ISGET_HASHES = tuple(
+    (song_name, murmur3('IsGet.' + actor))
+    for song_name, actor in (
+        ('Zeldas Lullaby', 'Item_Melody_ZeldaLullaby'),
+        ('Eponas Song', 'Item_Melody_EponaSong'),
+        ('Sarias Song', 'Item_Melody_SariaSong'),
+        ('Suns Song', 'Item_Melody_SunSong'),
+        ('Song of Time', 'Item_Melody_TimeSong'),
+        ('Song of Storms', 'Item_Melody_StormSong'),
+        ('Minuet of Forest', 'Item_Melody_ForestMinuet'),
+        ('Bolero of Fire', 'Item_Melody_FireBolero'),
+        ('Serenade of Water', 'Item_Melody_WaterSerenade'),
+        ('Requiem of Spirit', 'Item_Melody_SpiritRequiem'),
+        ('Nocturne of Shadow', 'Item_Melody_ShadowNocturne'),
+        ('Prelude of Light', 'Item_Melody_LightPrelude'),
+    )
+)
+
+
+def is_trap_check(item_name="", actor="", reward=""):
+    """Return True when a check/item/actor represents an Ice Trap or Fake Item trap."""
+    for raw in (item_name, reward):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        low = s.lower()
+        if (
+            low.startswith(("trap:", "ice trap", "fake item", "fake "))
+            or low in ("ice trap", "trap", "fake item trap")
+            or "ice trap" in low
+            or "(trap)" in low
+        ):
+            return True
+    act = str(actor or "").strip()
+    if act:
+        base = (
+            act.removeprefix("Obj_RandoWaterDrop_")
+            .removeprefix("Obj_RandoWater_")
+            .removeprefix("Obj_RandoDrop_")
+            .removeprefix("Obj_RandoOnce_")
+            .removeprefix("Obj_Rando_")
+            .removeprefix("Shop_RandoOnce_")
+            .removeprefix("Shop_Rando_")
+        )
+        if base.startswith(("Item_Trap_", "RandoTrap")) or base == "Obj_TBox_A_04" or "Item_Trap_" in act:
+            return True
+    return False
 
 
 # --- Bottle & PouchData GameData Int resolution helpers ---
@@ -309,6 +370,8 @@ def _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks=None)
             if boss:
                 counts[bk] = max(int(counts.get(bk, 0)), 1)
     for item_name, amt in (observed_checks or {}).items():
+        if is_trap_check(item_name):
+            continue
         if item_name.startswith("Small Key Ring (") and item_name.endswith(")"):
             norm = item_name[len("Small Key Ring ("):-1].replace(apos, "")
             counts[item_name] = max(int(counts.get(item_name, 0)), int(amt))
@@ -350,6 +413,8 @@ def resolve_snapshot_inventory(
         row = checks_map.get(gid) or {}
         if not isinstance(row, dict):
             continue
+        if is_trap_check(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
+            continue
         raw_item = ITEM_ALIASES.get(row.get("item"), row.get("item"))
         if raw_item:
             observed_checks[raw_item] += 1
@@ -384,6 +449,13 @@ def resolve_snapshot_inventory(
         counts["Heart Container"] = max(int(counts.get("Heart Container", 0)), total_hc)
     if total_hp > 0:
         counts["Piece of Heart"] = max(int(counts.get("Piece of Heart", 0)), total_hp)
+    bools_map = snapshot.get("bool") if isinstance(snapshot, dict) else None
+    if isinstance(bools_map, dict):
+        for song_name, song_hash in _SONG_ISGET_HASHES:
+            if song_hash in bools_map:
+                known.add(song_name)
+                if bools_map.get(song_hash) is True:
+                    counts[song_name] = max(int(counts.get(song_name, 0)), 1)
     _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks)
     b_cnt = resolve_bottle_count(
         snapshot,
@@ -780,6 +852,7 @@ class TrackerSession:
         self._inventory = (Counter(), set())
         self._keys = dungeon_keys((self.metadata or {}).get('keys'), None)   # 0 found until a save is read
         self._fingerprint = None
+        self._last_snapshot = None
         self._logic, self._logic_error, self._fixed, self._earned = None, '', {}, frozenset()
         self._observed, self._goal = False, False
         self._link = 'none'   # see ``link``
@@ -846,7 +919,8 @@ class TrackerSession:
             for ident, ref in refs.items():
                 if ident in rows and not rows[ident].get('collection'):
                     rows[ident]['collection'] = ref
-            self._fingerprint = None             # read the save again with them
+            self._fingerprint = None
+        self._last_snapshot = None             # read the save again with them
 
     def _get_logic(self):
         if self._logic is not None or self._logic_error:
@@ -960,6 +1034,8 @@ class TrackerSession:
         counts, known = Counter(), set()
         for rule in metadata.get('inventory', []):
             key, item = int(rule['hash']), rule['item']
+            if is_trap_check(item):
+                continue
             if key in snapshot['bool']:
                 known.add(item)
                 if snapshot['bool'][key]:
@@ -1293,6 +1369,13 @@ class TrackerSession:
             "sha256": live["sha256"],
             "mtime_ns": int(time.time() * 1e9),
         }
+        if isinstance(live.get("hos_game"), dict):
+            hos_g = live["hos_game"]
+            snap["hos_game"] = dict(hos_g)
+            if not snap["strings"].get(CURRENT_BANC_STR_HASH) and hos_g.get("map"):
+                snap["strings"][CURRENT_BANC_STR_HASH] = str(hos_g["map"])
+            if isinstance(hos_g.get("pos"), (list, tuple)) and len(hos_g["pos"]) == 3:
+                snap.setdefault("vectors", {})[PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g["pos"])
         return snap, live["sha256"]
 
     def _manual_checked_ids(self):
@@ -1443,6 +1526,7 @@ class TrackerSession:
                 self.game_age = played_age(snapshot) or self.game_age
                 self.game_map = played_map(snapshot) or self.game_map
                 self._fingerprint, self._observed, self._source_path = full_token, True, path
+                self._last_snapshot = _clone_snapshot(snapshot)
                 self._link = 'linked'
                 self._summary = {'status': status, 'updated_at': stamp, 'automatic': len(automatic),
                                  'available': sum(v == 'available' for v in access.values()),
@@ -1473,6 +1557,13 @@ class TrackerSession:
             snapshot['int'] = {**(snapshot.get('int') or {}), **live['int']}
         if isinstance(live.get('enum'), dict):
             snapshot['enum'] = {**(snapshot.get('enum') or {}), **live['enum']}
+        if isinstance(live.get('hos_game'), dict):
+            hos_g = live['hos_game']
+            snapshot['hos_game'] = dict(hos_g)
+            if hos_g.get('map') and not (snapshot.get('strings') or {}).get(CURRENT_BANC_STR_HASH):
+                snapshot.setdefault('strings', {})[CURRENT_BANC_STR_HASH] = str(hos_g['map'])
+            if isinstance(hos_g.get('pos'), (list, tuple)) and len(hos_g['pos']) == 3 and not (snapshot.get('vectors') or {}).get(PLAYER_CURRENT_POS_VEC_HASH):
+                snapshot.setdefault('vectors', {})[PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g['pos'])
         self.live_connected = True
         return live['sha256']
 

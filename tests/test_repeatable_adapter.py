@@ -265,6 +265,11 @@ class LocalGraphTests(unittest.TestCase):
         setter, query, native = after['Nodes'][len(before['Nodes']):len(before['Nodes']) + 3]
         self.assertEqual((setter['Name'], query['Name']),
                          ('OneShotSetNonStructGameDataBool', 'QueryGetNonStructGameDataBool'))
+        msg_selector = next(n for n in after['Nodes'] if n['Node Type'] == 'Element_S32Selector'
+                            and any(p.get('Condition') == 1920073731 for p in n.get('Plugs', {}).get('Child', [])))
+        unvis_sim = nodes[next(p['Node Index'] for p in msg_selector['Plugs']['Child'] if p.get('Condition') == 1920073731)]
+        self.assertEqual(unvis_sim['Node Type'], 'Element_Simultaneous')
+        self.assertIn(setter['Node Index'], [p['Node Index'] for p in unvis_sim['Plugs']['Child']])
         visibility = next(n for n in after['Nodes'] if n['Node Type'] == 'Element_BoolSelector'
                           and _refers(n.get('Parameters'), query['Node Index']))
         self.assertEqual({p['Name']: p['Node Index'] for p in visibility['Plugs']['Child']}['True'], native['Node Index'])
@@ -363,9 +368,10 @@ class LocalGraphTests(unittest.TestCase):
                                                      for p in n['Plugs'].get('Child', []))]
         steps = {(nodes[p['Node Index']]['Name'], as_command(nodes[p['Node Index']]))
                  for parent in parents for p in parent['Plugs']['Child']}
-        self.assertEqual(len(parents), 2)   # bought with a get demo, or put in the pouch
+        self.assertEqual(len(parents), 3)   # bought with a get demo, put in the pouch, or hidden on toast shop get
         self.assertIn(('ExecuteASPlay', 'Rotate_GetDemo'), steps)
         self.assertIn(('ExecuteShopItemPutInPouch', None), steps)
+        self.assertIn(('OneShotGameModelControllerSetVisible', None), steps)
         readers = [i for i, n in nodes.items() if _refers(n.get('Parameters'), query['Node Index'])]
         self.assertEqual(len(readers), 2)   # model visibility and sold out message
         self.assertEqual([i for i, n in nodes.items() if i != sold_out and _refers(n.get('Parameters'), sold_out)],
@@ -463,7 +469,6 @@ class LocalGraphTests(unittest.TestCase):
             source_drops = {name: resolve_components(read_pack(name), name, byml_codec)['DropRef']
                             for name in ('Obj_Tree_A_01', 'Obj_Pot_A_01')}
             rupee = resolve_components(read_pack('Obj_Rupee_Green'), 'Obj_Rupee_Green', byml_codec)
-            nut = resolve_components(read_pack(DROP_TEMPLATE), DROP_TEMPLATE, byml_codec)
         finally:
             nup.stream.close()
         for record in records:
@@ -475,7 +480,10 @@ class LocalGraphTests(unittest.TestCase):
                 components = resolve_components(files, actor, byml_codec)
                 for key in ('BlackboardRef', 'DeathRef', 'AttentionSenderRef'):
                     self.assertEqual(components[key], rupee[key], key)
-                self.assertEqual(components['PhysicsRef'], nut['PhysicsRef'])
+                self.assertTrue(
+                    components['PhysicsRef'].startswith('?Component/Physics/RandoDrop_Lift'),
+                    components['PhysicsRef'],
+                )
                 self.assertNotIn('GameLifeConditionRef', components)
                 # The first-collection event and pouch settings stay the pickup's own.
                 event = byml_codec.load(files[components['EventPerformerRef'][1:]])['root']

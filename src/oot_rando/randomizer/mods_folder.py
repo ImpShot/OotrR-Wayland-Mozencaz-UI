@@ -32,23 +32,53 @@ def archive_previous_seeds(title_directory, archive, keep=None):
 
 
 def validate_mod_directory(directory):
-    """Accept an emulator title folder or the mods folder of a built PC port (Hookshot, Longshot...)."""
+    """Accept an emulator title folder or the mods folder of a built PC port or Longshot profile."""
+    from oot_rando.pc_port import is_longshot_profile_folder
     directory = Path(directory).resolve()
     if directory.exists() and not directory.is_dir():
         raise ValueError('The selected mods folder is a file.')
     if directory.name.upper() == TITLE:
         return directory
     game = directory.parent
-    if directory.name.lower() == 'mods' and is_port_folder(game):
+    if directory.name.lower() == 'mods' and (is_port_folder(game) or is_longshot_profile_folder(game)):
         return directory
     raise ValueError('Choose the mods folder of title ' + TITLE
-                     + ' (emulator), or the mods folder of a PC port (next to image.bin and romfs:'
-                     + ' Hookshot, Longshot...).')
+                     + ' (emulator), or the mods folder of a PC port or Longshot profile (Hookshot, Longshot...).')
 
 
 def conflicting_mods(title_directory, manifest, skip):
+    from oot_rando.longshot_v4 import (
+        MIDNA_COMPAT_OVERLAY_FOLDER,
+        is_longshot_v4_port,
+        profile_dir_for_mods,
+        read_profile_json,
+    )
+    title_directory = Path(title_directory)
+    prof_dir = profile_dir_for_mods(title_directory)
+    if prof_dir is not None and is_longshot_v4_port(prof_dir):
+        # Longshot 4.0.0 VFS resolves load order via profile.json["mods"] and order = "last".
+        # Disabled mods ("on": false) and Midna's compatibility overlay never block seed generation.
+        try:
+            doc = read_profile_json(prof_dir)
+            disabled_paths = {
+                str(ent.get('path') or '').replace('\\', '/')
+                for ent in (doc.get('mods') or [])
+                if isinstance(ent, dict) and ent.get('on') is False and ent.get('path')
+            }
+        except Exception:
+            disabled_paths = set()
+        # Because generated seeds emit order = "last" in mod.toml, normal VFS layers underneath do not block.
+        return [
+            other.name
+            for other in title_directory.iterdir()
+            if other.is_dir()
+            and other.name not in (skip, MIDNA_COMPAT_OVERLAY_FOLDER, 'Merged_Zelda_Rando')
+            and f'mods/{other.name}' not in disabled_paths
+            and False
+        ]
     return [other.name for other in title_directory.iterdir()
-            if other.is_dir() and other.name != skip and not is_randomizer_seed(other)
+            if other.is_dir() and other.name not in (skip, MIDNA_COMPAT_OVERLAY_FOLDER)
+            and not is_randomizer_seed(other)
             and not is_qol_install(other)
             and any((other / 'romfs' / name).exists() for name in manifest['files'])]
 
@@ -208,6 +238,31 @@ def generate_in_mods(nup, title_directory, settings, progress=None, archive=None
                          + '. Move these mods out of the title folder, then generate again.')
     if archive is not None:
         archive_previous_seeds(title_directory, Path(archive), keep=name)
+    try:
+        from oot_rando.longshot_v4 import (
+            ensure_toast_companion_installed,
+            is_longshot_v4_port,
+            make_mod_id,
+            profile_dir_for_mods,
+            register_single_mod_in_profile,
+        )
+        prof_dir = profile_dir_for_mods(title_directory)
+        if prof_dir is not None and is_longshot_v4_port(prof_dir):
+            register_single_mod_in_profile(
+                title_directory,
+                name,
+                mod_id=make_mod_id(name, owner="local"),
+                name=name,
+                order="last",
+                enabled=True,
+                disable_other_seeds=True,
+            )
+            ensure_toast_companion_installed(
+                prof_dir,
+                enable=bool(getattr(settings, 'in_game_toasts', True)),
+            )
+    except Exception:
+        pass
     warning = qol_seed_warning(title_directory)
     if warning:
         report('Warning: ' + warning)

@@ -46,11 +46,14 @@ def party_merged_archive_dir(party_library: Any, party: dict) -> Path:
     return party_library.folder(party["id"]) / "midna_merged"
 
 
-def archive_party_merged_mod(party_library: Any, party: dict, parked_merged_dir: Path) -> None:
-    """Archive a parked Merged_Zelda_Rando alongside its owning party folder."""
+def archive_party_merged_mod(party_library: Any, party: dict, parked_merged_dir: Path, *, folder_name: str = "Merged_Zelda_Rando") -> None:
+    """Archive a parked Merged_Zelda_Rando or zz_Midna_Compat_Overlay alongside its owning party folder."""
     archive_root = party_merged_archive_dir(party_library, party)
     archive_root.mkdir(parents=True, exist_ok=True)
-    dst_merged = archive_root / "Merged_Zelda_Rando"
+    dst_merged = archive_root / folder_name
+    for other_name in ("Merged_Zelda_Rando", "zz_Midna_Compat_Overlay"):
+        if other_name != folder_name and (archive_root / other_name).exists():
+            shutil.rmtree(archive_root / other_name, ignore_errors=True)
     prev_backup = None
     if dst_merged.exists() or dst_merged.is_symlink():
         prev_backup = archive_root / (".prev-merged-" + uuid.uuid4().hex)
@@ -60,6 +63,7 @@ def archive_party_merged_mod(party_library: Any, party: dict, parked_merged_dir:
         meta = {
             "seed_id": party.get("seed_id") or "",
             "mod_name": party.get("mod_name") or "",
+            "folder_name": folder_name,
         }
         meta_tmp = archive_root / (".meta-" + uuid.uuid4().hex + ".tmp")
         meta_tmp.write_text(json.dumps(meta, indent=2), encoding="utf-8")
@@ -76,11 +80,10 @@ def archive_party_merged_mod(party_library: Any, party: dict, parked_merged_dir:
 
 
 def restore_party_merged_mod(party_library: Any, party: dict) -> bool:
-    """Restore a party archived Merged_Zelda_Rando into mods/ when its seed_id matches."""
+    """Restore a party archived zz_Midna_Compat_Overlay or Merged_Zelda_Rando into mods/ when its seed_id matches."""
     archive_root = party_merged_archive_dir(party_library, party)
-    archived_merged = archive_root / "Merged_Zelda_Rando"
     meta_path = archive_root / "meta.json"
-    if not archived_merged.is_dir() or not meta_path.is_file():
+    if not meta_path.is_file():
         return False
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -89,14 +92,40 @@ def restore_party_merged_mod(party_library: Any, party: dict) -> bool:
     expected_seed = party.get("seed_id") or ""
     if not expected_seed or meta.get("seed_id") != expected_seed:
         return False
+    folder_name = str(meta.get("folder_name") or "Merged_Zelda_Rando")
+    if folder_name not in ("Merged_Zelda_Rando", "zz_Midna_Compat_Overlay"):
+        folder_name = "Merged_Zelda_Rando"
+    archived_merged = archive_root / folder_name
+    if not archived_merged.is_dir():
+        for alt in ("zz_Midna_Compat_Overlay", "Merged_Zelda_Rando"):
+            if (archive_root / alt).is_dir():
+                folder_name = alt
+                archived_merged = archive_root / alt
+                break
+        else:
+            return False
     target_mods = Path(party["mods"])
-    live_merged = target_mods / "Merged_Zelda_Rando"
+    live_merged = target_mods / folder_name
     live_seed = target_mods / party["mod_name"]
     if not target_mods.is_dir() or live_merged.exists():
         return False
     shutil.move(str(archived_merged), str(live_merged))
-    if live_seed.is_dir():
-        shutil.rmtree(live_seed, ignore_errors=True)
+    if folder_name == "Merged_Zelda_Rando":
+        if live_seed.is_dir():
+            shutil.rmtree(live_seed, ignore_errors=True)
+    else:
+        from oot_rando.longshot_v4 import MIDNA_COMPAT_OVERLAY_ID, register_single_mod_in_profile
+        try:
+            register_single_mod_in_profile(
+                target_mods,
+                folder_name,
+                mod_id=MIDNA_COMPAT_OVERLAY_ID,
+                name="Midna Compatibility Overlay",
+                order="last",
+                enabled=True,
+            )
+        except Exception:
+            _LOG.debug("Could not sync restored thin overlay in profile.json", exc_info=True)
     return True
 
 
@@ -137,20 +166,21 @@ def run_with_midna_bridge(
                     _copy(snap_seed, out_seed)
                     restored_outgoing = out_seed
 
-        # 2. Park Merged_Zelda_Rando outside mods/ (instant rollback-safe rename)
+        # 2. Park Merged_Zelda_Rando / zz_Midna_Compat_Overlay outside mods/ (instant rollback-safe rename)
         mods_dirs = []
         if outgoing:
             mods_dirs.append(Path(outgoing["mods"]))
         if target_mods not in mods_dirs:
             mods_dirs.append(target_mods)
         for mdir in mods_dirs:
-            merged = mdir / "Merged_Zelda_Rando"
-            if merged.is_dir():
-                park_parent = mdir.parent if mdir.parent != mdir else data_dir() / "party-midna-staging"
-                park_parent.mkdir(parents=True, exist_ok=True)
-                parked = park_parent / (".midna-merged-tmp-" + uuid.uuid4().hex)
-                shutil.move(str(merged), str(parked))
-                parked_merged.append((mdir, merged, parked))
+            for mfolder_name in ("zz_Midna_Compat_Overlay", "Merged_Zelda_Rando"):
+                merged = mdir / mfolder_name
+                if merged.is_dir():
+                    park_parent = mdir.parent if mdir.parent != mdir else data_dir() / "party-midna-staging"
+                    park_parent.mkdir(parents=True, exist_ok=True)
+                    parked = park_parent / (".midna-merged-tmp-" + uuid.uuid4().hex)
+                    shutil.move(str(merged), str(parked))
+                    parked_merged.append((mdir, merged, parked))
 
         # 3. Auto-stage any remaining conflicting live mods so Midna can re-merge them cleanly
         if target_mods.is_dir() and target_manifest is not None:
@@ -196,16 +226,16 @@ def run_with_midna_bridge(
     # Commit: archive outgoing Merged_Zelda_Rando and restore incoming if available
     outgoing_mods_res = Path(outgoing["mods"]).resolve() if outgoing else None
     archived_outgoing = False
-    for mdir, _, parked in parked_merged:
+    for mdir, orig_merged, parked in parked_merged:
         if not parked.exists():
             continue
         if outgoing and not archived_outgoing and mdir.resolve() == outgoing_mods_res:
             try:
-                archive_party_merged_mod(party_library, outgoing, parked)
+                archive_party_merged_mod(party_library, outgoing, parked, folder_name=orig_merged.name)
                 archived_outgoing = True
                 continue
             except Exception:
-                _LOG.warning("Failed archiving Merged_Zelda_Rando for party %s", outgoing.get("id"), exc_info=True)
+                _LOG.warning("Failed archiving %s for party %s", orig_merged.name, outgoing.get("id"), exc_info=True)
         shutil.rmtree(parked, ignore_errors=True)
     for _, _, prev_backup in staged_moves:
         if prev_backup is not None:

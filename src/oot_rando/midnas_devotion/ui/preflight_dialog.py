@@ -78,6 +78,12 @@ def _classify_row(status: str, plain: bool = False) -> Tuple[str, str, QColor, Q
 
     if st == "EXEFS":
         return ("danger", "✕ Unsupported Code Mod (exefs)", *c_unsupported)
+    if st == "EXEFS_OVERLAP":
+        return ("warn", "⚠ Overlapping ExeFS Patch", *c_warn)
+    if st == "EXEFS_V4_OK":
+        return ("ok", "⚙ Longshot 4.0 Code Patch", *c_auto)
+    if st == "SITES_V4_OK":
+        return ("ok", "⚙ Longshot 4.0 sites.toml", *c_auto)
     if "DECOMPRESS_ERR" in st or st == "ZSTD_ERROR":
         lbl = "✕ Overlap + Unreadable .zs" if "OVERLAP" in st else "✕ Unreadable .zs File"
         return ("danger", lbl, *c_danger)

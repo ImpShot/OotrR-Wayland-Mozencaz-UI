@@ -82,11 +82,19 @@ _SONG_TOKEN_MAP = {
     "Song_Prelude": "Prelude of Light",
     "Song_Scarecrow": "Scarecrows Song",
     "Item_Melody_Lullaby": "Zeldas Lullaby",
+    "Item_Melody_ZeldaLullaby": "Zeldas Lullaby",
     "Item_Melody_EponaSong": "Eponas Song",
     "Item_Melody_SariaSong": "Sarias Song",
     "Item_Melody_SunSong": "Suns Song",
     "Item_Melody_TimeSong": "Song of Time",
     "Item_Melody_StormSong": "Song of Storms",
+    "Item_Melody_ForestMinuet": "Minuet of Forest",
+    "Item_Melody_FireBolero": "Bolero of Fire",
+    "Item_Melody_WaterSerenade": "Serenade of Water",
+    "Item_Melody_SpiritRequiem": "Requiem of Spirit",
+    "Item_Melody_ShadowNocturne": "Nocturne of Shadow",
+    "Item_Melody_LightPrelude": "Prelude of Light",
+    "Item_Melody_ScarecrowSong": "Scarecrows Song",
 }
 
 _SONG_ICON_TOKENS = {
@@ -111,7 +119,20 @@ def _apply_string_snapshot_items(snapshot, counts):
     strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
     if not isinstance(strings_map, dict) or not strings_map:
         return
-    present = {str(v) for v in strings_map.values() if v}
+    present = set()
+    for v in strings_map.values():
+        if not v:
+            continue
+        sv = str(v)
+        low_sv = sv.lower()
+        if (
+            "Item_Trap_" in sv
+            or sv.startswith(("Trap:", "RandoTrap"))
+            or "ice trap" in low_sv
+            or low_sv.startswith(("trap:", "fake item", "fake "))
+        ):
+            continue
+        present.add(sv)
     if not present:
         return
 
@@ -197,9 +218,9 @@ def _select_party_save(saves_dir, seed_marker=None):
 
     raw_matched = []
     newest_mt = None
-    burst_ns = 2_000_000_000  # 2 seconds: Longshot startup copy window
+    burst_ns = 250_000_000  # 250ms: Longshot startup bulk-copy window; newer live save-work always wins by mt_ns
     for mt_ns, sz, sav in candidates:
-        if newest_mt is not None and (newest_mt - mt_ns) > burst_ns:
+        if newest_mt is not None and abs(newest_mt - mt_ns) >= burst_ns:
             break
         snap = None
         if marker_int is not None:
@@ -219,8 +240,13 @@ def _select_party_save(saves_dir, seed_marker=None):
         mt_ns, sav, sz, snap = raw_matched[0]
         return sav, (mt_ns, sz), snap
 
+    tied = [row for row in raw_matched if abs(newest_mt - row[0]) < burst_ns]
+    if len(tied) == 1:
+        mt_ns, sav, sz, snap = tied[0]
+        return sav, (mt_ns, sz), snap
+
     ranked = []
-    for mt_ns, sav, sz, snap in raw_matched:
+    for mt_ns, sav, sz, snap in tied:
         if snap is None:
             try:
                 snap = load_snapshot(sav)
@@ -463,12 +489,19 @@ def build_party_summary_from_counts(
             "icon": game_overlay.icon_name(letter_item, 1),
         },
     ]
+    from oot_rando.longshot_v4 import describe_save_slot
+    slot_str = str(slot or "slot_00")
+    slot_meta = describe_save_slot(slot_str)
     return {
         "started": bool(started),
         "saved_mtime_ns": int(saved_mtime_ns or 0),
         "base_save_mtime_ns": int(base_save_mtime_ns or saved_mtime_ns or 0),
         "live_active": bool(live_active),
-        "slot": str(slot or "slot_00"),
+        "slot": slot_str,
+        "slot_label": slot_meta["label"],
+        "file_number": slot_meta["file_number"],
+        "quest": slot_meta["quest"],
+        "is_master_quest": slot_meta["is_master_quest"],
         "hearts": hearts,
         "skulltulas": skulltulas,
         "rupees": rupees,

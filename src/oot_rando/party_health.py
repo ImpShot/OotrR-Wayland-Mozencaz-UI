@@ -135,10 +135,55 @@ def check_party_health(library, ident, *, stage_root=None):
     else:
         add("ok", "mods_dir", "Target mods folder available.")
         if active:
+            live_overlay = mods_dir / "zz_Midna_Compat_Overlay"
             live_merged = mods_dir / "Merged_Zelda_Rando"
             live_seed = mods_dir / party["mod_name"]
-            if live_merged.is_dir():
-                add("ok", "live_merged", "Merged_Zelda_Rando is active in mods/.")
+            if live_overlay.is_dir():
+                overlay_meta_path = live_overlay / "midna_overlay_manifest.json"
+                if not overlay_meta_path.is_file():
+                    overlay_meta_path = live_overlay / ".midna_merge_meta.json"
+                overlay_seed_id = ""
+                if overlay_meta_path.is_file():
+                    try:
+                        mdata = json.loads(overlay_meta_path.read_text(encoding="utf-8"))
+                        if isinstance(mdata, dict):
+                            overlay_seed_id = str(mdata.get("seed_id") or "")
+                    except Exception:
+                        overlay_seed_id = ""
+                expected_seed_id = str(party.get("seed_id") or "")
+                if overlay_seed_id and expected_seed_id and overlay_seed_id != expected_seed_id:
+                    add(
+                        "warn",
+                        "merge_stale_seed",
+                        "zz_Midna_Compat_Overlay in mods/ was built for a different seed (" + overlay_seed_id[:12] + ").",
+                    )
+                else:
+                    add("ok", "live_merged", "zz_Midna_Compat_Overlay is active in mods/.")
+                if live_seed.is_dir():
+                    add("ok", "live_seed", "Raw seed folder is mounted alongside zz_Midna_Compat_Overlay.")
+                else:
+                    add("warn", "live_missing", "zz_Midna_Compat_Overlay is present, but raw seed folder is missing from mods/.")
+            elif live_merged.is_dir():
+                merge_meta_path = live_merged / ".midna_merge_meta.json"
+                merged_seed_id = ""
+                if merge_meta_path.is_file():
+                    try:
+                        mdata = json.loads(merge_meta_path.read_text(encoding="utf-8"))
+                        if isinstance(mdata, dict):
+                            merged_seed_id = str(mdata.get("seed_id") or "")
+                    except Exception:
+                        merged_seed_id = ""
+                expected_seed_id = str(party.get("seed_id") or "")
+                if merged_seed_id and expected_seed_id and merged_seed_id != expected_seed_id:
+                    add(
+                        "warn",
+                        "merge_stale_seed",
+                        "Merged_Zelda_Rando in mods/ was built for a different seed (" + merged_seed_id[:12] + ").",
+                    )
+                else:
+                    add("ok", "live_merged", "Merged_Zelda_Rando is active in mods/.")
+                if live_seed.is_dir():
+                    add("warn", "dual_seed_enabled", "Both Merged_Zelda_Rando and raw seed folder exist in mods/.")
             elif live_seed.is_dir():
                 add("ok", "live_seed", "Raw seed folder is active in mods/.")
             else:
@@ -174,17 +219,19 @@ def check_party_health(library, ident, *, stage_root=None):
                 add("ok", "saves_empty", "Archived save folder exists (not started yet).")
 
     arch_root = library.folder(ident) / "midna_merged"
+    arch_overlay = arch_root / "zz_Midna_Compat_Overlay"
     arch_merged = arch_root / "Merged_Zelda_Rando"
     arch_meta = arch_root / "meta.json"
-    if arch_merged.is_dir():
+    if arch_overlay.is_dir() or arch_merged.is_dir():
+        arch_label = "zz_Midna_Compat_Overlay" if arch_overlay.is_dir() else "Merged_Zelda_Rando"
         try:
             meta = json.loads(arch_meta.read_text(encoding="utf-8")) if arch_meta.is_file() else {}
             if meta.get("seed_id") == party.get("seed_id"):
-                add("ok", "archived_merge", "Archived Merged_Zelda_Rando ready for auto-restore.")
+                add("ok", "archived_merge", f"Archived {arch_label} ready for auto-restore.")
             else:
-                add("warn", "archived_merge_stale", "Archived Merged_Zelda_Rando seed_id does not match party.")
+                add("warn", "archived_merge_stale", f"Archived {arch_label} seed_id does not match party.")
         except Exception:
-            add("warn", "archived_merge_corrupt", "Archived Merged_Zelda_Rando metadata is unreadable.")
+            add("warn", "archived_merge_corrupt", f"Archived {arch_label} metadata is unreadable.")
 
     if stage_root is not None:
         sr = Path(stage_root)
@@ -237,6 +284,14 @@ _PLAIN_CHECK_EXPLANATIONS = {
     ),
     "mods_dir": ("Game mods folder is reachable and writable.", ""),
     "live_merged": ("Installed in game mods/ (merged with Midna's Devotion).", ""),
+    "merge_stale_seed": (
+        "Merged_Zelda_Rando in mods/ was built from an older or different seed.",
+        "Open Midna's Devotion and click Apply & Build to refresh Merged_Zelda_Rando for this adventure.",
+    ),
+    "dual_seed_enabled": (
+        "Both Merged_Zelda_Rando and a raw OoT_Randomizer_* seed folder are inside mods/ at the same time.",
+        "Open Midna's Devotion and click Apply & Build so only Merged_Zelda_Rando stays active in mods/.",
+    ),
     "live_seed": ("Installed in game mods/ and ready to launch.", ""),
     "live_missing": (
         "This adventure is marked Active, but its seed folder is not currently inside mods/.",

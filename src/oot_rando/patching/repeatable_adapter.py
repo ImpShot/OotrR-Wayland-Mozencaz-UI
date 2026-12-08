@@ -61,7 +61,7 @@ MINOR_LARGE_PREFIXES = ('Item_BombchuBundle_',)
 MINOR_PREFIXES = ('TBox_Rupee_', 'TBox_ArrowBundle_', 'TBox_DekuNutBundle', 'TBox_DekuSeedBundle',
                   'Item_BombBundle_', 'Item_DekuStickBundle_', 'Item_BombchuBundle_', 'Tbox_MagicJar_',
                   'Item_ScrubBusinessSeed')
-MINOR_ACTORS = frozenset(('Obj_Heart',))   # recovery heart (not a piece nor a container)
+MINOR_ACTORS = frozenset(('Obj_Heart', 'Obj_MagicJar_Small', 'Obj_MagicJar_Large'))   # recovery heart / small & large magic jars
 SHOP_ONCE_PREFIX = 'Shop_RandoOnce_'
 SHOP_AI_MEMBER = 'AI/Shop_Item_Base.root.ainb'
 SHOP_EVENT_MEMBER = 'AI/NpcCommon.event.root.ainb'
@@ -325,7 +325,7 @@ def _shop_stock_restore(raw, nodes, flag, seller, slot):
     return indices[action['Node Index']]
 
 
-def instrument_shop_ai(raw, flag, filename, shop_event_raw):
+def instrument_shop_ai(raw, flag, filename, shop_event_raw, also_set=()):
     """Clone the shop item AI so that a shelf is bought once.
 
     * the saved ``flag`` is set by a node added to the two branches a bought item
@@ -424,6 +424,27 @@ def instrument_shop_ai(raw, flag, filename, shop_event_raw):
     native['Plugs'] = {'Generic': [{'Node Index': sold_out, 'Name': 'Input', 'Unknown 1': 0, 'Unknown 2': 0}],
                        'Child': [{'Node Index': hidden_index, 'Name': 'True'},
                                  {'Node Index': sequence_index, 'Name': 'False'}]}
+    # Non-blocking shop toasts (Dm_SY_ShopGet) hide the shelf via EventTriggerUnvisibleItemAtShop
+    # (message 1920073731) without running Rotate_GetDemo: mark the check bought there too.
+    msg_selectors = [n for n in nodes if n['Node Type'] == 'Element_S32Selector'
+                     and any(p.get('Condition') == 1920073731 for p in n.get('Plugs', {}).get('Child', []))]
+    if len(msg_selectors) != 1:
+        raise ValueError('Shop item AI: UnvisibleItemAtShop message branch ambiguous or missing.')
+    unvis_plug = next(p for p in msg_selectors[0]['Plugs']['Child'] if p.get('Condition') == 1920073731)
+    unvis_target = unvis_plug['Node Index']
+    unvis_sim_index = len(nodes)
+    unvis_sim = copy.deepcopy(parents[0])
+    unvis_sim.update({'Node Index': unvis_sim_index, 'GUID': stable_guid(flag + '/unvisible-bought'),
+                      'Queries': [], 'Attachments': [], 'Flags': [], 'XLink Actions': [],
+                      'Plugs': {'Child': [{'Node Index': unvis_target, 'Name': ''},
+                                          {'Node Index': setter_index, 'Name': ''}]}})
+    unvis_plug['Node Index'] = unvis_sim_index
+    nodes.append(unvis_sim)
+    for extra in also_set:
+        extra_idx = len(nodes)
+        nodes.append(_flag_setter(extra_idx, extra, stable_guid(flag + '/also/' + extra)))
+        for parent in (*parents, unvis_sim):
+            parent['Plugs']['Child'].append({'Node Index': extra_idx, 'Name': ''})
     document['Filename'] = filename
     binary = build(document)
     result = ainb.AINB.from_binary(binary).as_dict()
@@ -690,13 +711,14 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
     if not records:
         return {}
     event = shop_event = None
+    actor_info_by_id = {row['__RowId']: row for row in tables['ActorInfo']} if 'ActorInfo' in tables else None
     new = {}
     for index, record in enumerate(records):
         if progress and index % 20 == 0:
             progress(f'Building first-collection actors: {index + 1}/{len(records)}')
         if record.get('kind') == 'shop':
             standard = record['original_reward_actor']
-            raw, template = build_pack(standard, read_pack, byml_codec)
+            raw, template = build_pack(standard, read_pack, byml_codec, actor_info_by_id=actor_info_by_id)
             files = sarc(raw)
             document = byml_codec.load(files.pop(f'Actor/{standard}.engine__actor__ActorParam.bgyml'))
             if SHOP_AI_MEMBER not in files:
@@ -705,7 +727,14 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
             ai_info = f'AI/AIInfo/{record["actor"]}.engine__actor__AIInfo.bgyml'
             if shop_event is None:
                 shop_event = sarc(read_raw(EVENT_PACK))[SHOP_EVENT_MEMBER]
-            files['AI/' + root + '.ainb'] = instrument_shop_ai(files[SHOP_AI_MEMBER], record['flag'], root, shop_event)
+            shop_also = (
+                (SOUL_FLAG_PREFIX + record['canonical'],)
+                if (record['canonical'].startswith(('Item_Soul_', 'Item_Melody_')) or is_trap_actor(record['canonical']))
+                else ()
+            )
+            files['AI/' + root + '.ainb'] = instrument_shop_ai(
+                files[SHOP_AI_MEMBER], record['flag'], root, shop_event, also_set=shop_also,
+            )
             files[ai_info] = byml_codec.dump({'endian': '<', 'version': 7,
                                               'root': {'RootAIRef': 'Work/AI/Root/' + root + '.ain'}})
             document['root']['Components']['AIInfoRef'] = '?' + ai_info
@@ -721,7 +750,7 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
         standard = DROP_PREFIX + record['canonical']
         if record.get('underwater'):
             standard = underwater_actor(standard)
-        raw, template = build_pack(standard, read_pack, byml_codec)
+        raw, template = build_pack(standard, read_pack, byml_codec, actor_info_by_id=actor_info_by_id)
         files = sarc(raw)
         old_path = f'Actor/{standard}.engine__actor__ActorParam.bgyml'
         document = byml_codec.load(files.pop(old_path))
@@ -747,7 +776,10 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
         components['EventPerformerRef'] = '?' + event_param
         also = (
             (SOUL_FLAG_PREFIX + record['canonical'],)
-            if (record['canonical'].startswith('Item_Soul_') or is_trap_actor(record['canonical']))
+            if (
+                record['canonical'].startswith(('Item_Soul_', 'Item_Melody_'))
+                or is_trap_actor(record['canonical'])
+            )
             else ()
         )
         # A minor reward's check is collected when it drops while the pouch can take it
@@ -807,11 +839,13 @@ SOLD_OUT_BOARD = 'Shop_Board_SoldOut'
 BOARD_BACK = 0.25   # vanilla sold-out boards sit about this far behind their shelf
 
 
-def add_sold_out_board(actors, index, ident):
+def add_sold_out_board(actors, index, ident, y=None):
     """Put a native ``Shop_Board_SoldOut`` behind shelf ``actors[index]``, linked to it.
 
     As in the Kokiri shop before the Deku Tree: the shelf's AI tells the board
     linked by ``Reference`` whether it is sold out (board shown or hidden).
+    ``y`` overrides the board's vertical coordinate (kept at the original unlifted
+    shelf surface even when the shuffled item on the shelf is lifted).
     """
     shelf = actors[index]
     boards = {int(actor['Hash']) for actor in actors if actor.get('Gyaml') == SOLD_OUT_BOARD}
@@ -821,12 +855,13 @@ def add_sold_out_board(actors, index, ident):
     if ident in used:
         raise ValueError('Sold out board hash collision.')
     rotate = list(shelf.get('Rotate', [0.0, 0.0, 0.0]))
-    x, y, z = shelf['Translate']
+    x, shelf_y, z = shelf['Translate']
+    board_y = shelf_y if y is None else y
     yaw = rotate[1]
     def f32(value):   # as stored in the map, so that a replay compares equal
         return struct.unpack('<f', struct.pack('<f', value))[0]
     board = {'Gyaml': SOLD_OUT_BOARD, 'Hash': byml_codec.U64(ident),
-             'Translate': [f32(x - math.sin(yaw) * BOARD_BACK), y, f32(z - math.cos(yaw) * BOARD_BACK)]}
+             'Translate': [f32(x - math.sin(yaw) * BOARD_BACK), board_y, f32(z - math.cos(yaw) * BOARD_BACK)]}
     if 'Rotate' in shelf:
         board['Rotate'] = rotate
     if 'SRTHash' in shelf:
@@ -918,7 +953,8 @@ def patch_repeatable_sources(records, maps, raw_maps):
             resource = shelf['resource']
             if resource not in documents:
                 documents[resource] = byml_codec.load(raw_maps.get(resource, maps[resource]['raw']))
-            add_sold_out_board(documents[resource]['root']['Actors'], shelf['index'], shelf['board_hash'])
+            orig_y = maps[resource]['root']['Actors'][shelf['index']]['Translate'][1]
+            add_sold_out_board(documents[resource]['root']['Actors'], shelf['index'], shelf['board_hash'], y=orig_y)
     for resource, document in documents.items():
         raw_maps[resource] = byml_codec.dump(document)
     return sorted(documents)
