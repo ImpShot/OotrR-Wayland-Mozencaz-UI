@@ -616,6 +616,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 from oot_rando.patching.progressive import add_converter
                 extra_raw[ACTION_GUIDE_FLOW], progressive_converter = add_converter(
                     extra_raw[ACTION_GUIDE_FLOW], full['progressive']['actors'])
+            # Elemental arrows found before the Fairy Bow stay in Key Items until Bow is owned.
+            from oot_rando.patching import bow_gated_arrows
+            extra_raw[ACTION_GUIDE_FLOW], bow_gate_report = bow_gated_arrows.add_bow_gate(
+                extra_raw.get(ACTION_GUIDE_FLOW) or decompress(read(ACTION_GUIDE_FLOW), d))
             # The Kokiri Sword chest no longer hands over (and equips) the sword
             # through its cutscene whatever it contains.
             extra_raw[SWORD_CHEST_FLOW], sword_chest = skip_kokiri_sword_cutscene(
@@ -974,6 +978,17 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             main_update = plain_raw.get(progressive.MAIN_UPDATE) or read(progressive.MAIN_UPDATE)
             plain_raw[progressive.MAIN_UPDATE] = progressive.patch_main_update(main_update, full['progressive']['actors'])
             skips['progressive_watch'] = {'tokens': list(full['progressive']['actors']), 'row': watch_row}
+        if full is not None:
+            from oot_rando.patching import bow_gated_arrows
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as bg_info_path, flow_path as bg_flow_path
+            bg_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            bg_flows = lambda name: (bg_raw(bg_flow_path(name)) if bg_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = bow_gated_arrows.watch_bow_gate_event_row(bg_raw(EVENT_SETTINGS))
+            extra_raw[bg_info_path], bg_watch_row = bow_gated_arrows.watch_bow_gate_analyzed_row(
+                bg_raw(bg_info_path), bg_flows)
+            bg_main = plain_raw.get(bow_gated_arrows.MAIN_UPDATE) or read(bow_gated_arrows.MAIN_UPDATE)
+            plain_raw[bow_gated_arrows.MAIN_UPDATE] = bow_gated_arrows.patch_main_update_bow_gate(bg_main)
+            skips['bow_gated_arrows'] = {'gate': bow_gate_report, 'row': bg_watch_row}
         ganon_goal = rando_options.ganon_key_requirement(full['options']) if full is not None else None
         if ganon_goal:
             # Ganon's Boss Key on a counted goal: the global sequence hands it over once the goal
@@ -1446,6 +1461,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         token_modified, token_new = build_token_files(token_read, tokens, messages)
         modified.update(token_modified)
         new.update(token_new)
+    from oot_rando.patching import bow_gated_arrows
+    bg_messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+    def bow_gate_read(path):
+        return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+    bg_modified, bg_new = bow_gated_arrows.build_held_arrow_files(bow_gate_read, bg_messages)
+    modified.update(bg_modified)
+    new.update(bg_new)
     for resource, edits in sorted(event_changes.items()):
         report('Event: ' + resource.split('/')[-1])
         modified[resource] = patch_event_params(decompress(read(resource), dictionaries_), edits)

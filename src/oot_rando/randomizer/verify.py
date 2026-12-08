@@ -175,8 +175,11 @@ def _undo_replaced_events(after, rows, path):
 
 
 def _ganon_key_watcher(main_update, manifest, nup, members):
-    """``main_update`` with Ganon's Boss Key watcher when the seed gives the key on a goal, then
-    the adult trade watchers (patching/trade_quest.py), in the generator's order."""
+    """``main_update`` with Bow-gated arrows, Ganon's Boss Key, and adult trade watchers
+    in the generator's order."""
+    if manifest.get('skips', {}).get('bow_gated_arrows'):
+        from oot_rando.patching import bow_gated_arrows
+        main_update = bow_gated_arrows.patch_main_update_bow_gate(main_update)
     if manifest.get('skips', {}).get('ganon_key'):
         from oot_rando.patching import ganon_key
         main_update = ganon_key.patch_main_update(main_update, nup.read(members[ganon_key.QUERY_MODULE]))
@@ -400,6 +403,19 @@ def verify(nup_path, seed_dir):
                 'FlowchartFileName', '').endswith('/' + progressive.ACTION_GUIDE + '.evfc'):
             raise ValueError('Missing progressive converter event row.')
         report['progressive_watch'] = len(all_tokens)
+    if manifest.get('skips', {}).get('bow_gated_arrows'):
+        from oot_rando.patching import bow_gated_arrows
+        if mailbox is None and not watch:
+            expected_mu = _ganon_key_watcher(
+                nup.read(members[bow_gated_arrows.MAIN_UPDATE]), manifest, nup, members)
+            if (seed_dir / 'romfs' / bow_gated_arrows.MAIN_UPDATE).read_bytes() != expected_mu:
+                raise ValueError('Unexpected global sequence (bow gated arrows).')
+        bg_row = {r['__RowId']: r for r in Byml(out(bow_gated_arrows.EVENT_SETTINGS)).root}.get(
+            bow_gated_arrows.WATCH_EVENT)
+        if not bg_row or bg_row.get('EntryPointName') != bow_gated_arrows.GATE_ENTRY or not bg_row.get(
+                'FlowchartFileName', '').endswith('/' + bow_gated_arrows.ACTION_GUIDE + '.evfc'):
+            raise ValueError('Missing bow gate event row.')
+        report['bow_gated_arrows'] = True
     ganon_skip = manifest.get('skips', {}).get('ganon_key')
     ganon_goal = rando_options.ganon_key_requirement(drawn)
     if (list(ganon_goal) if ganon_goal else None) != ([ganon_skip['mode'], ganon_skip['count']] if ganon_skip else None):
@@ -413,7 +429,8 @@ def verify(nup_path, seed_dir):
         if not row or row.get('EntryPointName') != ganon_key.EVENT:
             raise ValueError("Missing Ganon's Boss Key event row.")
         if (manifest.get('skips', {}).get('ap_mailbox') is None
-                and not manifest.get('skips', {}).get('progressive_watch')):
+                and not manifest.get('skips', {}).get('progressive_watch')
+                and not manifest.get('skips', {}).get('bow_gated_arrows')):
             if (seed_dir / 'romfs' / ganon_key.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
                     nup.read(members[ganon_key.MAIN_UPDATE]), manifest, nup, members):
                 raise ValueError("Unexpected global sequence (Ganon's Boss Key).")
@@ -435,6 +452,7 @@ def verify(nup_path, seed_dir):
                 raise ValueError('Missing adult trade quest event row: ' + item)
         if (manifest.get('skips', {}).get('ap_mailbox') is None
                 and not manifest.get('skips', {}).get('progressive_watch')
+                and not manifest.get('skips', {}).get('bow_gated_arrows')
                 and not manifest.get('skips', {}).get('ganon_key')):
             if (seed_dir / 'romfs' / trade_quest.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
                     nup.read(members[trade_quest.MAIN_UPDATE]), manifest, nup, members):
@@ -697,6 +715,9 @@ def verify(nup_path, seed_dir):
                     raise ValueError('Progressive tokens differ from the spoiler.')
                 original = add_converter(original, all_tokens)[0]
                 report['progressive_tokens'] = len(all_tokens)
+            if path == ACTION_GUIDE_FLOW and skips.get('bow_gated_arrows'):
+                from oot_rando.patching import bow_gated_arrows
+                original = bow_gated_arrows.add_bow_gate(original)[0]
             if path == ACTION_GUIDE_FLOW and 'zelda_escape_item_get' in (skips.get('story_fixes') or {}):
                 from oot_rando.patching.story_fixes import zelda_escape_on_item_get
                 original = zelda_escape_on_item_get(original, stones)[0]
@@ -1152,6 +1173,9 @@ def verify(nup_path, seed_dir):
         soul_actors.add(native['token'])
         if is_derived(native['after']):
             derived.add(native['after'])
+    if manifest.get('skips', {}).get('bow_gated_arrows'):
+        from oot_rando.patching import bow_gated_arrows
+        soul_actors.update(bow_gated_arrows.HELD_ACTORS.values())
     source_actors = {variant['textured_actor'] for variants in textured_sources.values()
                      for variant in variants.values()}
     from oot_rando.catalog.traps import SENSOR_ACTOR, sprung_flag
