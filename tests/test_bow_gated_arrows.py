@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 from oot_rando.formats import byml_codec
-from oot_rando.game.remake_world import PROGRESSIVE
 from oot_rando.patching import bow_gated_arrows as bga
 from oot_rando.patching import progressive
 from oot_rando.patching.soul_adapter import MAX_ACTOR_NAME, RSDB_FILES, murmur3
@@ -158,7 +157,6 @@ class BowGatedArrowsGameTests(unittest.TestCase):
                     self.assertFalse(want_div and want_res)
 
     def test_held_arrow_packs_and_full_seed_generation(self):
-        from oot_rando.logic import rando_options
         from oot_rando.randomizer import randomizer_core
 
         messages = ['Mals/USen.Product.110.sarc.zs', 'Mals/EUfr.Product.110.sarc.zs']

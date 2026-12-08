@@ -35,14 +35,10 @@ from __future__ import annotations
 import copy
 
 from oot_rando.formats import byml_codec
-from oot_rando.formats.evfl_tools import parse_flow
 from oot_rando.game.tracking_metadata import add_saved_flags
 from oot_rando.patching.progressive import (
     ACTION_GUIDE,
-    ACTION_GUIDE_FLOW,
-    EVENT_SETTINGS,
     GUIDE_ENTRIES,
-    MAIN_UPDATE,
     WATCH_TEMPLATE_ANALYZED,
     WATCH_TEMPLATE_ROW,
     FlowEditor,

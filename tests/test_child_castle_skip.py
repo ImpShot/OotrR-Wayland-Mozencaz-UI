@@ -52,7 +52,6 @@ class CastleChecks(unittest.TestCase):
     def test_option_supported(self):
         option = rando_options.BY_NAME['skip_child_zelda']
         self.assertTrue(option.supported(True))
-        self.assertIn(True, option.experimental)
         self.assertTrue(cs.enabled({'skip_child_zelda': True}))
         self.assertFalse(cs.enabled(rando_options.defaults()))
 

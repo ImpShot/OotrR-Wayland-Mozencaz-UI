@@ -22,7 +22,6 @@ from typing import Any
 from oot_rando.chaos_tester import cpu_worker
 from oot_rando.chaos_tester.coordinator import ChaosConfig, ChaosCoordinator
 from oot_rando.chaos_tester.exporter import (
-    PROMPT_HEADERS,
     format_repro_command,
     generate_markdown_report,
     save_report_bundle,
@@ -250,7 +249,7 @@ def _reload_oot_rando_modules() -> int:
 
 
 def run_gui(initial_nup: Path | None = None) -> int:
-    from PySide6.QtCore import QRectF, Qt, QTimer, Signal, QObject
+    from PySide6.QtCore import QRectF, Qt, Signal, QObject
     from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
     from PySide6.QtWidgets import (
         QAbstractItemView,

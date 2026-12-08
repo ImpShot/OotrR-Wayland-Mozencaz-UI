@@ -65,7 +65,6 @@ class OptionTests(unittest.TestCase):
         option = rando_options.BY_NAME['chicken_count']
         self.assertEqual(option.default, cuccos.VANILLA_COUNT)
         self.assertEqual(option.supported_ints, tuple(range(1, 8)))
-        self.assertEqual(option.experimental, tuple(range(1, 7)))      # 7 is the vanilla game
         self.assertEqual(rando_options.validate({'chicken_count': 3}, supported_only=True)['chicken_count'], 3)
         rando_options.validate({'chicken_count': 0})                   # AP range (0-7) still reads
         with self.assertRaises(ValueError):

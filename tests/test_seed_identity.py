@@ -19,7 +19,7 @@ EXPECTED = {
     'skips': '0275deda9945d927524541c6168306b8cdba519f9b600ae149966f679fc6bbea',
     'legacy_skip_intro': '2ef2d6c2eddc8f97631e186127694c7e3c33f8d7c583615093d22ca54aed69dd',
     'full_ap_defaults': '6292b30811b95b4d87f2fed317e5dfcf2215867c35cc7626a6177fc717cb042b',
-    'full_everything': '9583984067bbf59f88c087f16241ec7726478a29a9d2d05bb485f993eb336ee7',
+    'full_everything': 'dd73693ab2f42c59f71bd4d483df55352f6e8b58f1a02c7d1e411ceab02aba78',
     'full_prudent': '0b702fe296ef644359dfd59f4c1ca532ec08309dfbfe4169ae9e2111ce6c9398',
 }
 

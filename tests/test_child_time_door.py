@@ -92,6 +92,8 @@ class ChildDoorTests(unittest.TestCase):
         c = self.prepared()
         c.starting['Triforce'] = 1
         c.pool = ['Rupees (5)'] * len(c.shuffled)
+        c._synthetic_filler_count = 0
+        c._synthetic_pool_items = ()
         c.progression = []
         with patch.object(r, 'prepare', return_value=c), patch.object(r, 'MAX_ATTEMPTS', 1):
             with self.assertRaisesRegex(r.FillError, 'unavailable before adulthood: Ocarina, Song of Time'):

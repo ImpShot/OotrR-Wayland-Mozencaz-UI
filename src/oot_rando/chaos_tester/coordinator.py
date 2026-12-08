@@ -16,7 +16,6 @@ import hashlib
 import multiprocessing
 from pathlib import Path
 import re
-import sys
 import threading
 import time
 from typing import Any, Callable
@@ -32,7 +31,6 @@ from oot_rando.chaos_tester.hardware import (
     resolve_writable_base_dir,
 )
 from oot_rando.chaos_tester.schema import (
-    discover_option_descriptors,
     generate_chaos_options,
     minimal_option_diff,
 )

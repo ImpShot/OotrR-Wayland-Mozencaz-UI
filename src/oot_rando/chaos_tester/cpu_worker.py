@@ -45,7 +45,7 @@ _SHM_SNAPSHOT_PATH: str | None = None
 
 def load_world_into_globals(nup_path: str | Path | None, force_reload: bool = False) -> dict[str, Any]:
     """Load ``World()`` + ``.nup`` scan once and cache a fast RAM snapshot for ``spawn`` workers."""
-    global _WORLD, _GROUPS, _ENEMIES, _EXTRA, _NPCS, _WORLD_MODE, _LOADED_NUP_KEY, _SHM_SNAPSHOT_PATH
+    global _WORLD, _GROUPS, _ENEMIES, _EXTRA, _NPCS, _WORLD_MODE, _LOADED_NUP_KEY, _SHM_SNAPSHOT_PATH  # noqa: PLW0603
     resolved_key = str(Path(nup_path).resolve()) if (nup_path and Path(nup_path).is_file()) else "__NO_NUP__"
     if not force_reload and _WORLD is not None and _LOADED_NUP_KEY == resolved_key:
         return {
@@ -109,7 +109,7 @@ def load_world_into_globals(nup_path: str | Path | None, force_reload: bool = Fa
 
 def init_spawned_worker(snapshot_or_nup: str) -> None:
     """Fast worker initializer loading pre-scanned Hyrule world from ``/dev/shm`` RAM snapshot."""
-    global _WORLD, _GROUPS, _ENEMIES, _EXTRA, _NPCS, _WORLD_MODE, _LOADED_NUP_KEY
+    global _WORLD, _GROUPS, _ENEMIES, _EXTRA, _NPCS, _WORLD_MODE, _LOADED_NUP_KEY  # noqa: PLW0603
     if _WORLD is not None:
         return
     p = Path(snapshot_or_nup) if snapshot_or_nup else None

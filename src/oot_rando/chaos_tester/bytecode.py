@@ -14,7 +14,6 @@ from __future__ import annotations
 import ast
 from collections import Counter
 from dataclasses import dataclass
-import struct
 from typing import Any
 
 from oot_rando.logic import rules as rules_mod

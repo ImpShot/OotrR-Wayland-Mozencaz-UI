@@ -39,7 +39,6 @@ from oot_rando.catalog.souls import soul_actor
 from oot_rando.formats import byml_codec, msbt
 from oot_rando.formats.inspect_resources import sarc
 from oot_rando.game.tracking_metadata import (
-    GAMEDATA,
     add_saved_flags,
     add_saved_floats,
     add_saved_ints,

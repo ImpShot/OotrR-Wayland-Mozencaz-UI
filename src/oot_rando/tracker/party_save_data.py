@@ -205,6 +205,8 @@ def _list_party_saves(saves_dir):
             cand = root / sub
             if cand.is_dir():
                 search_roots.append(cand)
+        if not search_roots and root.is_dir():
+            search_roots.append(root)
     elif root.name == "save":
         if (root.parent / "save-work").is_dir():
             search_roots.append(root.parent / "save-work")

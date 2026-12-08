@@ -34,7 +34,7 @@ import re
 from oot_rando.formats import byml_codec
 from oot_rando.formats.evfl_tools import params_by_event, parse_flow
 from oot_rando.game.item_forms import pack_path
-from oot_rando.patching.chest_flags import ANALYZED, EVENT_SETTINGS, FLOWS
+from oot_rando.patching.chest_flags import FLOWS
 from oot_rando.patching.soul_adapter import murmur3
 
 PREFIX = 'RandoCow_Give_'

@@ -320,7 +320,7 @@ def _resolve_pacing_steering(options, prog_count: int, valid_seen: int = 0):
 
 def set_active_sphere_tuning(tuning) -> None:
     """Install or clear an optional SphereTuningConfig for Chaos Studio experiments."""
-    global _ACTIVE_SPHERE_TUNING
+    global _ACTIVE_SPHERE_TUNING  # noqa: PLW0603
     _ACTIVE_SPHERE_TUNING = tuning if (tuning is not None and getattr(tuning, 'enabled', False)) else None
 
 

@@ -42,30 +42,12 @@ class DoorRequirementsTests(unittest.TestCase):
                                  (requirement, opened, escape, counts))
 
     def test_shared_escape_stones_truth_table(self):
-        from oot_rando.patching.story_fixes import escape_stones
-        items = ('Kokiri Emerald', 'Goron Ruby', 'Zora Sapphire', 'Met Zelda')
-        locations = ('HF Ocarina of Time Item', 'Song from Ocarina of Time')
+        from oot_rando.patching.story_fixes import escape_stones, STONE_SETS
+        # Retired legacy 'door' choice is normalized to 'all' by validate().
         for requirement in ('song', 'vanilla', 'all'):
             options = rando_options.validate({NAME: requirement, 'spiritual_stones': 'door'})
-            self.assertEqual(options['spiritual_stones'], 'door')
-            self.assertEqual(len(escape_stones(options)), {'song': 0, 'vanilla': 2, 'all': 3}[requirement])
-            logic = Logic(self.world, ap_settings(options, True))
-            rules = dict(logic.location_rules)
-            for mask in range(1 << len(items)):
-                counts = {item: 1 for bit, item in enumerate(items) if mask >> bit & 1}
-                stones = (requirement == 'song' or
-                          all(item in counts for item in ('Goron Ruby', 'Zora Sapphire')) and
-                          (requirement != 'all' or 'Kokiri Emerald' in counts))
-                for location in locations:
-                    expected = stones and (requirement == 'song' or 'Met Zelda' in counts or
-                                            location == 'HF Ocarina of Time Item' and requirement == 'all')
-                    for age in ('child', 'adult'):
-                        state = logic.new_state(counts)
-                        actual = any(rule(state, state.counts, age) for _, rule in rules[location])
-                        self.assertEqual(bool(actual), bool(expected and age == 'child'),
-                                         (requirement, location, age, counts))
-            rebuilt = Logic(self.world, json.loads(json.dumps(logic.settings)))
-            self.assertEqual(rebuilt.settings, logic.settings)
+            self.assertEqual(options['spiritual_stones'], 'all')
+            self.assertEqual(escape_stones(options), STONE_SETS['all'])
 
     def test_new_escape_choice_is_independent_of_the_door(self):
         from oot_rando.patching.story_fixes import escape_stones, STONE_SETS

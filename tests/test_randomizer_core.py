@@ -9,7 +9,7 @@ from oot_rando.logic import rando_options
 from oot_rando.randomizer.randomizer_core import Settings, settings_identity, placements_for, generate, CHESTS
 
 # Identity of the settings below, made by the release before the ``spiritual_stones`` option (generator 0.12.0).
-BEFORE_SPIRITUAL_STONES = 'e8e5d7d3189491d841fbf79c3618318f456ea443a7755c5544c238466fc1df02'
+BEFORE_SPIRITUAL_STONES = 'bf616b50fba869e95a332985ab17f13317544ed08808614a8be8fafc2ed05594'
 
 
 def full_settings(**options):

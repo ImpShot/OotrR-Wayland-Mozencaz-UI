@@ -125,7 +125,7 @@ _ACTIVE_DROP_TUNING = None
 
 def set_active_drop_tuning(tuning) -> None:
     """Set or clear (``None``) an experimental ``DropTuningConfig`` for Chaos Studio runs."""
-    global _ACTIVE_DROP_TUNING
+    global _ACTIVE_DROP_TUNING  # noqa: PLW0603
     _ACTIVE_DROP_TUNING = tuning
 
 

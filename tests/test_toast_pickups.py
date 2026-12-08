@@ -194,10 +194,6 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertEqual([e.name for e in chart.entry_points], orig_entries)
 
         pose_entries = {'GetInEvent_Animation', 'TurnGetAnimation', 'SimpleShop_GetBottle', 'MaskGet', 'GetItemSwordBiggoron'}
-        bottle_entries = {
-            'GetInEventInBottle', 'GetInEventInEquipedBottle', 'GetInEventInBottle_FindOutCucco',
-            'GetInEventInBottle_2DShop', 'GetInEventInBottle_BlueBottleShop',
-        }
         for ep_name in report['entries']:
             with self.subTest(entry=ep_name):
                 _assert_clean_subflow_indices(self, chart, entries[ep_name])

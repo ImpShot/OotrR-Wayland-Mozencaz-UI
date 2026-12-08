@@ -24,9 +24,8 @@ import restbl
 
 from oot_rando import longshot_v4, parties, party_health, pc_port, updater
 from oot_rando.formats import byml_codec, msbt
-from oot_rando.gui_qt import midna_bridge, state as qt_state
+from oot_rando.gui_qt import state as qt_state
 from oot_rando.midnas_devotion.core import config as midna_config, formats as midna_formats, merger as midna_merger, preflight as midna_preflight
-from oot_rando.patching.fake_traps import NABOORU_ADULT_FROZEN_SCALE
 from oot_rando.patching.randomize_kokiri import BUILD, TITLE
 from oot_rando.randomizer.artifact import read_artifact
 from oot_rando.randomizer.randomizer_core import ADAPTER_VERSION, GENERATOR_VERSION, Settings, settings_identity

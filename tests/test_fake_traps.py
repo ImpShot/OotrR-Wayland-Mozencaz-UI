@@ -447,7 +447,6 @@ class Game(unittest.TestCase):
             self.assertTrue(report['child_freeze'])
 
     def test_ice_traps_reach_freeze_across_all_sources_with_and_without_toasts(self):
-        import json
         import tempfile
         from pathlib import Path
         from oot_rando.formats.evfl_tools import parse_flow
