@@ -280,12 +280,29 @@ class SoulModelGameTests(unittest.TestCase):
                 vtx_skin = bfres_bytes[fs + 0x5A]
                 fv = fvtx0 + fv_i * 0x58
                 attr_arr = struct.unpack_from('<Q', bfres_bytes, fv + 8)[0]
+                st_arr = struct.unpack_from('<Q', bfres_bytes, fv + 0x38)[0]
+                stride = struct.unpack_from('<I', bfres_bytes, st_arr)[0]
                 attr_cnt, _, _, _, skin_inf, _ = struct.unpack_from('<BBHIHH', bfres_bytes, fv + 0x4C)
-                have = {
-                    bfres_writer._read_string(bfres_bytes, struct.unpack_from('<Q', bfres_bytes, attr_arr + a * 16)[0]):
-                    struct.unpack_from('<H', bfres_bytes, attr_arr + a * 16 + 8)[0]
-                    for a in range(attr_cnt)
-                }
+                have = {}
+                attr_offs = {}
+                for a in range(attr_cnt):
+                    aname = bfres_writer._read_string(
+                        bfres_bytes, struct.unpack_from('<Q', bfres_bytes, attr_arr + a * 16)[0],
+                    )
+                    afmt, _, aoff, _ = struct.unpack_from('<HHHH', bfres_bytes, attr_arr + a * 16 + 8)
+                    have[aname] = afmt
+                    attr_offs[aname] = aoff
+                    self.assertLessEqual(
+                        aoff + bfres_writer.ATTR_SIZES[afmt], stride,
+                        f'{mesh_id}[{s_idx}] {aname} exceeds stride {stride}',
+                    )
+                if vtx_skin > 4:
+                    self.assertEqual(attr_offs['_i1'] % 4, 0, f'{mesh_id}[{s_idx}] unaligned _i1')
+                    self.assertEqual(
+                        attr_offs['_w1'], attr_offs['_i1'] + 4,
+                        f'{mesh_id}[{s_idx}] overlapping/misaligned _i1/_w1',
+                    )
+                    self.assertLessEqual(attr_offs['_w1'] + 4, stride, f'{mesh_id}[{s_idx}] _w1 exceeds stride')
                 mname, tlist, req, sk = mat_info[mi]
                 self.assertEqual(skin_inf, vtx_skin, f'{mesh_id}[{s_idx}] skin_inf mismatch')
                 avail = weights_by_masked.get(sk, set())

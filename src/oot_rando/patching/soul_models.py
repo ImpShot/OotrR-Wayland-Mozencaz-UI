@@ -191,16 +191,16 @@ def _normalize_mesh_skin_counts(mesh_pack, donor_raw, mat_specs=None):
             sh['attrs'] = new_attrs
         elif chosen > 4:
             have = {a[0] for a in sh['attrs']}
-            extra = []
+            extra = bytearray()
             stride = sh['stride']
             if '_i1' not in have:
                 sh['attrs'].append(['_i1', 0x0B03, 0, stride + len(extra), 0])
-                extra.append(b'\x00\x00\x00\x00')
+                extra.extend(b'\x00\x00\x00\x00')
             if '_w1' not in have:
                 sh['attrs'].append(['_w1', 0x0B01, 0, stride + len(extra), 0])
-                extra.append(b'\x00\x00\x00\x00')
+                extra.extend(b'\x00\x00\x00\x00')
             if extra:
-                suffix = b''.join(extra)
+                suffix = bytes(extra)
                 new_stride = stride + len(suffix)
                 vtx_cnt = sh['vtx_cnt']
                 vbuf = sh['vbuf']
