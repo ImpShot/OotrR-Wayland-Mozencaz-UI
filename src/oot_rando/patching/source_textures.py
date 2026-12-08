@@ -143,17 +143,167 @@ def visibility_ai(raw, flag, filename, materials, templates):
                 'String': [ainb_default('MaterialName', material)]}, 'Outputs': {}}
             action['Plugs'] = {'Generic': [{'Node Index': signal['Node Index'], 'Name': 'IsVisible'}]}
             children.append({'Node Index': action['Node Index'], 'Name': ''})
-    # Cuttable wooden signs: trigger OneShotDropDrop once when sliced by an effective sword hit
-    # while the check flag is still unset.
+    # Cuttable wooden signs: Nintendo's vanilla CuttableSignboard has no DropComponent and
+    # never calls OneShotDrop*. Follow Nintendo's own non-dying hit-to-drop pattern
+    # (Obj_Gerudo_HangingSign_A_01 / Obj_Gerudo_CowBoneDecoration_A_01 / Obj_Tree):
+    #   Step 0: if uncollected, reserve drop item + set ForceDropPos = HomePosition + (0, 0.75, 0)
+    #   Step 1: wait until player attack / damage hits the sign's Tgt sensor / Signboard LifeParam
+    #           (QuerySensorHitIsHitTgExtention(IsCheckPlayerAttackOnly=True).IsHit
+    #            || QueryDamageCalculatorGetDamage().IsHit)
+    #   Step 2: if still uncollected, execute OneShotDropDrop once
+    #   Step 3: park forever on ExecuteGenericDummyAction (never double-drop on Lullaby repair)
     sign_ctrl = next((n for n in nodes if n.get('Name') == 'ExecuteCuttableSignboardControl'), None)
-    if sign_ctrl is not None and templates.get('drop') and templates.get('bool_sel'):
+    needed_sign_tpls = ('drop', 'drop_reserve', 'drop_force_pos', 'home_pos', 'add_vec',
+                        'bool_force_result', 'sensor_hit', 'dmg_hit', 'logic_or',
+                        'bool_sel', 'seq')
+    if sign_ctrl is not None and all(templates.get(k) for k in needed_sign_tpls):
+        # Step 0: reserve drop actor & set spawn pos 0.75m above sign HomePosition when uncollected.
+        drop_reserve = add(templates['drop_reserve'], 'sign_drop_reserve')
+        for prop in (drop_reserve.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'ExecuteEveryFrame':
+                prop['Default Value'] = False
+        drop_reserve['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+
+        home_pos = add(templates['home_pos'], 'sign_home_pos')
+        home_pos['Flags'] = ['Is Query']
+        for prop in (home_pos.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'OutputOnlyOnEnter':
+                prop['Default Value'] = False
+
+        add_vec = add(templates['add_vec'], 'sign_drop_pos_add')
+        add_vec['Flags'] = ['Is Query']
+        add_vec['Queries'] = [home_pos['Node Index']]
+        for prop in (add_vec.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'OutputOnlyOnEnter':
+                prop['Default Value'] = False
+        add_vec['Parameters'] = {
+            'Inputs': {
+                'Vector3F': [
+                    {'Name': 'InputA', 'Default Value': (0.0, 0.0, 0.0),
+                     'Node Index': home_pos['Node Index'], 'Output Index': 0, 'Flags': []},
+                    {'Name': 'InputB', 'Default Value': (0.0, 0.75, 0.0),
+                     'Node Index': -1, 'Output Index': 0, 'Flags': ['Uses Default']},
+                ],
+            },
+            'Outputs': {'Vector3F': [{'Name': 'Result', 'Is Output': True}]},
+        }
+
+        set_force_pos = add(templates['drop_force_pos'], 'sign_set_force_pos')
+        set_force_pos['Queries'] = [add_vec['Node Index']]
+        for prop in (set_force_pos.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'ExecuteEveryFrame':
+                prop['Default Value'] = False
+            elif prop['Name'] == 'IsForceAllPostureType':
+                prop['Default Value'] = True
+        set_force_pos['Parameters'] = {
+            'Inputs': {
+                'Vector3F': [
+                    {'Name': 'Pos', 'Default Value': (0.0, 0.0, 0.0),
+                     'Node Index': add_vec['Node Index'], 'Output Index': 0, 'Flags': []},
+                ],
+            },
+            'Outputs': {},
+        }
+        home_pos['Plugs'] = {'Generic': [{'Node Index': add_vec['Node Index'], 'Name': 'HomePosition'}]}
+        add_vec['Plugs'] = {'Generic': [{'Node Index': set_force_pos['Node Index'], 'Name': 'Result'}]}
+
+        reserve_seq = add(templates['seq'], 'sign_reserve_seq')
+        for prop in (reserve_seq.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'IsLoop':
+                prop['Default Value'] = False
+            elif prop['Name'] == 'IsUpdateNextInFrame':
+                prop['Default Value'] = True
+        reserve_seq['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+        reserve_seq['Plugs'] = {
+            'Child': [
+                {'Node Index': drop_reserve['Node Index'], 'Name': ''},
+                {'Node Index': set_force_pos['Node Index'], 'Name': ''},
+            ],
+        }
+
+        already_done = add(templates['hold'], 'sign_already_done')
+        already_done['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+
+        init_sel = add(templates['bool_sel'], 'sign_init_sel')
+        init_sel['Queries'] = [inverse['Node Index']]
+        init_sel['Parameters'] = {
+            'Inputs': {'Bool': [{'Name': 'Input', 'Default Value': False,
+                                 'Node Index': inverse['Node Index'], 'Output Index': 0, 'Flags': []}]},
+            'Outputs': {},
+        }
+        init_sel['Plugs'] = {
+            'Generic': [{'Node Index': inverse['Node Index'], 'Name': 'Input', 'Unknown 1': 0, 'Unknown 2': 0}],
+            'Child': [
+                {'Node Index': reserve_seq['Node Index'], 'Name': 'True'},
+                {'Node Index': already_done['Node Index'], 'Name': 'False'},
+            ],
+        }
+
+        # Step 1: wait until a player attack or damage event hits the sign's Tgt sensor / LifeParam.
+        sensor_hit = add(templates['sensor_hit'], 'sign_sensor_hit')
+        sensor_hit['Flags'] = ['Is Query']
+        for prop in (sensor_hit.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'IsCheckPlayerAttackOnly':
+                prop['Default Value'] = True
+            elif prop['Name'] == 'IsIgnoreWeaponAttackByOther':
+                prop['Default Value'] = True
+            elif prop['Name'] == 'OutputOnlyOnEnter':
+                prop['Default Value'] = False
+
+        dmg_hit = add(templates['dmg_hit'], 'sign_dmg_hit')
+        dmg_hit['Flags'] = ['Is Query']
+        for prop in (dmg_hit.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'OutputOnlyOnEnter':
+                prop['Default Value'] = False
+
+        any_hit = add(templates['logic_or'], 'sign_any_hit')
+        any_hit['Flags'] = ['Is Query']
+        any_hit['Queries'] = [sensor_hit['Node Index'], dmg_hit['Node Index']]
+        for prop in (any_hit.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'OutputOnlyOnEnter':
+                prop['Default Value'] = False
+        any_hit['Parameters'] = {
+            'Inputs': {
+                'Bool': [
+                    {'Name': 'ValueA', 'Default Value': False,
+                     'Node Index': sensor_hit['Node Index'], 'Output Index': 0, 'Flags': []},
+                    {'Name': 'ValueB', 'Default Value': False,
+                     'Node Index': dmg_hit['Node Index'], 'Output Index': 3, 'Flags': []},
+                ],
+            },
+            'Outputs': {'Bool': [{'Name': 'Result', 'Is Output': True}]},
+        }
+        any_hit['Plugs'] = {
+            'Generic': [
+                {'Node Index': sensor_hit['Node Index'], 'Name': 'ValueA'},
+                {'Node Index': dmg_hit['Node Index'], 'Name': 'ValueB'},
+            ],
+        }
+
+        wait_hit = add(templates['bool_force_result'], 'sign_wait_hit')
+        wait_hit['Queries'] = [any_hit['Node Index']]
+        for prop in (wait_hit.get('Properties') or {}).get('Int', []):
+            if prop['Name'] == 'FalseResult':
+                prop['Default Value'] = 0
+            elif prop['Name'] == 'TrueResult':
+                prop['Default Value'] = 2
+        wait_hit['Parameters'] = {
+            'Inputs': {'Bool': [{'Name': 'Bool', 'Default Value': False,
+                                 'Node Index': any_hit['Node Index'], 'Output Index': 0, 'Flags': []}]},
+            'Outputs': {},
+        }
+        wait_hit['Plugs'] = {'Generic': [{'Node Index': any_hit['Node Index'], 'Name': 'Bool'}]}
+
+        # Step 2: drop once if still uncollected, then Step 3 parks forever.
         drop_act = add(templates['drop'], 'sign_drop')
         for prop in (drop_act.get('Properties') or {}).get('Bool', []):
             if prop['Name'] == 'ExecuteEveryFrame':
                 prop['Default Value'] = False
         drop_act['Parameters'] = {'Inputs': {}, 'Outputs': {}}
-        noop_collected = add(templates['hold'], 'sign_drop_done')
+
+        noop_collected = add(templates['hold'], 'sign_drop_collected')
         noop_collected['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+
         uncollected_sel = add(templates['bool_sel'], 'sign_uncollected_sel')
         uncollected_sel['Queries'] = [inverse['Node Index']]
         uncollected_sel['Parameters'] = {
@@ -168,22 +318,26 @@ def visibility_ai(raw, flag, filename, materials, templates):
                 {'Node Index': noop_collected['Node Index'], 'Name': 'False'},
             ],
         }
-        noop_idle = add(templates['hold'], 'sign_idle')
-        noop_idle['Parameters'] = {'Inputs': {}, 'Outputs': {}}
-        hit_sel = add(templates['bool_sel'], 'sign_hit_sel')
-        hit_sel['Parameters'] = {
-            'Inputs': {'Bool': [{'Name': 'Input', 'Default Value': False,
-                                 'Node Index': sign_ctrl['Node Index'], 'Output Index': 0, 'Flags': []}]},
-            'Outputs': {},
-        }
-        hit_sel['Plugs'] = {
-            'Generic': [{'Node Index': sign_ctrl['Node Index'], 'Name': 'Input', 'Unknown 1': 0, 'Unknown 2': 0}],
+
+        drop_done = add(templates['hold'], 'sign_drop_done')
+        drop_done['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+
+        sign_seq = add(templates['seq'], 'sign_drop_seq')
+        for prop in (sign_seq.get('Properties') or {}).get('Bool', []):
+            if prop['Name'] == 'IsLoop':
+                prop['Default Value'] = False
+            elif prop['Name'] == 'IsUpdateNextInFrame':
+                prop['Default Value'] = True
+        sign_seq['Parameters'] = {'Inputs': {}, 'Outputs': {}}
+        sign_seq['Plugs'] = {
             'Child': [
-                {'Node Index': uncollected_sel['Node Index'], 'Name': 'True'},
-                {'Node Index': noop_idle['Node Index'], 'Name': 'False'},
+                {'Node Index': init_sel['Node Index'], 'Name': ''},
+                {'Node Index': wait_hit['Node Index'], 'Name': ''},
+                {'Node Index': uncollected_sel['Node Index'], 'Name': ''},
+                {'Node Index': drop_done['Node Index'], 'Name': ''},
             ],
         }
-        children.append({'Node Index': hit_sel['Node Index'], 'Name': ''})
+        children.append({'Node Index': sign_seq['Node Index'], 'Name': ''})
     root = add(templates['parallel'], 'root')
     root['Flags'] = ['Is Root Node']
     root['Parameters'] = {'Inputs': {}, 'Outputs': {}}
@@ -218,10 +372,25 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
         'hold': 'ExecuteGenericDummyAction'}.items()}
     templates['visible'] = find(stalchild, 'OneshotModelSetMaterialVisible')
     templates['bool_sel'] = find(event, 'Element_BoolSelector')
+    templates['seq'] = find(event, 'Element_Sequential')
     tree_pack = read_pack('Obj_Tree_A_01')
     if tree_pack and 'AI/Obj_Tree.root.ainb' in tree_pack:
         tree_nodes = ainb.AINB.from_binary(tree_pack['AI/Obj_Tree.root.ainb']).as_dict()['Nodes']
         templates['drop'] = find(tree_nodes, 'OneShotDropDrop')
+        templates['dmg_hit'] = find(tree_nodes, 'QueryDamageCalculatorGetDamage')
+    hanging_pack = read_pack('Obj_Gerudo_HangingSign_B_01')
+    if hanging_pack and 'AI/Obj_Gerudo_HangingSign_A_01.root.ainb' in hanging_pack:
+        hs_nodes = ainb.AINB.from_binary(hanging_pack['AI/Obj_Gerudo_HangingSign_A_01.root.ainb']).as_dict()['Nodes']
+        for k, name in (
+            ('drop_reserve', 'OneShotDropReserveDropItemCreate'),
+            ('drop_force_pos', 'OneShotDropSetForceDropPos'),
+            ('home_pos', 'QueryActorGetHomePosition'),
+            ('add_vec', 'QueryMathAddVector3f'),
+            ('bool_force_result', 'ExecuteGenericBoolForceResult'),
+            ('sensor_hit', 'QuerySensorHitIsHitTgExtention'),
+            ('logic_or', 'QueryLogicalDisjunction'),
+        ):
+            templates[k] = find(hs_nodes, name)
     files, documents, model_cache = {}, {}, {}
     row_index = {name: {r['__RowId']: r for r in rows} for name, rows in tables.items()}
     for record in records:
@@ -308,6 +477,9 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                     })
                     override['DropRef'] = '?' + drop_param_path
                     if source in SIGN_ACTORS:
+                        default_drop_param = pack_path(DROP_PARAM_DEFAULT)
+                        if default_drop_param not in cloned and tree_pack and default_drop_param in tree_pack:
+                            cloned[default_drop_param] = tree_pack[default_drop_param]
                         if DROP_BLACKBOARD not in cloned and tree_pack and DROP_BLACKBOARD in tree_pack:
                             cloned[DROP_BLACKBOARD] = tree_pack[DROP_BLACKBOARD]
                         bb_info = _merged(pack, components['BlackboardRef']) if components.get('BlackboardRef') else {}
