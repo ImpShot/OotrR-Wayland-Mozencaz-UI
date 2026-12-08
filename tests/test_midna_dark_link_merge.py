@@ -15,7 +15,6 @@ from oot_rando.midnas_devotion.core.config import (
     MIDNA_MERGE_SCHEMA_VERSION,
     RSTB_REL,
     AppConfig,
-    StandaloneMod,
 )
 from oot_rando.midnas_devotion.core.formats import (
     CodecBundle,
