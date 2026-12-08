@@ -1,4 +1,18 @@
-"""Golden Scale swim speed & Adult Bunny Hood land speed AINB patches."""
+"""Golden Scale swim speed & Adult Bunny Hood land speed AINB patches.
+
+Uses ``QueryPhysicsCctGetForwardSpeedMps`` -> ``QueryMathMulF32`` ->
+``QueryMathClampUnderMax`` -> ``ExecutePhysicsCctSetForwardSpeedMps`` to scale
+only the scalar forward speed magnitude (``CctController::mForwardSpeedMps`` at
+``+0x1d8``) when the corresponding GameData flag is active, and runs
+``ExecuteGenericDummyAction`` (a no-op) otherwise.
+
+IMPORTANT: Never use ``ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate``
+here. In Phive CCT, ``ForwardSpeedRate`` / ``SideSpeedRate`` /
+``VerticalSpeedRate`` are signed local direction components clamped to
+``[-1.0, +1.0]``, NOT speed multipliers — writing ``SideSpeedRate = 1.0``
+injects +100% leftward strafe velocity in deep-water 3D CCT mode (causing Link
+to veer ~45 degrees left while swimming in open water like Lake Hylia).
+"""
 from __future__ import annotations
 
 import ainb
@@ -22,12 +36,17 @@ GOLD_SCALE_DIVE_DEPTH = 9.0
 GOLD_SCALE_FLAG = 'IsGet.Item_Scale_Gold'
 BUNNY_HOOD_FLAG = 'RandoCraft.adult_bunny_hood'
 
-SWIM_ACTIVE_NODES = (4, 14, 22)      # Move, Dive, Dash
-SWIM_RESET_NODES = (1, 8, 18, 25)    # Wait, Clamber, Sink, StandUp
-SWIM_BOOST_RATES = (1.5, 1.5, 1.35)
-SWIM_NORMAL_RATES = (1.0, 1.0, 1.0)
-WALK_BOOST_RATES = (1.18, 1.15, 1.0)
-WALK_NORMAL_RATES = (1.0, 1.0, 1.0)
+SWIM_ACTIVE_NODES = (4, 14, 22)  # Move, Dive, Dash
+SWIM_SPEED_MULT = 1.5
+SWIM_MAX_SPEED_MPS = {
+    4: 5.0,   # Move (vanilla ~3.3 m/s * 1.5 = 4.95 m/s)
+    14: 5.0,  # Dive (vanilla 3.0 m/s * 1.5 = 4.5 m/s)
+    22: 7.5,  # Dash (vanilla 5.0 m/s * 1.5 = 7.5 m/s)
+}
+WALK_SPEED_MULT = 1.18
+WALK_MAX_SPEED_MPS = 7.5
+
+FORBIDDEN_SPEED_RATE_NODE = 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate'
 
 
 def _guid(prefix: int, index: int) -> str:
@@ -120,60 +139,177 @@ def _bool_selector_node(index: int, guid_prefix: int, query_index: int, true_ind
     }
 
 
-def _speed_rate_node(index: int, guid_prefix: int, rates: tuple[float, float, float]) -> dict:
-    forward, side, vertical = rates
+def _query_forward_speed_mps_node(index: int, guid_prefix: int) -> dict:
     return {
         'Node Type': 'UserDefined',
         'Node Index': index,
-        'Name': 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate',
+        'Name': 'QueryPhysicsCctGetForwardSpeedMps',
         'GUID': _guid(guid_prefix, index),
-        'Flags': [],
+        'Flags': ['Is Query'],
         'Queries': [],
         'Attachments': [],
-        'Properties': {},
+        'Properties': {
+            'Bool': [
+                {'Name': 'OutputOnlyOnEnter', 'Default Value': False, 'Flags': []},
+            ],
+        },
         'Parameters': {
-            'Inputs': {
-                'Float': [
-                    {
-                        'Name': 'ForwardSpeedRate',
-                        'Default Value': float(forward),
-                        'Node Index': -1,
-                        'Output Index': 0,
-                        'Flags': ['Uses Default'],
-                    },
-                    {
-                        'Name': 'SideSpeedRate',
-                        'Default Value': float(side),
-                        'Node Index': -1,
-                        'Output Index': 0,
-                        'Flags': ['Uses Default', 'Is Output'],
-                    },
-                    {
-                        'Name': 'VerticalSpeedRate',
-                        'Default Value': float(vertical),
-                        'Node Index': -1,
-                        'Output Index': 0,
-                        'Flags': ['Uses Default', 'Is Output'],
-                    },
-                ],
-            },
-            'Outputs': {},
+            'Inputs': {},
+            'Outputs': {'Float': [{'Name': 'SpeedMps', 'Is Output': True}]},
         },
         'XLink Actions': [],
         'Plugs': {},
     }
 
 
-def _float_inputs(node: dict) -> tuple[float, float, float] | None:
-    floats = (node.get('Parameters') or {}).get('Inputs', {}).get('Float') or ()
-    by_name = {p.get('Name'): p.get('Default Value') for p in floats}
-    if not {'ForwardSpeedRate', 'SideSpeedRate', 'VerticalSpeedRate'} <= set(by_name):
-        return None
-    return (
-        round(float(by_name['ForwardSpeedRate']), 4),
-        round(float(by_name['SideSpeedRate']), 4),
-        round(float(by_name['VerticalSpeedRate']), 4),
-    )
+def _query_mul_f32_node(index: int, guid_prefix: int, input_a_idx: int, multiplier: float) -> dict:
+    return {
+        'Node Type': 'UserDefined',
+        'Node Index': index,
+        'Name': 'QueryMathMulF32',
+        'GUID': _guid(guid_prefix, index),
+        'Flags': ['Is Query'],
+        'Queries': [input_a_idx],
+        'Attachments': [],
+        'Properties': {
+            'Bool': [
+                {'Name': 'OutputOnlyOnEnter', 'Default Value': False, 'Flags': []},
+            ],
+        },
+        'Parameters': {
+            'Inputs': {
+                'Float': [
+                    {
+                        'Name': 'InputA',
+                        'Default Value': 0.0,
+                        'Node Index': input_a_idx,
+                        'Output Index': 0,
+                        'Flags': [],
+                    },
+                    {
+                        'Name': 'InputB',
+                        'Default Value': float(multiplier),
+                        'Node Index': -1,
+                        'Output Index': 0,
+                        'Flags': ['Uses Default'],
+                    },
+                ],
+            },
+            'Outputs': {'Float': [{'Name': 'Result', 'Is Output': True}]},
+        },
+        'XLink Actions': [],
+        'Plugs': {
+            'Generic': [{'Node Index': input_a_idx, 'Name': 'InputA'}],
+        },
+    }
+
+
+def _query_clamp_under_max_node(index: int, guid_prefix: int, value_idx: int, max_mps: float) -> dict:
+    return {
+        'Node Type': 'UserDefined',
+        'Node Index': index,
+        'Name': 'QueryMathClampUnderMax',
+        'GUID': _guid(guid_prefix, index),
+        'Flags': ['Is Query'],
+        'Queries': [value_idx],
+        'Attachments': [],
+        'Properties': {
+            'Bool': [
+                {'Name': 'OutputOnlyOnEnter', 'Default Value': False, 'Flags': []},
+            ],
+        },
+        'Parameters': {
+            'Inputs': {
+                'Float': [
+                    {
+                        'Name': 'F32',
+                        'Default Value': 0.0,
+                        'Node Index': value_idx,
+                        'Output Index': 0,
+                        'Flags': [],
+                    },
+                    {
+                        'Name': 'Max',
+                        'Default Value': float(max_mps),
+                        'Node Index': -1,
+                        'Output Index': 0,
+                        'Flags': ['Uses Default'],
+                    },
+                ],
+            },
+            'Outputs': {'Float': [{'Name': 'F32', 'Is Output': True}]},
+        },
+        'XLink Actions': [],
+        'Plugs': {
+            'Generic': [{'Node Index': value_idx, 'Name': 'F32'}],
+        },
+    }
+
+
+def _set_forward_speed_mps_node(index: int, guid_prefix: int, speed_idx: int) -> dict:
+    return {
+        'Node Type': 'UserDefined',
+        'Node Index': index,
+        'Name': 'ExecutePhysicsCctSetForwardSpeedMps',
+        'GUID': _guid(guid_prefix, index),
+        'Flags': [],
+        'Queries': [speed_idx],
+        'Attachments': [],
+        'Properties': {},
+        'Parameters': {
+            'Inputs': {
+                'Float': [{
+                    'Name': 'SpeedMps',
+                    'Default Value': 0.0,
+                    'Node Index': speed_idx,
+                    'Output Index': 0,
+                    'Flags': [],
+                }],
+            },
+            'Outputs': {},
+        },
+        'XLink Actions': [],
+        'Plugs': {
+            'Generic': [{'Node Index': speed_idx, 'Name': 'SpeedMps'}],
+        },
+    }
+
+
+def _dummy_action_node(index: int, guid_prefix: int) -> dict:
+    return {
+        'Node Type': 'UserDefined',
+        'Node Index': index,
+        'Name': 'ExecuteGenericDummyAction',
+        'GUID': _guid(guid_prefix, index),
+        'Flags': [],
+        'Queries': [],
+        'Attachments': [],
+        'Properties': {},
+        'Parameters': {'Inputs': {}, 'Outputs': {}},
+        'XLink Actions': [],
+        'Plugs': {},
+    }
+
+
+def _append_speed_boost_selector(
+    nodes: list[dict],
+    guid_prefix: int,
+    flag_name: str,
+    multiplier: float,
+    max_mps: float,
+) -> int:
+    """Append a flag-gated forward SpeedMps multiplier subgraph and return its selector node index."""
+    query_i, selector_i, get_i, mul_i, clamp_i, set_i, dummy_i = range(len(nodes), len(nodes) + 7)
+    nodes.extend([
+        _query_bool_node(query_i, guid_prefix, flag_name),
+        _bool_selector_node(selector_i, guid_prefix, query_i, set_i, dummy_i),
+        _query_forward_speed_mps_node(get_i, guid_prefix),
+        _query_mul_f32_node(mul_i, guid_prefix, get_i, multiplier),
+        _query_clamp_under_max_node(clamp_i, guid_prefix, mul_i, max_mps),
+        _set_forward_speed_mps_node(set_i, guid_prefix, clamp_i),
+        _dummy_action_node(dummy_i, guid_prefix),
+    ])
+    return selector_i
 
 
 def _query_flag(node: dict) -> str | None:
@@ -184,6 +320,64 @@ def _query_flag(node: dict) -> str | None:
     return None
 
 
+def _float_param(node: dict, name: str) -> dict | None:
+    floats = (node.get('Parameters') or {}).get('Inputs', {}).get('Float') or ()
+    for param in floats:
+        if param.get('Name') == name:
+            return param
+    return None
+
+
+def _validate_speed_boost_selector(
+    cnodes: list[dict],
+    sel_idx: int,
+    expected_flag: str,
+    expected_mult: float,
+    expected_max: float,
+    context: str,
+) -> None:
+    sel = cnodes[sel_idx]
+    if sel.get('Node Type') != 'Element_BoolSelector':
+        raise ValueError(f'{context}: missing Element_BoolSelector')
+    qnode = cnodes[sel['Queries'][0]]
+    if _query_flag(qnode) != expected_flag:
+        raise ValueError(f'{context}: query flag mismatch')
+
+    true_node = cnodes[sel['Plugs']['Child'][0]['Node Index']]
+    false_node = cnodes[sel['Plugs']['Child'][1]['Node Index']]
+    if true_node.get('Name') != 'ExecutePhysicsCctSetForwardSpeedMps':
+        raise ValueError(f'{context}: True branch is not ExecutePhysicsCctSetForwardSpeedMps')
+    if false_node.get('Name') != 'ExecuteGenericDummyAction':
+        raise ValueError(f'{context}: False branch is not ExecuteGenericDummyAction')
+
+    speed_in = _float_param(true_node, 'SpeedMps')
+    if not speed_in or speed_in.get('Node Index', -1) < 0:
+        raise ValueError(f'{context}: SpeedMps input not linked')
+    clamp_node = cnodes[speed_in['Node Index']]
+    if clamp_node.get('Name') != 'QueryMathClampUnderMax':
+        raise ValueError(f'{context}: SpeedMps source is not QueryMathClampUnderMax')
+    max_in = _float_param(clamp_node, 'Max')
+    f32_in = _float_param(clamp_node, 'F32')
+    if not max_in or abs(float(max_in['Default Value']) - expected_max) > 1e-4:
+        raise ValueError(f'{context}: clamp Max mismatch: {max_in}')
+    if not f32_in or f32_in.get('Node Index', -1) < 0:
+        raise ValueError(f'{context}: clamp F32 input not linked')
+
+    mul_node = cnodes[f32_in['Node Index']]
+    if mul_node.get('Name') != 'QueryMathMulF32':
+        raise ValueError(f'{context}: clamp source is not QueryMathMulF32')
+    in_a = _float_param(mul_node, 'InputA')
+    in_b = _float_param(mul_node, 'InputB')
+    if not in_b or abs(float(in_b['Default Value']) - expected_mult) > 1e-4:
+        raise ValueError(f'{context}: multiplier mismatch: {in_b}')
+    if not in_a or in_a.get('Node Index', -1) < 0:
+        raise ValueError(f'{context}: InputA not linked')
+
+    get_node = cnodes[in_a['Node Index']]
+    if get_node.get('Name') != 'QueryPhysicsCctGetForwardSpeedMps':
+        raise ValueError(f'{context}: InputA source is not QueryPhysicsCctGetForwardSpeedMps')
+
+
 def _validate_roundtrip_sections(original_doc: dict, checked_doc: dict, context: str) -> None:
     if checked_doc.get('Version') != original_doc.get('Version'):
         raise ValueError(f'{context}: AINB version changed during roundtrip')
@@ -191,17 +385,19 @@ def _validate_roundtrip_sections(original_doc: dict, checked_doc: dict, context:
         raise ValueError(f'{context}: Unknown Section 0x58 dropped during roundtrip')
     if checked_doc.get('Has Section 0x6C') != original_doc.get('Has Section 0x6C'):
         raise ValueError(f'{context}: Has Section 0x6C changed during roundtrip')
+    if any(n.get('Name') == FORBIDDEN_SPEED_RATE_NODE for n in checked_doc.get('Nodes') or ()):
+        raise ValueError(f'{context}: forbidden {FORBIDDEN_SPEED_RATE_NODE} node present')
 
 
 def patch_swim_ainb(raw: bytes) -> bytes:
-    """Patch ``AI/Player.action.swim.module.ainb`` for Golden Scale swim speed and exit resets."""
+    """Patch ``AI/Player.action.swim.module.ainb`` for Golden Scale forward swim speed."""
     document = ainb.AINB.from_binary(raw).as_dict()
     nodes = document.get('Nodes') or []
-    if len(nodes) <= max(SWIM_ACTIVE_NODES + SWIM_RESET_NODES):
+    if len(nodes) <= max(SWIM_ACTIVE_NODES):
         raise ValueError('Unexpected Player.action.swim.module.ainb node count.')
     if nodes[2].get('Name') != 'SelectorPlayerSwimSelector':
         raise ValueError('Unexpected swim root selector node.')
-    for idx in SWIM_ACTIVE_NODES + SWIM_RESET_NODES:
+    for idx in SWIM_ACTIVE_NODES:
         if nodes[idx].get('Node Type') != 'Element_Simultaneous':
             raise ValueError(f'Swim node {idx} is not Element_Simultaneous.')
     if any(
@@ -212,19 +408,14 @@ def patch_swim_ainb(raw: bytes) -> bytes:
 
     guid_prefix = 0x0C9A9A00
     for idx in SWIM_ACTIVE_NODES:
-        query_i, selector_i, fast_i, normal_i = range(len(nodes), len(nodes) + 4)
-        nodes.extend([
-            _query_bool_node(query_i, guid_prefix, GOLD_SCALE_FLAG),
-            _bool_selector_node(selector_i, guid_prefix, query_i, fast_i, normal_i),
-            _speed_rate_node(fast_i, guid_prefix, SWIM_BOOST_RATES),
-            _speed_rate_node(normal_i, guid_prefix, SWIM_NORMAL_RATES),
-        ])
+        selector_i = _append_speed_boost_selector(
+            nodes,
+            guid_prefix,
+            GOLD_SCALE_FLAG,
+            SWIM_SPEED_MULT,
+            SWIM_MAX_SPEED_MPS[idx],
+        )
         nodes[idx].setdefault('Plugs', {}).setdefault('Child', []).append({'Node Index': selector_i, 'Name': ''})
-
-    for idx in SWIM_RESET_NODES:
-        reset_i = len(nodes)
-        nodes.append(_speed_rate_node(reset_i, guid_prefix, SWIM_NORMAL_RATES))
-        nodes[idx].setdefault('Plugs', {}).setdefault('Child', []).append({'Node Index': reset_i, 'Name': ''})
 
     result = ainb_to_binary(document)
     checked = ainb.AINB.from_binary(result).as_dict()
@@ -232,20 +423,14 @@ def patch_swim_ainb(raw: bytes) -> bytes:
     cnodes = checked['Nodes']
     for idx in SWIM_ACTIVE_NODES:
         sel_idx = cnodes[idx]['Plugs']['Child'][-1]['Node Index']
-        sel = cnodes[sel_idx]
-        if sel.get('Node Type') != 'Element_BoolSelector':
-            raise ValueError(f'Swim active hook missing selector on node {idx}')
-        qnode = cnodes[sel['Queries'][0]]
-        if _query_flag(qnode) != GOLD_SCALE_FLAG:
-            raise ValueError(f'Swim query mismatch on node {idx}')
-        true_rates = _float_inputs(cnodes[sel['Plugs']['Child'][0]['Node Index']])
-        false_rates = _float_inputs(cnodes[sel['Plugs']['Child'][1]['Node Index']])
-        if true_rates != SWIM_BOOST_RATES or false_rates != SWIM_NORMAL_RATES:
-            raise ValueError(f'Swim speed rates mismatch on node {idx}: {true_rates} / {false_rates}')
-    for idx in SWIM_RESET_NODES:
-        reset_idx = cnodes[idx]['Plugs']['Child'][-1]['Node Index']
-        if _float_inputs(cnodes[reset_idx]) != SWIM_NORMAL_RATES:
-            raise ValueError(f'Swim reset node {idx} failed roundtrip validation')
+        _validate_speed_boost_selector(
+            cnodes,
+            sel_idx,
+            GOLD_SCALE_FLAG,
+            SWIM_SPEED_MULT,
+            SWIM_MAX_SPEED_MPS[idx],
+            f'{SWIM_AINB} node {idx}',
+        )
     return result
 
 
@@ -265,13 +450,13 @@ def patch_walk_ainb(raw: bytes) -> bytes:
         raise ValueError('Walk AINB already patched for Adult Bunny Hood.')
 
     guid_prefix = 0x0C9A9B00
-    query_i, selector_i, fast_i, normal_i = range(len(nodes), len(nodes) + 4)
-    nodes.extend([
-        _query_bool_node(query_i, guid_prefix, BUNNY_HOOD_FLAG),
-        _bool_selector_node(selector_i, guid_prefix, query_i, fast_i, normal_i),
-        _speed_rate_node(fast_i, guid_prefix, WALK_BOOST_RATES),
-        _speed_rate_node(normal_i, guid_prefix, WALK_NORMAL_RATES),
-    ])
+    selector_i = _append_speed_boost_selector(
+        nodes,
+        guid_prefix,
+        BUNNY_HOOD_FLAG,
+        WALK_SPEED_MULT,
+        WALK_MAX_SPEED_MPS,
+    )
     root.setdefault('Plugs', {}).setdefault('Child', []).append({'Node Index': selector_i, 'Name': ''})
 
     result = ainb_to_binary(document)
@@ -279,15 +464,14 @@ def patch_walk_ainb(raw: bytes) -> bytes:
     _validate_roundtrip_sections(document, checked, WALK_AINB)
     cnodes = checked['Nodes']
     sel_idx = cnodes[1]['Plugs']['Child'][-1]['Node Index']
-    sel = cnodes[sel_idx]
-    if sel.get('Node Type') != 'Element_BoolSelector':
-        raise ValueError('Walk Bunny Hood selector missing.')
-    if _query_flag(cnodes[sel['Queries'][0]]) != BUNNY_HOOD_FLAG:
-        raise ValueError('Walk Bunny Hood query flag mismatch.')
-    true_rates = _float_inputs(cnodes[sel['Plugs']['Child'][0]['Node Index']])
-    false_rates = _float_inputs(cnodes[sel['Plugs']['Child'][1]['Node Index']])
-    if true_rates != WALK_BOOST_RATES or false_rates != WALK_NORMAL_RATES:
-        raise ValueError(f'Walk speed rates mismatch: {true_rates} / {false_rates}')
+    _validate_speed_boost_selector(
+        cnodes,
+        sel_idx,
+        BUNNY_HOOD_FLAG,
+        WALK_SPEED_MULT,
+        WALK_MAX_SPEED_MPS,
+        WALK_AINB,
+    )
     return result
 
 

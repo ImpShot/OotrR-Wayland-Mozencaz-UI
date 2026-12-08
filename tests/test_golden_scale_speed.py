@@ -71,28 +71,35 @@ class GoldenScaleSpeedGameTests(unittest.TestCase):
 
                 true_child = nodes[sel['Plugs']['Child'][0]['Node Index']]
                 false_child = nodes[sel['Plugs']['Child'][1]['Node Index']]
-                self.assertEqual(true_child['Name'], 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate')
-                self.assertEqual(false_child['Name'], 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate')
-                t_in = _read_inputs(true_child)
-                f_in = _read_inputs(false_child)
-                self.assertAlmostEqual(t_in['ForwardSpeedRate'], 1.5, places=4)
-                self.assertAlmostEqual(t_in['SideSpeedRate'], 1.5, places=4)
-                self.assertAlmostEqual(t_in['VerticalSpeedRate'], 1.35, places=4)
-                self.assertAlmostEqual(f_in['ForwardSpeedRate'], 1.0, places=4)
-                self.assertAlmostEqual(f_in['SideSpeedRate'], 1.0, places=4)
-                self.assertAlmostEqual(f_in['VerticalSpeedRate'], 1.0, places=4)
+                self.assertEqual(true_child['Name'], 'ExecutePhysicsCctSetForwardSpeedMps')
+                self.assertEqual(false_child['Name'], 'ExecuteGenericDummyAction')
 
-            for idx in golden_scale_speed.SWIM_RESET_NODES:
-                children = _linked_child_nodes(nodes, nodes[idx])
-                resets = [
-                    c for c in children
-                    if c.get('Name') == 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate'
-                ]
-                self.assertEqual(len(resets), 1, f'{pack_path} reset node {idx}')
-                r_in = _read_inputs(resets[0])
-                self.assertAlmostEqual(r_in['ForwardSpeedRate'], 1.0, places=4)
-                self.assertAlmostEqual(r_in['SideSpeedRate'], 1.0, places=4)
-                self.assertAlmostEqual(r_in['VerticalSpeedRate'], 1.0, places=4)
+                clamp_idx = true_child['Parameters']['Inputs']['Float'][0]['Node Index']
+                clamp_node = nodes[clamp_idx]
+                self.assertEqual(clamp_node['Name'], 'QueryMathClampUnderMax')
+                clamp_inputs = {p['Name']: p for p in clamp_node['Parameters']['Inputs']['Float']}
+                self.assertAlmostEqual(
+                    float(clamp_inputs['Max']['Default Value']),
+                    golden_scale_speed.SWIM_MAX_SPEED_MPS[idx],
+                    places=4,
+                )
+
+                mul_node = nodes[clamp_inputs['F32']['Node Index']]
+                self.assertEqual(mul_node['Name'], 'QueryMathMulF32')
+                mul_inputs = {p['Name']: p for p in mul_node['Parameters']['Inputs']['Float']}
+                self.assertAlmostEqual(
+                    float(mul_inputs['InputB']['Default Value']),
+                    golden_scale_speed.SWIM_SPEED_MULT,
+                    places=4,
+                )
+                get_node = nodes[mul_inputs['InputA']['Node Index']]
+                self.assertEqual(get_node['Name'], 'QueryPhysicsCctGetForwardSpeedMps')
+
+            # Regression guard: never write SideSpeedRate/VerticalSpeedRate (causes 45 deg leftward veer in Lake Hylia)
+            self.assertFalse(
+                any(n.get('Name') == golden_scale_speed.FORBIDDEN_SPEED_RATE_NODE for n in nodes),
+                f'{pack_path} swim AINB must not use {golden_scale_speed.FORBIDDEN_SPEED_RATE_NODE}',
+            )
 
             with self.assertRaises(ValueError):
                 golden_scale_speed.patch_swim_ainb(files[golden_scale_speed.SWIM_AINB])
@@ -122,14 +129,20 @@ class GoldenScaleSpeedGameTests(unittest.TestCase):
         self.assertIs(q_inputs.get('IsDirect'), False)
         self.assertEqual(q_inputs.get('GameDataIndex'), -1)
 
-        t_in = _read_inputs(nodes[sel['Plugs']['Child'][0]['Node Index']])
-        f_in = _read_inputs(nodes[sel['Plugs']['Child'][1]['Node Index']])
-        self.assertAlmostEqual(t_in['ForwardSpeedRate'], 1.18, places=4)
-        self.assertAlmostEqual(t_in['SideSpeedRate'], 1.15, places=4)
-        self.assertAlmostEqual(t_in['VerticalSpeedRate'], 1.0, places=4)
-        self.assertAlmostEqual(f_in['ForwardSpeedRate'], 1.0, places=4)
-        self.assertAlmostEqual(f_in['SideSpeedRate'], 1.0, places=4)
-        self.assertAlmostEqual(f_in['VerticalSpeedRate'], 1.0, places=4)
+        true_child = nodes[sel['Plugs']['Child'][0]['Node Index']]
+        false_child = nodes[sel['Plugs']['Child'][1]['Node Index']]
+        self.assertEqual(true_child['Name'], 'ExecutePhysicsCctSetForwardSpeedMps')
+        self.assertEqual(false_child['Name'], 'ExecuteGenericDummyAction')
+        clamp_node = nodes[true_child['Parameters']['Inputs']['Float'][0]['Node Index']]
+        self.assertEqual(clamp_node['Name'], 'QueryMathClampUnderMax')
+        clamp_inputs = {p['Name']: p for p in clamp_node['Parameters']['Inputs']['Float']}
+        self.assertAlmostEqual(float(clamp_inputs['Max']['Default Value']), golden_scale_speed.WALK_MAX_SPEED_MPS, places=4)
+        mul_node = nodes[clamp_inputs['F32']['Node Index']]
+        self.assertEqual(mul_node['Name'], 'QueryMathMulF32')
+        mul_inputs = {p['Name']: p for p in mul_node['Parameters']['Inputs']['Float']}
+        self.assertAlmostEqual(float(mul_inputs['InputB']['Default Value']), golden_scale_speed.WALK_SPEED_MULT, places=4)
+        self.assertEqual(nodes[mul_inputs['InputA']['Node Index']]['Name'], 'QueryPhysicsCctGetForwardSpeedMps')
+        self.assertFalse(any(n.get('Name') == golden_scale_speed.FORBIDDEN_SPEED_RATE_NODE for n in nodes))
 
         for non_adult in ('Pack/Actor/Player_Base.pack.zs', 'Pack/Actor/Player_Child.pack.zs'):
             orig_walk = dict(self.sarc(self.read_raw(non_adult)))[golden_scale_speed.WALK_AINB]

@@ -283,18 +283,17 @@ class ForgingChallengerWorldTests(unittest.TestCase):
             self.assertEqual(rt_swim.get('Version'), 0x408)
             self.assertIn('Unknown Section 0x58', rt_swim)
             self.assertIs(rt_swim.get('Has Section 0x6C'), True)
-            for idx in golden_scale_speed.SWIM_RESET_NODES:
+            self.assertFalse(
+                any(n.get('Name') == golden_scale_speed.FORBIDDEN_SPEED_RATE_NODE for n in rt_swim['Nodes']),
+            )
+            for idx in golden_scale_speed.SWIM_ACTIVE_NODES:
                 children = [rt_swim['Nodes'][p['Node Index']] for p in rt_swim['Nodes'][idx]['Plugs']['Child']]
-                resets = [
-                    c for c in children
-                    if c.get('Name') == 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate'
-                ]
-                self.assertEqual(len(resets), 1)
-                rates = {
-                    p['Name']: round(float(p['Default Value']), 4)
-                    for p in resets[0]['Parameters']['Inputs']['Float']
-                }
-                self.assertEqual(rates, {'ForwardSpeedRate': 1.0, 'SideSpeedRate': 1.0, 'VerticalSpeedRate': 1.0})
+                sels = [c for c in children if c.get('Node Type') == 'Element_BoolSelector']
+                self.assertEqual(len(sels), 1)
+                true_node = rt_swim['Nodes'][sels[0]['Plugs']['Child'][0]['Node Index']]
+                false_node = rt_swim['Nodes'][sels[0]['Plugs']['Child'][1]['Node Index']]
+                self.assertEqual(true_node['Name'], 'ExecutePhysicsCctSetForwardSpeedMps')
+                self.assertEqual(false_node['Name'], 'ExecuteGenericDummyAction')
 
             walk_doc = ainb.AINB.from_binary(files[golden_scale_speed.WALK_AINB]).as_dict()
             rt_walk = ainb.AINB.from_binary(ap_mailbox.ainb_to_binary(walk_doc)).as_dict()
