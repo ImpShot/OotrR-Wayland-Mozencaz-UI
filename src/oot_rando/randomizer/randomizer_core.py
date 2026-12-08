@@ -248,7 +248,8 @@ class Settings:
                                  'chests and the Ordinary chests category.')
             overlap = [CATEGORIES[name] for name, option, off in (
                 ('pots', 'shuffle_pots', 'off'), ('bushes', 'shuffle_bushes', False), ('rocks', 'shuffle_rocks', False),
-                ('trees', 'shuffle_trees', False))
+                ('trees', 'shuffle_trees', False),
+                ('signs', 'shuffle_signs', False))
                 if self.categories.get(name) and full.get(option, off) != off]
             if overlap:
                 raise ValueError('These categories are already shuffled as checks by the full randomizer: '

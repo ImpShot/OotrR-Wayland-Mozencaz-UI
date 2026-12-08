@@ -36,8 +36,15 @@ PROFILES: dict[str, dict[str, str]] = {
     "max_chaos": {
         "label": "Max Chaos (1,200+ Checks & Full Permutations)",
         "description": (
-            "Enables dense check shuffling (chests, pots, crates, bushes, rocks, trees, "
+            "Enables dense check shuffling (chests, pots, crates, bushes, rocks, trees, signs, "
             "beehives, cows, scrubs, shops, tokens, gifts) while fuzzing gates, souls, keys, and forging."
+        ),
+    },
+    "signs_focus": {
+        "label": "Wooden Signs Stress (Child & Adult Cuttable Signs)",
+        "description": (
+            "Always enables shuffle_signs=True (separate Child/Adult cuttable wooden signs) "
+            "while fuzzing Kokiri Sword shuffle, starting age, open/closed forest, Bombchus, grottos, souls, and forging."
         ),
     },
     "adversarial_bottlenecks": {
@@ -289,9 +296,17 @@ def generate_chaos_options(
             shuffle_bushes=True,
             shuffle_rocks=True,
             shuffle_trees=True,
+            shuffle_signs=True,
             multi_piece_forging=(seed_idx % 2 == 1),
         )
         subtag = "max_chaos:forging" if opts["multi_piece_forging"] else "max_chaos:non_forging"
+
+    elif profile == "signs_focus":
+        opts["shuffle_signs"] = True
+        opts["shuffle_chests"] = True
+        opts["shuffle_kokiri_sword"] = rng.choice([True, True, False])
+        opts["starting_age"] = rng.choice(["child", "adult"])
+        subtag = "signs:forging" if opts.get("multi_piece_forging") else "signs:standard"
 
     elif profile == "adversarial_bottlenecks":
         opts["shuffle_chests"] = True

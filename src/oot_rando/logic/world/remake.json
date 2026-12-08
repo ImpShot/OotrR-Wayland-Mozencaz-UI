@@ -817,6 +817,10 @@
    "Can Play Eponas Song": {
     "rule": "can_play(Eponas_Song)",
     "why": "Tier 4 guard: Gerudo Fortress cow (remake-only 8th cow) requires playing Epona's Song."
+   },
+   "Can Cut Signs": {
+    "rule": "can_use(Kokiri_Sword) or has_adult_sword",
+    "why": "Cuttable wooden post signs require a sword swing (Kokiri Sword as Child; Master Sword or Biggoron's Sword as Adult)."
    }
   }
  },

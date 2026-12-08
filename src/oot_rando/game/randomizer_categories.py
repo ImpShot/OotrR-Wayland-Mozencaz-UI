@@ -7,6 +7,7 @@ CATEGORIES = {
     'crates': 'Crates',
     'rocks': 'Rocks and stones',
     'beehives': 'Beehives',
+    'signs': 'Wooden signs',
     'quest_rewards': 'Quest rewards',
     'npc_gifts': 'NPC gifts',
     'songs': 'Songs',
@@ -25,9 +26,21 @@ CATEGORIES = {
 }
 
 
+SIGN_ACTORS = frozenset((
+    'Obj_SignBoard_A_01',
+    'Obj_Kokiri_Signboard_A_01',
+    'Obj_Kokiri_Signboard_GuideAction_A_02',
+    'Obj_Kokiri_Signboard_GuideAction_A_03',
+    'Obj_Kokiri_Signboard_GuideAction_A_04',
+    'Obj_Zora_SignBoard_A_01',
+))
+
+
 def candidate_category(actor):
     """Inventory hints only; do not infer eligibility or a collection flag."""
     name = actor.get('Gyaml', '')
+    if name in SIGN_ACTORS:
+        return 'signs'
     if name.startswith('Obj_TBox') and 'Drop__DropActor' in actor.get('Dynamic', {}):
         return 'world_chests'
     for prefixes, category in (

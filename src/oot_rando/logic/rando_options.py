@@ -262,6 +262,8 @@ OPTIONS = [
            'Rocks and boulders drop a randomized item the first time they are lifted or blown up.', kind='bool'),
     Option('shuffle_trees', 'Items', 'Trees (as checks)', ((False, OK), (True, OK)), False,
            'Rolling into eligible trees drops a randomized item the first time.', kind='bool'),
+    Option('shuffle_signs', 'Items', 'Wooden signs (as checks)', ((False, OK), (True, OK)), False,
+           'Cutting small wooden post signs with a sword drops a randomized item the first time (separate Child and Adult checks).', kind='bool'),
     Option('shuffle_frog_song_rupees', 'Items', 'Frog song rupees', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('start_inventory_from_pool', 'Items', 'Starting inventory',
            None, {}, 'Items held from the start (removed from the item pool), such as equipment, '
@@ -539,7 +541,7 @@ PRESETS = {
         'shuffle_master_sword': True, 'shuffle_gerudo_card': True,
         'shuffle_song_items': 'everywhere', 'blue_fire_arrows': True,
         'shuffle_pots': 'all', 'shuffle_crates': 'all', 'shuffle_beehives': True, 'shuffle_bushes': True,
-        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_scrubs': 'low', 'shuffle_cows': True}},
+        'shuffle_rocks': True, 'shuffle_trees': True, 'shuffle_signs': True, 'shuffle_scrubs': 'low', 'shuffle_cows': True}},
     'prudent': {'label': 'Prudent (chests except keys, no souls)', 'values': {
         'shuffle_chests': True, 'shuffle_kokiri_sword': False, 'shuffle_mapcompass': 'vanilla',
         'shuffle_smallkeys': 'vanilla', 'shuffle_bosskeys': 'vanilla', 'shuffle_enemy_spawns': 'off'}},
@@ -638,7 +640,7 @@ def from_ap_yaml(text):
 
 REMAKE_ONLY = ('shuffle_chests', 'shuffle_remake_items',
                'shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages',
-               'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
+               'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees', 'shuffle_signs',
                'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards',
                'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask',
                'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
@@ -664,6 +666,7 @@ STANDALONE_FORGING_OVERRIDES = {
     'shuffle_bushes': False,
     'shuffle_rocks': False,
     'shuffle_trees': False,
+    'shuffle_signs': False,
     'shuffle_mapcompass': 'vanilla',
     'shuffle_smallkeys': 'vanilla',
     'key_rings': 'off',
@@ -698,6 +701,7 @@ CATEGORY_OPTIONS = {
     'crates': (('shuffle_crates', 'all', 'off'),),
     'rocks': (('shuffle_rocks', True, False),),
     'trees': (('shuffle_trees', True, False),),
+    'signs': (('shuffle_signs', True, False),),
     'beehives': (('shuffle_beehives', True, False),),
     'npc_gifts': (('shuffle_npc_gifts', True, False),),
     'minigames': (('shuffle_npc_gifts', True, False),),

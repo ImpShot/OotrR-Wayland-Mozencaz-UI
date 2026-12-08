@@ -36,7 +36,7 @@ ZONE_CODES = {
 # LocationArea boxes inside a map that belong to another AP zone.
 SUBZONE_CODES = {'LakeHylia': 'LH', 'LonLonRanch': 'LLR', 'TimeTemple': 'ToT'}
 KIND_CODES = {'chest': 'chest', 'skulltula': 'gs', 'shop': 'shop', 'pots': 'pot', 'bushes': 'bush',
-              'rocks': 'rock', 'crates': 'crate', 'beehives': 'beehive', 'trees': 'tree',
+              'rocks': 'rock', 'crates': 'crate', 'beehives': 'beehive', 'trees': 'tree', 'signs': 'sign',
               'bossheart': 'heart_container', 'cow': 'cow'}
 FREESTANDING_KINDS = {'Obj_Heart_Piece': 'heart_piece', 'Obj_Heart': 'heart'}
 
