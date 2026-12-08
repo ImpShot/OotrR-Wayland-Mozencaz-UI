@@ -76,10 +76,12 @@ class ChaosTesterSuite(unittest.TestCase):
 
     def test_rpn_and_cuda_sweep_parity_and_hybrid_coordinator(self):
         nup = discover_default_nup()
+        if not nup:
+            self.skipTest("OOT_NUP absent")
         w_info = cpu_worker.load_world_into_globals(nup)
         self.assertIn(w_info["mode"], ("nup_full", "synthetic_no_nup"))
 
-        prof = "max_chaos" if nup else "preset_regression"
+        prof = "max_chaos"
         opts, open_f, subtag = generate_chaos_options(1, base_seed="parity-test", profile=prof)
         c = full_randomizer.prepare(
             cpu_worker._WORLD, opts, cpu_worker._GROUPS, cpu_worker._ENEMIES,

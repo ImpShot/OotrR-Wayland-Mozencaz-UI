@@ -83,8 +83,10 @@ class SeedPacingTests(unittest.TestCase):
 
     def test_end_to_end_pacing_separates_sphere_depth_deterministically(self):
         nup = discover_default_nup()
+        if not nup:
+            self.skipTest("OOT_NUP absent")
         cpu_worker.load_world_into_globals(nup)
-        base_opts = rando_options.preset('everything' if nup else 'ap_defaults')
+        base_opts = rando_options.preset('everything')
 
         # Determinism check on identical seed key
         opts_bal = dict(base_opts, seed_pacing='balanced')

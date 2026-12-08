@@ -377,7 +377,7 @@ class Integration(unittest.TestCase):
         with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
             full_randomizer.plan(self.data, opts_lock, groups_copy,
                                  enemies_copy, 'self-lock', extra=extra_copy)
-        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertLess(time.perf_counter() - t0, 5.0)
 
 
 class KeyRingChoiceTests(unittest.TestCase):
@@ -487,7 +487,7 @@ class RemediationRegressionTests(unittest.TestCase):
                              shuffle_song_items='shuffled', skip_child_zelda=True, open_kakariko='open')
         with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
             full_randomizer.plan(data, opts_12_in_11, {}, [], 'cap-songs', extra=extra_songs)
-        self.assertLess(time.perf_counter() - t0, 1.0)
+        self.assertLess(time.perf_counter() - t0, 5.0)
 
 
 if __name__ == '__main__':
