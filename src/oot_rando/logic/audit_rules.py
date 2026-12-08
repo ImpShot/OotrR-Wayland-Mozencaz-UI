@@ -65,6 +65,8 @@ TOKENS = {
 HINTS = (
     (r'HookShotTarget(?!Decoration)', 'hookshot', 12.0, 'medium'),
     (r'CrackWall|WallCrack|CrackFloor', 'blast_or_smash', 8.0, 'strong'),
+    (r'^Land_(?:HrlField|Kakariko|SacredForest|Zora)_HidingHoleCover', 'blast_or_smash', 16.0, 'strong'),
+    (r'^Land_(?:Kokiri|Gerudo)_HidingHoleCover', 'storms', 16.0, 'strong'),
     (r'^Obj_(DeathMtTrail_|Goron_)?BrokenRock_A', 'blast_or_smash', 6.0, 'medium'),
     (r'^Obj_.*SpiderWeb(?!Parts)', 'fire', 6.0, 'medium'),
     (r'SongOfTimeBlock', 'song_of_time', 6.0, 'strong'),

@@ -40,6 +40,8 @@ REMAKE_EXIT_RULES = {name: entry['rule'] for name, entry in _REMAKE.get('exit_ru
 # Remake-only events, by region ({region: {event: rule}}).
 REMAKE_EVENTS = {region: {event: entry['rule'] for event, entry in events.items()}
                  for region, events in _REMAKE.get('events', {}).items()}
+# Helper rule overrides where the remake differs ({helper_name: rule}).
+REMAKE_HELPER_RULES = {name: entry['rule'] for name, entry in _REMAKE.get('helper_rules', {}).items()}
 
 
 class World:
@@ -49,6 +51,7 @@ class World:
         origin = _load('origin.json')
         self.base_version = origin['archipelago_world_version']
         self.helpers = _load('helpers.json')
+        self.helpers.update(REMAKE_HELPER_RULES)
         self.regions = []
         for name in origin['region_files']:
             self.regions.extend(_load('regions', name))
@@ -58,6 +61,7 @@ class World:
                        'location_regions': {k: list(v) for k, v in REMAKE_LOCATION_REGIONS.items()},
                        'exit_rules': dict(REMAKE_EXIT_RULES),
                        'events': {k: dict(v) for k, v in REMAKE_EVENTS.items()},
+                       'helper_rules': dict(REMAKE_HELPER_RULES),
                        'location_vanilla': dict(REMAKE_LOCATION_VANILLA)}
 
     @property
