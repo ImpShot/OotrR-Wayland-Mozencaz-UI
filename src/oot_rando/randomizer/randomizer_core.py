@@ -1420,9 +1420,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     for resource, edits in presence_changes(plan['souls']['edits'] + plan['souls'].get('door_edits', []),
                                             {path: maps[path]['root'] for path in maps}).items():
         changes[resource].extend(edits)
+    from oot_rando.catalog.filler_drops import NOTHING_ACTOR
     actors = {p['after'] for p in plan['placements'] + natives} - {p['before'] for p in plan['placements']}
     for actor in sorted(actors):
-        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_derived(actor) or actor in repeatable_actors
+        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or actor == NOTHING_ACTOR
+                or is_derived(actor) or actor in repeatable_actors
                 or _is_key_actor(actor) or is_token(actor)
                 or (settings.full.get('shuffle_master_sword') and actor == MASTER_SWORD_ACTOR)):
             continue
@@ -1527,6 +1529,21 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             ap_modified, ap_new = build_ap_files(ap_read, ap_items, messages)
             modified.update(ap_modified)
             new.update(ap_new)
+    has_nothing = (
+        any(_reward(p) == NOTHING_ACTOR for p in plan['placements'])
+        or any(r.get('actor') == NOTHING_ACTOR for r in ap_records(settings))
+    )
+    if has_nothing:
+        from oot_rando.patching.nothing_item import build_nothing_files
+        report('Building Nothing dummy reward actor…')
+        messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+        def nothing_read(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        nothing_modified, nothing_new = build_nothing_files(nothing_read, messages)
+        modified.update(nothing_modified)
+        new.update(nothing_new)
     # Fake item traps: the imitation items, their freeze sensor and texts (patching/fake_traps.py).
     from oot_rando.patching.fake_traps import build_trap_files, placed_traps, trap_records
     traps = placed_traps(plan['placements'])
