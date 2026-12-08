@@ -271,6 +271,26 @@
    "rule": "(can_build_rainbow_bridge or (bridge == 'vanilla' and Shadow_Medallion and Spirit_Medallion)) and at_dampe_time",
    "why": "The rainbow bridge scene follows the Shadow and Spirit Medallions held (story_fixes.bridge_on_medallions, 21/11): Zelda's revelation (Light Arrows) is no longer needed first."
   },
+  "Lon Lon Ranch -> LLR Grotto": {
+   "rule": "is_child and has_explosives",
+   "why": "In the 2026 remake (HyruleField_Child_Static), LLR Grotto at (-36.4, 150.7, 290.7) is sealed by Land_HrlField_HidingHoleCover_A_01 (Land_HidingHoleCover_BrokenBomb_Base / WallCrack), requiring explosives (Bomb Bag, or Bombchus with Bomb Bag) instead of N64's open hole."
+  },
+  "Sacred Forest Meadow -> SFM Storms Grotto": {
+   "rule": "can_open_bomb_grotto",
+   "why": "In the 2026 remake (SacredForestMeadow_*_Static), the north staircase grotto at (1.3, 114.4, -85.5) is sealed by Land_SacredForest_HidingHoleCover_A_02 (Land_HidingHoleCover_BrokenBomb_Base / WallCrack), swapped with SFM Wolfos Grotto's Song of Storms cover."
+  },
+  "Hyrule Field -> HF Near Kak Grotto": {
+   "rule": "can_open_storm_grotto",
+   "why": "In the 2026 remake (HyruleField_*_Static), HF Near Kak Grotto at (163.3, 155.7, 27.4) is sealed by Land_Kokiri_HidingHoleCover_A_01 (Land_HidingHoleCover_DisappearSrom_Base), requiring Song of Storms."
+  },
+  "Hyrule Field -> HF Tektite Grotto": {
+   "rule": "can_open_storm_grotto",
+   "why": "In the 2026 remake (HyruleField_*_Static), HF Tektite Grotto at (-98.0, 146.5, 17.1) is sealed by Land_Kokiri_HidingHoleCover_A_01 (Land_HidingHoleCover_DisappearSrom_Base), requiring Song of Storms."
+  },
+  "Zoras Domain -> ZD Storms Grotto": {
+   "rule": "can_open_bomb_grotto",
+   "why": "In the 2026 remake (ZoraDomain_*_Static), the grotto at (17.0, 100.2, -18.3) is sealed by Land_Zora_HidingHoleCover_A_01 (Land_HidingHoleCover_BrokenBomb_Base / WallCrack), requiring explosives or Megaton Hammer."
+  },
   "Kakariko Village -> Kak Impas Ledge": {
    "rule": "is_adult and logic_visible_collisions",
    "why": "In the remake the cow cage behind Impa's house (Kak_heart_piece_1) cannot be reached on foot as child Link: it is only reached when coming back with the owl from the top of Death Mountain (Death Mountain Summit -> DMT Owl Flight -> Kak Impas Rooftop -> Kak Impas Ledge). AP's 'is_child and at_day' walk is dropped (in-game report, 23/11: the seed's first Bomb Bag sat there and needed bombs to be reached)."
@@ -615,7 +635,7 @@
     "why": "The 2026 remake places four goal chests at the finish of Adult Dampe's Race (Hookshot, <1:00 Heart Piece, Red Rupee, Blue Rupee; MiniGame_DampeRace_OpenGoalTBox). Giving the 2nd/3rd/4th chests this rule stops them from merging with Graveyard Heart Piece Grave Chest or Royal Family's Tomb."
    }
   },
-  "Kak Open Grotto": {
+  "Kak Redead Grotto": {
    "Kak Grotto Beehives Breakable": {
     "rule": "can_break_upper_beehive",
     "why": "Tier 1 guard: Kakariko grotto beehives hang ~4.5-5.8 m above the shallow water floor (y=87.5-89.0 vs floor y=83.2) and require Boomerang, Hookshot, or Bombchus (if in logic)."
@@ -802,6 +822,16 @@
     "rule": "can_use(Kokiri_Sword) or has_adult_sword",
     "why": "Cuttable wooden post signs require a sword swing (Kokiri Sword as Child; Master Sword or Biggoron's Sword as Adult)."
    }
+  }
+ },
+ "helper_rules": {
+  "has_bombchus": {
+   "rule": "(Buy_Bombchu_5 or Buy_Bombchu_10 or Buy_Bombchu_20 or Bombchu_Drop) and Bomb_Bag",
+   "why": "In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (pouch capacity is 0 without Bomb Bag, so Bombchu pickups/purchases leave 0 Bombchus). Gate all Bombchu usage behind Bomb_Bag even when bombchus_in_logic is enabled."
+  },
+  "found_bombchus": {
+   "rule": "Bomb_Bag and (not bombchus_in_logic or Bombchus or Bombchus_5 or Bombchus_10 or Bombchus_20)",
+   "why": "In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag. Gating found_bombchus behind Bomb_Bag ensures Bombchu shop purchases and Bombchu Bowling's repeatable Bombchu drop never count as usable without a Bomb Bag."
   }
  },
  "helper_rules": {

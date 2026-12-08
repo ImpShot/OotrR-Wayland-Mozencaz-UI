@@ -19,11 +19,9 @@ class WorldTests(unittest.TestCase):
 
     def test_the_fingerprint_matches_the_membership_logic(self):
         # Installed seeds keep it (tracker accessibility) and Archipelago patches compare it.
-        # Updated for 2026 remake rules: Bombchu Bowling First/Second Prize (is_child),
-        # KF Shop Blue Rupee (is_child), Graveyard Dampe Race Chest event, Goron City fixes,
-        # and Bombchu logic gated behind Bomb Bag.
+        # Updated for 2026 remake rules, Bombchu Bomb Bag gating, remake grotto covers, and wooden sign checks.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), 'cb71fe1f92cd20a6943d02922e12ea7859282387367cb70aa777f139b7a6e97c')
+        self.assertEqual(self.world.fingerprint(), '97ec81360af60003646ef2d50ec6d0ff1829edb2119df4852f355ed6660107c4')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)

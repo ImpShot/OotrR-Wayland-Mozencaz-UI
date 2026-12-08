@@ -1028,7 +1028,7 @@ LABEL_RULES = (
     (r'^ZR Big Rock Entrance \d$', 'ZR Front', 'ZR Big Rocks Breakable'),
     (r'^ZD Grotto Rupee \d$', 'ZD Storms Grotto', None),
     (r'^ZF Scarecrow Chest$', 'Zoras Fountain', 'ZF Scarecrow Chest Reach'),
-    (r'^KaK Skullhouse Grotto Hive \d$', 'Kak Open Grotto', 'Kak Grotto Beehives Breakable'),
+    (r'^KaK Skullhouse Grotto Hive \d$', 'Kak Redead Grotto', 'Kak Grotto Beehives Breakable'),
     (r'^Colossus Silver Boulder Chest$', 'Desert Colossus', 'Colossus Silver Boulder Chest Reach'),
     (r'^Fortress Grotto Chest$', 'GF Storms Grotto', None),
     (r'^SFM Bomb Grotto Chest$', 'SFM Storms Grotto', 'SFM Storms Grotto Chest'),
@@ -1390,7 +1390,7 @@ def match_sources(entries, data, logic, used=()):
             continue
         if entry['source'] == 'beehives' and folder == 'KakarikoVillage':
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
-                         + ['Region|Kak Open Grotto', _aged_guard(entry, 'Kak Grotto Beehives Breakable')])
+                         + ['Region|Kak Redead Grotto', _aged_guard(entry, 'Kak Grotto Beehives Breakable')])
         elif entry['source'] == 'bushes':
             bush_rule = None
             if folder == 'HyruleField':
