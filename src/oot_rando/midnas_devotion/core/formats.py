@@ -56,7 +56,7 @@ class _ThreadLocalDecompressor:
 class _ThreadLocalCompressor:
     """Thread-safe wrapper giving each thread its own zstd.ZstdCompressor C context."""
 
-    def __init__(self, level: int = 19, dict_bytes: Optional[bytes] = None) -> None:
+    def __init__(self, level: int = 10, dict_bytes: Optional[bytes] = None) -> None:
         self._level = level
         self._dict_bytes = dict_bytes
         self._tls = threading.local()
@@ -78,11 +78,11 @@ class _ThreadLocalCompressor:
 
 
 class CodecBundle:
-    """Loads Longshot ZsDic dictionaries once and provides thread-safe raw, zs, and pack Zstd codecs."""
+    """Loads Longshot ZsDic dictionaries once and provides thread-safe Zstd codecs indexed by dict_id."""
 
     def __init__(self, romfs_dir: str) -> None:
         self.dctx_raw = _ThreadLocalDecompressor(None)
-        self.cctx_raw = _ThreadLocalCompressor(level=19, dict_bytes=None)
+        self.cctx_raw = _ThreadLocalCompressor(level=10, dict_bytes=None)
 
         zs_dic_path = os.path.join(romfs_dir, "Pack", "ZsDic.pack.zs")
         with open(zs_dic_path, "rb") as f:
@@ -102,29 +102,95 @@ class CodecBundle:
         zs_bytes = bytes(zs_entry.data)
 
         self.dctx_pack = _ThreadLocalDecompressor(pack_bytes)
-        self.cctx_pack = _ThreadLocalCompressor(level=19, dict_bytes=pack_bytes)
+        self.cctx_pack = _ThreadLocalCompressor(level=10, dict_bytes=pack_bytes)
         self.dctx_zs = _ThreadLocalDecompressor(zs_bytes)
-        self.cctx_zs = _ThreadLocalCompressor(level=19, dict_bytes=zs_bytes)
+        self.cctx_zs = _ThreadLocalCompressor(level=10, dict_bytes=zs_bytes)
+        self.dctx_bcett: Optional[_ThreadLocalDecompressor] = None
+        self.cctx_bcett: Optional[_ThreadLocalCompressor] = None
+        bcett_entry = dic_sarc.get_file("bcett.byml.zsdic")
+        if bcett_entry is not None:
+            bcett_bytes = bytes(bcett_entry.data)
+            self.dctx_bcett = _ThreadLocalDecompressor(bcett_bytes)
+            self.cctx_bcett = _ThreadLocalCompressor(level=10, dict_bytes=bcett_bytes)
 
-        self.codecs = [
+        self.by_dict_id: Dict[int, Tuple[_ThreadLocalDecompressor, _ThreadLocalCompressor]] = {}
+        self.codecs: List[Tuple[_ThreadLocalDecompressor, _ThreadLocalCompressor]] = [
             (self.dctx_raw, self.cctx_raw),
             (self.dctx_zs, self.cctx_zs),
             (self.dctx_pack, self.cctx_pack),
         ]
+        if self.dctx_bcett is not None and self.cctx_bcett is not None:
+            self.codecs.append((self.dctx_bcett, self.cctx_bcett))
+
+        named_pairs = {
+            "zs.zsdic": (zs_bytes, self.dctx_zs, self.cctx_zs),
+            "pack.zsdic": (pack_bytes, self.dctx_pack, self.cctx_pack),
+        }
+        if bcett_entry is not None and self.dctx_bcett is not None and self.cctx_bcett is not None:
+            named_pairs["bcett.byml.zsdic"] = (bytes(bcett_entry.data), self.dctx_bcett, self.cctx_bcett)
+        for entry in dic_sarc.get_files():
+            if entry.name in named_pairs:
+                ebytes, dec, comp = named_pairs[entry.name]
+            else:
+                ebytes = bytes(entry.data)
+                dec = _ThreadLocalDecompressor(ebytes)
+                comp = _ThreadLocalCompressor(level=10, dict_bytes=ebytes)
+                self.codecs.append((dec, comp))
+            try:
+                did = zstd.ZstdCompressionDict(ebytes).dict_id()
+                if did:
+                    self.by_dict_id[did] = (dec, comp)
+            except zstd.ZstdError:
+                pass
+
+    @staticmethod
+    def _try_decompress_pair(
+        raw: bytes,
+        dec: _ThreadLocalDecompressor,
+        comp: _ThreadLocalCompressor,
+    ) -> Optional[Tuple[bytes, zstd.ZstdCompressor]]:
+        try:
+            return dec.decompress(raw), comp._instance()
+        except zstd.ZstdError:
+            try:
+                with dec.stream_reader(io.BytesIO(raw)) as reader:
+                    return reader.read(), comp._instance()
+            except zstd.ZstdError:
+                return None
 
     def decompress_bytes(self, raw: bytes) -> Tuple[bytes, zstd.ZstdCompressor]:
-        """Decompress a Zstd buffer by probing raw, ``zs.zsdic``, and ``pack.zsdic`` dictionaries."""
+        """Decompress a Zstd buffer via O(1) frame ``dict_id`` lookup with multi-dictionary fallback."""
+        try:
+            ident = zstd.get_frame_parameters(raw).dict_id
+        except zstd.ZstdError:
+            ident = 0
+
+        if ident and ident in self.by_dict_id:
+            dec, comp = self.by_dict_id[ident]
+            res = self._try_decompress_pair(raw, dec, comp)
+            if res is not None:
+                return res
+        elif ident == 0:
+            res = self._try_decompress_pair(raw, self.dctx_raw, self.cctx_raw)
+            if res is not None:
+                return res
+
         for dec, comp in self.codecs:
-            try:
-                return dec.decompress(raw), comp
-            except zstd.ZstdError:
-                # Some Switch Zstd frames omit content size in the header; stream_reader handles those.
-                try:
-                    with dec.stream_reader(io.BytesIO(raw)) as reader:
-                        return reader.read(), comp
-                except zstd.ZstdError:
-                    continue
-        raise RuntimeError("Could not decompress Zstd buffer with raw, zs, or pack dictionary")
+            res = self._try_decompress_pair(raw, dec, comp)
+            if res is not None:
+                return res
+        raise RuntimeError("Could not decompress Zstd buffer with raw or ZsDic dictionaries")
+
+    def compressor_for(self, path: str) -> zstd.ZstdCompressor:
+        """Return an unwrapped ``zstd.ZstdCompressor`` matching ``path``'s dictionary convention."""
+        low = path.replace("\\", "/").lower()
+        if low.endswith(".pack.zs"):
+            return self.cctx_pack._instance()
+        if low.endswith(".bcett.byml.zs") and self.cctx_bcett is not None:
+            return self.cctx_bcett._instance()
+        if low.endswith(".zs") and not low.endswith(".rsizetable.zs"):
+            return self.cctx_zs._instance()
+        return self.cctx_raw._instance()
 
     def detect_zstd(self, path: str) -> Tuple[bytes, zstd.ZstdCompressor]:
         """Read and decompress a ``.zs`` file, returning ``(plain_bytes, matching_compressor)``."""
@@ -169,6 +235,8 @@ def patch_npc_cloth(pack_path: str, codecs: CodecBundle) -> bool:
     raw_sarc, cctx = read_maybe_zstd(pack_path, codecs)
     m_sarc = oead.Sarc(raw_sarc)
     writer = oead.SarcWriter.from_sarc(m_sarc)
+    if hasattr(writer, "set_min_alignment"):
+        writer.set_min_alignment(8)
     modified = False
 
     for key in list(writer.files.keys()):
@@ -285,6 +353,7 @@ def analyze_actor_pack_compatibility(
 
     conflicts: List[str] = []
     used_bgyml_merge = False
+    used_msbt_merge = False
     for entry_name, edits in sorted(touched_by_entry.items()):
         if len(edits) < 2:
             continue
@@ -292,7 +361,8 @@ def analyze_actor_pack_compatibility(
         if all(b == first_bytes for _, b in edits[1:]):
             continue
         base_entry = base_map.get(entry_name)
-        if base_entry is not None and entry_name.lower().endswith((".bgyml", ".byml")):
+        low_entry = entry_name.lower()
+        if base_entry is not None and low_entry.endswith((".bgyml", ".byml")):
             try:
                 base_doc = byml.Byml(base_entry).parse()
                 edit_docs = [byml.Byml(b).parse() for _, b in edits]
@@ -302,11 +372,25 @@ def analyze_actor_pack_compatibility(
                         continue
             except Exception:
                 pass
+        elif base_entry is not None and low_entry.endswith(".msbt"):
+            try:
+                msbt.load(base_entry)
+                for _, b in edits:
+                    msbt.load(b)
+                used_msbt_merge = True
+                continue
+            except Exception:
+                pass
         conflicts.append(entry_name)
 
     if conflicts:
         return False, [], conflicts
-    reason = "Actor pack (3-way SARC + BGYML)" if used_bgyml_merge else "Actor pack (3-way SARC)"
+    sub_tags = ["3-way SARC"]
+    if used_bgyml_merge:
+        sub_tags.append("BGYML")
+    if used_msbt_merge:
+        sub_tags.append("MSBT")
+    reason = f"Actor pack ({' + '.join(sub_tags)})"
     return True, [reason], []
 
 
@@ -336,13 +420,22 @@ def merge_actor_pack_layers(
             if data == base_data:
                 continue
             existing = bytes(writer.files[entry.name]) if entry.name in writer.files else None
+            low_entry = entry.name.lower()
             if (
                 base_data is not None
                 and existing is not None
                 and existing != base_data
-                and entry.name.lower().endswith((".bgyml", ".byml"))
+                and low_entry.endswith((".bgyml", ".byml"))
             ):
                 writer.files[entry.name] = _merge_bgyml_three_way(base_data, existing, data)
+            elif base_data is not None and low_entry.endswith(".msbt"):
+                # Always merge dialogue label-by-label onto vanilla so one mod never wipes another's text.
+                try:
+                    prior = [existing] if (existing is not None and existing != base_data) else []
+                    merged_msbt, _ = msbt.merge_msbt_layers(base_data, prior + [data])
+                    writer.files[entry.name] = merged_msbt
+                except Exception:
+                    writer.files[entry.name] = data
             else:
                 writer.files[entry.name] = data
             applied += 1
@@ -397,6 +490,8 @@ def merge_blarc(base_p: str, ui_p: str, rando_p: str, out_p: str, codecs: CodecB
     ui_sarc = oead.Sarc(ui_raw)
     ui_map = {f.name: bytes(f.data) for f in ui_sarc.get_files()}
     writer = oead.SarcWriter.from_sarc(ui_sarc)
+    if hasattr(writer, "set_min_alignment"):
+        writer.set_min_alignment(8)
     spliced_bytes = 0
 
     for f in oead.Sarc(rando_raw).get_files():
@@ -950,6 +1045,8 @@ def merge_blarc_layers(
         cur_sarc = oead.Sarc(cur_raw)
         cur_map = {f.name: bytes(f.data) for f in cur_sarc.get_files()}
         writer = oead.SarcWriter.from_sarc(cur_sarc)
+        if hasattr(writer, "set_min_alignment"):
+            writer.set_min_alignment(8)
 
         for f in oead.Sarc(next_raw).get_files():
             n_data = bytes(f.data)

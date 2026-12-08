@@ -1,10 +1,12 @@
-# Tracker page ported 1:1 to v0.8.5 (mismatched-save banner, Locations/Keys/Souls switch, zone bars, 1040px fit).
+# Tracker page ported 1:1 to v0.8.5 (mismatched-save banner, Locations/Keys/Souls/Trophies switch, zone bars, 1040px fit).
 from pathlib import Path
+import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QIcon, QKeyEvent, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QFrame,
     QHBoxLayout,
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -32,8 +35,9 @@ from oot_rando.gui_qt.theme_qt import (
     build_shell_stylesheet,
 )
 from oot_rando.randomizer.artifact import read_artifact
-from oot_rando.tracker import live_memory
+from oot_rando.tracker import check_twins, live_memory
 from oot_rando.tracker.auto_tracker import TrackerSession
+from oot_rando.tracker.map_model import shown_region
 
 STATE_LABELS = {
     "available": "Available",
@@ -42,6 +46,160 @@ STATE_LABELS = {
     "unknown": "Unknown",
     "done": "Done",
 }
+
+_CHECK_TOKEN_ALIASES: Dict[str, str] = {
+    "llr": "lon lon ranch",
+    "lh": "lake hylia",
+    "hf": "hyrule field",
+    "kf": "kokiri forest",
+    "lw": "lost woods",
+    "sfm": "sacred forest meadow",
+    "kak": "kakariko village",
+    "gy": "graveyard",
+    "dmt": "death mountain trail",
+    "dmc": "death mountain crater",
+    "gc": "goron city",
+    "zr": "zora river zoras river",
+    "zd": "zora domain zoras domain",
+    "zf": "zora fountain zoras fountain",
+    "gv": "gerudo valley",
+    "gf": "gerudo fortress thieves hideout",
+    "gtg": "gerudo training ground",
+    "hw": "haunted wasteland",
+    "colossus": "desert colossus",
+    "hc": "hyrule castle",
+    "tot": "temple of time",
+    "ogc": "outside ganon castle outside ganons castle",
+    "dt": "deku tree",
+    "dc": "dodongo cavern dodongos cavern",
+    "jabu": "jabu jabu belly jabu jabus belly",
+    "botw": "bottom of the well",
+    "well": "bottom of the well",
+    "fot": "forest temple",
+    "fit": "fire temple",
+    "wt": "water temple",
+    "spt": "spirit temple",
+    "sht": "shadow temple",
+    "ic": "ice cavern",
+    "gs": "gold skulltula token",
+    "poh": "piece of heart heart piece",
+}
+
+_AREA_REVERSE_ALIASES: Dict[str, str] = {
+    "lon lon ranch": "llr lonlon lonlonranch ranch",
+    "lake hylia": "lh lakehylia",
+    "hyrule field": "hf hyrulefield",
+    "kokiri forest": "kf kokiriforest",
+    "lost woods": "lw lostwoods",
+    "sacred forest meadow": "sfm",
+    "kakariko village": "kak kakariko",
+    "graveyard": "gy",
+    "death mountain trail": "dmt",
+    "death mountain crater": "dmc",
+    "goron city": "gc",
+    "zora river": "zr zoras river",
+    "zora domain": "zd zoras domain",
+    "zora fountain": "zf zoras fountain",
+    "gerudo valley": "gv",
+    "gerudo fortress": "gf thieves hideout",
+    "gerudo training ground": "gtg",
+    "haunted wasteland": "hw wasteland",
+    "desert colossus": "colossus",
+    "hyrule castle": "hc",
+    "temple of time": "tot",
+    "outside ganon's castle": "ogc outside ganons castle",
+    "deku tree": "dt",
+    "dodongo's cavern": "dc dodongos cavern",
+    "jabu-jabu's belly": "jabu jabu jabus belly",
+    "bottom of the well": "botw well",
+    "forest temple": "fot",
+    "fire temple": "fit",
+    "water temple": "wt",
+    "spirit temple": "spt",
+    "shadow temple": "sht",
+    "ice cavern": "ic",
+    "ganon's castle": "ganons castle",
+}
+
+_PUNCT_CLEAN_RE = re.compile(r"['’`_\-()/.,:\[\]]+")
+
+
+def _norm_search_words(text: str) -> str:
+    return " ".join(_PUNCT_CLEAN_RE.sub(" ", text.casefold()).split())
+
+
+def effective_check_area(chk: Dict[str, Any]) -> str:
+    """Resolve seamless 2026 remake sub-areas (Lon Lon Ranch / Lake Hylia inside HyruleField)."""
+    raw_area = str(chk.get("area") or chk.get("region") or "").strip()
+    mapped = shown_region(raw_area) if raw_area else ""
+    if mapped and mapped != raw_area:
+        raw_area = mapped
+    low_area = raw_area.casefold()
+    lbl = str(chk.get("label") or chk.get("name") or "").strip()
+    low_lbl = lbl.casefold()
+    cid = str(chk.get("id") or "").strip().casefold()
+    if low_area == "hyrule field":
+        if low_lbl.startswith(("llr ", "llr_", "lon lon ")) or "lonlon" in cid:
+            return "Lon Lon Ranch"
+        if low_lbl.startswith(("lh ", "lh_", "lake hylia")):
+            return "Lake Hylia"
+    return raw_area
+
+
+def check_matches_search(
+    query: str,
+    label: str,
+    area: str,
+    check_id: str = "",
+    extra_text: str = "",
+) -> bool:
+    """Match check search queries across full names, OoT abbreviations (LLR/LH/KF/SFM/GS/PoH…), and spacing."""
+    q_norm = _norm_search_words(query)
+    if not q_norm:
+        return True
+    lbl_norm = _norm_search_words(label)
+    area_norm = _norm_search_words(area)
+    extra_norm = _norm_search_words(extra_text)
+    area_low = area.strip().casefold()
+    raw_cid = str(check_id or "")
+    if area_low != "hyrule field" and raw_cid.casefold().startswith("hyrulefield#"):
+        raw_cid = raw_cid.split("#", 1)[1]
+    cid_norm = _norm_search_words(raw_cid)
+
+    extra_parts: List[str] = []
+    if area_low in _AREA_REVERSE_ALIASES:
+        extra_parts.append(_AREA_REVERSE_ALIASES[area_low])
+    for w in lbl_norm.split():
+        alias = _CHECK_TOKEN_ALIASES.get(w)
+        if alias:
+            extra_parts.append(alias)
+
+    blob = " ".join(p for p in (lbl_norm, area_norm, extra_norm, cid_norm, *extra_parts) if p)
+    if q_norm in blob:
+        return True
+    blob_words = blob.split()
+    q_tokens = q_norm.split()
+    used_indices: set[int] = set()
+    all_matched = True
+    for tok in q_tokens:
+        hit_idx = next(
+            (
+                idx
+                for idx, bw in enumerate(blob_words)
+                if idx not in used_indices and (bw.startswith(tok) or (len(tok) >= 4 and tok in bw))
+            ),
+            None,
+        )
+        if hit_idx is None:
+            all_matched = False
+            break
+        used_indices.add(hit_idx)
+    if all_matched:
+        return True
+    q_compact = "".join(q_tokens)
+    blob_compact = blob.replace(" ", "")
+    return bool(q_compact and len(q_compact) >= 4 and q_compact in blob_compact)
+
 
 _ZONE_BAR_CACHE: Dict[Tuple[int, int], QIcon] = {}
 
@@ -80,6 +238,7 @@ class _FilterChip(QFrame):
         self._active = False
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 7, 12, 8)
@@ -195,15 +354,22 @@ class TrackerPageQt(QWidget):
         self._on_open_setup = on_open_setup
         self._filter = "all"
         self._view = "locations"
+        self._all_checks: List[Dict[str, Any]] = []
         self._refresh_worker: Optional[_TrackerRefreshThread] = None
         self._last_signature: Any = None
         self._zone_open: Dict[str, bool] = {}
         self._souls_open: Dict[str, bool] = {}
+        self._trophies_open: Dict[str, bool] = {}
         self._keys_shown: Any = None
         self._souls_shown: Any = None
+        self._trophies_shown: Any = None
         self._notice_key: Optional[str] = None
         self._popout: Optional[_TrackerPopoutDialog] = None
         self._hud: Any = None
+        self._dungeon_hud: Any = None
+        self._stats_hud: Any = None
+        self._area_hud: Any = None
+        self._sticky_hud: Any = None
         self._last_hud_sig: Any = None
 
         lay = QVBoxLayout(self)
@@ -254,18 +420,24 @@ class TrackerPageQt(QWidget):
         self._notice_host.hide()
         c_lay.addWidget(self._notice_host)
 
-        # View switch (Locations / Keys / Souls) + Search row
+        # View switch (Locations / Keys / Souls / Trophies) + Search row
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
 
         self.view_switch = Segmented(
-            [("locations", "Locations"), ("keys", "Keys"), ("souls", "Souls")],
+            [
+                ("locations", "Locations"),
+                ("keys", "Keys"),
+                ("souls", "Souls"),
+                ("trophies", "Trophies"),
+            ],
             self.set_tracker_view,
             value="locations",
             parent=card,
         )
         self.view_switch.set_choice_visible("keys", False)
         self.view_switch.set_choice_visible("souls", False)
+        self.view_switch.set_choice_visible("trophies", False)
         top_row.addWidget(self.view_switch)
         top_row.addStretch(1)
 
@@ -277,8 +449,9 @@ class TrackerPageQt(QWidget):
         top_row.addWidget(self.search_edit)
         c_lay.addLayout(top_row)
 
-        # 5 Filter counters with state marks (visible in Locations view)
+        # 5 Filter counters + Show unshuffled toggle (visible in Locations view)
         self._filters_host = QWidget(card)
+        self._filters_host.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         f_row = QHBoxLayout(self._filters_host)
         f_row.setContentsMargins(0, 0, 0, 0)
         f_row.setSpacing(6)
@@ -295,6 +468,15 @@ class TrackerPageQt(QWidget):
             f_row.addWidget(chip)
             self._chips[key] = chip
         f_row.addStretch(1)
+
+        self.show_unshuffled_cb = QCheckBox("Show unshuffled checks", self._filters_host)
+        self.show_unshuffled_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.show_unshuffled_cb.setToolTip(
+            "Include checks that this seed left at their vanilla item (e.g. unshuffled shop shelves or NPC gifts)."
+        )
+        self.show_unshuffled_cb.setChecked(bool(getattr(self.state, "show_unshuffled", False)))
+        self.show_unshuffled_cb.toggled.connect(self._on_toggle_unshuffled)
+        f_row.addWidget(self.show_unshuffled_cb)
         c_lay.addWidget(self._filters_host)
 
         # Empty state label
@@ -305,9 +487,9 @@ class TrackerPageQt(QWidget):
         self.empty_lbl.setObjectName("MutedLabel")
         self.empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_lbl.setContentsMargins(20, 48, 20, 48)
-        c_lay.addWidget(self.empty_lbl)
+        c_lay.addWidget(self.empty_lbl, 1)
 
-        # Views stack: Locations, Keys, Souls
+        # Views stack: Locations, Keys, Souls, Trophies
         self._views_stack = QStackedWidget(card)
 
         # Locations Tree (1040px-fitted columns with ellipsis)
@@ -330,8 +512,8 @@ class TrackerPageQt(QWidget):
 
         # Keys Tree
         self.keys_tree = QTreeWidget(self._views_stack)
-        self.keys_tree.setColumnCount(3)
-        self.keys_tree.setHeaderLabels(["Dungeon", "Small keys", "Boss key"])
+        self.keys_tree.setColumnCount(5)
+        self.keys_tree.setHeaderLabels(["Dungeon", "Small keys", "Boss key", "Map", "Compass"])
         self.keys_tree.setAlternatingRowColors(True)
         self.keys_tree.setRootIsDecorated(False)
         self.keys_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -340,8 +522,12 @@ class TrackerPageQt(QWidget):
         khdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         khdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         khdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        khdr.resizeSection(1, 140)
-        khdr.resizeSection(2, 110)
+        khdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        khdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        khdr.resizeSection(1, 130)
+        khdr.resizeSection(2, 95)
+        khdr.resizeSection(3, 80)
+        khdr.resizeSection(4, 95)
         self._views_stack.addWidget(self.keys_tree)
 
         # Souls Tree
@@ -357,6 +543,24 @@ class TrackerPageQt(QWidget):
         shdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         shdr.resizeSection(1, 130)
         self._views_stack.addWidget(self.souls_tree)
+
+        # Dream World Hall of Fallen Foes Trophies Tree
+        self.trophies_tree = QTreeWidget(self._views_stack)
+        self.trophies_tree.setColumnCount(4)
+        self.trophies_tree.setHeaderLabels(["Gallery / statue", "State", "Kills", "Main locations"])
+        self.trophies_tree.setAlternatingRowColors(True)
+        self.trophies_tree.setRootIsDecorated(True)
+        self.trophies_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        thdr = self.trophies_tree.header()
+        thdr.setStretchLastSection(False)
+        thdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        thdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        thdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        thdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        thdr.resizeSection(1, 115)
+        thdr.resizeSection(2, 75)
+        thdr.resizeSection(3, 210)
+        self._views_stack.addWidget(self.trophies_tree)
 
         self._views_stack.hide()
         c_lay.addWidget(self._views_stack, 1)
@@ -387,6 +591,7 @@ class TrackerPageQt(QWidget):
         foot.addWidget(self.hud_options_btn)
 
         self.state.hud_sections_changed.connect(self._sync_hud_section_cbs)
+        self.state.hud_sections_changed.connect(self._sync_dungeon_hud_visibility)
         self._sync_hud_section_cbs()
         c_lay.addLayout(foot)
 
@@ -418,6 +623,40 @@ class TrackerPageQt(QWidget):
 
         self.set_filter("all")
 
+    def _without_twins(self) -> List[Dict[str, Any]]:
+        rows = list(self._all_checks or [])
+        if not rows:
+            return []
+        merged = check_twins.same_rule(check_twins.merge(rows, check_twins.Twins().find(rows)))
+        if not self.show_unshuffled_cb.isChecked():
+            merged = [row for row in merged if row.get("randomized", True)]
+        out: List[Dict[str, Any]] = []
+        for row in merged:
+            eff_reg = effective_check_area(row)
+            if eff_reg and eff_reg != row.get("region"):
+                out.append(dict(row, region=eff_reg))
+            else:
+                out.append(row)
+        return out
+
+    def _relink_twins(self) -> None:
+        self.state.current_checks = self._without_twins()
+        tracker = self.state.tracker
+        if tracker is not None:
+            tracker.twins = {row["id"]: row["twin"] for row in self.state.current_checks if row.get("twin")}
+            self.state.check_states = {
+                chk["id"]: tracker.check_state(chk["id"]) for chk in self.state.current_checks
+            }
+        self._last_hud_sig = None
+
+    def _on_toggle_unshuffled(self, checked: bool) -> None:
+        if hasattr(self.state, "set_show_unshuffled"):
+            self.state.set_show_unshuffled(bool(checked))
+        self._relink_twins()
+        self.render_tracker()
+        if self._hud is not None and self._hud.enabled:
+            self._update_hud(self.state.check_states)
+
     def _open_overlay_options(self) -> None:
         from oot_rando.gui_qt.overlay_options_dialog_qt import OverlayOptionsDialog
         dlg = OverlayOptionsDialog(self.state, self.fonts, parent=self.window())
@@ -437,7 +676,7 @@ class TrackerPageQt(QWidget):
         )
 
     def set_filter(self, key: str) -> None:
-        if key in ("keys", "souls"):
+        if key in ("keys", "souls", "trophies"):
             self.set_tracker_view(key)
             return
         if key not in self._chips:
@@ -455,6 +694,8 @@ class TrackerPageQt(QWidget):
             self._views_stack.setCurrentWidget(self.keys_tree)
         elif view == "souls":
             self._views_stack.setCurrentWidget(self.souls_tree)
+        elif view == "trophies":
+            self._views_stack.setCurrentWidget(self.trophies_tree)
         else:
             self._views_stack.setCurrentWidget(self.tree)
         self.render_tracker()
@@ -515,6 +756,7 @@ class TrackerPageQt(QWidget):
 
     def load_tracker(self, manual_directory: Optional[Path] = None) -> None:
         self.state.tracker = None
+        self._all_checks = []
         self.state.current_checks = []
         self.state.check_states = {}
         self.state.tracker_counts = None
@@ -524,6 +766,7 @@ class TrackerPageQt(QWidget):
         self._last_disk_save_sig = None
         self._keys_shown = None
         self._souls_shown = None
+        self._trophies_shown = None
         self._notice_key = None
         self._clear_tracker_notice()
         if not self.state.artifact:
@@ -535,7 +778,7 @@ class TrackerPageQt(QWidget):
             return
         try:
             _manifest, catalog = read_artifact(self.state.artifact)
-            self.state.current_checks = list(catalog.get("checks") or [])
+            self._all_checks = list(catalog.get("checks") or [])
             live = live_memory.LiveGameData() if live_memory.supported() else None
             session = TrackerSession(
                 self.state.artifact,
@@ -545,6 +788,7 @@ class TrackerPageQt(QWidget):
                 manual_directory=manual_directory,
             )
             self.state.tracker = session
+            self._relink_twins()
             self.refresh_tracker()
         except Exception as exc:
             self.state.connection_status = "Tracker error: " + str(exc)
@@ -612,6 +856,7 @@ class TrackerPageQt(QWidget):
         else:
             self._render_keys()
             self._render_souls()
+            self._render_trophies()
             self._place_view_tabs()
 
         inv, _readable, _tracked = tracker.inventory()
@@ -664,6 +909,11 @@ class TrackerPageQt(QWidget):
             reg = top.data(0, Qt.ItemDataRole.UserRole)
             if isinstance(reg, str):
                 self._souls_open[reg] = top.isExpanded()
+        for i in range(self.trophies_tree.topLevelItemCount()):
+            top = self.trophies_tree.topLevelItem(i)
+            reg = top.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(reg, str):
+                self._trophies_open[reg] = top.isExpanded()
 
     def _set_all_expanded(self, expanded: bool) -> None:
         if self._view == "souls":
@@ -674,6 +924,14 @@ class TrackerPageQt(QWidget):
                 if isinstance(reg, str):
                     self._souls_open[reg] = expanded
             return
+        if self._view == "trophies":
+            for i in range(self.trophies_tree.topLevelItemCount()):
+                top = self.trophies_tree.topLevelItem(i)
+                top.setExpanded(expanded)
+                reg = top.data(0, Qt.ItemDataRole.UserRole)
+                if isinstance(reg, str):
+                    self._trophies_open[reg] = expanded
+            return
         for i in range(self.tree.topLevelItemCount()):
             top = self.tree.topLevelItem(i)
             top.setExpanded(expanded)
@@ -683,26 +941,37 @@ class TrackerPageQt(QWidget):
 
     def _render_keys(self) -> None:
         tracker = self.state.tracker
-        rows = tracker.keys() if tracker and hasattr(tracker, "keys") else []
-        small = [s for _, s, _ in rows if s]
+        dungeons = tracker.dungeon_items() if tracker and hasattr(tracker, "dungeon_items") else []
+        if not dungeons and tracker and hasattr(tracker, "keys"):
+            dungeons = [
+                {"dungeon": d, "small": s, "boss": b, "map": None, "compass": None, "keyring_collected": False, "complete": (s is None or s[0] >= s[1]) and b is not False}
+                for d, s, b in tracker.keys()
+            ]
+        small = [row["small"] for row in dungeons if row.get("small")]
         found, total = sum(s[0] for s in small), sum(s[1] for s in small)
         self.view_switch.set_choice_text("keys", f"Keys  {found}/{total}" if small else "Keys")
-        if not rows:
+        if not dungeons:
             self._keys_shown = None
             self.keys_tree.clear()
             return
-        if rows == self._keys_shown and self.keys_tree.topLevelItemCount() > 0:
+        if dungeons == self._keys_shown and self.keys_tree.topLevelItemCount() > 0:
             return
-        self._keys_shown = rows
+        self._keys_shown = dungeons
         self.keys_tree.clear()
         done_brush = QBrush(QColor(STATE_COLORS["available"]))
-        for dungeon, sm, boss in rows:
-            sm_txt = f"{sm[0]} / {sm[1]}" if sm else ""
-            boss_txt = "" if boss is None else ("Yes" if boss else "No")
-            item = QTreeWidgetItem([str(dungeon), sm_txt, boss_txt])
-            complete = (sm is None or sm[0] >= sm[1]) and boss is not False
-            if complete:
-                for col in range(3):
+        for row in dungeons:
+            sm = row.get("small")
+            ring_tag = " (Ring)" if row.get("keyring_collected") else ""
+            sm_txt = f"{sm[0]} / {sm[1]}{ring_tag}" if sm else "—"
+            boss = row.get("boss")
+            boss_txt = "—" if boss is None else ("Yes" if boss else "No")
+            mp = row.get("map")
+            mp_txt = "—" if mp is None else ("Yes" if mp else "No")
+            cp = row.get("compass")
+            cp_txt = "—" if cp is None else ("Yes" if cp else "No")
+            item = QTreeWidgetItem([str(row.get("dungeon", "")), sm_txt, boss_txt, mp_txt, cp_txt])
+            if row.get("complete"):
+                for col in range(5):
                     item.setForeground(col, done_brush)
             self.keys_tree.addTopLevelItem(item)
 
@@ -737,12 +1006,89 @@ class TrackerPageQt(QWidget):
                 child.setForeground(1, brush)
                 node.addChild(child)
 
+    def _render_trophies(self) -> None:
+        tracker = self.state.tracker
+        report = tracker.dream_trophies() if tracker and hasattr(tracker, "dream_trophies") else None
+        if not isinstance(report, dict) or not report.get("total"):
+            self._trophies_shown = None
+            self.trophies_tree.clear()
+            return
+        unlocked = int(report.get("unlocked", 0) or 0)
+        total = int(report.get("total", 0) or 0)
+        self.view_switch.set_choice_text("trophies", f"Trophies  {unlocked}/{total}")
+        query = self.search_edit.text().strip()
+        entries = list(report.get("entries") or ())
+        sig = (unlocked, total, tuple((e["id"], bool(e.get("unlocked")), int(e.get("kills", 0) or 0)) for e in entries), query)
+        if sig == self._trophies_shown and self.trophies_tree.topLevelItemCount() > 0:
+            return
+        self._save_expanded_zones()
+        self._trophies_shown = sig
+        self.trophies_tree.clear()
+        owned_brush = QBrush(QColor(STATE_COLORS["available"]))
+        prog_brush = QBrush(QColor(STATE_COLORS.get("partial", COLORS["gold"])))
+        missing_brush = QBrush(QColor(STATE_COLORS["blocked"]))
+
+        wing_order: List[str] = []
+        entries_by_wing: Dict[str, List[Dict[str, Any]]] = {}
+        for entry in entries:
+            wkey = str(entry.get("wing") or "Gallery")
+            if wkey not in entries_by_wing:
+                wing_order.append(wkey)
+                entries_by_wing[wkey] = []
+            entries_by_wing[wkey].append(entry)
+
+        for wkey in wing_order:
+            all_wing = entries_by_wing[wkey]
+            w_unlocked = sum(1 for e in all_wing if e.get("unlocked"))
+            w_total = len(all_wing)
+            shown_wing = all_wing
+            if query:
+                shown_wing = [
+                    e for e in all_wing
+                    if check_matches_search(
+                        query,
+                        str(e.get("name") or ""),
+                        wkey,
+                        str(e.get("id") or ""),
+                        f"{e.get('category', '')} {e.get('locations_label', '')}",
+                    )
+                ]
+                if not shown_wing:
+                    continue
+            node = QTreeWidgetItem([wkey, f"{w_unlocked} / {w_total}", "", ""])
+            node.setData(0, Qt.ItemDataRole.UserRole, wkey)
+            node.setIcon(0, _zone_bar_icon(w_unlocked, w_total))
+            self.trophies_tree.addTopLevelItem(node)
+            node.setExpanded(bool(query) or self._trophies_open.get(wkey, False))
+            for e in shown_wing:
+                is_done = bool(e.get("unlocked"))
+                kills = int(e.get("kills", 0) or 0)
+                partial_note = str(e.get("partial_note") or "")
+                state_str = "Unlocked" if is_done else (partial_note or ("In progress" if kills > 0 else "Locked"))
+                cat = str(e.get("category") or "")
+                nm = str(e.get("name") or "")
+                title = f"{nm}  ({cat})" if cat and cat != "Monster" else nm
+                locs_lbl = str(e.get("locations_label") or "")
+                child = QTreeWidgetItem([title, state_str, str(kills), locs_lbl])
+                if locs_lbl:
+                    child.setToolTip(3, locs_lbl)
+                brush = owned_brush if is_done else (prog_brush if (kills > 0 or partial_note) else missing_brush)
+                for col in range(4):
+                    child.setForeground(col, brush)
+                node.addChild(child)
+
     def _place_view_tabs(self) -> None:
         has_keys = bool(self._keys_shown)
         has_souls = bool(self._souls_shown)
+        has_trophies = bool(self._trophies_shown)
         self.view_switch.set_choice_visible("keys", has_keys)
         self.view_switch.set_choice_visible("souls", has_souls)
-        if (self._view == "keys" and not has_keys) or (self._view == "souls" and not has_souls):
+        self.view_switch.set_choice_visible("trophies", has_trophies)
+        if (
+            (self._view == "keys" and not has_keys)
+            or (self._view == "souls" and not has_souls)
+            or (self._view == "trophies" and not has_trophies)
+        ):
             self.set_tracker_view("locations")
 
     def render_tracker(self) -> None:
@@ -751,12 +1097,14 @@ class TrackerPageQt(QWidget):
             self.tree.clear()
             self.keys_tree.clear()
             self.souls_tree.clear()
+            self.trophies_tree.clear()
             self._views_stack.hide()
             self.empty_lbl.show()
             for chip in self._chips.values():
                 chip.set_count("–")
             self.view_switch.set_choice_visible("keys", False)
             self.view_switch.set_choice_visible("souls", False)
+            self.view_switch.set_choice_visible("trophies", False)
             self.summary_lbl.setText("Open a seed to show its locations.")
             return
 
@@ -804,7 +1152,7 @@ class TrackerPageQt(QWidget):
         self._chips["done"].set_count(str(done_n))
         self._chips["all"].set_count(str(total))
 
-        query = self.search_edit.text().strip().casefold()
+        query = self.search_edit.text().strip()
         zone_nodes: Dict[str, QTreeWidgetItem] = {}
         shown = 0
 
@@ -828,8 +1176,7 @@ class TrackerPageQt(QWidget):
             name = str(chk.get("name") or "") if chk.get("category") != "world_chests" else "Chest"
             reward = str(st.get("reward") or "") if completed else ""
             kind = TRACKER_KINDS.get(str(chk.get("category") or ""), "")
-            hay = " ".join((region, name, reward, kind)).casefold()
-            if query and query not in hay:
+            if query and not check_matches_search(query, name, region, cid, extra_text=f"{reward} {kind}"):
                 continue
 
             if region not in zone_nodes:
@@ -856,6 +1203,7 @@ class TrackerPageQt(QWidget):
         )
         self._render_keys()
         self._render_souls()
+        self._render_trophies()
         self._place_view_tabs()
         self._update_popout(states)
 
@@ -928,12 +1276,24 @@ class TrackerPageQt(QWidget):
             self.state.check_states = states
         inv, readable, tracked = tracker.inventory()
         keys = tracker.keys()
+        dungeons = tracker.dungeon_items() if hasattr(tracker, "dungeon_items") else None
         live_ok = bool(getattr(tracker, "live_connected", False))
-        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), len(states), sum(1 for v in states.values() if v.get("completed")), live_ok)
+        cur_area = tracker.current_area()[0] if hasattr(tracker, "current_area") else ""
+        cur_age = getattr(tracker, "game_age", None) or ""
+        avail_cnt = sum(1 for v in states.values() if not v.get("completed") and v.get("access") in ("available", "partial"))
+        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), avail_cnt, cur_area, cur_age, live_ok)
         if hud_sig != self._last_hud_sig:
             self._last_hud_sig = hud_sig
-            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys)
+            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons, current_area=cur_area, current_age=cur_age)
             self._hud.update_model(model, live_active=live_ok)
+            if self._dungeon_hud is not None:
+                self._dungeon_hud.update_model(model, live_active=live_ok)
+            if self._stats_hud is not None:
+                self._stats_hud.update_model(model, live_active=live_ok)
+            if self._area_hud is not None:
+                self._area_hud.update_model(model, live_active=live_ok)
+            if self._sticky_hud is not None:
+                self._sticky_hud.update_model(model, live_active=live_ok)
         extra = []
         if self._hud.icons and getattr(self._hud.icons, "status", ""):
             extra.append(self._hud.icons.status)
@@ -943,7 +1303,112 @@ class TrackerPageQt(QWidget):
             extra.append("real time unavailable: " + str(tracker.live_status))
         self.hud_status_lbl.setText(" · ".join([self._hud.status] + extra))
 
+    def _bind_aux_hud_to_main(self, aux_hud: Any) -> None:
+        if self._hud is None or aux_hud is None:
+            return
+        if hasattr(self._hud, "register_aux_hud"):
+            self._hud.register_aux_hud(aux_hud)
+        aux_hud.auto_follow_game = self._hud.auto_follow_game
+        aux_hud._sync_mode_btn()
+        aux_hud._load_multimon_state()
+        if not getattr(aux_hud, "_preferred_screen_name", None):
+            main_scr = getattr(self._hud, "_bound_screen", None) or getattr(self._hud, "_preferred_screen_name", None)
+            if isinstance(main_scr, str):
+                aux_hud._preferred_screen_name = main_scr
+            elif main_scr is not None:
+                aux_hud._preferred_screen_name = main_scr.name()
+                aux_hud._bound_screen = main_scr
+
+    def _sync_dungeon_hud_visibility(self) -> None:
+        want = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and bool(getattr(self.state, "hud_show_keys", True))
+            and str(getattr(self.state, "hud_dungeon_placement", "embedded")) == "separate"
+        )
+        if want:
+            if self._dungeon_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtDungeonHud
+                self._dungeon_hud = QtDungeonHud(self.state, self.fonts)
+                self._dungeon_hud.closed_hud.connect(lambda: self.state.set_hud_dungeon_placement("embedded"))
+            self._bind_aux_hud_to_main(self._dungeon_hud)
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._dungeon_hud.enabled:
+                self._dungeon_hud.toggle()
+            self._dungeon_hud._ensure_within_screen_bounds()
+        elif self._dungeon_hud is not None and self._dungeon_hud.enabled:
+            self._dungeon_hud.toggle()
+
+        want_stats = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and str(getattr(self.state, "hud_stats_placement", "embedded")) == "separate"
+        )
+        if want_stats:
+            if self._stats_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtStatsHud
+                self._stats_hud = QtStatsHud(self.state, self.fonts)
+                self._stats_hud.closed_hud.connect(lambda: self.state.set_hud_stats_placement("embedded"))
+            self._bind_aux_hud_to_main(self._stats_hud)
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._stats_hud.enabled:
+                self._stats_hud.toggle()
+            self._stats_hud._ensure_within_screen_bounds()
+        elif self._stats_hud is not None and self._stats_hud.enabled:
+            self._stats_hud.toggle()
+
+        want_area = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and bool(getattr(self.state, "hud_show_area_checks", False))
+        )
+        if want_area:
+            if self._area_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtAreaChecksHud
+                self._area_hud = QtAreaChecksHud(self.state, self.fonts)
+                self._area_hud.closed_hud.connect(lambda: self.state.set_hud_show_area_checks(False))
+            self._bind_aux_hud_to_main(self._area_hud)
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._area_hud.enabled:
+                self._area_hud.toggle()
+            self._area_hud._ensure_within_screen_bounds()
+        elif self._area_hud is not None and self._area_hud.enabled:
+            self._area_hud.toggle()
+
+        want_sticky = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and bool(getattr(self.state, "hud_show_sticky_notes", False))
+        )
+        if want_sticky:
+            if self._sticky_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtStickyNotesHud
+                self._sticky_hud = QtStickyNotesHud(self.state, self.fonts)
+                self._sticky_hud.closed_hud.connect(lambda: self.state.set_hud_show_sticky_notes(False))
+            self._bind_aux_hud_to_main(self._sticky_hud)
+            self._sticky_hud.sync_save_context()
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._sticky_hud.enabled:
+                self._sticky_hud.toggle()
+            self._sticky_hud._ensure_within_screen_bounds()
+        elif self._sticky_hud is not None and self._sticky_hud.enabled:
+            self._sticky_hud.flush_note()
+            self._sticky_hud.toggle()
+
     def _on_hud_closed(self) -> None:
+        if self._dungeon_hud is not None and self._dungeon_hud.enabled:
+            self._dungeon_hud.toggle()
+        if self._stats_hud is not None and self._stats_hud.enabled:
+            self._stats_hud.toggle()
+        if self._area_hud is not None and self._area_hud.enabled:
+            self._area_hud.toggle()
+        if self._sticky_hud is not None and self._sticky_hud.enabled:
+            self._sticky_hud.flush_note()
+            self._sticky_hud.toggle()
         self.hud_btn.setText("In-game overlay")
         self._poll_timer.setInterval(2000)
         self.hud_status_lbl.setText("Overlay hidden")
@@ -953,8 +1418,31 @@ class TrackerPageQt(QWidget):
             if self._hud.enabled:
                 self._hud.toggle()
             self._hud.close()
+        if self._dungeon_hud is not None:
+            if self._dungeon_hud.enabled:
+                self._dungeon_hud.toggle()
+            self._dungeon_hud.close()
+        if self._stats_hud is not None:
+            if self._stats_hud.enabled:
+                self._stats_hud.toggle()
+            self._stats_hud.close()
+        if self._area_hud is not None:
+            if self._area_hud.enabled:
+                self._area_hud.toggle()
+            self._area_hud.close()
+        if self._sticky_hud is not None:
+            self._sticky_hud.flush_note()
+            if self._sticky_hud.enabled:
+                self._sticky_hud.toggle()
+            self._sticky_hud.close()
         if self._popout is not None:
             self._popout.close()
+
+    def ensure_hud_enabled(self) -> None:
+        if self._hud is None or not bool(getattr(self._hud, "enabled", False)):
+            self._toggle_hud()
+        else:
+            self._sync_dungeon_hud_visibility()
 
     def _toggle_hud(self) -> None:
         from oot_rando.gui_qt.game_overlay_qt import _HUD_PIXMAP_CACHE, QtGameHud
@@ -975,6 +1463,7 @@ class TrackerPageQt(QWidget):
             self._hud.icons = icons
             done_flag = [False]
             icons.ensure(done=lambda: done_flag.__setitem__(0, True))
+
             def _check_icons():
                 if done_flag[0]:
                     _HUD_PIXMAP_CACHE.clear()
@@ -982,8 +1471,10 @@ class TrackerPageQt(QWidget):
                     self._update_hud()
                 elif getattr(icons, "_thread", None) and icons._thread.is_alive():
                     QTimer.singleShot(350, _check_icons)
+
             QTimer.singleShot(350, _check_icons)
         active = self._hud.toggle()
+        self._sync_dungeon_hud_visibility()
         self.hud_btn.setText("Hide overlay" if active else "In-game overlay")
         self._poll_timer.setInterval(500 if active else 2000)
         if active:

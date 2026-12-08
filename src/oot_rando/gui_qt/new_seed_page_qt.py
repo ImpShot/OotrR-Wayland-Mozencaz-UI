@@ -4,7 +4,7 @@ import secrets
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QPointF, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QPen, QPolygonF, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,12 +15,15 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLayout,
+    QLayoutItem,
     QLineEdit,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -46,6 +49,11 @@ from oot_rando.seed_loadouts import (
     coerce_full_options,
     list_available_midna_presets,
 )
+try:
+    from oot_rando.seed_loadouts import extract_ap_yaml_open_forest
+except ImportError:
+    def extract_ap_yaml_open_forest(_text: str) -> Optional[bool]:
+        return None
 
 PRESET_CARDS = [
     ("prudent", "Chests only", "A gentle first run: chests are shuffled, keys and enemies stay as usual."),
@@ -57,6 +65,8 @@ SETTING_GROUPS = (
     ("Open world", "Zones and quests open from the start.",
      ["game:open_forest", "starting_age", "open_kakariko", "open_door_of_time", "door_of_time_requirement",
       "spiritual_stones", "zora_fountain", "gerudo_fortress", "open_gerudo_valley_bridge", "skip_child_zelda"]),
+    ("Goal", "What opens the way to Ganon.",
+     ["bridge", "ganon_trials", "trials", "medallion_locked_trials"]),
     ("Logic and accessibility", "",
      ["accessibility", "logic_no_night_tokens_without_suns_song", "game:skulltulas_always_present"]),
     ("Item pool", "What is shuffled and what you start with.",
@@ -72,7 +82,7 @@ SETTING_GROUPS = (
     ("Dungeon contents", "",
      ["shuffle_mapcompass", "shuffle_smallkeys", "key_rings", "key_rings_list", "shuffle_bosskeys"]),
     ("Enemy souls", "", ["shuffle_enemy_spawns"]),
-    ("Minigames", "", ["big_poe_count", "chicken_count"]),
+    ("Minigames", "", ["big_poe_first_count", "big_poe_count", "chicken_count"]),
 )
 
 HIDDEN_OPTIONS = ("progressive_order", "progressive_strict", "fast_chests")
@@ -218,6 +228,195 @@ class _PresetCard(QFrame):
             event.accept()
             return
         super().keyPressEvent(event)
+
+
+class _FlowLayout(QLayout):
+    """Wrapping horizontal flow layout so chip pills wrap onto multiple rows instead of overflowing."""
+
+    def __init__(self, parent: Optional[QWidget] = None, h_spacing: int = 6, v_spacing: int = 6) -> None:
+        super().__init__(parent)
+        self._items: List[QLayoutItem] = []
+        self._h_space = h_spacing
+        self._v_space = v_spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item: QLayoutItem) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> Optional[QLayoutItem]:
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index: int) -> Optional[QLayoutItem]:
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientation:
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, max(1, width), 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        m = self.contentsMargins()
+        max_h = 0
+        min_w = 0
+        for item in self._items:
+            sz = item.minimumSize()
+            max_h = max(max_h, sz.height())
+            min_w = max(min_w, min(sz.width(), 160))
+        return QSize(min_w + m.left() + m.right(), max_h + m.top() + m.bottom())
+
+    def _do_layout(self, rect: QRect, *, test_only: bool) -> int:
+        m = self.contentsMargins()
+        eff = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x = eff.x()
+        y = eff.y()
+        line_h = 0
+        right_limit = eff.right()
+        for item in self._items:
+            sz = item.sizeHint()
+            nxt_x = x + sz.width()
+            if line_h > 0 and nxt_x > right_limit + 1:
+                x = eff.x()
+                y += line_h + self._v_space
+                nxt_x = x + sz.width()
+                line_h = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), sz))
+            x = nxt_x + self._h_space
+            line_h = max(line_h, sz.height())
+        return y + line_h - rect.y() + m.bottom()
+
+
+class _RowLeader(QWidget):
+    """Dotted horizontal leader line visually linking left setting text to right-hand controls."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._hovered = False
+        self.setFixedHeight(16)
+        self.setMinimumWidth(18)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def set_hovered(self, hovered: bool) -> None:
+        if self._hovered != bool(hovered):
+            self._hovered = bool(hovered)
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        w = self.width()
+        if w < 10:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(Qt.PenStyle.NoPen)
+        col = QColor(COLORS["green"]) if self._hovered else QColor("#c8be9f")
+        if self._hovered:
+            col.setAlpha(185)
+        p.setBrush(QBrush(col))
+        y = self.height() / 2.0
+        radius = 1.15 if self._hovered else 1.0
+        step = 6.0
+        x = 4.0
+        end_x = float(w) - 4.0
+        while x <= end_x:
+            p.drawEllipse(QPointF(x, y), radius, radius)
+            x += step
+        p.end()
+
+
+class _SettingRowFrame(QFrame):
+    """Striped, hover-highlighted setting row with optional full-row click-to-toggle for checkboxes."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._odd = False
+        self._hovered = False
+        self._leaders: List[_RowLeader] = []
+        self._checkbox: Optional[QCheckBox] = None
+        self.setObjectName("SettingRow")
+        self._refresh_style()
+
+    def add_leader(self, leader: _RowLeader) -> None:
+        self._leaders.append(leader)
+
+    def bind_checkbox(self, cb: QCheckBox, label_widget: Optional[QWidget] = None) -> None:
+        self._checkbox = cb
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        if label_widget is not None:
+            label_widget.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_striped(self, odd: bool) -> None:
+        if self._odd != bool(odd):
+            self._odd = bool(odd)
+            self._refresh_style()
+
+    def _refresh_style(self) -> None:
+        if self._hovered:
+            bg = COLORS["field_hover"]
+            border = f"1px solid {COLORS['line_strong']}"
+        elif self._odd:
+            bg = "#f7f3e8"
+            border = "1px solid #ece5d4"
+        else:
+            bg = COLORS["surface"]
+            border = "1px solid transparent"
+        self.setStyleSheet(
+            f"QFrame#SettingRow {{ background-color: {bg}; border: {border}; border-radius: 6px; }}"
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        for ldr in self._leaders:
+            ldr.set_hovered(True)
+        self._refresh_style()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        for ldr in self._leaders:
+            ldr.set_hovered(False)
+        self._refresh_style()
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if (
+            self._checkbox is not None
+            and self._checkbox.isEnabled()
+            and event.button() == Qt.MouseButton.LeftButton
+            and self.rect().contains(event.position().toPoint())
+        ):
+            hit = self.childAt(event.position().toPoint())
+            cur = hit
+            blocked = False
+            while cur is not None and cur is not self:
+                if isinstance(cur, (QPushButton, QCheckBox, QComboBox, QSpinBox)):
+                    blocked = True
+                    break
+                cur = cur.parentWidget()
+            if not blocked:
+                self._checkbox.toggle()
+                event.accept()
+                return
+        super().mouseReleaseEvent(event)
 
 
 class _GenerateThread(QThread):
@@ -443,7 +642,7 @@ class NewSeedPageQt(QWidget):
         self._key_ring_cbs: Dict[str, QCheckBox] = {}
         self._key_rings_container: Optional[QWidget] = None
         self._start_tags_host: Optional[QWidget] = None
-        self._start_tags_lay: Optional[QHBoxLayout] = None
+        self._start_tags_lay: Optional[_FlowLayout] = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -453,6 +652,7 @@ class NewSeedPageQt(QWidget):
         scroll = QScrollArea(self)
         scroll.setObjectName("PageScroll")
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         outer.addWidget(scroll, 1)
 
@@ -463,7 +663,7 @@ class NewSeedPageQt(QWidget):
         self._lay.setSpacing(12)
         scroll.setWidget(body)
 
-        # 0. Seed Generation Loadouts & Mod Pairing Bar (compact)
+        # 0. Seed Generation Loadouts & Mod Pairing Bar (compact, wrapping pills)
         loadout_card = QFrame(body)
         loadout_card.setObjectName("Card")
         lo_outer = QVBoxLayout(loadout_card)
@@ -475,12 +675,7 @@ class NewSeedPageQt(QWidget):
         lo_hdr = QLabel("SEED LOADOUTS", loadout_card)
         lo_hdr.setObjectName("FieldLabel")
         lo_row.addWidget(lo_hdr)
-
-        self._seed_loadout_pills_host = QWidget(loadout_card)
-        self._seed_loadout_pills_lay = QHBoxLayout(self._seed_loadout_pills_host)
-        self._seed_loadout_pills_lay.setContentsMargins(0, 0, 0, 0)
-        self._seed_loadout_pills_lay.setSpacing(6)
-        lo_row.addWidget(self._seed_loadout_pills_host)
+        lo_row.addStretch(1)
 
         self.btn_save_seed_loadout = QPushButton("Save", loadout_card)
         self.btn_save_seed_loadout.setObjectName("SecondaryButton")
@@ -499,8 +694,12 @@ class NewSeedPageQt(QWidget):
         self.btn_manage_seed_loadouts.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_manage_seed_loadouts.clicked.connect(self._open_seed_loadouts_menu)
         lo_row.addWidget(self.btn_manage_seed_loadouts)
-        lo_row.addStretch(1)
         lo_outer.addLayout(lo_row)
+
+        self._seed_loadout_pills_host = QWidget(loadout_card)
+        self._seed_loadout_pills_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self._seed_loadout_pills_lay = _FlowLayout(self._seed_loadout_pills_host, h_spacing=6, v_spacing=5)
+        lo_outer.addWidget(self._seed_loadout_pills_host)
 
         self.seed_loadout_pair_lbl = QLabel("", loadout_card)
         self.seed_loadout_pair_lbl.setObjectName("SmallLabel")
@@ -668,8 +867,8 @@ class NewSeedPageQt(QWidget):
         card = QFrame(parent)
         card.setObjectName("Card")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(24, 18, 24, 20)
-        lay.setSpacing(10)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(4)
         h = QLabel(heading, card)
         h.setObjectName("CardHeading")
         lay.addWidget(h)
@@ -678,6 +877,7 @@ class NewSeedPageQt(QWidget):
             sub.setObjectName("MutedLabel")
             sub.setWordWrap(True)
             lay.addWidget(sub)
+        lay.addSpacing(4)
         return card, lay
 
     def _add_group_tab(self, title: str) -> None:
@@ -749,24 +949,34 @@ class NewSeedPageQt(QWidget):
                     key = name[5:]
                     text = GAME_OPTION_COPY.get(key, key)
                     tip = GAME_OPTION_TIPS.get(key, "")
-                    row_wrap = QWidget(card)
+                    row_wrap = _SettingRowFrame(card)
                     rw_lay = QVBoxLayout(row_wrap)
-                    rw_lay.setContentsMargins(0, 2, 0, 2)
+                    rw_lay.setContentsMargins(10, 6, 10, 6)
                     rw_lay.setSpacing(4)
                     top = QHBoxLayout()
                     top.setSpacing(8)
-                    cb = QCheckBox(text, row_wrap)
+                    lbl = QLabel(text, row_wrap)
+                    lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+                    leader = _RowLeader(row_wrap)
+                    row_wrap.add_leader(leader)
+                    cb = QCheckBox("", row_wrap)
+                    cb.setObjectName("RightCheckBox")
+                    cb.setAccessibleName(text)
                     cb.setChecked(key == "open_forest" or (key == "skulltulas_always_present" and self.state.skulltulas_always_present))
                     if key == "skulltulas_always_present":
                         cb.toggled.connect(lambda v: self.state.write_app_state(skulltulas_always_present=bool(v)))
                     self._game_cbs[key] = cb
-                    top.addWidget(cb, 1)
+                    row_wrap.bind_checkbox(cb, lbl)
+                    top.addWidget(lbl)
+                    top.addWidget(leader, 1)
                     if tip:
                         ib, hl = self._make_info_toggle(row_wrap, tip)
                         top.addWidget(ib)
+                        top.addWidget(cb)
                         rw_lay.addLayout(top)
                         rw_lay.addWidget(hl)
                     else:
+                        top.addWidget(cb)
                         rw_lay.addLayout(top)
                     c_lay.addWidget(row_wrap)
                     self._setting_rows["game:" + key] = {
@@ -797,23 +1007,37 @@ class NewSeedPageQt(QWidget):
             "Choose each option for your game. Turbo A applies to this app.",
         )
         for key, label in SKIP_OPTIONS:
-            cb = QCheckBox(label, qol_card)
+            q_row = _SettingRowFrame(qol_card)
+            qr_lay = QHBoxLayout(q_row)
+            qr_lay.setContentsMargins(10, 6, 10, 6)
+            qr_lay.setSpacing(8)
+            q_lbl = QLabel(label, q_row)
+            q_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            q_leader = _RowLeader(q_row)
+            q_row.add_leader(q_leader)
+            cb = QCheckBox("", q_row)
+            cb.setObjectName("RightCheckBox")
+            cb.setAccessibleName(label)
             if key == "in_game_toasts":
                 cb.setChecked(self.state.in_game_toasts)
                 cb.toggled.connect(self.state.set_in_game_toasts)
             else:
                 cb.setChecked(True)
             self._skip_cbs[key] = cb
-            q_lay.addWidget(cb)
+            q_row.bind_checkbox(cb, q_lbl)
+            qr_lay.addWidget(q_lbl)
+            qr_lay.addWidget(q_leader, 1)
+            qr_lay.addWidget(cb)
+            q_lay.addWidget(q_row)
             self._setting_rows["skip:" + key] = {
                 "group": qol_title,
-                "widget": cb,
+                "widget": q_row,
                 "search": label.casefold(),
                 "changed_wrap": None,
             }
         tp_row = QWidget(qol_card)
         tpr_lay = QHBoxLayout(tp_row)
-        tpr_lay.setContentsMargins(0, 2, 0, 2)
+        tpr_lay.setContentsMargins(10, 2, 10, 2)
         tpr_lay.setSpacing(10)
         tpr_lay.addWidget(QLabel("Toast placement", tp_row))
         self.toast_placement_combo = QComboBox(tp_row)
@@ -851,15 +1075,37 @@ class NewSeedPageQt(QWidget):
             "search": "toast placement duration screen position top bottom left right center seconds",
             "changed_wrap": None,
         }
-        self.turbo_qol_cb = QCheckBox("Turbo A: hold A in a dialogue", qol_card)
-        self.turbo_qol_cb.setToolTip("While the app is open, holding A advances dialogue rapidly and pressing X skips cutscenes.")
+        turbo_tip = "While the app is open, holding A advances dialogue rapidly and pressing X skips cutscenes."
+        turbo_label = "Turbo A: hold A in a dialogue"
+        turbo_row = _SettingRowFrame(qol_card)
+        tr_lay = QVBoxLayout(turbo_row)
+        tr_lay.setContentsMargins(10, 6, 10, 6)
+        tr_lay.setSpacing(4)
+        tr_top = QHBoxLayout()
+        tr_top.setSpacing(8)
+        t_lbl = QLabel(turbo_label, turbo_row)
+        t_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        t_leader = _RowLeader(turbo_row)
+        turbo_row.add_leader(t_leader)
+        t_ib, t_hl = self._make_info_toggle(turbo_row, turbo_tip)
+        self.turbo_qol_cb = QCheckBox("", turbo_row)
+        self.turbo_qol_cb.setObjectName("RightCheckBox")
+        self.turbo_qol_cb.setAccessibleName(turbo_label)
+        self.turbo_qol_cb.setToolTip(turbo_tip)
         self.turbo_qol_cb.setChecked(self.state.turbo_enabled)
         self.turbo_qol_cb.toggled.connect(self.state.set_turbo_enabled)
         self.state.state_changed.connect(self._sync_turbo_qol)
-        q_lay.addWidget(self.turbo_qol_cb)
+        turbo_row.bind_checkbox(self.turbo_qol_cb, t_lbl)
+        tr_top.addWidget(t_lbl)
+        tr_top.addWidget(t_leader, 1)
+        tr_top.addWidget(t_ib)
+        tr_top.addWidget(self.turbo_qol_cb)
+        tr_lay.addLayout(tr_top)
+        tr_lay.addWidget(t_hl)
+        q_lay.addWidget(turbo_row)
         self._setting_rows["qol:turbo_a"] = {
             "group": qol_title,
-            "widget": self.turbo_qol_cb,
+            "widget": turbo_row,
             "search": "turbo a hold a dialogue cutscene skip",
             "changed_wrap": None,
         }
@@ -913,9 +1159,9 @@ class NewSeedPageQt(QWidget):
         return wrap
 
     def _add_option_row(self, parent_lay: QVBoxLayout, card: QWidget, group_title: str, opt: Any) -> None:
-        row_wrap = QWidget(card)
+        row_wrap = _SettingRowFrame(card)
         rw_lay = QVBoxLayout(row_wrap)
-        rw_lay.setContentsMargins(0, 2, 0, 2)
+        rw_lay.setContentsMargins(10, 6, 10, 6)
         rw_lay.setSpacing(5)
 
         changed_wrap = self._make_changed_controls(row_wrap, opt.name)
@@ -926,12 +1172,17 @@ class NewSeedPageQt(QWidget):
             top = QHBoxLayout()
             top.setSpacing(8)
             lbl = QLabel(opt.label, row_wrap)
-            lbl.setWordWrap(True)
+            lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            if len(opt.label) > 34:
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(135)
+            leader = _RowLeader(row_wrap)
+            row_wrap.add_leader(leader)
             top.addWidget(lbl)
+            top.addWidget(leader, 1)
+            top.addWidget(changed_wrap)
             if info_btn is not None:
                 top.addWidget(info_btn)
-            top.addWidget(changed_wrap)
-            top.addStretch(1)
             btn = QPushButton("Choose items…", row_wrap)
             btn.setObjectName("SecondaryButton")
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -940,9 +1191,8 @@ class NewSeedPageQt(QWidget):
             rw_lay.addLayout(top)
 
             self._start_tags_host = QWidget(row_wrap)
-            self._start_tags_lay = QHBoxLayout(self._start_tags_host)
-            self._start_tags_lay.setContentsMargins(0, 0, 0, 0)
-            self._start_tags_lay.setSpacing(6)
+            self._start_tags_host.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+            self._start_tags_lay = _FlowLayout(self._start_tags_host, h_spacing=6, v_spacing=5)
             rw_lay.addWidget(self._start_tags_host)
 
             preview = QLabel("None", row_wrap)
@@ -956,25 +1206,47 @@ class NewSeedPageQt(QWidget):
             top = QHBoxLayout()
             top.setSpacing(8)
             lbl = QLabel(opt.label, row_wrap)
-            lbl.setWordWrap(True)
+            lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            if len(opt.label) > 34:
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(135)
+            leader = _RowLeader(row_wrap)
+            row_wrap.add_leader(leader)
             top.addWidget(lbl)
+            top.addWidget(leader, 1)
+            top.addWidget(changed_wrap)
             if info_btn is not None:
                 top.addWidget(info_btn)
-            top.addWidget(changed_wrap)
-            top.addStretch(1)
             rw_lay.addLayout(top)
 
             grid = QGridLayout()
-            grid.setHorizontalSpacing(14)
+            grid.setHorizontalSpacing(12)
             grid.setVerticalSpacing(4)
             cbs: Dict[str, QCheckBox] = {}
-            for idx, (val, text, reason) in enumerate(opt.values):
+            vis_i = 0
+            for _idx, (val, text, reason) in enumerate(opt.values):
                 if reason is not None:
                     continue
-                cb = QCheckBox(text, row_wrap)
+                cell = _SettingRowFrame(row_wrap)
+                cell.set_striped((vis_i // 2) % 2 == 1)
+                c_lay = QHBoxLayout(cell)
+                c_lay.setContentsMargins(8, 4, 8, 4)
+                c_lay.setSpacing(6)
+                c_lbl = QLabel(text, cell)
+                c_lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+                c_leader = _RowLeader(cell)
+                cell.add_leader(c_leader)
+                cb = QCheckBox("", cell)
+                cb.setObjectName("RightCheckBox")
+                cb.setAccessibleName(text)
                 cb.toggled.connect(lambda _=False, n=opt.name: self._on_list_changed(n))
-                grid.addWidget(cb, idx // 2, idx % 2)
+                cell.bind_checkbox(cb, c_lbl)
+                c_lay.addWidget(c_lbl)
+                c_lay.addWidget(c_leader, 1)
+                c_lay.addWidget(cb)
+                grid.addWidget(cell, vis_i // 2, vis_i % 2)
                 cbs[val] = cb
+                vis_i += 1
             rw_lay.addLayout(grid)
             if help_lbl is not None:
                 rw_lay.addWidget(help_lbl)
@@ -985,27 +1257,61 @@ class NewSeedPageQt(QWidget):
         elif opt.kind == "bool":
             top = QHBoxLayout()
             top.setSpacing(8)
-            cb = QCheckBox(opt.label, row_wrap)
+            lbl = QLabel(opt.label, row_wrap)
+            lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            if len(opt.label) > 34:
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(135)
+            leader = _RowLeader(row_wrap)
+            row_wrap.add_leader(leader)
+            cb = QCheckBox("", row_wrap)
+            cb.setObjectName("RightCheckBox")
+            cb.setAccessibleName(opt.label)
             cb.toggled.connect(lambda v, n=opt.name: self._on_option_changed(n, bool(v)))
-            top.addWidget(cb, 1)
+            row_wrap.bind_checkbox(cb, lbl)
+            top.addWidget(lbl)
+            top.addWidget(leader, 1)
             top.addWidget(changed_wrap)
             if info_btn is not None:
                 top.addWidget(info_btn)
+            top.addWidget(cb)
             rw_lay.addLayout(top)
             if help_lbl is not None:
                 rw_lay.addWidget(help_lbl)
             self._option_widgets[opt.name] = ("bool", cb)
         else:
             top = QHBoxLayout()
-            top.setSpacing(10)
+            top.setSpacing(8)
             lbl = QLabel(opt.label, row_wrap)
-            lbl.setWordWrap(True)
-            top.addWidget(lbl, 1)
+            lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+            if len(opt.label) > 34:
+                lbl.setWordWrap(True)
+                lbl.setMinimumWidth(135)
+            leader = _RowLeader(row_wrap)
+            row_wrap.add_leader(leader)
+            top.addWidget(lbl)
+            top.addWidget(leader, 1)
             top.addWidget(changed_wrap)
             if info_btn is not None:
                 top.addWidget(info_btn)
 
-            if opt.kind == "int":
+            if opt.kind == "int" and bool(getattr(opt, "random", False)):
+                combo = QComboBox(row_wrap)
+                combo.setMinimumWidth(110)
+                combo.addItem("Random", "random")
+                int_choices = (
+                    [v for v in opt.supported_ints if v != "random"]
+                    if getattr(opt, "supported_ints", None)
+                    else list(range(int(opt.minimum), int(opt.maximum) + 1))
+                )
+                for iv in int_choices:
+                    combo.addItem(str(iv), int(iv))
+                combo.currentIndexChanged.connect(
+                    lambda _idx, n=opt.name, c=combo: self._on_option_changed(n, c.currentData())
+                )
+                top.addWidget(combo)
+                self._option_widgets[opt.name] = ("int_or_random", combo)
+            elif opt.kind == "int":
                 spin = QSpinBox(row_wrap)
                 min_v = max(1, int(opt.minimum)) if opt.name == "chicken_count" else int(opt.minimum)
                 spin.setRange(min_v, int(opt.maximum))
@@ -1015,13 +1321,18 @@ class NewSeedPageQt(QWidget):
                 self._option_widgets[opt.name] = ("int", spin)
             else:
                 combo = QComboBox(row_wrap)
-                combo.setMinimumWidth(230)
+                combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                combo.setMinimumContentsLength(14)
+                combo.setMinimumWidth(185)
+                combo.setMaximumWidth(275)
                 for val, text, reason in opt.values:
                     if reason is not None:
                         continue
                     if opt.name == "spiritual_stones" and val == "door":
                         continue
                     combo.addItem(text, val)
+                popup_w = max(230, combo.view().sizeHintForColumn(0) + 36)
+                combo.view().setMinimumWidth(popup_w)
                 combo.currentIndexChanged.connect(
                     lambda _idx, n=opt.name, c=combo: self._on_option_changed(n, c.currentData())
                 )
@@ -1056,6 +1367,9 @@ class NewSeedPageQt(QWidget):
             if name == "key_rings_list":
                 val = str(self._full_values.get("key_rings") or "").strip().lower()
                 rec["widget"].setVisible(match and val == "choose")
+            elif name == "trials":
+                val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
+                rec["widget"].setVisible(match and val == "set")
             else:
                 rec["widget"].setVisible(match)
 
@@ -1065,6 +1379,15 @@ class NewSeedPageQt(QWidget):
             else:
                 shown = g_title == self._active_group
             card.setVisible(shown)
+
+        vis_per_group: Dict[str, int] = {}
+        for rec in self._setting_rows.values():
+            w = rec["widget"]
+            if isinstance(w, _SettingRowFrame) and not w.isHidden():
+                grp = rec["group"]
+                idx = vis_per_group.get(grp, 0)
+                w.set_striped(idx % 2 == 1)
+                vis_per_group[grp] = idx + 1
 
         for g_title, tab in self._group_tabs.items():
             on = (not query) and (g_title == self._active_group)
@@ -1102,8 +1425,10 @@ class NewSeedPageQt(QWidget):
                 it = self._start_tags_lay.takeAt(0)
                 w = it.widget()
                 if w is not None:
+                    w.hide()
+                    w.setParent(None)
                     w.deleteLater()
-            shown = list(items.items())[:8]
+            shown = list(items.items())[:24]
             for item_name, qty in shown:
                 label = f"{item_name} ×{qty}" if int(qty) > 1 else str(item_name)
                 chip = QPushButton(label + "  ×", self._start_tags_host)
@@ -1115,12 +1440,13 @@ class NewSeedPageQt(QWidget):
                 )
                 chip.clicked.connect(lambda _=False, n=item_name: self._remove_starting_item(n))
                 self._start_tags_lay.addWidget(chip)
-            if len(items) > 8:
-                more = QLabel(f"+{len(items) - 8} more", self._start_tags_host)
+            if len(items) > 24:
+                more = QLabel(f"+{len(items) - 24} more", self._start_tags_host)
                 more.setObjectName("SmallLabel")
                 self._start_tags_lay.addWidget(more)
-            self._start_tags_lay.addStretch(1)
+            self._start_tags_lay.invalidate()
             self._start_tags_host.setVisible(bool(items))
+            self._start_tags_host.updateGeometry()
         summary = ", ".join(
             f"{k} ×{v}" if int(v) > 1 else str(k) for k, v in items.items()
         )
@@ -1128,16 +1454,63 @@ class NewSeedPageQt(QWidget):
         preview_lbl.setVisible(not items)
 
     def _sync_key_rings_visibility(self) -> None:
-        if self._key_rings_container is None:
+        if self._key_rings_container is not None:
+            val = str(self._full_values.get("key_rings") or "").strip().lower()
+            self._key_rings_container.setVisible(val == "choose")
+        trials_rec = self._setting_rows.get("trials")
+        if trials_rec is not None:
+            gt_val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
+            query = self.setting_search.text().strip().casefold()
+            match = (not query) or (query in trials_rec["search"])
+            trials_rec["widget"].setVisible(match and gt_val == "set")
+
+    def _reconcile_dependent_options(self, changed_key: str = "") -> None:
+        """Keep paired constraints valid (e.g. 1 <= big_poe_first_count < big_poe_count <= 10)."""
+        if "big_poe_first_count" in self._full_values and "big_poe_count" in self._full_values:
+            c1 = self._full_values.get("big_poe_first_count")
+            c2 = self._full_values.get("big_poe_count")
+            if type(c1) is int and type(c2) is int and c2 <= c1:
+                if changed_key == "big_poe_first_count":
+                    new_c2 = min(10, c1 + 1)
+                    self._full_values["big_poe_count"] = new_c2
+                    self._sync_single_option_widget("big_poe_count", new_c2)
+                else:
+                    new_c1 = max(1, c2 - 1)
+                    self._full_values["big_poe_first_count"] = new_c1
+                    self._sync_single_option_widget("big_poe_first_count", new_c1)
+
+    def _sync_single_option_widget(self, name: str, val: Any) -> None:
+        entry = self._option_widgets.get(name)
+        if entry is None:
             return
-        val = str(self._full_values.get("key_rings") or "").strip().lower()
-        self._key_rings_container.setVisible(val == "choose")
+        kind, widget = entry
+        prev = self._updating
+        self._updating = True
+        try:
+            if kind == "int":
+                if str(val).lower() not in ("random", "randomized"):
+                    clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
+                    widget.setValue(clamped)
+            elif kind == "int_or_random":
+                target = "random" if str(val).lower() in ("random", "randomized") else int(val)
+                idx = widget.findData(target)
+                if idx >= 0:
+                    widget.setCurrentIndex(idx)
+            elif kind == "choice":
+                idx = widget.findData(val)
+                if idx >= 0:
+                    widget.setCurrentIndex(idx)
+        finally:
+            self._updating = prev
+
+    _set_widget_value = _sync_single_option_widget
 
     def _on_option_changed(self, name: str, value: Any) -> None:
         if self._updating:
             return
         self._full_values[name] = value
-        if name == "key_rings":
+        self._reconcile_dependent_options(changed_key=name)
+        if name in ("key_rings", "ganon_trials"):
             self._sync_key_rings_visibility()
         self._update_changes_and_presets()
 
@@ -1166,6 +1539,14 @@ class NewSeedPageQt(QWidget):
         if name in base:
             vals = dict(self._full_values)
             vals[name] = base[name]
+            if name in ("big_poe_first_count", "big_poe_count"):
+                c1 = vals.get("big_poe_first_count")
+                c2 = vals.get("big_poe_count")
+                if type(c1) is int and type(c2) is int and c2 <= c1:
+                    if name == "big_poe_first_count":
+                        vals["big_poe_count"] = min(10, c1 + 1)
+                    else:
+                        vals["big_poe_first_count"] = max(1, c2 - 1)
             self._apply_full_dict(vals)
 
     def _apply_full_dict(self, values: Dict[str, Any]) -> None:
@@ -1177,9 +1558,27 @@ class NewSeedPageQt(QWidget):
                 if kind == "bool":
                     widget.setChecked(bool(val))
                 elif kind == "int":
+                    if str(val).lower() in ("random", "randomized"):
+                        self._full_values[name] = "random"
+                        continue
                     clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
                     widget.setValue(clamped)
                     self._full_values[name] = clamped
+                elif kind == "int_or_random":
+                    if str(val).lower() in ("random", "randomized"):
+                        idx = widget.findData("random")
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                        self._full_values[name] = "random"
+                    else:
+                        opt = rando_options.BY_NAME.get(name)
+                        iv = int(val)
+                        if opt is not None:
+                            iv = max(int(opt.minimum), min(int(opt.maximum), iv))
+                        idx = widget.findData(iv)
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                        self._full_values[name] = iv
                 elif kind == "choice":
                     idx = widget.findData(val)
                     if idx >= 0:
@@ -1316,6 +1715,8 @@ class NewSeedPageQt(QWidget):
             child = self._seed_loadout_pills_lay.takeAt(0)
             w = child.widget()
             if w is not None:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
         loadouts = self._loadout_store.list_loadouts()
@@ -1323,7 +1724,7 @@ class NewSeedPageQt(QWidget):
             self._active_seed_loadout = ""
 
         names = sorted(loadouts.keys(), key=str.casefold)
-        for lname in names[:4]:
+        for lname in names[:12]:
             is_cur = (lname == self._active_seed_loadout)
             pdata = loadouts.get(lname) or {}
             mod_link = str(pdata.get("linked_mod_loadout") or "").strip()
@@ -1352,6 +1753,8 @@ class NewSeedPageQt(QWidget):
             empty_lbl = QLabel("(None saved yet)", self._seed_loadout_pills_host)
             empty_lbl.setObjectName("SmallLabel")
             self._seed_loadout_pills_lay.addWidget(empty_lbl)
+        self._seed_loadout_pills_lay.invalidate()
+        self._seed_loadout_pills_host.updateGeometry()
 
         self.btn_save_seed_loadout.setEnabled(bool(self._active_seed_loadout))
         if self._active_seed_loadout:
@@ -1556,6 +1959,9 @@ class NewSeedPageQt(QWidget):
             text = p.read_text(encoding="utf-8")
             if p.suffix.lower() in (".yaml", ".yml"):
                 vals, ignored = rando_options.from_ap_yaml(text)
+                of_val = extract_ap_yaml_open_forest(text)
+                if of_val is not None and "open_forest" in self._game_cbs:
+                    self._game_cbs["open_forest"].setChecked(of_val)
                 coerced, c_notes = coerce_full_options(vals)
                 self._active_seed_loadout = ""
                 self._apply_full_dict(coerced)
@@ -1608,7 +2014,9 @@ class NewSeedPageQt(QWidget):
         try:
             settings = self.build_settings()
             if p.suffix.lower() in (".yaml", ".yml"):
-                yaml_txt = rando_options.to_ap_yaml(
+                from oot_rando.archipelago.bridge import to_ap_yaml
+
+                yaml_txt = to_ap_yaml(
                     settings.full or rando_options.defaults(),
                     name=self.state.slot or "Player",
                     open_forest=settings.open_forest,

@@ -15,6 +15,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
 import zstandard as zstd
 from dataclasses import dataclass, field
@@ -24,9 +25,11 @@ import oead
 import restbl
 
 from oot_rando.midnas_devotion.core.config import (
+    ACTOR_PACK_EXTS,
     AppConfig,
     RSTB_REL,
     StandaloneMod,
+    UI_MERGE_EXTS,
     _is_within_dir,
     clean_subprocess_env,
 )
@@ -76,6 +79,15 @@ def detect_archive_ext(archive_path: str) -> str:
 
 def is_supported_archive_path(archive_path: str) -> bool:
     return bool(archive_path and os.path.isfile(archive_path) and detect_archive_ext(archive_path))
+
+
+def strip_archive_ext(archive_path: str) -> str:
+    """Return the filename stem of ``archive_path`` with compound ``.tar.*`` extensions stripped cleanly."""
+    base = os.path.basename(str(archive_path or "").strip())
+    ext = detect_archive_ext(base)
+    if ext and base.lower().endswith(ext):
+        return base[: -len(ext)]
+    return os.path.splitext(base)[0]
 
 
 def _remove_path(path: str) -> None:
@@ -163,14 +175,25 @@ class ArchiveHandle:
 
     def _open(self) -> None:
         if self.ext == ".zip":
-            self._zf = zipfile.ZipFile(self.path, "r")
-            for info in self._zf.infolist():
-                if info.is_dir():
-                    continue
-                norm = info.filename.replace("\\", "/").lstrip("/")
-                if norm:
-                    self._zip_map[norm] = info.filename
-            return
+            try:
+                self._zf = zipfile.ZipFile(self.path, "r")
+                for info in self._zf.infolist():
+                    if info.is_dir():
+                        continue
+                    norm = info.filename.replace("\\", "/").lstrip("/")
+                    if norm:
+                        self._zip_map[norm] = info.filename
+                return
+            except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, EOFError):
+                if self._zf is not None:
+                    try:
+                        self._zf.close()
+                    except Exception:
+                        pass
+                    self._zf = None
+                self._zip_map.clear()
+                self._fallback_extract_to_disk()
+                return
 
         if self.ext in TAR_COMPOUND_EXTS or self.ext in TAR_SINGLE_EXTS:
             self._tmpdir = tempfile.mkdtemp(prefix="midna_tar_")
@@ -274,6 +297,20 @@ class ArchiveHandle:
                 exe = _find_extractor_tool(tool, clean_path)
                 if exe:
                     _push(tool, exe, [exe, "x", "-y", f"-o{dst_dir}", self.path])
+        elif self.ext == ".zip":
+            bsdtar = _find_extractor_tool("bsdtar", clean_path)
+            if bsdtar:
+                _push("bsdtar", bsdtar, [bsdtar, "-xf", self.path, "-C", dst_dir])
+            for tool in ("7z", "7zz"):
+                exe = _find_extractor_tool(tool, clean_path)
+                if exe:
+                    _push(tool, exe, [exe, "x", "-y", f"-o{dst_dir}", self.path])
+            unzip_exe = _find_extractor_tool("unzip", clean_path)
+            if unzip_exe:
+                _push("unzip", unzip_exe, [unzip_exe, "-oq", self.path, "-d", dst_dir])
+            unrar = _find_extractor_tool("unrar", clean_path)
+            if unrar:
+                _push("unrar", unrar, [unrar, "x", "-y", "-o+", self.path, dst_dir + os.sep])
 
         win_tar = _find_windows_system_tar()
         if win_tar:
@@ -295,6 +332,20 @@ class ArchiveHandle:
 
         raise RuntimeError(f"Failed to extract {os.path.basename(self.path)}:\n" + "\n".join(errors))
 
+    def _fallback_extract_to_disk(self) -> None:
+        self._tmpdir = tempfile.mkdtemp(prefix="midna_zipfb_")
+        try:
+            self._extract_external(self._tmpdir)
+        except Exception:
+            self.close()
+            raise
+        self._disk_map.clear()
+        for root, _, files in os.walk(self._tmpdir):
+            for fn in files:
+                full = os.path.join(root, fn)
+                rel = os.path.relpath(full, self._tmpdir).replace(chr(92), "/")
+                self._disk_map[rel] = full
+
     def list_files(self) -> List[str]:
         """Return sorted POSIX ``/``-delimited file paths inside the archive."""
         if self._zf is not None:
@@ -304,9 +355,25 @@ class ArchiveHandle:
     def read_bytes(self, norm_path: str) -> bytes:
         """Read the raw bytes of a normalized entry path from the archive."""
         if self._zf is not None:
-            return self._zf.read(self._zip_map[norm_path])
-        with open(self._disk_map[norm_path], "rb") as f:
-            return f.read()
+            try:
+                return self._zf.read(self._zip_map[norm_path])
+            except (zlib.error, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError):
+                try:
+                    self._zf.close()
+                except Exception:
+                    pass
+                self._zf = None
+                self._zip_map.clear()
+                self._fallback_extract_to_disk()
+        if norm_path in self._disk_map:
+            with open(self._disk_map[norm_path], "rb") as f:
+                return f.read()
+        low = norm_path.lower()
+        for k, full in self._disk_map.items():
+            if k.lower() == low:
+                with open(full, "rb") as f:
+                    return f.read()
+        raise KeyError(norm_path)
 
     def close(self) -> None:
         """Close any open archive handle and remove temporary extraction directories."""
@@ -372,6 +439,22 @@ def list_archive_variants(archive: ArchiveHandle) -> Tuple[List[str], List[str]]
         if parts and parts[-1].lower() in ("mod.toml", "sites.toml"):
             exefs_variants.add("/".join(parts[:-1]))
     return sorted(variants or exefs_variants), sorted(set(exefs_hits))
+
+
+def is_character_archive_variant(archive: ArchiveHandle, variant_prefix: str) -> bool:
+    """Return True when ``variant_prefix`` contains playable character actor/model replacement files."""
+    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
+    prefix_low = romfs_prefix.lower()
+    for norm in archive.list_files():
+        if not norm.lower().startswith(prefix_low):
+            continue
+        rel_low = norm[len(romfs_prefix) :].replace("\\", "/").lower()
+        base = os.path.basename(rel_low)
+        if (rel_low.startswith("pack/actor/") or rel_low.startswith("model/")) and (
+            "player" in rel_low or base.startswith("link")
+        ):
+            return True
+    return False
 
 
 def _load_active_restbl(cfg: AppConfig, codecs: CodecBundle):
@@ -669,6 +752,15 @@ def inspect_archive(
                 )
                 report.verdict = "NEEDS_ATTENTION"
 
+    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
+    if hasattr(cfg, "ensure_base_romfs"):
+        arc_rels = [
+            norm[len(romfs_prefix) :]
+            for norm in archive.list_files()
+            if norm.lower().startswith(romfs_prefix.lower()) and norm[len(romfs_prefix) :]
+        ]
+        cfg.ensure_base_romfs(extra_rel_paths=arc_rels)
+
     if not cfg.is_configured:
         raise RuntimeError("Base game romfs/ folder is not configured yet. Click 'Configure Folders' first.")
     codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
@@ -708,7 +800,6 @@ def inspect_archive(
             existing_owners.setdefault(rel_norm, []).append(mod.name)
             existing_paths.setdefault(rel_norm, []).append((mod.name, cfg.resolve_mod_file_path(mod, rel_norm)))
 
-    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
     has_rstb_111 = False
     has_rstb_old = False
     has_overlap = False
@@ -763,8 +854,14 @@ def inspect_archive(
             flags: List[str] = []
             bars_auto_mergeable = False
             pack_auto_mergeable = False
+            mals_auto_mergeable = False
+            ui_auto_mergeable = False
             low_rel = rel.replace("\\", "/").lower()
-            if overlaps and (not decompress_err) and rel.endswith(BARS_EXTS) and os.path.isfile(van_p):
+            if overlaps and low_rel.startswith("mals/") and low_rel.endswith((".sarc.zs", ".sarc")):
+                mals_auto_mergeable = True
+            elif overlaps and low_rel.endswith(UI_MERGE_EXTS):
+                ui_auto_mergeable = True
+            elif overlaps and (not decompress_err) and rel.endswith(BARS_EXTS) and os.path.isfile(van_p):
                 try:
                     base_raw, _ = read_bars_raw(van_p, codecs)
                     cand_raw = dec_bytes if rel.endswith(".zs") else raw_bytes
@@ -781,7 +878,7 @@ def inspect_archive(
                 overlaps
                 and (not decompress_err)
                 and low_rel.startswith("pack/actor/")
-                and low_rel.endswith((".pack.zs", ".pack"))
+                and low_rel.endswith(ACTOR_PACK_EXTS)
                 and os.path.isfile(van_p)
             ):
                 try:
@@ -805,6 +902,10 @@ def inspect_archive(
                     flags.append("AUTO_MERGE_BARS")
                 elif pack_auto_mergeable:
                     flags.append("AUTO_MERGE_PACK")
+                elif mals_auto_mergeable:
+                    flags.append("AUTO_MERGE_MALS")
+                elif ui_auto_mergeable:
+                    flags.append("AUTO_MERGE_UI")
                 else:
                     flags.append("OVERLAP")
                     has_overlap = True
@@ -868,12 +969,20 @@ def run_advanced_checks(
     if report.advanced_ran:
         return report
 
+    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
+    if hasattr(cfg, "ensure_base_romfs"):
+        arc_rels = [
+            norm[len(romfs_prefix) :]
+            for norm in archive.list_files()
+            if norm.lower().startswith(romfs_prefix.lower()) and norm[len(romfs_prefix) :]
+        ]
+        cfg.ensure_base_romfs(extra_rel_paths=arc_rels)
+
     if not cfg.is_configured:
         raise RuntimeError("Base game romfs/ folder is not configured yet. Click 'Configure Folders' first.")
     codecs = cfg.get_codecs() or CodecBundle(cfg.romfs_dir)
     t_active = _load_active_restbl(cfg, codecs)
     t_van = _load_vanilla_restbl(cfg, codecs)
-    romfs_prefix = f"{variant_prefix}/romfs/" if variant_prefix else "romfs/"
 
     archive_rel_map: Dict[str, str] = {}
     bundled_rstb_entry: Optional[str] = None

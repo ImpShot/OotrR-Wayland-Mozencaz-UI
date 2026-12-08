@@ -188,7 +188,9 @@ class TestLiveOverlayAndSaveCardSync(unittest.TestCase):
             self.assertEqual(card["rupees"], 116)
             self.assertEqual(card["skulltulas"], 6)
             self.assertEqual(card["hearts"], 4)
-            echo_cells = [c for row in card["items"] for c in row if c["item"] == "Stone of Agony"]
+            # Echo Gem lives exclusively in card["upgrades"] (no duplicate in base card["items"])
+            self.assertFalse(any(c["item"] == "Stone of Agony" for row in card["items"] for c in row))
+            echo_cells = [c for c in card["upgrades"] if c["item"] == "Stone of Agony"]
             self.assertTrue(echo_cells and echo_cells[0]["state"] == "owned")
 
     @mock.patch("oot_rando.parties.running_game", return_value=None)
