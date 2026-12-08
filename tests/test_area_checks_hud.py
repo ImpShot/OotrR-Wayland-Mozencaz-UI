@@ -288,6 +288,19 @@ class AreaChecksHudTests(unittest.TestCase):
         )
         self.assertEqual(area_hf_arch, "Hyrule Field")
 
+        # Wooden sign outside the Lon Lon Ranch north gate (HF_talon_house_sign_1) stays in Hyrule Field.
+        area_outside_llr_sign, _ = auto_tracker.resolve_current_area(
+            {auto_tracker.CURRENT_BANC_STR_HASH: "HyruleField_Child"},
+            vectors_map={auto_tracker.PLAYER_CURRENT_POS_VEC_HASH: (-56.621, 149.728, 181.382)},
+        )
+        self.assertEqual(area_outside_llr_sign, "Hyrule Field")
+
+        area_inside_llr, _ = auto_tracker.resolve_current_area(
+            {auto_tracker.CURRENT_BANC_STR_HASH: "HyruleField_Child"},
+            vectors_map={auto_tracker.PLAYER_CURRENT_POS_VEC_HASH: (-55.7, 150.7, 192.5)},
+        )
+        self.assertEqual(area_inside_llr, "Lon Lon Ranch")
+
         area_tot, _ = auto_tracker.resolve_current_area(
             {auto_tracker.CURRENT_BANC_STR_HASH: "Market_Adult"},
             vectors_map={auto_tracker.PLAYER_CURRENT_POS_VEC_HASH: (127.71, 104.87, -32.82)},
