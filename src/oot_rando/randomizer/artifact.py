@@ -4,7 +4,7 @@ import json
 from pathlib import Path, PurePosixPath
 
 from oot_rando.patching.randomize_kokiri import BUILD, RESTBL, TITLE
-from oot_rando.randomizer.randomizer_core import Settings, settings_identity
+from oot_rando.randomizer.randomizer_core import PATCH_REVISION, Settings, settings_identity
 from oot_rando.versions import is_newer
 from oot_rando.versions import version_key
 
@@ -78,6 +78,11 @@ def read_artifact(directory):
                                              sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     else:
         identity = settings_identity(settings, *version)
+        from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION
+        if manifest.get('seed_id') != identity and version[0] != GENERATOR_VERSION:
+            identity = hashlib.sha256(json.dumps({'generator': version[0], 'adapter': version[1],
+                                                  'settings': manifest['settings']}, ensure_ascii=False,
+                                                 sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     if manifest.get('seed_id') != identity:
         raise ValueError('Seed identity does not match its settings.')
     files = manifest.get('files')
@@ -113,27 +118,46 @@ def read_artifact(directory):
     return manifest, checks
 
 
-def regeneration_settings(manifest, current_version=None):
+MIN_REGENERATION_VERSION = '0.8.5'
+
+
+def regeneration_settings(manifest, current_version=None, current_patch_revision=None):
     """Settings to generate an accepted seed again with this version of the application, or None.
 
     ``manifest`` must come from :func:`read_artifact`, which refuses the seeds this version no
-    longer supports. Offered when the seed was made by an older version of the application
-    (``app_version`` of its manifest; seeds made before 0.7.3 do not record it): a seed made
-    by this version, or by a newer one, needs no regeneration. The settings (seed name, full
-    options, categories, Archipelago patch...) are read back unchanged, so the regenerated
-    seed keeps its name and settings."""
+    longer supports. Seeds made prior to ``MIN_REGENERATION_VERSION`` (0.8.5), including seeds
+    that do not record ``app_version``, are never offered for regeneration. Offered when a
+    0.8.5+ seed was made by an older version of the application or by an older ``patch_revision``
+    of the current version. The settings are read back unchanged, so the regenerated seed keeps
+    its name and settings."""
+    from oot_rando import __version__ as app_version
     if current_version is None:
-        from oot_rando import __version__ as current_version
+        current_version = app_version
+    if current_patch_revision is None:
+        current_patch_revision = PATCH_REVISION
     if not isinstance(manifest, dict):
         return None
     made_by = manifest.get('app_version')
-    if made_by is not None and (version_key(str(made_by)) is None or not is_newer(current_version, str(made_by))):
+    if made_by is None:
         return None
+    made_str = str(made_by)
+    if version_key(made_str) is None:
+        return None
+    if is_newer(MIN_REGENERATION_VERSION, made_str):
+        return None
+    if is_newer(made_str, current_version):
+        return None
+    if not is_newer(current_version, made_str):
+        try:
+            seed_rev = int(manifest.get('patch_revision') or 0)
+        except (TypeError, ValueError):
+            seed_rev = 0
+        if seed_rev >= int(current_patch_revision):
+            return None
     try:
         return Settings.from_dict(manifest['settings']).validate_supported()
     except (KeyError, TypeError, ValueError):
         return None
-
 
 def installed_regeneration(directory, current_version=None):
     """Settings to regenerate the seed installed in ``directory``, or None when it is up to

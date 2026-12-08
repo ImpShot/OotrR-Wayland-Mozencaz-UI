@@ -1,3 +1,4 @@
+import sys
 """Turbo A and skipping with X, by key presses sent to the game (nothing in the game changes).
 
 Turbo A: hold A, A is pressed repeatedly (dialogues scroll fast). A short press stays
@@ -373,7 +374,7 @@ class TurboA:
         player = self._saved()
         try:
             text = self.ini.read_text(encoding='utf-8', errors='replace')
-            if player and is_remapped(text):
+            if player and (is_remapped(text) or _is_linux_remapped(text)):
                 self.ini.write_text(set_ini_lines(text, player), encoding='utf-8')
         except OSError:
             pass
@@ -382,6 +383,12 @@ class TurboA:
     def game_is_running(self):
         if self.game_running is not None:
             return self.game_running()
+        if sys.platform.startswith("linux"):
+            try:
+                from oot_rando.tracker.live_memory import linux_game_port_pids
+                return bool(linux_game_port_pids(own=os.getpid()))
+            except Exception:
+                return False
         if os.name != 'nt':
             return False
         import subprocess
@@ -473,8 +480,10 @@ class TurboA:
 
     # ------------------------------------------------------------ loop
     def start(self):
+        if sys.platform.startswith("linux"):
+            return self._start_linux()
         if os.name != 'nt':
-            self.status = 'Turbo A: Windows only'
+            self.status = 'Turbo A: Windows and Linux only'
             return False
         if self.running:
             return True
@@ -564,3 +573,482 @@ def read_binds(hookshot_root):
     except OSError:
         text = ''
     return parse_binds(text)
+
+
+# --- Linux uinput + evdev backend ---
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+import struct
+
+_EV_SYN = 0x00
+_EV_KEY = 0x01
+_EV_ABS = 0x03
+_SYN_REPORT = 0x00
+
+_UI_SET_EVBIT = 0x40045564
+_UI_SET_KEYBIT = 0x40045565
+_UI_DEV_SETUP = 0x405C5503
+_UI_DEV_CREATE = 0x5501
+_UI_DEV_DESTROY = 0x5502
+
+_LINUX_TURBO_CANDIDATES = (
+    (48, 11),   # VK_0 -> KEY_0
+    (57, 10),   # VK_9 -> KEY_9
+    (56, 9),    # VK_8 -> KEY_8
+    (55, 8),    # VK_7 -> KEY_7
+)
+
+_VK_TO_EVKEY = {
+    0x09: 15, 0x0D: 28, 0x10: 42, 0x11: 29, 0x12: 56, 0x1B: 1, 0x20: 57,
+    48: 11, 49: 2, 50: 3, 51: 4, 52: 5, 53: 6, 54: 7, 55: 8, 56: 9, 57: 10,
+    65: 30, 66: 48, 67: 46, 68: 32, 69: 18, 70: 33, 71: 34, 72: 35, 73: 23,
+    74: 36, 75: 37, 76: 38, 77: 50, 78: 49, 79: 24, 80: 25, 81: 16, 82: 19,
+    83: 31, 84: 20, 85: 22, 86: 47, 87: 17, 88: 45, 89: 21, 90: 44,
+    0x87: 194,
+}
+
+_PAD_TO_EVBTN = {
+    0: 0x130,   # SOUTH
+    1: 0x131,   # EAST
+    2: 0x134,   # WEST
+    3: 0x133,   # NORTH
+    4: 0x13A,   # BACK / SELECT
+    6: 0x13B,   # START
+    7: 0x13D,   # THUMBL
+    8: 0x13E,   # THUMBR
+    9: 0x136,   # TL
+    10: 0x137,  # TR
+    11: 0x220,  # DPAD_UP
+    12: 0x221,  # DPAD_DOWN
+    13: 0x222,  # DPAD_LEFT
+    14: 0x223,  # DPAD_RIGHT
+}
+
+
+def _is_linux_remapped(text):
+    binds = parse_binds(text)
+    if binds["pad_a"] is not None:
+        return False
+    cand_vks = {vk for vk, _ev in _LINUX_TURBO_CANDIDATES}
+    k0, k1 = binds["key_a"]
+    return k0 in cand_vks or k1 in cand_vks
+
+
+def _eviocgbit(ev_type, length):
+    return 0x80004520 | ((length & 0x1FFF) << 16) | (ev_type & 0xFF)
+
+
+def _eviocgabs(axis):
+    return 0x80184540 + (axis & 0x3F)
+
+
+def _eviocgname(length):
+    return 0x80004506 | ((length & 0x1FFF) << 16)
+
+
+def _test_bit(buf, bit):
+    idx = bit >> 3
+    return idx < len(buf) and bool(buf[idx] & (1 << (bit & 7)))
+
+
+class _LinuxInputHub:
+    EVENT_STRUCT = struct.Struct("<qqHHi")
+    UINPUT_NAME = b"OoT-Randomizer-TurboA"
+
+    def __init__(self):
+        self.uinput_fd = None
+        self.devices = {}
+        self.last_scan = 0.0
+
+    def open_uinput(self, keycodes):
+        fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            fcntl.ioctl(fd, _UI_SET_EVBIT, _EV_KEY)
+            for code in set(keycodes):
+                if code > 0:
+                    fcntl.ioctl(fd, _UI_SET_KEYBIT, int(code))
+            name_padded = self.UINPUT_NAME.ljust(80, bytes([0]))[:80]
+            setup_pkt = struct.pack("<HHHH80sI", 0x03, 0x1209, 0x5472, 1, name_padded, 0)
+            fcntl.ioctl(fd, _UI_DEV_SETUP, setup_pkt)
+            fcntl.ioctl(fd, _UI_DEV_CREATE)
+            self.uinput_fd = fd
+        except Exception:
+            os.close(fd)
+            raise
+
+    def send_evkey(self, ev_code, down):
+        if self.uinput_fd is None or not ev_code:
+            return
+        try:
+            pkt = (
+                self.EVENT_STRUCT.pack(0, 0, _EV_KEY, int(ev_code), 1 if down else 0)
+                + self.EVENT_STRUCT.pack(0, 0, _EV_SYN, _SYN_REPORT, 0)
+            )
+            os.write(self.uinput_fd, pkt)
+        except OSError:
+            pass
+
+    def scan_devices(self):
+        dev_dir = Path("/dev/input")
+        if not dev_dir.is_dir():
+            return False, False
+        seen = set()
+        for ev_path in sorted(dev_dir.glob("event*")):
+            p_str = str(ev_path)
+            seen.add(p_str)
+            if p_str in self.devices:
+                continue
+            if not os.access(ev_path, os.R_OK):
+                continue
+            try:
+                fd = os.open(p_str, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                continue
+            try:
+                raw_name = fcntl.ioctl(fd, _eviocgname(128), bytes(128))
+                dev_name = raw_name.split(bytes([0]), 1)[0].decode("utf-8", errors="ignore")
+                if dev_name == "OoT-Randomizer-TurboA" or "ydotoold" in dev_name.lower():
+                    os.close(fd)
+                    continue
+                key_bits = bytearray(96)
+                try:
+                    fcntl.ioctl(fd, _eviocgbit(_EV_KEY, 96), key_bits)
+                except OSError:
+                    pass
+                abs_bits = bytearray(8)
+                try:
+                    fcntl.ioctl(fd, _eviocgbit(_EV_ABS, 8), abs_bits)
+                except OSError:
+                    pass
+                is_pad = _test_bit(key_bits, 0x130) or _test_bit(key_bits, 0x131)
+                is_kbd = _test_bit(key_bits, 18) and _test_bit(key_bits, 57) and _test_bit(key_bits, 30)
+                if not is_pad and not is_kbd:
+                    os.close(fd)
+                    continue
+                abs_bounds = {}
+                if is_pad:
+                    for ax in (0x00, 0x01, 0x02, 0x05, 0x09, 0x0A, 0x10, 0x11):
+                        if _test_bit(abs_bits, ax):
+                            try:
+                                raw_abs = fcntl.ioctl(fd, _eviocgabs(ax), bytes(24))
+                                val, mn, mx, _fz, _fl, _rs = struct.unpack("<iiiiii", raw_abs)
+                                abs_bounds[ax] = (mn, mx, val)
+                            except OSError:
+                                pass
+                self.devices[p_str] = {
+                    "fd": fd,
+                    "is_pad": is_pad,
+                    "is_kbd": is_kbd,
+                    "keys": set(),
+                    "abs": {ax: b[2] for ax, b in abs_bounds.items()},
+                    "bounds": {ax: (b[0], b[1]) for ax, b in abs_bounds.items()},
+                }
+            except Exception:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+        for dead in [p for p in self.devices if p not in seen]:
+            self._close_dev(dead)
+        return self.capabilities()
+
+    def capabilities(self):
+        has_pad = any(d["is_pad"] for d in self.devices.values())
+        has_kbd = any(d["is_kbd"] for d in self.devices.values())
+        return has_pad, has_kbd
+
+    def _close_dev(self, key):
+        info = self.devices.pop(key, None)
+        if info is not None:
+            try:
+                os.close(info["fd"])
+            except OSError:
+                pass
+
+    def poll_events(self):
+        sz = self.EVENT_STRUCT.size
+        for key in list(self.devices.keys()):
+            info = self.devices.get(key)
+            if info is None:
+                continue
+            fd = info["fd"]
+            while True:
+                try:
+                    buf = os.read(fd, sz * 64)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    self._close_dev(key)
+                    break
+                if not buf:
+                    break
+                n = len(buf) // sz
+                for i in range(n):
+                    _s, _u, ev_t, code, val = self.EVENT_STRUCT.unpack_from(buf, i * sz)
+                    if ev_t == _EV_KEY:
+                        if val:
+                            info["keys"].add(code)
+                        else:
+                            info["keys"].discard(code)
+                    elif ev_t == _EV_ABS:
+                        info["abs"][code] = val
+
+    def _norm_stick(self, info, ax):
+        if ax not in info["abs"] or ax not in info["bounds"]:
+            return 0
+        mn, mx = info["bounds"][ax]
+        if mx <= mn:
+            return 0
+        mid = (mn + mx) / 2.0
+        half = (mx - mn) / 2.0
+        return int(round(((info["abs"][ax] - mid) / half) * 32767.0))
+
+    def _norm_trig(self, info, axes):
+        best = 0
+        for ax in axes:
+            if ax in info["abs"] and ax in info["bounds"]:
+                mn, mx = info["bounds"][ax]
+                if mx > mn:
+                    v = int(round(((info["abs"][ax] - mn) / float(mx - mn)) * 255.0))
+                    if v > best:
+                        best = v
+        return best
+
+    def pad_held(self, pad_code):
+        if pad_code is None:
+            return False
+        ev_btn = _PAD_TO_EVBTN.get(pad_code)
+        for info in self.devices.values():
+            if not info["is_pad"]:
+                continue
+            if ev_btn and ev_btn in info["keys"]:
+                return True
+            if pad_code == PAD_LTRIGGER and (0x138 in info["keys"] or self._norm_trig(info, (0x02, 0x0A)) > 64):
+                return True
+            if pad_code == PAD_RTRIGGER and (0x139 in info["keys"] or self._norm_trig(info, (0x05, 0x09)) > 64):
+                return True
+            if pad_code == 11 and info["abs"].get(0x11, 0) < 0:
+                return True
+            if pad_code == 12 and info["abs"].get(0x11, 0) > 0:
+                return True
+            if pad_code == 13 and info["abs"].get(0x10, 0) < 0:
+                return True
+            if pad_code == 14 and info["abs"].get(0x10, 0) > 0:
+                return True
+        return False
+
+    def stick_moved(self):
+        for info in self.devices.values():
+            if not info["is_pad"]:
+                continue
+            if abs(self._norm_stick(info, 0x00)) > STICK_DEAD or abs(self._norm_stick(info, 0x01)) > STICK_DEAD:
+                return True
+        return False
+
+    def key_held(self, vks):
+        ev_targets = {_VK_TO_EVKEY.get(vk) for vk in vks if vk and _VK_TO_EVKEY.get(vk)}
+        if not ev_targets:
+            return False
+        for info in self.devices.values():
+            if info["is_kbd"] and (info["keys"] & ev_targets):
+                return True
+        return False
+
+    def close(self):
+        for key in list(self.devices.keys()):
+            self._close_dev(key)
+        if self.uinput_fd is not None:
+            try:
+                fcntl.ioctl(self.uinput_fd, _UI_DEV_DESTROY)
+            except OSError:
+                pass
+            try:
+                os.close(self.uinput_fd)
+            except OSError:
+                pass
+            self.uinput_fd = None
+
+
+def _turbo_start_linux(self):
+    if self.running:
+        return True
+    if not is_port_folder(self.root) and not self.ini.exists():
+        self.status = "Turbo A: game folder not found (Hookshot / Longshot)"
+        return False
+    if not os.access("/dev/uinput", os.W_OK):
+        self.status = "Turbo A: /dev/uinput is not writable"
+        return False
+
+    # Heal any leftover remap from an unclean exit before inspecting binds
+    try:
+        cur_txt = self.ini.read_text(encoding="utf-8", errors="replace") if self.ini.is_file() else ""
+        saved_prev = self._saved()
+        if saved_prev and (is_remapped(cur_txt) or _is_linux_remapped(cur_txt)):
+            self.ini.write_text(set_ini_lines(cur_txt, saved_prev), encoding="utf-8")
+    except OSError:
+        pass
+
+    binds = read_binds(self.root)
+    used_vks = set()
+    for k, v in binds.items():
+        if k.startswith("key_") and isinstance(v, tuple):
+            used_vks.update(v)
+    chosen_vk, chosen_ev = 48, 11
+    for vk_cand, ev_cand in _LINUX_TURBO_CANDIDATES:
+        if vk_cand not in used_vks:
+            chosen_vk, chosen_ev = vk_cand, ev_cand
+            break
+
+    plus_vk = binds["key_plus"][0] or binds["key_plus"][1] or 0x09
+    plus_ev = _VK_TO_EVKEY.get(plus_vk, 15)
+
+    hub = _LinuxInputHub()
+    try:
+        hub.open_uinput([chosen_ev, plus_ev])
+    except Exception as exc:
+        hub.close()
+        self.status = "Turbo A: uinput setup failed (" + str(exc) + ")"
+        return False
+
+    self._linux_hub = hub
+    self._linux_vk = chosen_vk
+    self._linux_ev = chosen_ev
+    self._linux_plus_ev = plus_ev
+    self.binds = binds
+    self.plus = plus_vk
+
+    if not getattr(self, "_restore_at_exit", False):
+        import atexit
+        atexit.register(self.restore)
+        self._restore_at_exit = True
+
+    if self.playing is None:
+        from oot_rando.tracker.live_memory import LiveEventState
+        self.playing = LiveEventState().playing
+    self.gate = EventGate(self.playing)
+    self.running = True
+
+    has_pad, has_kbd = hub.scan_devices()
+    if has_pad or has_kbd:
+        self._apply_linux_remap(has_kbd)
+    else:
+        self.status = (
+            ("Turbo A waiting for controller" if self.enabled else "Turbo A off")
+            + " (plug in a gamepad, or grant /dev/input keyboard read access)"
+        )
+
+    self.thread = threading.Thread(target=self._run_linux, daemon=True)
+    self.thread.start()
+    return True
+
+
+def _turbo_apply_linux_remap(self, has_kbd):
+    running_before = self.game_is_running()
+    try:
+        text = self.ini.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    saved = self._saved()
+    if is_remapped(text) or _is_linux_remapped(text):
+        player_lines = dict(saved) if saved else ini_a(DEFAULTS)
+    else:
+        player_lines = ini_a(parse_binds(text))
+    player_parsed = parse_binds(chr(10).join(f"{k}={v}" for k, v in player_lines.items()))
+    k1 = player_parsed["key_a"][0] or ord("E")
+    target_key_a = f"{self._linux_vk},0" if has_kbd else f"{k1},{self._linux_vk}"
+    new_text = set_ini_lines(text, {"pad_a": "-1", "key_a": target_key_a})
+    try:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        self.state_path.write_text(json.dumps(player_lines), encoding="utf-8")
+        if new_text != text:
+            self.ini.write_text(new_text, encoding="utf-8")
+    except OSError as exc:
+        self.status = "Turbo A: cannot write " + self.ini.name + " (" + str(exc) + ")"
+        return False
+    self.player = player_parsed
+    self.remapped = True
+    self.status = (
+        ("Turbo A on: hold A in a dialogue (events only)" if self.enabled else "Turbo A off")
+        + "; press X to skip a cutscene"
+        + (" (restart the game for turbo A)" if running_before else "")
+    )
+    return True
+
+
+def _turbo_linux_game_active(self):
+    if not self.game_is_running():
+        return False
+    if getattr(self, "ui_window_active", False):
+        return False
+    return True
+
+
+def _turbo_run_linux(self):
+    hub = self._linux_hub
+    turbo, skip = ATurbo(), SkipWithX()
+    a_down = plus_down = False
+    front_checked, front = 0.0, False
+    scan_checked = time.monotonic()
+    move_keys = tuple(vk for n in MOVE_KEYS for vk in self.binds[n])
+    try:
+        while self.running:
+            now = time.monotonic()
+            if now - scan_checked > 1.5:
+                scan_checked = now
+                has_pad, has_kbd = hub.scan_devices()
+                if (has_pad or has_kbd) and not self.remapped:
+                    self._apply_linux_remap(has_kbd)
+                elif not has_pad and not has_kbd and self.remapped and not self.game_is_running():
+                    self.restore()
+                    self.status = "Turbo A waiting for controller"
+
+            if not self.remapped:
+                time.sleep(0.1)
+                continue
+
+            if now - front_checked > 0.25:
+                front, front_checked = self._linux_game_active(), now
+
+            hub.poll_events()
+            player_keys = self.player["key_a"]
+            a = front and (hub.pad_held(self.player["pad_a"]) or hub.key_held(player_keys))
+            stick = front and (hub.stick_moved() or hub.key_held(move_keys))
+            x = front and (hub.pad_held(self.binds["pad_x"]) or hub.key_held(self.binds["key_x"]))
+            y = front and (hub.pad_held(self.binds["pad_y"]) or hub.key_held(self.binds["key_y"]))
+
+            event = self.gate.open(now) if a or skip.needs_event(x, now) else False
+            want_a = turbo.step(a, stick, now, event, enabled=self.enabled)
+            want_plus = bool(self._linux_plus_ev) and skip.step(x, a or y, event, now, y=y)
+
+            if want_a != a_down:
+                hub.send_evkey(self._linux_ev, want_a)
+                a_down = want_a
+                self.presses += int(want_a)
+            if want_plus != plus_down:
+                hub.send_evkey(self._linux_plus_ev, want_plus)
+                plus_down = want_plus
+
+            while skip.finished:
+                record = skip.finished.pop(0)
+                if record["events"] != {False}:
+                    self._log(describe_skip(record))
+            while turbo.finished:
+                hold = turbo.finished.pop(0)
+                if hold["end"] - hold["start"] >= HOLD_DELAY_S:
+                    self._log(describe_hold(hold))
+            time.sleep(self.poll)
+    finally:
+        if a_down:
+            hub.send_evkey(self._linux_ev, False)
+        if plus_down:
+            hub.send_evkey(self._linux_plus_ev, False)
+        hub.close()
+
+
+TurboA._start_linux = _turbo_start_linux
+TurboA._apply_linux_remap = _turbo_apply_linux_remap
+TurboA._linux_game_active = _turbo_linux_game_active
+TurboA._run_linux = _turbo_run_linux

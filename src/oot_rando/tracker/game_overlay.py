@@ -10,7 +10,10 @@ overlay_model() is pure (testable anywhere); GameHud is Windows-only.
 import ctypes
 import json
 import os
-import tkinter as tk
+try:
+    import tkinter as tk
+except ImportError:
+    tk = None
 from pathlib import Path
 from oot_rando.paths import resource, state_dir
 
@@ -26,12 +29,12 @@ GRID = [
      ('Bomb Bag', 'Bo', 'Bomb Bag', 3, ITEMS), ('Progressive Hookshot', 'Hk', 'Hookshot', 2, ITEMS),
      ('Boomerang', 'Bm', 'Boomerang', 1, ITEMS), ('Megaton Hammer', 'MH', 'Megaton Hammer', 1, ITEMS),
      ('Lens of Truth', 'LT', 'Lens of Truth', 1, ITEMS), ('Ocarina', 'Oc', 'Ocarina', 2, ITEMS),
-     ('Bottle', 'Bt', 'Bottle', 1, ITEMS)],
+     ('Bottle', 'Bt', 'Bottle', 5, ITEMS)],
     [('Magic Meter', 'Mg', 'Magic', 2, MAGIC), ('Dins Fire', 'Din', 'Din\'s Fire', 1, MAGIC),
      ('Farores Wind', 'Far', 'Farore\'s Wind', 1, MAGIC), ('Nayrus Love', 'Nay', 'Nayru\'s Love', 1, MAGIC),
      ('Fire Arrows', 'FA', 'Fire Arrows', 1, MAGIC), ('Ice Arrows', 'IA', 'Ice Arrows', 1, MAGIC),
      ('Light Arrows', 'LA', 'Light Arrows', 1, MAGIC), ('Zeldas Letter', 'ZL', 'Zelda\'s Letter', 1, ITEMS),
-     ('Stone of Agony', 'SA', 'Stone of Agony', 1, ITEMS)],
+     ('Stone of Agony', 'SA', 'Echo Gem', 1, ITEMS)],
     [('Kokiri Emerald', 'KE', 'Kokiri Emerald', 1, '#3c9a5c'), ('Goron Ruby', 'GR', 'Goron Ruby', 1, '#b8463c'),
      ('Zora Sapphire', 'ZS', 'Zora Sapphire', 1, '#3c6fb8'), ('Forest Medallion', 'Fo', 'Forest Medallion', 1, '#3c8f4a'),
      ('Fire Medallion', 'Fi', 'Fire Medallion', 1, '#b8553a'), ('Water Medallion', 'Wa', 'Water Medallion', 1, '#3a74b8'),
@@ -60,10 +63,24 @@ ICONS = {
     'Stone of Agony': ['Item_AgonyStone'],
 }
 # Dungeon keys row: one cell per dungeon (tracker label -> abbreviation).
-KEY_ABBR = {'Forest Temple': 'Fo', 'Fire Temple': 'Fi', 'Water Temple': 'Wa', 'Shadow Temple': 'Sh',
-            'Spirit Temple': 'Sp', 'Bottom of the Well': 'BW', 'Gerudo Training Ground': 'GTG',
+KEY_ABBR = {'Forest Temple': 'FO', 'Fire Temple': 'FI', 'Water Temple': 'WA', 'Shadow Temple': 'SH',
+            'Spirit Temple': 'SP', 'Bottom of the Well': 'BW', 'Gerudo Training Ground': 'GTG',
             "Ganon's Castle": 'GC'}
 BOSS_KEY_ICON = 'Item_Dungeon_BossKey'
+SONG_ROWS = [
+    [('Zeldas Lullaby', 'ZL', 'Song_Lullaby', '#d8c448'),
+     ('Eponas Song', 'Ep', 'Song_Epona', '#d67b38'),
+     ('Sarias Song', 'Sa', 'Song_Saria', '#46b34f'),
+     ('Suns Song', 'Su', 'Song_Sun', '#e0a938'),
+     ('Song of Time', 'SoT', 'Song_Time', '#5ca8d6'),
+     ('Song of Storms', 'SoS', 'Song_Storms', '#8e9aa6')],
+    [('Minuet of Forest', 'Min', 'Song_Minuet', '#46b34f'),
+     ('Bolero of Fire', 'Bol', 'Song_Bolero', '#d45538'),
+     ('Serenade of Water', 'Ser', 'Song_Serenade', '#3b7ed6'),
+     ('Requiem of Spirit', 'Req', 'Song_Requiem', '#d99436'),
+     ('Nocturne of Shadow', 'Noc', 'Song_Nocturne', '#8c56c4'),
+     ('Prelude of Light', 'Pre', 'Song_Prelude', '#d8c448')],
+]
 SHAPES = {'Kokiri Emerald': 'stone', 'Goron Ruby': 'stone', 'Zora Sapphire': 'stone'}   # others in row 4: medallions
 ICON_SIZE = 128   # cached PNG size; scaled down per cell
 
@@ -79,7 +96,7 @@ def all_icon_names():
     return sorted({name for names in ICONS.values() for name in names} | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
 
 
-def overlay_model(inventory, readable, tracked, checks, states, keys=()):
+def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
     """Everything the HUD draws, from the tracker's observations only.
 
     inventory: {item: level} observed in the save; readable: items whose flag the save holds;
@@ -106,10 +123,22 @@ def overlay_model(inventory, readable, tracked, checks, states, keys=()):
     souls = sorted(item for item in tracked if item.startswith('Soul ('))
     soul_count = (sum(1 for item in souls if inventory.get(item)), len(souls)) if souls else None
     done = sum(1 for check in checks if states.get(check['id'], {}).get('completed'))
+    def _song_owned(name):
+        if inventory.get(name, 0):
+            return True
+        alt = name.replace('s ', chr(39) + 's ')
+        return bool(inventory.get(alt, 0))
+
+    songs = [
+        [{'item': item, 'abbr': abbr, 'icon': icon, 'colour': colour, 'owned': _song_owned(item)}
+         for item, abbr, icon, colour in srow]
+        for srow in SONG_ROWS
+    ]
     key_cells = [{'dungeon': dungeon, 'abbr': KEY_ABBR.get(dungeon, dungeon[:2]), 'small': small, 'boss': boss,
                   'complete': (small is None or small[0] >= small[1]) and boss is not False}
                  for dungeon, small, boss in keys or ()]
-    return {'cells': cells, 'keys': key_cells, 'souls': soul_count, 'done': done, 'total': len(checks)}
+    hearts_val = max(3, int(inventory.get('Hearts') or (3 + int(inventory.get('Heart Container', 0)) + int(inventory.get('Piece of Heart', 0)) // 4)))
+    return {'cells': cells, 'songs': songs, 'keys': key_cells, 'souls': soul_count, 'hearts': hearts_val, 'done': done, 'total': len(checks)}
 
 
 # ---------------------------------------------------------------- Windows window
@@ -571,3 +600,53 @@ if __name__ == '__main__':
     hud.toggle()
     tk.Label(app, textvariable=tk.StringVar(value='Overlay demo: close this window to quit.')).pack(padx=20, pady=20)
     app.mainloop()
+
+def overlay_model(counts, readable, tracked, checks, states, keys=None):
+    norm_counts = dict(counts or {})
+    if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
+        norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
+    if norm_counts.get("Goggles of Truth") and not norm_counts.get("Lens of Truth"):
+        norm_counts["Lens of Truth"] = norm_counts["Goggles of Truth"]
+    counts = norm_counts
+    model = _raw_overlay_model(counts, readable, tracked, checks, states, keys) if keys is not None else _raw_overlay_model(counts, readable, tracked, checks, states)
+    b_cnt = max(0, min(5, int((counts or {}).get("Bottle", 0) or 0)))
+    if isinstance(model, dict):
+        model["bottle_count"] = b_cnt
+        model["skulltulas"] = max(0, int((counts or {}).get("Gold Skulltula Token", 0) or 0))
+        model["rupees"] = max(0, int((counts or {}).get("Rupees", (counts or {}).get("Rupee", 0)) or 0))
+        if "Heart Pieces" in (counts or {}):
+            hp_val = max(0, int((counts or {}).get("Heart Pieces", 0) or 0)) % 4
+        else:
+            hp_val = max(0, int((counts or {}).get("Piece of Heart", 0) or 0)) % 4
+        model["heart_pieces"] = hp_val
+        bottle_icons = set(ICONS.get("Bottle", ("Item_Bottle",))) if "ICONS" in globals() else {"Item_Bottle"}
+        for val in model.values():
+            if not isinstance(val, list):
+                continue
+            rows = val if (val and isinstance(val[0], list)) else [val]
+            for row in rows:
+                if not isinstance(row, list):
+                    continue
+                for cell in row:
+                    if not isinstance(cell, dict):
+                        continue
+                    is_btl = (
+                        cell.get("item") == "Bottle"
+                        or cell.get("name") == "Bottle"
+                        or cell.get("label") in ("Bottle", "Btl")
+                        or cell.get("icon") in bottle_icons
+                    )
+                    if is_btl:
+                        cell["bottle_count"] = b_cnt
+                        if "level" in cell:
+                            cell["level"] = b_cnt
+                        if "count" in cell and b_cnt > 0:
+                            cell["count"] = b_cnt
+                        if "owned" in cell:
+                            cell["owned"] = b_cnt > 0
+                        if "badge" in cell and b_cnt > 0:
+                            cell["badge"] = str(b_cnt)
+                        if "text" in cell and b_cnt > 0:
+                            cell["text"] = str(b_cnt)
+    return model
+

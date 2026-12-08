@@ -720,14 +720,18 @@ def verify(nup_path, seed_dir):
                 from oot_rando.patching import big_poes
                 if path in {f'Event/EventFlow/{big_poes.FLOW}.bfevfl.zs', f'Event/EventFlow/{big_poes.FLOW}.110.bfevfl.zs'}:
                     full_settings = (manifest.get('settings') or {}).get('full') or {}
-                    # Older seeds: the 2nd reward's count alone (the 1st left at 5).
-                    count, first = (skips['big_poes'] if isinstance(skips['big_poes'], list)
-                                    else (skips['big_poes'], big_poes.VANILLA_FIRST))
-                    from oot_rando.logic import rando_options
-                    drawn = rando_options.big_poe_counts(full_settings, manifest['seed_id'])
-                    if (first, count) != drawn:
-                        raise ValueError('Big Poe count differs from the settings.')
-                    original = big_poes.patch_flow(original, count, first)
+                    if isinstance(skips['big_poes'], list):
+                        count, first = skips['big_poes']
+                        from oot_rando.logic import rando_options
+                        drawn = rando_options.big_poe_counts(full_settings, manifest['seed_id'])
+                        if (first, count) != drawn:
+                            raise ValueError('Big Poe count differs from the settings.')
+                        original = big_poes.patch_flow(original, count, first)
+                    else:
+                        count = skips['big_poes']
+                        if count != full_settings.get('big_poe_count'):
+                            raise ValueError('Big Poe count differs from the settings.')
+                        original = big_poes.legacy_patch_flow(original, count)
                     report['big_poes'] = skips['big_poes']
             if skips.get('cuccos'):
                 if path in {f'Event/EventFlow/{cuccos.FLOW}.bfevfl.zs', f'Event/EventFlow/{cuccos.FLOW}.110.bfevfl.zs'}:
@@ -782,11 +786,29 @@ def verify(nup_path, seed_dir):
                     report['progressive_gifts'] = report.get('progressive_gifts', 0) + 1
             if path == 'Event/EventFlow/OpeningEvent.bfevfl.zs':
                 # Seed bag and quiver given silently at the end of the opening.
-                from oot_rando.randomizer.randomizer_core import starting_pouch_items
+                from oot_rando.randomizer.randomizer_core import (
+                    STARTING_ITEMS,
+                    starting_heart_values,
+                    starting_pouch_items,
+                )
+                from oot_rando.patching import adult_start as _adult_start
                 from oot_rando.patching.event_patch import starting_item_events
-                given = starting_pouch_items({'archipelago': manifest.get('archipelago'),
-                                              'starting': manifest.get('starting'),
-                                              'options': (manifest.get('settings') or {}).get('full')})
+                full_ctx = {'archipelago': manifest.get('archipelago'),
+                            'starting': manifest.get('starting'),
+                            'options': (manifest.get('settings') or {}).get('full')}
+                mf_start_vals = manifest.get('start_values') or {}
+                heart_vals = starting_heart_values(full_ctx)
+                has_heart_start_vals = bool(heart_vals) and 'PlayerStatus.MaxLife' in mf_start_vals
+                if heart_vals and not has_heart_start_vals:
+                    # Legacy seeds generated before starting_heart_values pushed raw heart actors to the pouch.
+                    raw_starting = ((full_ctx.get('archipelago') or {}).get('starting')
+                                    if full_ctx.get('archipelago') else full_ctx.get('starting')) or []
+                    opts = full_ctx.get('options')
+                    held = (_adult_start.START_ACTORS
+                            if _adult_start.enabled(opts) and not (opts or {}).get('shuffle_master_sword') else ())
+                    given = list(STARTING_ITEMS) + list(held) + [s['actor'] for s in raw_starting]
+                else:
+                    given = starting_pouch_items(full_ctx)
                 for item, name in zip(given, starting_item_events(given)):
                     before[name] = {'Num': 1, 'IsEquipDIrect': False,
                                                         'IsSetMessageTargetActorName': False,
@@ -795,6 +817,8 @@ def verify(nup_path, seed_dir):
                 from oot_rando.patching.event_patch import start_value_events
                 from oot_rando.patching.key_adapter import start_dungeon_values
                 values = start_dungeon_values((manifest.get('settings') or {}).get('full') or {})
+                if has_heart_start_vals:
+                    values = dict(values, **heart_vals)
                 if 'clock' in (manifest.get('skips', {}).get('story_fixes') or {}):
                     from oot_rando.patching.story_fixes import story_start_values
                     values = dict(values, **story_start_values())
@@ -1071,14 +1095,33 @@ def verify(nup_path, seed_dir):
             if actor in soul_actors and murmur3(FLAG_PREFIX + actor) not in flags:
                 raise ValueError('Missing save flag: ' + actor)
         report['textured_sources'] = len(source_actors)
-    if placed_trap_items:
-        # Fake item traps freeze child Link too (vanilla: adult only).
+    effect_users = (manifest.get('skips') or {}).get('item_effects') or []
+    if placed_trap_items or effect_users:
         from oot_rando.patching.fake_traps import CHILD_PACK, ELINK, child_ice_shell, enable_child_freeze
-        if out(CHILD_PACK) != enable_child_freeze(decompress(nup.read(members[CHILD_PACK]), d)):
-            raise ValueError('Child Link cannot be frozen by the fake item traps.')
-        if out(ELINK) != child_ice_shell(decompress(nup.read(members[ELINK]), d)):
-            raise ValueError('Child Link has no ice shell for the fake item traps.')
-        report['child_freeze'] = True
+        from oot_rando.patching.item_effects import patch_elink_table
+        expected_elink = decompress(nup.read(members[ELINK]), d)
+        if placed_trap_items:
+            # Fake item traps freeze child Link too (vanilla: adult only).
+            if out(CHILD_PACK) != enable_child_freeze(decompress(nup.read(members[CHILD_PACK]), d)):
+                raise ValueError('Child Link cannot be frozen by the fake item traps.')
+            expected_elink = child_ice_shell(expected_elink)
+            report['child_freeze'] = True
+        if effect_users:
+            from oot_rando.patching import item_effects
+            expected_elink = patch_elink_table(expected_elink, effect_users)
+            expected_banks = item_effects.build_effect_banks(
+                lambda p: decompress(nup.read(members[p]), d), effect_users)
+            for bank_path, (expected_bank, _) in expected_banks.items():
+                if out(bank_path) != expected_bank:
+                    raise ValueError('Unexpected effect bank for item effects: ' + bank_path)
+            if item_effects.EFFECT_FILE_INFO_PATH in members:
+                expected_efi = item_effects.patch_effect_file_info(
+                    decompress(nup.read(members[item_effects.EFFECT_FILE_INFO_PATH]), d), effect_users)
+                if out(item_effects.EFFECT_FILE_INFO_PATH) != expected_efi:
+                    raise ValueError('Unexpected EffectFileInfo table for item effects.')
+            report['item_effects'] = list(effect_users)
+        if out(ELINK) != expected_elink:
+            raise ValueError('Unexpected ELink table for fake traps or item effects.')
     multiworld = manifest.get('archipelago')
     if multiworld is not None:
         # Placed by Archipelago: victory may need items of other worlds (checked by

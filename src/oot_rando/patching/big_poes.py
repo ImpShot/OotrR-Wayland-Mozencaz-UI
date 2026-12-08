@@ -71,6 +71,34 @@ def patch_flow(raw, count, first=VANILLA_FIRST):
     return result
 
 
+def legacy_patch_flow(raw, count):
+    """Single-threshold Big Poe patch used by generators before 0.12.26 (<= 0.8.5)."""
+    if type(count) is not int or not 1 <= count <= VANILLA_COUNT:
+        raise ValueError('Big Poe count out of range.')
+    if count == VANILLA_COUNT:
+        return raw
+    reward = 100 * (count - 1)
+    legacy_thresholds = {
+        REWARD_EVENT: (REWARD_POINTS, reward),
+        GATE_EVENT: (GATE_POINTS, min(GATE_POINTS, reward - 100)),
+    }
+    flow = parse_flow(raw)
+    events = {e.name: e for e in flow.flowchart.events}
+    expected = params_by_event(flow)
+    for name, (before, after) in legacy_thresholds.items():
+        params = getattr(getattr(events.get(name), 'data', None), 'params', None)
+        if params is None or params.data.get('GameDataName') != POINTS or params.data.get('Value') != before:
+            raise ValueError('Unexpected Big Poe threshold: ' + name)
+        params.data['Value'] = after
+        expected[name]['Value'] = after
+    stream = io.BytesIO()
+    flow.write(stream)
+    result = stream.getvalue()
+    if params_by_event(parse_flow(result)) != expected:
+        raise ValueError('Big Poe patch changed other parameters.')
+    return result
+
+
 def reward_once(raw, flag):
     """The 2nd reward (shuffled) given once, whatever the wallet: ``flag`` true (its
     collection marker, set after the gift) skips it. Returns (bytes, report)."""

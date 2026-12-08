@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE", "src/oot_rando/logic/world/LICENSE-archipelago-oot.txt"]
 requires-python = ">=3.11"
-dependencies = ["zstandard>=0.23,<1", "evfl>=1.3,<2", "ainb==0.2.17", "websockets>=13,<16", "certifi>=2024.2.2"]
+dependencies = ["zstandard>=0.23,<1", "evfl>=1.3,<2", "ainb==0.2.17", "websockets>=13,<16", "certifi>=2024.2.2", "PySide6>=6.9,<7", "oead>=1.3,<2", "restbl>=0.1,<1", "byml>=2.4,<3", "sortedcontainers>=2.4,<3"]
 
 [project.optional-dependencies]
 # In-game overlay icons (tracker/icon_extract.py, tracker/game_overlay.py).
@@ -30,6 +30,8 @@ where = ["src"]
 [tool.setuptools.package-data]
 oot_rando = ["logic/world/*.json", "logic/world/*.txt", "logic/world/regions/*.json",
              "patching/title_badge.rgba.zlib", "patching/source_textures/*.zstd",
+             "patching/song_textures/*.zstd", "patching/key_assets/*.zstd",
+             "patching/soul_assets/*.zstd",
              "tracker/map_pins.json", "tracker/check_twins.json",
              "tracker/placeholder_maps.json"]
 
