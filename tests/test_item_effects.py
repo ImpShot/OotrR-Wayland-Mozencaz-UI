@@ -78,11 +78,12 @@ class EffectGameTests(unittest.TestCase):
             moved = after.offsets[after.hashes.index(name_hash)]
             self.assertEqual(native[start:before.ends[start]], patched[moved:after.ends[moved]])
 
-        # Wait and GetDemo carry the donor Poe / Big Poe / Spiritual Stone effect trees;
-        # Soul auras apply gentle ELink2 float overrides while Rando_Item_Glow stays verbatim.
+        # Wait and GetDemo carry the donor Flat Poe (blue) / Sharp Poe (red) /
+        # Spiritual Stone effect trees; Soul auras apply ELink2 float overrides
+        # while Rando_Item_Glow stays verbatim.
         for user_name, donor in (
-            (item_effects.SOUL_POE_USER, item_effects.POE_ELINK_SOURCE),
-            (item_effects.SOUL_BOSS_USER, item_effects.BIG_POE_ELINK_SOURCE),
+            (item_effects.SOUL_POE_USER, item_effects.FLAT_POE_ELINK_SOURCE),
+            (item_effects.SOUL_BOSS_USER, item_effects.SHARP_POE_ELINK_SOURCE),
             (item_effects.ITEM_GLOW_USER, item_effects.STONE_LIGHT_SOURCE),
         ):
             tune = item_effects.SOUL_EFFECT_PARAMS.get(user_name)
@@ -119,7 +120,7 @@ class EffectGameTests(unittest.TestCase):
                 strip_params=tuple(item_effects.SOUL_POE_PARAMS),
             ),
             xlink.call_structure(
-                native, item_effects.POE_ELINK_SOURCE, ('Wait',),
+                native, item_effects.FLAT_POE_ELINK_SOURCE, ('Wait',),
                 strip_params=tuple(item_effects.SOUL_POE_PARAMS),
             ),
         )
@@ -204,9 +205,9 @@ class EffectGameTests(unittest.TestCase):
         banks = item_effects.build_effect_banks(self.read_raw, RANDO_GLOW_USERS)
         expected_pairs = (
             ('Effect/Rando_Soul_Poe.Nin_Ounce_NVN2.vsetb.byml.zs',
-             'Effect/Obj_Spirit_Poe.Nin_Ounce_NVN2.vsetb.byml.zs'),
+             'Effect/Obj_Spirit_PoeFlat.Nin_Ounce_NVN2.vsetb.byml.zs'),
             ('Effect/Rando_Soul_Boss.Nin_Ounce_NVN2.vsetb.byml.zs',
-             'Effect/Obj_Spirit_Poe_Big.Nin_Ounce_NVN2.vsetb.byml.zs'),
+             'Effect/Obj_Spirit_PoeSharp.Nin_Ounce_NVN2.vsetb.byml.zs'),
             ('Effect/Rando_Item_Glow.Nin_Ounce_NVN2.vsetb.byml.zs',
              'Effect/Obj_TimeTemple_SpiritStone_A_01.Nin_Ounce_NVN2.vsetb.byml.zs'),
         )

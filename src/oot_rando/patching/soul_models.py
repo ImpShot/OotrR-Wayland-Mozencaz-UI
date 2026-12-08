@@ -87,6 +87,16 @@ FAMILY_MESH = {
     'BabyDodongo': 'Dodongo',
 }
 
+# Material overrides for donors whose base BFRES binds un-animated placeholder textures
+# swapped at runtime via FMAB (Enemy_FlyingPot_Dictionary / SpiritTemple frame 4).
+MESH_MAT_SPECS = {
+    'FlyingPot': {
+        'Mt_Pot_A': {
+            'textures': ['Rock_Pot_A_04_Alb', 'Rock_Pot_A_04_Nrm', 'Rock_Pot_A_04_Rgh'],
+        },
+    },
+}
+
 
 def mesh_for_soul_item(item):
     """Mesh id of ``Soul (<key>)``, or None when it keeps vanilla ``Obj_Spirit_Poe``."""
@@ -117,21 +127,114 @@ def _remap_donor_textures(donor_bytes, remaps):
     return bytes(out)
 
 
+def _donor_material_skin_counts(donor_raw):
+    """Map each material name in ``donor_raw`` to its native ``FSHP.vtxSkinCount`` set."""
+    fmdl = struct.unpack_from('<Q', donor_raw, 0x28)[0]
+    fshp0 = struct.unpack_from('<Q', donor_raw, fmdl + 0x28)[0]
+    fmat0 = struct.unpack_from('<Q', donor_raw, fmdl + 0x38)[0]
+    fshp_cnt = struct.unpack_from('<H', donor_raw, fmdl + 0x6A)[0]
+    fmat_cnt = struct.unpack_from('<H', donor_raw, fmdl + 0x6C)[0]
+    mat_names = [
+        bfres_writer._read_string(donor_raw, struct.unpack_from('<Q', donor_raw, fmat0 + m * 0xB0 + 8)[0])
+        for m in range(fmat_cnt)
+    ]
+    skins = {}
+    for s in range(fshp_cnt):
+        fs = fshp0 + s * 0x60
+        _, _, mat_idx, _, _, _, vtx_skin, _, _, _, _ = struct.unpack_from('<QHHHHHBBBBH', donor_raw, fs + 0x48)
+        skins.setdefault(mat_names[mat_idx], set()).add(vtx_skin)
+    return skins
+
+
+def _normalize_mesh_skin_counts(mesh_pack, donor_raw, mat_specs=None):
+    """Match each shape's ``vtxSkinCount`` (``gsys_weight``) and skin attributes to ``donor_raw``.
+
+    ``Model.Product.110.bfsha`` only ships compiled shader binaries for the
+    ``gsys_weight`` values used by native shapes of each material. All bundled
+    soul meshes are rigidly weighted to ``Spine_1`` (index 0, weight 1.0) with
+    ``vtx_skin = 4``; adjusting ``vtx_skin``/``skin_inf`` and ``_i*``/``_w*``
+    attributes prevents missing-shader orange fallback on 1-weight and 6-weight
+    native materials (such as ``Enemy_FlyingPot``'s ``Mt_Pot_A``).
+    """
+    donor_skins = _donor_material_skin_counts(donor_raw)
+    mat_names, shapes, _, _ = bfres_writer.load_mesh_pack(mesh_pack)
+    mat_specs = mat_specs or {}
+    changed = False
+
+    for sh in shapes:
+        mname = mat_names[sh['mat_idx']]
+        src_mname = mat_specs.get(mname, {}).get('source', mname)
+        valid_skins = donor_skins.get(src_mname)
+        if not valid_skins:
+            continue
+        chosen = 4 if 4 in valid_skins else min(valid_skins)
+        if chosen == sh['vtx_skin'] and chosen == sh['skin_inf'] and chosen <= 4:
+            continue
+        changed = True
+        sh['vtx_skin'] = chosen
+        sh['skin_inf'] = chosen
+        if chosen == 0:
+            if sh['skin_cnt']:
+                sh['bone_idx'] = struct.unpack_from('<H', sh['skin_indices'], 0)[0]
+                sh['skin_cnt'] = 0
+                sh['skin_indices'] = b''
+            sh['attrs'] = [a for a in sh['attrs'] if a[0] not in ('_i0', '_w0', '_i1', '_w1')]
+        elif chosen == 1:
+            new_attrs = []
+            for a in sh['attrs']:
+                if a[0] in ('_w0', '_i1', '_w1'):
+                    continue
+                if a[0] == '_i0':
+                    new_attrs.append(['_i0', 0x0203, a[2], a[3], a[4]])
+                else:
+                    new_attrs.append(a)
+            sh['attrs'] = new_attrs
+        elif chosen > 4:
+            have = {a[0] for a in sh['attrs']}
+            extra = bytearray()
+            stride = sh['stride']
+            if '_i1' not in have:
+                sh['attrs'].append(['_i1', 0x0B03, 0, stride + len(extra), 0])
+                extra.extend(b'\x00\x00\x00\x00')
+            if '_w1' not in have:
+                sh['attrs'].append(['_w1', 0x0B01, 0, stride + len(extra), 0])
+                extra.extend(b'\x00\x00\x00\x00')
+            if extra:
+                suffix = bytes(extra)
+                new_stride = stride + len(suffix)
+                vtx_cnt = sh['vtx_cnt']
+                vbuf = sh['vbuf']
+                expanded = bytearray(new_stride * vtx_cnt)
+                for v in range(vtx_cnt):
+                    src = v * stride
+                    dst = v * new_stride
+                    expanded[dst:dst + stride] = vbuf[src:src + stride]
+                    expanded[dst + stride:dst + new_stride] = suffix
+                sh['vbuf'] = bytes(expanded)
+                sh['stride'] = new_stride
+
+    return bfres_writer.pack_mesh_pack(mat_names, shapes) if changed else mesh_pack
+
+
 def build_soul_model(read_raw, mesh_id, poe_raw=None):
     """Return ``(bfres_bytes, aabb_min, aabb_max, extra_textures)`` for ``mesh_id``."""
     donor_file, remaps = MESH_DONORS[mesh_id]
     if poe_raw is None:
         poe_raw = read_raw(POE_MODEL)
     donor_raw = _remap_donor_textures(read_raw('Model/' + donor_file), remaps)
+    mat_specs = MESH_MAT_SPECS.get(mesh_id)
     mesh_pack = bfres_writer.scale_mesh_pack(
         decompress((ASSETS / f'{mesh_id}.mesh.zstd').read_bytes(), {}),
         SOUL_TARGET_EXTENT,
         min_y=SOUL_MIN_Y,
     )
+    mesh_pack = _normalize_mesh_skin_counts(mesh_pack, donor_raw, mat_specs)
     _, _, aabb_min, aabb_max = bfres_writer.load_mesh_pack(mesh_pack)
     project = project_of_mesh(mesh_id)
     built = bfres_writer.build_native_bfres(
-        f'{project}.{POE_FMDB}', POE_FMDB, mesh_pack, poe_raw, donor_raw)
+        f'{project}.{POE_FMDB}', POE_FMDB, mesh_pack, poe_raw, donor_raw,
+        mat_specs=mat_specs,
+    )
     textures = {
         f'Tex/{new}.bntx.zs': (decompress((ASSETS / f'{new}.bntx.zstd').read_bytes(), {}),
                                f'Tex/{old}.bntx.zs')

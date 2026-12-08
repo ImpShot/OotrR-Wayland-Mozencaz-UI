@@ -1,12 +1,14 @@
 """Ghostly Poe soul auras and progression-item glow/light effects.
 
 * Monster and regional souls (``Item_Soul_*``): clone ``Obj_Token_Gold``'s ELink
-  user into ``Rando_Soul_Poe`` and graft ``Obj_Spirit_Poe``'s ``Wait`` call
-  (``Obj_PoeSpirit_01`` on ``Head``) onto both ``Wait`` (``Rotate_Obj`` on the
-  ground) and ``GetDemo`` (``Rotate_GetDemo`` in Link's hands).
+  user into ``Rando_Soul_Poe``, graft ``Obj_Spirit_PoeFlat``'s ``Wait`` call
+  (``Obj_PoeFlat_Spirit_01`` on ``Head``) onto both ``Wait`` (``Rotate_Obj`` on the
+  ground) and ``GetDemo`` (``Rotate_GetDemo`` in Link's hands), and shift its RGB
+  multipliers to vibrant azure blue at the tuned Poe flame strength.
 * Boss souls (the 8 dungeon bosses): clone ``Obj_Token_Gold`` into
-  ``Rando_Soul_Boss`` and graft ``Obj_Spirit_Poe_Big``'s ``Wait`` call
-  (``Obj_PoeBig_Spirit_01`` on ``Head``) onto ``Wait`` and ``GetDemo``.
+  ``Rando_Soul_Boss`` and graft ``Obj_Spirit_PoeSharp``'s ``Wait`` call
+  (``Obj_PoeSharp_Spirit_01`` on ``Head``) onto ``Wait`` and ``GetDemo`` with a
+  trimmed blue channel for pure scarlet red flames.
 * Progression items (dungeon boss keys, key rings, shuffled harp songs,
   progressive tokens, Archipelago items, Master Sword, and world/drop pickups of
   major equipment, stones, medallions and quest items): clone ``Obj_Token_Gold``
@@ -32,34 +34,32 @@ EFFECT_FILE_INFO_PATH = 'Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.z
 EFFECT_BANK_TEMPLATE = 'Effect/{name}.Nin_Ounce_NVN2.vsetb.byml.zs'
 SOUL_POE_USER, SOUL_BOSS_USER, ITEM_GLOW_USER = RANDO_GLOW_USERS
 TOKEN_ELINK_SOURCE = 'Obj_Token_Gold'
-POE_ELINK_SOURCE = 'Obj_Spirit_Poe'
-BIG_POE_ELINK_SOURCE = 'Obj_Spirit_Poe_Big'
+FLAT_POE_ELINK_SOURCE = 'Obj_Spirit_PoeFlat'
+SHARP_POE_ELINK_SOURCE = 'Obj_Spirit_PoeSharp'
 STONE_LIGHT_SOURCE = 'Obj_TimeTemple_SpiritStone_A_01'
 EFFECT_BANK_SOURCES = (
-    (SOUL_POE_USER, POE_ELINK_SOURCE),
-    (SOUL_BOSS_USER, BIG_POE_ELINK_SOURCE),
+    (SOUL_POE_USER, FLAT_POE_ELINK_SOURCE),
+    (SOUL_BOSS_USER, SHARP_POE_ELINK_SOURCE),
     (ITEM_GLOW_USER, STONE_LIGHT_SOURCE),
 )
-# Gentle translucent aura overrides for Soul pickups (full Poe enemy VFX at 1.0
-# scale/alpha/emission overwhelms harp-sized Soul models). Leaves vanilla Poe
-# and Big Poe actors untouched because Rando_Soul_* are cloned users.
+# Slight aura trim for Soul pickups so rising Poe flame tongues remain clearly
+# visible around harp-sized meshes without washing them out. Enemy/regional
+# souls shift Flat Poe's cyan-green emitters to vibrant azure blue; boss souls
+# trim Sharp Poe's minor blue component for pure scarlet red. Vanilla Poe
+# actors remain untouched because Rando_Soul_* are cloned users.
 SOUL_POE_PARAMS = {
-    'Scale': 0.55,
-    'Alpha': 0.35,
-    'EmissionRate': 0.55,
-    'EmissionScale': 0.65,
-    'Red': 0.70,
-    'Green': 0.70,
-    'Blue': 0.75,
+    'Scale': 0.88,
+    'Alpha': 0.82,
+    'EmissionRate': 0.90,
+    'Red': 0.0,
+    'Green': 0.36,
+    'Blue': 4.50,
 }
 SOUL_BOSS_PARAMS = {
-    'Scale': 0.60,
-    'Alpha': 0.40,
-    'EmissionRate': 0.60,
-    'EmissionScale': 0.70,
-    'Red': 0.75,
-    'Green': 0.75,
-    'Blue': 0.80,
+    'Scale': 0.92,
+    'Alpha': 0.85,
+    'EmissionRate': 0.92,
+    'Blue': 0.25,
 }
 SOUL_EFFECT_PARAMS = {
     SOUL_POE_USER: SOUL_POE_PARAMS,
@@ -101,7 +101,7 @@ GENERATED_GLOW_PREFIXES = (
 
 
 def soul_effect_user(actor):
-    """ELink user of a ``Item_Soul_*`` actor: Big Poe aura for dungeon bosses, Poe aura otherwise."""
+    """ELink user of a ``Item_Soul_*`` actor: red Poe aura for dungeon bosses, blue Poe aura otherwise."""
     key = actor[len('Item_Soul_'):]
     is_boss = bool(BY_ID.get(key, (None, None, None))[2])
     return SOUL_BOSS_USER if is_boss else SOUL_POE_USER
