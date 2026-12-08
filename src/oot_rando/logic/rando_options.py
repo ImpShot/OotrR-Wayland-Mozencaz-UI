@@ -299,6 +299,9 @@ OPTIONS = [
     Option('shuffle_trees', 'Items', 'Trees (as checks)', ((False, OK), (True, OK)), False,
            PILOT + ' About 50 trees without a drop of their own (Hyrule Field, Kokiri Forest, castle, Kakariko): '
            'the first reward falls when Link rolls into the tree.', kind='bool', experimental=(True,)),
+    Option('shuffle_signs', 'Items', 'Wooden signs (as checks)', ((False, OK), (True, OK)), False,
+           'Cutting small wooden post signs with a sword drops a randomized item the first time (separate Child and Adult checks).',
+           kind='bool', experimental=(True,)),
     Option('shuffle_frog_song_rupees', 'Items', 'Frog song rupees', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('start_inventory_from_pool', 'Items', 'Starting inventory',
            None, {}, 'Items held from the start (copies taken out of the item pool), including tunics '
@@ -402,7 +405,7 @@ OUT_OF_SCOPE = ('Entrance shuffle, Master Quest, multiworld and gossip stone hin
 # without the option mean it, and seeds made before the option keep their identity.
 UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'blue_fire_arrows': False,
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
-              'ganon_trials': 'set', 'medallion_locked_trials': False}
+              'ganon_trials': 'set', 'medallion_locked_trials': False, 'shuffle_signs': False}
 
 
 def recorded(values):
@@ -616,7 +619,7 @@ def from_ap_yaml(text):
 
 
 REMAKE_ONLY = ('shuffle_chests', 'chest_matching', 'shuffle_remake_items', 'progressive_order',
-               'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
+               'progressive_strict', 'shuffle_enemy_spawns', 'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees', 'shuffle_signs',
                'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards')
 
 
@@ -634,6 +637,7 @@ CATEGORY_OPTIONS = {
     'crates': (('shuffle_crates', 'all', 'off'),),
     'rocks': (('shuffle_rocks', True, False),),
     'trees': (('shuffle_trees', True, False),),
+    'signs': (('shuffle_signs', True, False),),
     'beehives': (('shuffle_beehives', True, False),),
     'npc_gifts': (('shuffle_npc_gifts', True, False),),
     'minigames': (('shuffle_npc_gifts', True, False),),

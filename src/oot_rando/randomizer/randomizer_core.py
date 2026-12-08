@@ -248,7 +248,8 @@ class Settings:
                                  'chests and the Ordinary chests category.')
             overlap = [CATEGORIES[name] for name, option, off in (
                 ('pots', 'shuffle_pots', 'off'), ('bushes', 'shuffle_bushes', False), ('rocks', 'shuffle_rocks', False),
-                ('trees', 'shuffle_trees', False))
+                ('trees', 'shuffle_trees', False),
+                ('signs', 'shuffle_signs', False))
                 if self.categories.get(name) and full.get(option, off) != off]
             if overlap:
                 raise ValueError('These categories are already shuffled as checks by the full randomizer: '
@@ -304,7 +305,8 @@ class Settings:
             if f.name in ('pool', 'excluded_checks'):
                 value = sorted(value)
             elif f.name == 'categories':
-                value = {name: value.get(name, False) for name in sorted(CATEGORIES)}
+                value = {name: value.get(name, False) for name in sorted(CATEGORIES)
+                         if name != 'signs' or value.get(name, False)}
             elif f.name == 'full':
                 value = dict(sorted(rando_options.recorded(rando_options.validate(value)).items()))
             recorded[f.name] = value
@@ -327,6 +329,9 @@ class Settings:
             raise ValueError('Unknown settings or invalid format.')
         if 'seed' not in value:
             raise ValueError('The seed is required.')
+        if isinstance(value.get('categories'), dict):
+            value['categories'] = dict(value['categories'])
+            value['categories'].setdefault('signs', False)
         if isinstance(value.get('full'), dict):
             value['full'] = dict(value['full'])
             value['full'].setdefault('spiritual_stones', rando_options.UNRECORDED['spiritual_stones'])

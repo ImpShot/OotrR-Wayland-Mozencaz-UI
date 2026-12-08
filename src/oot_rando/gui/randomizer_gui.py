@@ -87,6 +87,7 @@ OPTION_COPY = {
     'shuffle_bushes': ('Bushes and grass', 'Shuffles the first reward of supported sources, then restores their vanilla loot.'),
     'shuffle_rocks': ('Rocks and stones', 'The first reward is shuffled. Then the rock goes back to its vanilla behaviour, even if it gave no item.'),
     'shuffle_trees': ('Trees', 'Roll into a tree: the first reward is shuffled. Then the tree goes back to its vanilla loot.'),
+    'shuffle_signs': ('Wooden signs', 'Cut a small wooden sign with a sword: the first reward is shuffled (separate Child and Adult checks).'),
     'shuffle_enemy_spawns': ('Enemy souls', 'Find souls to make the matching enemies appear. A new game is required.'),
     'start_inventory_from_pool': ('Starting inventory', 'Items held from the start, separated by commas, '
                                   'with a count if needed: "Hover Boots, Progressive Hookshot x2, Heart Container x3". '
@@ -176,6 +177,7 @@ OPTION_TIPS = {
     'shuffle_bushes': 'The first item of each supported bush and grass tuft is shuffled, then its vanilla loot.',
     'shuffle_rocks': 'The first item of each rock is shuffled. Afterwards the rock behaves as in the vanilla game.',
     'shuffle_trees': 'Roll into a tree: its first item is shuffled, then its vanilla loot.',
+    'shuffle_signs': 'Cut a small wooden sign with a sword: its first item is shuffled (Child & Adult separate).',
     'item_pool_value': 'How many items are in the shuffle. Balanced: as in the vanilla game. Plentiful: one extra '
                        'copy of the major items. Scarce: at most 3 bottles and half the hearts. Minimal: one '
                        'bottle and no extra hearts.',
@@ -226,7 +228,7 @@ SETTING_GROUPS = (
       'shuffle_quest_rewards', 'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_song_items',
       'shopsanity', 'shuffle_scrubs']),
     ('Pots, crates and scenery', 'The first item of each source is shuffled, then the vanilla loot.',
-     ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees']),
+     ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees', 'shuffle_signs']),
     ('Dungeon contents', '',
      ['shuffle_mapcompass', 'shuffle_smallkeys', 'key_rings', 'key_rings_list', 'shuffle_bosskeys']),
     ('Enemy souls', '', ['shuffle_enemy_spawns']),

@@ -19,9 +19,9 @@ class WorldTests(unittest.TestCase):
 
     def test_the_fingerprint_matches_the_membership_logic(self):
         # Installed seeds keep it (tracker accessibility) and Archipelago patches compare it.
-        # Updated for 2026 remake rules, Bombchu Bomb Bag gating, and remake grotto covers.
+        # Updated for 2026 remake rules, Bombchu Bomb Bag gating, remake grotto covers, and wooden sign checks.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), '3696d0a33c4e21020d90e15e79a710079a32be51311cfa3df53a313c6e4ba68f')
+        self.assertEqual(self.world.fingerprint(), '97ec81360af60003646ef2d50ec6d0ff1829edb2119df4852f355ed6660107c4')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)

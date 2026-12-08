@@ -45,7 +45,7 @@ def _split_age_member(member):
     return None, member
 
 GIVE_PARAMS = ('ActorName', 'ReveiveItem', 'ReceiveItem', 'TakenRewardActor', 'Actor')
-ENVIRONMENT = ('pots', 'bushes', 'rocks', 'crates', 'beehives', 'trees')
+ENVIRONMENT = ('pots', 'bushes', 'rocks', 'crates', 'beehives', 'trees', 'signs')
 FREESTANDING_JUNK = ('Obj_Rupee_Green', 'Obj_Rupee_Blue', 'Obj_Rupee_Red', 'Obj_Rupee_Purple',
                      'Obj_Rupee_Gold', 'Obj_Heart')
 ENV_DROPS = FREESTANDING_JUNK
@@ -54,7 +54,7 @@ ENV_DROPS = FREESTANDING_JUNK
 # crates too (Discord 14/11: Kakariko's 30 Obj_Pot_A_08 and every Hyrule Castle pot
 # and crate were left out; Obj_Pot_A_01/A_08 and Obj_BrokenBox_A_01 expose
 # Drop__DropActor per instance). Pots/crates with a random drop table stay vanilla.
-EMPTY_SOURCES = ('rocks', 'pots', 'crates', 'trees', 'bushes', 'beehives')
+EMPTY_SOURCES = ('rocks', 'pots', 'crates', 'trees', 'bushes', 'beehives', 'signs')
 EMPTY_VANILLA = 'Rupee (1)'
 # Tier 3.1: non-reset Drop__DropTable actors (strictly excluding SupplyItemResetSystemActor,
 # _Dream boss-rush actors, Respawn variants, Presence-gated actors, and 'None' drop tables).
@@ -791,6 +791,15 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
                 drop = dynamic.get('Drop__DropActor')
                 dt = dynamic.get('Drop__DropTable')
                 dtw = dynamic.get('Drop__DropTableOverWrite')
+                if category == 'signs' and 'Presence' not in actor \
+                        and 'Respawn' not in name and '_Dream' not in name:
+                    # Cuttable wooden post signs: separate Child/Adult checks (distinct Hash IDs).
+                    # Drop is wired via CuttableSignboard.root.ainb OneShotDropDrop + DropTable.
+                    gid = f'{folder}#signs#{ident}'
+                    add('signs', 'world', gid, folder, None, EMPTY_VANILLA,
+                        {'resource': path, 'index': index, 'field': 'Drop__DropActor', 'before': None,
+                         'room': dynamic.get('DefaultDungeonRoomIndex')}, ident)
+                    continue
                 if category in EMPTY_SOURCES and not any(k.startswith('Drop__') for k in dynamic) \
                         and 'Respawn' not in name and '_Dream' not in name and 'Presence' not in actor \
                         and instance_param(name, 'Drop__DropActor'):
@@ -1415,6 +1424,29 @@ def match_sources(entries, data, logic, used=()):
             if bush_rule:
                 entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
                              + [bush_rule, _aged_guard(entry, 'Can Cut Shrubs')])
+    for entry in entries.values():
+        if entry['source'] != 'signs' or entry['kind'] != 'area' or entry.get('spot'):
+            continue
+        folder = entry['folder']
+        pos = entry['variants'][0].get('position') or (0.0, 0.0, 0.0)
+        if folder == 'GerudoTrainingGround':
+            sign_region = 'Gerudo Training Ground Lobby'
+        elif folder == 'HyruleField' and pos[2] > 400.0 and pos[1] < 140.0:
+            sign_region = 'Lake Hylia'
+        elif folder == 'DeathMountainTrail' and pos[1] >= 140.0:
+            sign_region = 'Death Mountain Summit'
+        else:
+            sign_region = AREA_REGIONS.get(folder)
+        if sign_region:
+            ages = entry.get('ages') or ()
+            if ages == ('child',):
+                cut_guard = 'Child|Souls|Can Cut Signs'
+            elif ages == ('adult',):
+                cut_guard = 'Adult|Souls|Can Cut Signs'
+            else:
+                cut_guard = 'Souls|Can Cut Signs'
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
+                         + ['Region|' + sign_region, cut_guard])
     for entry in entries.values():
         if entry['kind'] == 'junk' and not entry['reason']:
             entry['reason'] = 'no_reliable_ap_match'
