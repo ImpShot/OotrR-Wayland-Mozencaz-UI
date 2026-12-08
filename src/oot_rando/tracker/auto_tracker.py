@@ -37,6 +37,42 @@ BOTTLE_ITEM_NAMES = (
 )
 
 RUPEE_INT_HASH = 0xA77921D7  # murmur3('PlayerStatus.CurrentRupee')
+BOMBCHU_STOCK_INT_HASH = 0xDF7C517A  # murmur3('PouchData.Item_Bombchu.StockNum')
+BOMBCHU_ISGET_HASHES = (
+    0x5AB49C8E,  # murmur3('IsGet.Item_Bombchu')
+    0xE43374EB,  # murmur3('IsGet.Item_BombchuBundle_Medium')
+)
+BOMBCHU_ITEMS = (
+    'Bombchus',
+    'Bombchus (5)',
+    'Bombchus (10)',
+    'Bombchus (20)',
+    'Buy Bombchu (5)',
+    'Buy Bombchu (10)',
+    'Buy Bombchu (20)',
+    'Bombchu Drop',
+)
+
+
+def _enforce_bombchu_bomb_bag_gate(counts, known=None, snapshot=None):
+    """In the 2026 remake, Link cannot hold or use Bombchus without a Bomb Bag (pouch capacity = 0)."""
+    if int(counts.get('Bomb Bag', 0) or 0) >= 1:
+        return
+    had_chu_signal = any(item in counts for item in BOMBCHU_ITEMS)
+    for item in BOMBCHU_ITEMS:
+        counts.pop(item, None)
+    if known is not None:
+        bools_map = snapshot.get('bool') if isinstance(snapshot, dict) else None
+        ints_map = snapshot.get('int') if isinstance(snapshot, dict) else None
+        has_chu_flag = (
+            had_chu_signal
+            or 'Bomb Bag' in known
+            or any(item in known for item in BOMBCHU_ITEMS)
+            or (isinstance(bools_map, dict) and any(h in bools_map for h in BOMBCHU_ISGET_HASHES))
+            or (isinstance(ints_map, dict) and BOMBCHU_STOCK_INT_HASH in ints_map)
+        )
+        if has_chu_flag:
+            known.update(BOMBCHU_ITEMS)
 
 
 def snapshot_rupees(snapshot):
@@ -332,7 +368,7 @@ def _classify_hyrule_field_pos(x: float, y: float, z: float, llr_label: str, lh_
     dx, dz = x - _LLR_CENTER_X, z - _LLR_CENTER_Z
     lx = dx * _LLR_COS_NEG_YAW - dz * _LLR_SIN_NEG_YAW
     lz = dx * _LLR_SIN_NEG_YAW + dz * _LLR_COS_NEG_YAW
-    if -78.0 <= lx <= 72.0 and -58.5 <= lz <= 66.0 and y >= 149.5:
+    if -78.0 <= lx <= 72.0 and -58.5 <= lz <= 66.0 and y >= 149.5 and not (lx >= 45.5 and lz <= -5.0):
         return llr_label
     # 3. Lake Hylia (LocationArea cylinder + lakeside lab/gate + fishing pond + lake grotto)
     if math.hypot(x - (-205.4), z - 559.2) <= 199.5:
@@ -381,6 +417,11 @@ def resolve_current_area(strings_map, prev_area: str = "", vectors_map=None) -> 
             tok in bgm for tok in ("shrineoftime", "templeoftime", "timetemple")
         ):
             area_label = tot_label
+    elif area_label == "Desert Colossus":
+        # Spirit Temple's two exterior hand chests (Mirror Shield & Silver Gauntlets) sit on the
+        # DesertColossus statue hands (x ≈ -168.6, y ≈ 113.25) reached only from inside Spirit Temple.
+        if pos is not None and pos[0] <= -160.0 and pos[1] >= 110.0:
+            area_label = _ZLABELS.get("SpiritTemple", "Spirit Temple")
     if area_label not in valid_zone_labels:
         prev_clean = str(prev_area or "").strip()
         if prev_clean in valid_zone_labels:
@@ -999,6 +1040,7 @@ def resolve_snapshot_inventory(
         counts["Rupees"] = rupee_val
         known.add("Rupees")
     normalize_item_aliases(counts, known)
+    _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
     done_auto = automatic - set(unshuffled) if unshuffled else automatic
     done_manual = manual_extra - set(unshuffled) if unshuffled else manual_extra
     return counts, known, len(done_auto) + len(done_manual)
@@ -1878,6 +1920,7 @@ class TrackerSession:
                     counts[item] = max(counts[item], rule.get('count', 1))
             elif snapshot['bool'] and item.startswith('Soul ('):
                 known.add(item)         # a save read without the soul's flag: not found yet (01/12)
+        _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
         return counts, known
 
     # Locations whose item never moves with these settings, given to the logic as the N64
@@ -2125,6 +2168,7 @@ class TrackerSession:
         if b_cnt > 0:
             counts["Bottle"] = max(counts["Bottle"], b_cnt)
         normalize_item_aliases(counts, known)
+        _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
         self.stand_ins(counts, known, logic.referenced)
         placements = {location: None for location in logic.location_names()}
         placements.update({location: None for location in logic.virtual})

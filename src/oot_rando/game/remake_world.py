@@ -511,6 +511,8 @@ def inaccessible_child_actor(path, actor):
         return False
     if path.startswith('Banc/DeathMountainCrater/'):
         return True
+    if path.startswith('Banc/HountedWasteland/'):
+        return True
     if path.startswith('Banc/DesertColossus/'):
         return actor.get('Hash') in COLOSSUS_CHILD_PLATEAU_ROCKS
     position = actor.get('Translate')

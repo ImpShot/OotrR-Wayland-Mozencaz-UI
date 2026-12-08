@@ -302,6 +302,26 @@
   "Dodongos Cavern Lower Right Side -> Dodongos Cavern Torch Room": {
    "rule": "has_adult_sword or can_use(Sticks) or can_use(Slingshot) or Bombs or can_use(Kokiri_Sword)",
    "why": "Use age-checked item helpers rather than bare Child items in a both-ages region."
+  },
+  "Lon Lon Ranch -> LLR Grotto": {
+   "rule": "is_child and has_explosives",
+   "why": "In the 2026 remake (HyruleField_Child_Static), LLR Grotto at (-36.4, 150.7, 290.7) is sealed by Land_HrlField_HidingHoleCover_A_01 (Land_HidingHoleCover_BrokenBomb_Base / WallCrack), requiring explosives (Bomb Bag, or Bombchus with Bomb Bag) instead of N64's open hole."
+  },
+  "Sacred Forest Meadow -> SFM Storms Grotto": {
+   "rule": "can_open_bomb_grotto",
+   "why": "In the 2026 remake (SacredForestMeadow_*_Static), the north staircase grotto at (1.3, 114.4, -85.5) is sealed by Land_SacredForest_HidingHoleCover_A_02 (Land_HidingHoleCover_BrokenBomb_Base / WallCrack), swapped with SFM Wolfos Grotto's Song of Storms cover."
+  },
+  "Hyrule Field -> HF Near Kak Grotto": {
+   "rule": "can_open_storm_grotto",
+   "why": "In the 2026 remake (HyruleField_*_Static), HF Near Kak Grotto at (163.3, 155.7, 27.4) is sealed by Land_Kokiri_HidingHoleCover_A_01 (Land_HidingHoleCover_DisappearSrom_Base), requiring Song of Storms."
+  },
+  "Hyrule Field -> HF Tektite Grotto": {
+   "rule": "can_open_storm_grotto",
+   "why": "In the 2026 remake (HyruleField_*_Static), HF Tektite Grotto at (-98.0, 146.5, 17.1) is sealed by Land_Kokiri_HidingHoleCover_A_01 (Land_HidingHoleCover_DisappearSrom_Base), requiring Song of Storms."
+  },
+  "Zoras Domain -> ZD Storms Grotto": {
+   "rule": "can_open_bomb_grotto",
+   "why": "In the 2026 remake (ZoraDomain_*_Static), the grotto at (17.0, 100.2, -18.3) is sealed by Land_Zora_HidingHoleCover_A_01 (Land_HidingHoleCover_BrokenBomb_Base / WallCrack), requiring explosives or Megaton Hammer."
   }
  },
  "events": {
@@ -470,7 +490,7 @@
   "HF Near Kak Grotto": {
    "HF Redead Grotto Chest": {
     "rule": "True",
-    "why": "Remake chest inside HF Near Kak Grotto (gated by can_open_bomb_grotto on the grotto exit)."
+    "why": "Remake chest inside HF Near Kak Grotto (gated by can_open_storm_grotto on the grotto exit)."
    }
   },
   "LH Grotto": {
@@ -615,18 +635,18 @@
     "why": "The 2026 remake places four goal chests at the finish of Adult Dampe's Race (Hookshot, <1:00 Heart Piece, Red Rupee, Blue Rupee; MiniGame_DampeRace_OpenGoalTBox). Giving the 2nd/3rd/4th chests this rule stops them from merging with Graveyard Heart Piece Grave Chest or Royal Family's Tomb."
    }
   },
-  "Kak Open Grotto": {
+  "Kak Redead Grotto": {
    "Kak Grotto Beehives Breakable": {
     "rule": "can_break_upper_beehive",
-    "why": "Tier 1 guard: Kakariko grotto beehives hang ~4.5-5.8 m above the shallow water floor (y=87.5-89.0 vs floor y=83.2) and require Boomerang, Hookshot, or Bombchus (if in logic)."
+    "why": "Tier 1 guard: Kakariko grotto beehives are inside Kak Redead Grotto (-20.0, 102.0, 66.0, sealed by Land_Kakariko_HidingHoleCover_A_01) hanging ~4.5-5.8 m above the floor and require Boomerang, Hookshot, or Bombchus (with Bomb Bag if in logic)."
    },
    "Child Kak Grotto Beehives Breakable": {
     "rule": "can_break_upper_beehive_child",
-    "why": "Age-scoped guard for Child-only Kakariko Open Grotto beehives."
+    "why": "Age-scoped guard for Child-only Kakariko Redead Grotto beehives."
    },
    "Adult Kak Grotto Beehives Breakable": {
     "rule": "is_adult and can_break_upper_beehive",
-    "why": "Age-scoped guard for Adult-only Kakariko Open Grotto beehives."
+    "why": "Age-scoped guard for Adult-only Kakariko Redead Grotto beehives."
    }
   },
   "GV Crate Ledge": {

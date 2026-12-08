@@ -43,6 +43,8 @@ from oot_rando.game.randomizer_categories import candidate_category
 from oot_rando.game.remake_world import inaccessible_child_actor
 from oot_rando.tracker import auto_tracker
 from oot_rando.tracker.auto_tracker import (
+    BOMBCHU_ISGET_HASHES,
+    BOMBCHU_STOCK_INT_HASH,
     CURRENT_BANC_STR_HASH,
     CURRENT_BGM_STR_HASH,
     CURRENT_LIFE_INT_HASH,
@@ -1016,6 +1018,67 @@ class WorldDebugIndex:
                         ),
                     )
                 )
+
+        # 5) ImpShot profile / companion overlay sync audit (strictly read-only)
+        if self.seed_dir and self.seed_dir.parent.name.lower() == "mods":
+            profile_dir = self.seed_dir.parent.parent
+            prof_p = profile_dir / "profile.json"
+            bstate_p = profile_dir / "mods" / "impshot-companion" / "src" / "bridge_state.json"
+            prof_doc: dict[str, Any] = {}
+            if prof_p.is_file():
+                try:
+                    raw_prof = json.loads(prof_p.read_text(encoding="utf-8"))
+                    if isinstance(raw_prof, dict):
+                        prof_doc = raw_prof
+                except Exception:
+                    prof_doc = {}
+            expected_label = str(
+                (prof_doc.get("impshot") or {}).get("adventure_name")
+                or self.manifest.get("name")
+                or ""
+            ).strip()
+            if bstate_p.is_file() and expected_label:
+                try:
+                    bdoc = json.loads(bstate_p.read_text(encoding="utf-8"))
+                    b_label = str(((bdoc.get("tracker") or {}).get("seed_label")) or "").strip()
+                    if b_label and b_label.casefold() != expected_label.casefold():
+                        issues.append(
+                            StaticAuditIssue(
+                                severity="MEDIUM",
+                                code="STALE_BRIDGE_SEED_LABEL",
+                                check_id="",
+                                check_name="(Companion Bridge State)",
+                                region="Global",
+                                detail=(
+                                    f"impshot-companion bridge_state.json has tracker.seed_label={b_label!r} "
+                                    f"while active profile adventure is {expected_label!r}."
+                                ),
+                            )
+                        )
+                except Exception:
+                    pass
+            overlay_cfg = prof_doc.get("overlay") if isinstance(prof_doc.get("overlay"), dict) else {}
+            if overlay_cfg.get("ignore_low_priority_rupees"):
+                rupee_checks = sum(
+                    1
+                    for cid, chk in self.checks_by_id.items()
+                    if chk.get("randomized") is not False
+                    and str((self.tracking_checks.get(cid) or {}).get("item") or "").strip() in _RUPEE_ITEM_VALUES
+                )
+                if rupee_checks > 0:
+                    issues.append(
+                        StaticAuditIssue(
+                            severity="INFO",
+                            code="OVERLAY_RUPEE_FILTER_ACTIVE",
+                            check_id="",
+                            check_name="(Overlay Rupee Filter)",
+                            region="Global",
+                            detail=(
+                                f"ImpShot overlay has ignore_low_priority_rupees=True ({rupee_checks} randomized checks "
+                                "in this seed hold filler Rupees). Visible shop/freestanding rupee checks are hidden on the overlay."
+                            ),
+                        )
+                    )
         return issues
 
     def sync_upgraded_tracking(self, tracker: TrackerSession | None) -> None:
@@ -1252,6 +1315,7 @@ class LogicDebuggerEngine:
         self._last_rebind_scan_ts: float = 0.0
         self._cached_marker_dirs: dict[int, Path] = {}
         self._warned_seed_mismatch: bool = False
+        self._warned_bombchu_no_bag: bool = False
         self.extra_candidate_seeds: list[Path] = []
         # Delayed shop payment / vanilla purchase correlation (OoT Remake deducts Rupees ~0.5-3.5s after shop flag)
         self._pending_shop_purchase: dict[str, Any] | None = None
@@ -1285,6 +1349,7 @@ class LogicDebuggerEngine:
         self.last_check_states = {}
         self._recent_minigame_wins.clear()
         self._warned_seed_mismatch = False
+        self._warned_bombchu_no_bag = False
         self._record_event(
             kind="SYSTEM",
             severity="INFO",
@@ -1593,6 +1658,19 @@ class LogicDebuggerEngine:
                     "Click 'Pick Seed Folder…' to select your active seed so logic states evaluate accurately."
                 ),
             )
+        has_chu_isget = any(bools_map.get(h) is True for h in BOMBCHU_ISGET_HASHES)
+        chu_stock = int(ints_map.get(BOMBCHU_STOCK_INT_HASH, 0) or 0)
+        if has_chu_isget and int(cur_inv.get("Bomb Bag", 0)) < 1 and chu_stock <= 0 and not self._warned_bombchu_no_bag:
+            self._warned_bombchu_no_bag = True
+            self._record_event(
+                kind="SYSTEM",
+                severity="INFO",
+                summary=(
+                    "Bombchus obtained without a Bomb Bag (PouchData.Item_Bombchu.StockNum=0): "
+                    "Bombchus are unusable without a Bomb Bag and are NOT counted as explosives in logic."
+                ),
+                details={"bomb_bag": 0, "bombchu_stock": chu_stock},
+            )
 
         # Initial baseline tick (or post-rebind baseline): establish state without flooding historical save flags
         if prev is None:
@@ -1772,6 +1850,15 @@ class LogicDebuggerEngine:
                 paid_lbl = f"{observed_paid}r" if (observed_paid and observed_paid > 0) else "pending"
                 price_tag = f" | paid={paid_lbl} (expected={exp_price if exp_price is not None else '?'}r){vanilla_tag}"
             mg_tag = f" | [MINIGAME AUTO-WIN: {mg_note}]" if mg_note else ""
+            expected_rupees = _RUPEE_ITEM_VALUES.get(planned_item, 0)
+            wallet_cap_tag = ""
+            if (
+                expected_rupees > 0
+                and cat not in ("shop", "scrub")
+                and new_rupees >= pre_wallet_cap
+                and 0 <= rupee_delta < expected_rupees
+            ):
+                wallet_cap_tag = f" | [WALLET-CAPPED: +{rupee_delta}r of +{expected_rupees}r @ {pre_wallet_cap}r cap]"
             logic_lbl = "available (minigame auto-win)" if mg_suppress_blocked else pre_acc
 
             self._record_event(
@@ -1780,7 +1867,7 @@ class LogicDebuggerEngine:
                 check_id=cid,
                 summary=(
                     f"[{cat.upper()}] {cname} ({reg}) -> {purchased_desc} "
-                    f"| logic={logic_lbl} ages={avail_ages or ['?']}{price_tag}{mg_tag}"
+                    f"| logic={logic_lbl} ages={avail_ages or ['?']}{price_tag}{mg_tag}{wallet_cap_tag}"
                 ),
                 details={
                     "check_id": cid,

@@ -402,6 +402,23 @@ def upgrade_tracker_logic(
             if single_age in ("child", "adult"):
                 virt[vkey] = _upgrade_age_scoped_event_guards(cur_v, single_age, known_events)
 
+    # Pass 4: Migrate legacy Kakariko grotto beehives from Kak Open Grotto -> Kak Redead Grotto
+    # (in the 2026 remake all 14 Kakariko grotto beehives sit inside the bombable Kak Redead Grotto).
+    if "Kak Redead Grotto" in regions:
+        for cid, row in checks_meta.items():
+            if not isinstance(row, dict) or not cid.startswith("KakarikoVillage#beehives#"):
+                continue
+            vkey = str(row.get("location") or "")
+            cur_v = virt.get(vkey)
+            if not cur_v:
+                continue
+            updated_v = [
+                (m.replace("Region|Kak Open Grotto", "Region|Kak Redead Grotto") if "Region|Kak Open Grotto" in str(m) else m)
+                for m in cur_v
+            ]
+            if updated_v != cur_v:
+                virt[vkey] = updated_v
+
     logic.virtual = virt
     metadata["checks"] = checks_meta
     return stats
