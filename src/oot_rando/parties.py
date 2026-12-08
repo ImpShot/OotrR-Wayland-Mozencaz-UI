@@ -85,7 +85,7 @@ def _hashes(directory):
 
 def validate_save_root(path):
     """The directory directly containing slot_* (one account, one title)."""
-    path = normalize_save_account_path(path).absolute()
+    path = Path(path).absolute()
     _plain_tree(path)
     path = path.resolve()
     if path.exists():
@@ -435,79 +435,6 @@ class PartyLibrary:
         return moved
 
     @_operation
-    def migrate_saves_directory(self, mods_hint=None):
-        """Normalize save-work paths and heal missing cross-machine save roots without touching parked local parties."""
-        from oot_rando.tracker.auto_tracker import resolve_party_save_root
-        healed = []
-        for party in self.list():
-            raw_rec = str(party.get("saves") or "")
-            if not raw_rec:
-                continue
-            rec = Path(raw_rec)
-            norm = normalize_save_account_path(rec)
-            if str(norm) != str(rec):
-                try:
-                    valid_norm = validate_save_root(norm)
-                except Exception:
-                    valid_norm = norm
-                updated = dict(party, saves=str(valid_norm))
-                _write(self.folder(party["id"]) / "party.json", updated)
-                healed.append(party["name"])
-                rec = Path(str(valid_norm))
-
-            has_live = rec.is_dir() and any(rec.glob("slot_*/progress.sav"))
-            if has_live:
-                continue
-            is_active = (party["id"] == self.active_id)
-            if not is_active and rec.parent.is_dir():
-                continue
-            cand = resolve_party_save_root(str(rec), party.get("mods") or mods_hint, None)
-            if cand:
-                cand = normalize_save_account_path(cand)
-            if cand and cand.is_dir() and any(cand.glob("slot_*/progress.sav")):
-                try:
-                    valid = validate_save_root(cand)
-                except Exception:
-                    continue
-                if str(valid) != str(rec):
-                    updated = dict(party, saves=str(valid))
-                    _write(self.folder(party["id"]) / "party.json", updated)
-                    if party["name"] not in healed:
-                        healed.append(party["name"])
-        return healed
-
-    @_operation
-    def deactivate(self, ap_address=None):
-        """Snapshot the active party saves and remove its live seed/saves from the game folder."""
-        self._closed()
-        ident = self.active_id
-        if not ident:
-            return None
-        outgoing = self.get(ident)
-        out_mods = Path(outgoing['mods'])
-        out_seed = out_mods / outgoing['mod_name']
-        out_saves = Path(outgoing['saves'])
-        if out_mods.exists() and out_seed.is_dir():
-            outgoing = self.refresh(ap_address)
-        else:
-            if ap_address is not None:
-                outgoing['ap_address'] = ap_address
-            snap_seed = self.bundle(outgoing) / 'seed'
-            if snap_seed.is_dir():
-                outgoing = self._snapshot(outgoing, snap_seed, out_saves if out_saves.is_dir() else None)
-        replacements = {}
-        if out_mods.exists() and (out_mods / outgoing['mod_name']).exists():
-            replacements[out_mods / outgoing['mod_name']] = None
-        if out_saves.exists():
-            replacements[out_saves] = None
-        if replacements:
-            self._install(replacements, None)
-        else:
-            _write(self.index_path, {'version': 1, 'active': None, 'transaction': uuid.uuid4().hex})
-        _clear_sibling_save_work_slots(out_saves)
-        return outgoing
-
-    @_operation
     def delete(self, ident):
         if ident == self.active_id:
             raise ValueError('Activate another party before deleting this one.')
@@ -654,42 +581,3 @@ class PartyLibrary:
                 if temporary.exists():
                     shutil.rmtree(temporary)
         self.journal.unlink()
-
-
-def _copy(source, destination):
-    from oot_rando.path_safety import fs_path, validate_file_path
-    _plain_tree(source)
-    shutil.copytree(fs_path(source), fs_path(destination))
-    # Verify all files, including ancillary save files and AP delivery state.
-    for original in Path(source).rglob("*"):
-        if original.is_file():
-            copied = Path(destination) / original.relative_to(source)
-            validate_file_path(copied, label="Party file")
-            with open(fs_path(original), "rb") as f_orig, open(fs_path(copied), "rb") as f_copy:
-                if hashlib.sha256(f_orig.read()).digest() != hashlib.sha256(f_copy.read()).digest():
-                    raise OSError("Copy verification failed: " + str(original))
-
-
-def normalize_save_account_path(path):
-    """Map Longshot transient save-work/<account> folder to save/<account>."""
-    p = Path(path)
-    if p.name and not p.name.startswith("slot_") and p.parent.name.lower() == "save-work":
-        return p.parent.parent / "save" / p.name
-    return p
-
-
-def _clear_sibling_save_work_slots(saves_path):
-    """Remove stale slot_* caches inside sibling save-work/<account> after parking/switching."""
-    p = Path(saves_path)
-    if not p.name or p.parent.name.lower() != "save":
-        return
-    work_account = p.parent.parent / "save-work" / p.name
-    if not work_account.is_dir():
-        return
-    try:
-        for child in list(work_account.iterdir()):
-            if child.is_dir() and child.name.startswith("slot_"):
-                shutil.rmtree(child, ignore_errors=True)
-    except OSError:
-        pass
-

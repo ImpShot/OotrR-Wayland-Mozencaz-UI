@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from oot_rando.randomizer.randomizer_core import Settings, CHECKS, settings_identity, GENERATOR_VERSION, ADAPTER_VERSION, PATCH_REVISION
+from oot_rando.randomizer.randomizer_core import Settings, CHECKS, settings_identity, GENERATOR_VERSION, ADAPTER_VERSION
 from oot_rando.randomizer.artifact import installed_regeneration, read_artifact, regeneration_settings
 from oot_rando.randomizer.mods_folder import continued_save, generate_in_mods, validate_mod_directory
 from oot_rando.tracker.manual_tracker import ManualTracker
@@ -23,7 +23,7 @@ class ServiceTests(unittest.TestCase):
         identity = settings_identity(settings)
         manifest = {'schema_version': 1, 'title_id': TITLE, 'build_id': BUILD,
                     'generator_version': GENERATOR_VERSION, 'adapter_version': ADAPTER_VERSION,
-                    'app_version': APP_VERSION, 'patch_revision': PATCH_REVISION, 'seed_id': identity, 'settings': settings.to_dict(),
+                    'app_version': APP_VERSION, 'seed_id': identity, 'settings': settings.to_dict(),
                     'files': {'resource': {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}}}
         (root / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
         (root / 'checks.json').write_text(json.dumps({'seed_id': identity, 'checks': []}), encoding='utf-8')
@@ -156,21 +156,14 @@ class ServiceTests(unittest.TestCase):
             generate_in_mods('game.nup', mods, Settings('fresh'), archive=base / 'archive', generate=fake_generate)
             self.assertEqual(received, [{}])
 
-    def make_old_artifact(self, root, settings, version='0.10.0', app_version='0.8.5', patch_revision=0):
-        """Seed folder as an older generator/revision wrote it (identity bound to that version)."""
+    def make_old_artifact(self, root, settings, version='0.10.0'):
+        """Seed folder as an older generator wrote it (identity bound to that version)."""
         self.make_artifact(root, settings.seed)
         identity = settings_identity(settings, version, ADAPTER_VERSION)
         path = root / 'manifest.json'
         manifest = json.loads(path.read_text(encoding='utf-8'))
         manifest.update(generator_version=version, seed_id=identity, settings=settings.to_dict())
-        if app_version is None:
-            manifest.pop('app_version', None)
-        else:
-            manifest['app_version'] = app_version
-        if patch_revision is None:
-            manifest.pop('patch_revision', None)
-        else:
-            manifest['patch_revision'] = patch_revision
+        manifest.pop('app_version')   # not recorded before 0.7.3
         path.write_text(json.dumps(manifest), encoding='utf-8')
         (root / 'checks.json').write_text(json.dumps({'seed_id': identity, 'checks': []}), encoding='utf-8')
         return root
@@ -182,21 +175,16 @@ class ServiceTests(unittest.TestCase):
             self.assertIsNone(installed_regeneration(current))
             old = self.make_old_artifact(base / 'old', Settings('old-seed'))
             self.assertEqual(installed_regeneration(old).seed, 'old-seed')
-            # Seeds made before 0.8.5 (including pre-0.7.3 with no app_version) are never regenerated.
-            pre_073 = self.make_old_artifact(base / 'pre073', Settings('legacy-seed'), app_version=None, patch_revision=None)
-            manifest = read_artifact(pre_073)[0]
+            # Seeds made before 0.7.3 record no application version: always older.
+            manifest = read_artifact(old)[0]
             self.assertNotIn('app_version', manifest)
-            self.assertIsNone(installed_regeneration(pre_073))
-            self.assertIsNone(regeneration_settings(manifest, '0.8.5'))
-            for legacy_ver in ('0.7.3', '0.8.0', '0.8.4', '0.8.5-beta.1'):
-                self.assertIsNone(regeneration_settings(dict(manifest, app_version=legacy_ver), '0.8.5'))
-                self.assertIsNone(regeneration_settings(dict(manifest, app_version=legacy_ver), '0.9.0'))
-            # For 0.8.5+ seeds, application version and patch_revision decide.
-            made = dict(read_artifact(current)[0], app_version='0.8.5')
-            self.assertIsNone(regeneration_settings(made, '0.8.5'))
-            self.assertIsNone(regeneration_settings(made, '0.8.4'))   # older application
-            self.assertIsNone(regeneration_settings(made, '0.8.5-beta.1'))
-            self.assertIsNotNone(regeneration_settings(made, '0.8.6'))
+            self.assertIsNotNone(regeneration_settings(manifest, '0.7.3'))
+            # The application version decides, even when the generator did not change.
+            made = dict(read_artifact(current)[0], app_version='0.7.3')
+            self.assertIsNone(regeneration_settings(made, '0.7.3'))
+            self.assertIsNone(regeneration_settings(made, '0.7.2'))   # older application
+            self.assertIsNone(regeneration_settings(made, '0.7.3-beta.1'))
+            self.assertIsNotNone(regeneration_settings(made, '0.7.4'))
             self.assertIsNotNone(regeneration_settings(made, '0.9.0'))
             self.assertIsNone(regeneration_settings(dict(made, app_version='not a version'), '0.9.0'))
             # A version the generator no longer accepts: refused by read_artifact, no button.
@@ -210,6 +198,7 @@ class ServiceTests(unittest.TestCase):
             self.assertIsNone(installed_regeneration(base / 'missing'))
             self.assertIsNone(regeneration_settings(None))
             self.assertIsNone(regeneration_settings({'generator_version': '0.10.0', 'settings': {'bad': 1}}))
+
     def test_regeneration_rebuilds_the_same_settings_from_the_manifest(self):
         from oot_rando.logic import rando_options
         full = rando_options.defaults()

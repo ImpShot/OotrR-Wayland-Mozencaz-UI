@@ -37,24 +37,13 @@ class OverlayModelTests(unittest.TestCase):
         self.assertEqual((model['done'], model['total']), (2, 4))
 
     def test_model_holds_only_the_grid_and_the_two_counts(self):
-        self.assertEqual(
-            set(overlay_model({}, set(), set(), [], {})),
-            {'cells', 'songs', 'keys', 'souls', 'bottle_count', 'skulltulas', 'rupees', 'hearts', 'heart_pieces', 'done', 'total'},
-        )
-
-    def test_skulltula_and_rupee_counts(self):
-        from oot_rando.tracker.auto_tracker import RUPEE_INT_HASH, snapshot_rupees
-        model = overlay_model({'Gold Skulltula Token': 14, 'Rupees': 125}, set(), set(), [], {})
-        self.assertEqual(model['skulltulas'], 14)
-        self.assertEqual(model['rupees'], 125)
-        self.assertEqual(snapshot_rupees({'int': {RUPEE_INT_HASH: 31}}), 31)
-        self.assertIsNone(snapshot_rupees({'int': {}}))
+        self.assertEqual(set(overlay_model({}, set(), set(), [], {})), {'cells', 'keys', 'souls', 'done', 'total'})
 
     def test_key_cells(self):
         keys = [('Forest Temple', (3, 5), True), ('Fire Temple', (8, 8), True),
                 ('Bottom of the Well', (3, 3), None), ("Ganon's Castle", (2, 2), False)]
         cells = overlay_model({}, set(), set(), [], {}, keys)['keys']
-        self.assertEqual([c['abbr'] for c in cells], ['FO', 'FI', 'BW', 'GC'])
+        self.assertEqual([c['abbr'] for c in cells], ['Fo', 'Fi', 'BW', 'GC'])
         self.assertEqual([c['complete'] for c in cells], [False, True, True, False])
         self.assertEqual(overlay_model({}, set(), set(), [], {})['keys'], [])
 

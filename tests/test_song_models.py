@@ -1,11 +1,10 @@
-"""Songs shuffled everywhere: Sheik's harp with each song's emblem and colour, placement rule."""
+"""Songs shuffled everywhere: Sheik's harp in each song's colour, placement rule."""
 import os
 import struct
 import unittest
 
 import _src_path  # noqa: F401
 from oot_rando.formats import byml_codec as codec
-from oot_rando.formats.inspect_resources import decompress
 from oot_rando.patching import song_models
 from oot_rando.patching.song_adapter import song_allowed
 
@@ -105,39 +104,11 @@ class HarpModelTests(unittest.TestCase):
             self.assertTrue(all(0.0 <= c <= 1.0 for c in shade))
 
     def test_names(self):
-        self.assertEqual(len(song_models.SONG_HARPS), 13)
         self.assertEqual(song_models.project_of('Item_Melody_SunSong'), 'Item_Harp_SunSong')
-        self.assertEqual(song_models.project_of('Item_Melody_ScarecrowSong'), 'Item_Harp_ScarecrowSong')
         self.assertEqual(song_models.model_path('Item_Melody_SunSong'),
                          'Model/Item_Harp_SunSong.Item_Harp_Sheik.bfres.zs')
         with self.assertRaises(ValueError):
-            song_models.project_of('Item_Melody_Unknown')
-
-    def test_emblem_harp_remaps_three_surface_textures_in_place(self):
-        raw = bytearray(b'FRES    ')
-        for suffix in ('Alb', 'AO', 'Emc', 'Mtl', 'Nrm', 'Rgh'):
-            raw += _text(f'{song_models.NATIVE_TEX_PREFIX}_{suffix}')
-        raw += b'tail'
-        remapped = song_models.emblem_harp(bytes(raw), 'Fire')
-        self.assertEqual(len(remapped), len(raw))
-        self.assertTrue(remapped.endswith(b'tail'))
-        for suffix in song_models.REPLACED_SUFFIXES:
-            self.assertIn(_text(song_models.harp_texture_name('Fire', suffix)), remapped)
-            self.assertNotIn(_text(f'{song_models.NATIVE_TEX_PREFIX}_{suffix}'), remapped)
-        for untouched in ('AO', 'Emc', 'Mtl'):
-            self.assertIn(_text(f'{song_models.NATIVE_TEX_PREFIX}_{untouched}'), remapped)
-        with self.assertRaises(ValueError):
-            song_models.emblem_harp(remapped, 'Fire')
-
-    def test_bundled_harp_textures_keep_internal_names(self):
-        for actor, stem in song_models.SONG_HARPS.items():
-            for suffix in song_models.REPLACED_SUFFIXES:
-                tex = song_models.harp_texture_name(stem, suffix)
-                with self.subTest(actor=actor, tex=tex):
-                    self.assertEqual(len(tex), song_models.TEX_NAME_LEN)
-                    raw = decompress((song_models.ASSETS / f'{tex}.bntx.zstd').read_bytes(), {})
-                    self.assertEqual(raw[:4], b'BNTX')
-                    self.assertIn(_text(tex), raw)
+            song_models.project_of('Item_Melody_ScarecrowSong')
 
 
 class ActorTests(unittest.TestCase):
@@ -188,53 +159,37 @@ class WithGame(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from oot_rando.formats.inspect_nup import Nup
-        from oot_rando.formats.inspect_resources import dictionaries
+        from oot_rando.formats.inspect_resources import decompress, dictionaries
         from oot_rando.game.world_maps import effective_members
         nup = Nup(NUP)
         try:
             members, d = effective_members(nup), dictionaries(nup)
             cls.members = set(members)
             needed = [song_models.HARP_MODEL, song_models.SHADER_NAMES, song_models.ACTOR_INFO] + [
-                song_models.pack_path(a) for a in song_models.SONG_HARPS]
+                song_models.pack_path(a) for a in song_models.SONG_COLOURS]
             cls.raw = {path: decompress(nup.read(members[path]), d) for path in needed}
         finally:
             nup.stream.close()
 
     def test_new_names_are_free(self):
-        for actor, stem in song_models.SONG_HARPS.items():
+        for actor in song_models.SONG_COLOURS:
             self.assertNotIn(song_models.model_path(actor), self.members)
             self.assertFalse([p for p in self.members if song_models.project_of(actor) in p])
-            for suffix in song_models.REPLACED_SUFFIXES:
-                self.assertNotIn(f'Tex/{song_models.harp_texture_name(stem, suffix)}.bntx.zs', self.members)
 
     def test_build_files(self):
-        modified, new = song_models.build_files(self.raw.__getitem__, song_models.SONG_HARPS)
-        expected_new = {song_models.model_path(a) for a in song_models.SONG_HARPS} | {
-            f'Tex/{song_models.harp_texture_name(stem, s)}.bntx.zs'
-            for stem in song_models.SONG_HARPS.values() for s in song_models.REPLACED_SUFFIXES
-        }
-        self.assertEqual(set(new), expected_new)
+        modified, new = song_models.build_files(self.raw.__getitem__)
+        self.assertEqual(set(new), {song_models.model_path(a) for a in song_models.SONG_COLOURS})
         keys = song_models.shader_keys(self.raw[song_models.SHADER_NAMES])
-        for actor, stem in song_models.SONG_HARPS.items():
+        for actor, rgb in song_models.SONG_COLOURS.items():
             model, template = new[song_models.model_path(actor)]
             self.assertEqual((len(model), template), (len(self.raw[template]), song_models.HARP_MODEL))
-            for suffix in song_models.REPLACED_SUFFIXES:
-                self.assertIn(_text(song_models.harp_texture_name(stem, suffix)), model)
-                self.assertNotIn(_text(f'{song_models.NATIVE_TEX_PREFIX}_{suffix}'), model)
-                tex_raw, tex_tmpl = new[f'Tex/{song_models.harp_texture_name(stem, suffix)}.bntx.zs']
-                self.assertEqual(tex_raw[:4], b'BNTX')
-                self.assertIn(tex_tmpl, self.members)
-            # Strings and ribbon keep their native white shader parameters.
             params = song_models.material_params(model)[song_models.MATERIAL]
             for name in song_models.COLOUR_PARAMS:
                 value = struct.unpack_from('<4f', model, params[keys[name]][1])
-                self.assertEqual(value[:3], (1.0, 1.0, 1.0))
+                self.assertEqual(value[:3], tuple(struct.unpack('<3f', struct.pack('<3f', *song_models.linear(rgb)))))
+            changed = sum(a != b for a, b in zip(model, self.raw[template]))
+            self.assertLessEqual(changed, 6 * 12)
         rows = {r['__RowId']: r for r in codec.load(modified[song_models.ACTOR_INFO])['root']}
         self.assertEqual(rows['Item_Melody_TimeSong']['ModelProjectName'], 'Item_Harp_TimeSong')
-        self.assertEqual(rows['Item_Melody_ScarecrowSong']['ModelProjectName'], 'Item_Harp_ScarecrowSong')
         self.assertEqual(rows['Item_Melody_TimeSong']['FmdbName'], 'Item_Harp_Sheik')
         self.assertEqual(len(rows), len(codec.load(self.raw[song_models.ACTOR_INFO])['root']))
-
-
-if __name__ == '__main__':
-    unittest.main()

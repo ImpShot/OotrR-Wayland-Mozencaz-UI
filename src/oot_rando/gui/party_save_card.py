@@ -1,26 +1,382 @@
 """Compact OoT file-select style save summary card with real game item icons."""
 import base64
+from collections import Counter
 import io
+import json
 import math
 from pathlib import Path
-try:
-    import tkinter as tk
-except ImportError:
-    tk = None
+import tkinter as tk
 
 from oot_rando.paths import resource, state_dir
-from oot_rando.tracker import game_overlay  # noqa: F401
-from oot_rando.tracker.party_save_data import (  # noqa: F401
-    STONES, MEDALLIONS, SONGS_TOP, SONGS_WARP, SONGS_EXTRA,
-    _STONE_TOKEN_MAP, _MEDALLION_TOKEN_MAP, _SONG_TOKEN_MAP,
-    _SONG_ICON_TOKENS, _SAVE_SUMMARY_CACHE, _apply_string_snapshot_items,
-    _list_party_saves, _sibling_save_mtime_ns, _snapshot_progress_score,
-    _select_party_save, _load_tracking_metadata, _build_grid_and_badges,
-    _empty_summary, clear_save_summary_cache, _load_seed_manifest,
-    summarize_party_save, build_party_summary_from_counts,
-    save_party_card_snapshot, load_party_card_snapshot,
-    reconcile_party_card_summary,
-)
+from oot_rando.tracker.auto_tracker import TrackerSession
+from oot_rando.tracker import game_overlay
+from oot_rando.formats.save_file import load_snapshot
+
+_SAVE_SUMMARY_CACHE = {}
+
+STONES = [
+    ("Kokiri Emerald", "KE", "#3fb950", "#1f6f31"),
+    ("Goron Ruby", "GR", "#d9434e", "#821f27"),
+    ("Zora Sapphire", "ZS", "#3b86e0", "#1c4d8c"),
+]
+
+# Clockwise starting at top (12 o-clock) to match the OoT medallion ring
+MEDALLIONS = [
+    ("Light Medallion", "Li", "#d9c241", "#8c7a1a"),
+    ("Forest Medallion", "Fo", "#44b54d", "#226b28"),
+    ("Fire Medallion", "Fi", "#d65238", "#822918"),
+    ("Water Medallion", "Wa", "#3b80d9", "#1d4b8a"),
+    ("Spirit Medallion", "Sp", "#de9331", "#8c5712"),
+    ("Shadow Medallion", "Sh", "#8e55c9", "#52287d"),
+]
+
+SONGS_TOP = [
+    ("Zeldas Lullaby", "ZL", "#d8c448"),
+    ("Eponas Song", "Ep", "#d67b38"),
+    ("Sarias Song", "Sa", "#46b34f"),
+    ("Suns Song", "Su", "#e0a938"),
+    ("Song of Time", "SoT", "#5ca8d6"),
+    ("Song of Storms", "SoS", "#8e9aa6"),
+]
+
+SONGS_WARP = [
+    ("Minuet of Forest", "Min", "#46b34f"),
+    ("Bolero of Fire", "Bol", "#d45538"),
+    ("Serenade of Water", "Ser", "#3b7ed6"),
+    ("Requiem of Spirit", "Req", "#d99436"),
+    ("Nocturne of Shadow", "Noc", "#8c56c4"),
+    ("Prelude of Light", "Pre", "#d8c448"),
+]
+
+SONGS_EXTRA = [
+    ("Scarecrows Song", "Sc", "#9a9588"),
+]
+
+_STONE_TOKEN_MAP = {
+    "Item_Stone_Forest": "Kokiri Emerald",
+    "Item_Stone_Fire": "Goron Ruby",
+    "Item_Stone_Water": "Zora Sapphire",
+}
+
+_MEDALLION_TOKEN_MAP = {
+    "Item_Medal_Forest": "Forest Medallion",
+    "Item_Medal_Fire": "Fire Medallion",
+    "Item_Medal_Water": "Water Medallion",
+    "Item_Medal_Spirit": "Spirit Medallion",
+    "Item_Medal_Shadow": "Shadow Medallion",
+    "Item_Medal_Light": "Light Medallion",
+    "Item_Medallion_Forest": "Forest Medallion",
+    "Item_Medallion_Fire": "Fire Medallion",
+    "Item_Medallion_Water": "Water Medallion",
+    "Item_Medallion_Spirit": "Spirit Medallion",
+    "Item_Medallion_Shadow": "Shadow Medallion",
+    "Item_Medallion_Light": "Light Medallion",
+}
+
+_SONG_TOKEN_MAP = {
+    "Song_Lullaby": "Zeldas Lullaby",
+    "Song_Epona": "Eponas Song",
+    "Song_Saria": "Sarias Song",
+    "Song_Sun": "Suns Song",
+    "Song_Time": "Song of Time",
+    "Song_Storms": "Song of Storms",
+    "Song_Minuet": "Minuet of Forest",
+    "Song_Bolero": "Bolero of Fire",
+    "Song_Serenade": "Serenade of Water",
+    "Song_Requiem": "Requiem of Spirit",
+    "Song_Nocturne": "Nocturne of Shadow",
+    "Song_Prelude": "Prelude of Light",
+    "Song_Scarecrow": "Scarecrows Song",
+    "Item_Melody_Lullaby": "Zeldas Lullaby",
+    "Item_Melody_EponaSong": "Eponas Song",
+    "Item_Melody_SariaSong": "Sarias Song",
+    "Item_Melody_SunSong": "Suns Song",
+    "Item_Melody_TimeSong": "Song of Time",
+    "Item_Melody_StormSong": "Song of Storms",
+}
+
+_SONG_ICON_TOKENS = {
+    "Zeldas Lullaby": "Song_Lullaby",
+    "Eponas Song": "Song_Epona",
+    "Sarias Song": "Song_Saria",
+    "Suns Song": "Song_Sun",
+    "Song of Time": "Song_Time",
+    "Song of Storms": "Song_Storms",
+    "Minuet of Forest": "Song_Minuet",
+    "Bolero of Fire": "Song_Bolero",
+    "Serenade of Water": "Song_Serenade",
+    "Requiem of Spirit": "Song_Requiem",
+    "Nocturne of Shadow": "Song_Nocturne",
+    "Prelude of Light": "Song_Prelude",
+    "Scarecrows Song": "Song_Scarecrow",
+    "Scarecrow Song": "Song_Scarecrow",
+}
+
+
+def _apply_string_snapshot_items(snapshot, counts):
+    strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
+    if not isinstance(strings_map, dict) or not strings_map:
+        return
+    present = {str(v) for v in strings_map.values() if v}
+    if not present:
+        return
+
+    token_to_item = {}
+    for item_name, tokens in getattr(game_overlay, "ICONS", {}).items():
+        for idx, tok in enumerate(tokens, start=1):
+            token_to_item.setdefault(tok, []).append((item_name, idx))
+
+    for tok in present:
+        for item_name, lvl in token_to_item.get(tok, ()):
+            counts[item_name] = max(int(counts.get(item_name, 0)), lvl)
+        if tok in _STONE_TOKEN_MAP:
+            s_name = _STONE_TOKEN_MAP[tok]
+            counts[s_name] = max(int(counts.get(s_name, 0)), 1)
+        if tok in _MEDALLION_TOKEN_MAP:
+            m_name = _MEDALLION_TOKEN_MAP[tok]
+            counts[m_name] = max(int(counts.get(m_name, 0)), 1)
+        if tok in _SONG_TOKEN_MAP:
+            sg_name = _SONG_TOKEN_MAP[tok]
+            counts[sg_name] = max(int(counts.get(sg_name, 0)), 1)
+
+
+def _list_party_saves(saves_dir):
+    root = Path(saves_dir)
+    if not root.is_dir():
+        return []
+    found = []
+    for sav in root.rglob("progress.sav"):
+        try:
+            st = sav.stat()
+        except OSError:
+            continue
+        found.append((st.st_mtime_ns, st.st_size, sav))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return found
+
+
+def _select_party_save(saves_dir, seed_marker=None):
+    """Pick the newest save matching seed_marker when available, else the newest save."""
+    candidates = _list_party_saves(saves_dir)
+    if not candidates:
+        return None, None, None
+    if seed_marker is not None:
+        try:
+            marker_int = int(seed_marker)
+        except (TypeError, ValueError):
+            marker_int = None
+        if marker_int is not None:
+            for mt_ns, sz, sav in candidates:
+                try:
+                    snap = load_snapshot(sav)
+                except Exception:
+                    continue
+                if isinstance(snap, dict) and snap.get("bool", {}).get(marker_int) is True:
+                    return sav, (mt_ns, sz), snap
+    mt_ns, sz, sav = candidates[0]
+    return sav, (mt_ns, sz), None
+
+
+def _load_tracking_metadata(seed_path):
+    """Prefer tracking.json (full inventory/check flags/seed_marker), falling back to checks.json."""
+    for fname in ("tracking.json", "checks.json"):
+        meta_path = seed_path / fname
+        if not meta_path.is_file():
+            continue
+        try:
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = raw.get("tracker") if isinstance(raw.get("tracker"), dict) else raw
+            if isinstance(meta, dict):
+                return meta, meta_path
+        except Exception:
+            continue
+    return {}, seed_path / "tracking.json"
+
+
+def _build_grid_and_badges(counts, known, tracked):
+    items_grid = []
+    for row in game_overlay.GRID[:3]:
+        line = []
+        for item, abbr, label, levels, colour in row:
+            if item == "Bottle":
+                continue
+            level = int(counts.get(item, 0))
+            state = "owned" if level else ("missing" if (item in tracked and item in known) else "unknown")
+            line.append({
+                "item": item,
+                "abbr": abbr,
+                "label": label,
+                "level": level,
+                "levels": levels,
+                "colour": colour,
+                "state": state,
+                "icon": game_overlay.icon_name(item, level),
+            })
+        items_grid.append(line)
+
+    stones = [
+        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
+        for it, ab, col, brd in STONES
+    ]
+    medallions = [
+        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
+        for it, ab, col, brd in MEDALLIONS
+    ]
+
+    def _song_owned(name):
+        if counts.get(name, 0):
+            return True
+        alt = name.replace("s ", chr(39) + "s ")
+        if counts.get(alt, 0):
+            return True
+        if name == "Scarecrows Song":
+            return bool(counts.get("Scarecrow Song", 0) or counts.get("Scarecrow" + chr(39) + "s Song", 0))
+        return False
+
+    songs_top = [{"item": it, "abbr": ab, "colour": col, "owned": _song_owned(it)} for it, ab, col in SONGS_TOP]
+    songs_warp = [{"item": it, "abbr": ab, "colour": col, "owned": _song_owned(it)} for it, ab, col in SONGS_WARP]
+    songs_extra = [{"item": it, "abbr": ab, "colour": col, "owned": _song_owned(it)} for it, ab, col in SONGS_EXTRA]
+    return items_grid, stones, medallions, songs_top, songs_warp, songs_extra
+
+
+def _empty_summary(total, tracked):
+    items_grid, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(Counter(), set(), tracked)
+    return {
+        "started": False,
+        "slot": "New File",
+        "hearts": 3,
+        "skulltulas": 0,
+        "rupees": 0,
+        "done": 0,
+        "total": total,
+        "stones": stones,
+        "medallions": medallions,
+        "items": items_grid,
+        "songs_top": songs_top,
+        "songs_warp": songs_warp,
+        "songs_extra": songs_extra,
+    }
+
+
+def summarize_party_save(seed_dir, saves_dir):
+    """Return an OoT file-select summary dict for a party seed + save folder."""
+    seed_path = Path(seed_dir)
+    metadata, meta_path = _load_tracking_metadata(seed_path)
+    checks_map = metadata.get("checks") if isinstance(metadata.get("checks"), dict) else {}
+    total = len(checks_map)
+    tracked = {r.get("item") for r in metadata.get("inventory", []) if isinstance(r, dict) and r.get("item")}
+    seed_marker = metadata.get("seed_marker")
+
+    sav, stat_pair, preloaded_snap = _select_party_save(saves_dir, seed_marker=seed_marker)
+    if sav is None or stat_pair is None:
+        return _empty_summary(total, tracked)
+
+    mt_ns, sz = stat_pair
+    try:
+        meta_mtime = meta_path.stat().st_mtime_ns if meta_path.is_file() else 0
+    except OSError:
+        meta_mtime = 0
+
+    cache_key = (str(sav), mt_ns, sz, str(meta_path), meta_mtime)
+    cached = _SAVE_SUMMARY_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    if preloaded_snap is not None:
+        snapshot = preloaded_snap
+    else:
+        try:
+            snapshot = load_snapshot(sav)
+        except Exception:
+            return _empty_summary(total, tracked)
+
+    counts, known = TrackerSession.observed_inventory(snapshot, metadata)
+    _apply_string_snapshot_items(snapshot, counts)
+    done = 0
+    observed_counts = Counter()
+    for _gid, row in checks_map.items():
+        ref = row.get("collection") if isinstance(row, dict) else None
+        if ref and TrackerSession._collected(ref, snapshot, metadata) is True:
+            done += 1
+            if row.get("item"):
+                observed_counts[row["item"]] += 1
+
+    song_names = {s[0] for s in SONGS_TOP + SONGS_WARP + SONGS_EXTRA}
+    for item, amount in observed_counts.items():
+        if item in ("Gold Skulltula Token", "Heart Container", "Piece of Heart"):
+            counts[item] = max(counts[item], amount)
+        elif item in tracked or item in song_names:
+            counts[item] = max(counts[item], amount)
+
+    hearts = 3 + int(counts.get("Heart Container", 0)) + (int(counts.get("Piece of Heart", 0)) // 4)
+    skulltulas = int(counts.get("Gold Skulltula Token", 0))
+    rupees = int(counts.get("Rupees", counts.get("Rupee", 0)))
+    items_grid, stones, medallions, songs_top, songs_warp, songs_extra = _build_grid_and_badges(counts, known, tracked)
+
+    bottle_count = int(counts.get("Bottle", 0))
+    bottles = [
+        {"slot": f"B{i + 1}", "owned": bottle_count > i, "icon": game_overlay.icon_name("Bottle", 1)}
+        for i in range(5)
+    ]
+
+    # Normalize remake Echo Gem alias alongside Stone of Agony without duplicating
+    # the 3x9 inventory grid slot in the UPGRADES panel.
+    echo_gem_lvl = max(int(counts.get("Echo Gem", 0)), int(counts.get("Stone of Agony", 0)))
+    if echo_gem_lvl:
+        counts["Stone of Agony"] = max(int(counts.get("Stone of Agony", 0)), echo_gem_lvl)
+
+    str_lvl = int(counts.get("Progressive Strength Upgrade", 0))
+    scl_lvl = int(counts.get("Progressive Scale", 0))
+    z_letter_lvl = 1 if counts.get("Zeldas Letter", 0) else 0
+    r_letter_lvl = 1 if counts.get("Rutos Letter", 0) else 0
+    letter_lvl = 1 if (z_letter_lvl or r_letter_lvl) else 0
+    letter_item = "Rutos Letter" if (r_letter_lvl and not z_letter_lvl) else "Zeldas Letter"
+
+    quest_items = [
+        {
+            "label": "Strength",
+            "level": str_lvl,
+            "max": 3,
+            "colour": "#5f84b0",
+            "icon": game_overlay.icon_name("Progressive Strength Upgrade", max(1, str_lvl)),
+        },
+        {
+            "label": "Scale",
+            "level": scl_lvl,
+            "max": 2,
+            "colour": "#5f84b0",
+            "icon": game_overlay.icon_name("Progressive Scale", max(1, scl_lvl)),
+        },
+        {
+            "label": "Letter",
+            "level": letter_lvl,
+            "max": 1,
+            "colour": "#a9814a",
+            "icon": game_overlay.icon_name(letter_item, 1),
+        },
+    ]
+
+    result = {
+        "started": True,
+        "slot": sav.parent.name,
+        "hearts": hearts,
+        "skulltulas": skulltulas,
+        "rupees": rupees,
+        "done": done,
+        "total": total,
+        "stones": stones,
+        "medallions": medallions,
+        "items": items_grid,
+        "bottles": bottles,
+        "quest_items": quest_items,
+        "songs_top": songs_top,
+        "songs_warp": songs_warp,
+        "songs_extra": songs_extra,
+    }
+    if len(_SAVE_SUMMARY_CACHE) > 64:
+        _SAVE_SUMMARY_CACHE.clear()
+    _SAVE_SUMMARY_CACHE[cache_key] = result
+    return result
 
 
 def _load_tk_icon(icon_path: Path, size: int, owned: bool):
@@ -316,7 +672,7 @@ def render_party_save_card(parent, summary, colors, icon_dir=None):
         sy_ex = 164
         owned = bool(song.get("owned"))
         col = song["colour"] if owned else unowned_ink
-        ex_tok = "Song_Scarecrow" 
+        ex_tok = "Song_Scarecrow" if owned else ("Song_Scarecrow_Empty" if _resolve_icon_file("Song_Scarecrow_Empty") else "Song_Scarecrow")
         ex_img = get_icon(ex_tok, owned=owned, size=24)
         if ex_img is not None:
             canvas.create_image(sx, sy_ex, image=ex_img, anchor="center")

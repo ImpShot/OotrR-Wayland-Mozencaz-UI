@@ -18,8 +18,6 @@ dodge a cycle is still a dependency). Layers, lowest first:
 A new upward import is a design error: move the shared code down instead
 (names of the game go to ``catalog``).
 """
-import os
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import _src_path  # noqa: F401
 import ast
 from pathlib import Path
@@ -29,15 +27,15 @@ PACKAGE = Path(__file__).resolve().parents[1] / 'src' / 'oot_rando'
 
 LAYERS = [
     ('formats', 'catalog', 'paths', 'ed25519', 'update_key', 'system', 'versions', 'pc_port',
-     'path_safety', 'native_dialogs', 'parallel', 'desktop_shortcuts', ''),
+     'path_safety', 'native_dialogs', ''),
     ('game',),
     ('logic',),
     ('patching',),
     ('randomizer.full_randomizer',),
     ('archipelago.bridge', 'archipelago.apworld_build', 'archipelago'),
-    ('randomizer', 'party_health', 'midnas_devotion.core', 'seed_loadouts'),
+    ('randomizer', 'party_health'),
     ('tracker', 'archipelago.client', 'archipelago.receive', 'archipelago.reload_test', 'updater', 'parties'),
-    ('gui', 'gui_qt', 'midnas_devotion', '__main__'),
+    ('gui', '__main__'),
 ]
 
 

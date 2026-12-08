@@ -48,7 +48,7 @@ class Phase4SaveCardPathsAndLifecycleTests(unittest.TestCase):
                 "bool64_complete": True,
             }
 
-            with mock.patch("oot_rando.tracker.party_save_data.load_snapshot", return_value=fake_snap):
+            with mock.patch("oot_rando.gui.party_save_card.load_snapshot", return_value=fake_snap):
                 summary = summarize_party_save(seed_dir, saves_dir)
 
             self.assertTrue(summary["started"])
@@ -141,7 +141,7 @@ class Phase4SaveCardPathsAndLifecycleTests(unittest.TestCase):
             snap_other = {"bool": {9999: False}, "bool64": {}, "bool64_complete": True}
             def fake_load(path):
                 return snap_match if Path(path).parent.name == "slot_00" else snap_other
-            with mock.patch("oot_rando.tracker.party_save_data.load_snapshot", side_effect=fake_load):
+            with mock.patch("oot_rando.gui.party_save_card.load_snapshot", side_effect=fake_load):
                 summary = summarize_party_save(seed_dir, saves_dir)
             self.assertTrue(summary["started"])
             self.assertEqual(summary["slot"], "slot_00")

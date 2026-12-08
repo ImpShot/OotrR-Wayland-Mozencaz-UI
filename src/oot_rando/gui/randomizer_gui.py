@@ -1172,13 +1172,8 @@ class Application(PartiesPage):
         dismissed = manifest.get('seed_id') and self.app_state.get('regen_dismissed') == manifest.get('seed_id')
         if self.regen_settings is not None and not dismissed:
             made_by = manifest.get('app_version')
-            lead = (
-                f'This seed was made before recent randomizer fixes in version {APP_VERSION}. '
-                if made_by and str(made_by) == str(APP_VERSION)
-                else f'This seed was made by version {made_by or "older than 0.7.3"}; this is {APP_VERSION}. '
-            )
             self.home_regen_text.set(
-                lead +
+                f'This seed was made by version {made_by or "older than 0.7.3"}; this is {APP_VERSION}. '
                 'Regenerating applies the fixes made since, with the same name and settings. Items may be '
                 'placed differently, so a new game may be needed'
                 + ('; the original game stays in My Games.' if self.party_context else '.'))

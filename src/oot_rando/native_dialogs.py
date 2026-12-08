@@ -220,14 +220,6 @@ def _filters_to_tk(
     return [(label, " ".join(pats)) for label, pats in filters]
 
 
-def _has_qapp() -> bool:
-    try:
-        from PySide6.QtWidgets import QApplication
-        return QApplication.instance() is not None
-    except Exception:
-        return False
-
-
 def ask_directory(
     title: str = "Select Folder",
     initialdir: str = "",
@@ -254,7 +246,7 @@ def ask_directory(
         if res is not None:
             return posixpath.normpath(res) if res else ""
 
-    if qt_parent is not None or _has_qapp():
+    if qt_parent is not None:
         from PySide6.QtWidgets import QFileDialog
         chosen = QFileDialog.getExistingDirectory(qt_parent, title, start_dir) or ""
         return os.path.normpath(chosen) if chosen else ""
@@ -298,7 +290,7 @@ def ask_open_file(
         if res is not None:
             return res
 
-    if qt_parent is not None or _has_qapp():
+    if qt_parent is not None:
         from PySide6.QtWidgets import QFileDialog
         path, _ = QFileDialog.getOpenFileName(qt_parent, title, start_dir, _filters_to_qt(filters, qt_filter))
         return path or ""
@@ -348,7 +340,7 @@ def ask_save_file(
         if res is not None:
             return _apply_default_ext(res, defaultextension)
 
-    if qt_parent is not None or _has_qapp():
+    if qt_parent is not None:
         from PySide6.QtWidgets import QFileDialog
         path, _ = QFileDialog.getSaveFileName(qt_parent, title, target, _filters_to_qt(filters, qt_filter))
         return _apply_default_ext(path or "", defaultextension)
@@ -423,5 +415,3 @@ def open_in_file_manager(target, env=None):
         if env is None:
             env = clean_native_env()
         subprocess.Popen(["xdg-open", target_str], env=env)
-
-_clean_native_env = clean_native_env
