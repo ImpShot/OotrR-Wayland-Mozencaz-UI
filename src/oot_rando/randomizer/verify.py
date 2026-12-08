@@ -174,8 +174,8 @@ def _undo_replaced_events(after, rows, path):
         after[name][param] = original_value
 
 
-def _ganon_key_watcher(main_update, manifest, nup, members):
-    """``main_update`` with Bow-gated arrows, Ganon's Boss Key, and adult trade watchers
+def _ganon_key_watcher(main_update, manifest, nup, members, expected_hint_steps=None):
+    """``main_update`` with Bow-gated arrows, Ganon's Boss Key, adult trade, and gossip hint watchers
     in the generator's order."""
     if manifest.get('skips', {}).get('bow_gated_arrows'):
         from oot_rando.patching import bow_gated_arrows
@@ -188,6 +188,9 @@ def _ganon_key_watcher(main_update, manifest, nup, members):
         from oot_rando.patching import trade_quest
         main_update = trade_quest.patch_main_update(main_update, nup.read(members[trade_quest.QUERY_MODULE]),
                                                     trade['items'])
+    if expected_hint_steps:
+        from oot_rando.patching import gossip_hints
+        main_update = gossip_hints.patch_main_update_stall_timer(main_update, expected_hint_steps)
     return main_update
 
 
@@ -353,6 +356,76 @@ def verify(nup_path, seed_dir):
             map_edits[record['resource']].setdefault(record['index'], {})['NomralEvent'] = record['event']
         report['trial_doors'] = len(trial_records)
     trial_flows = ganon_trials.by_flow(trial_records)
+    cow_records = manifest.get('skips', {}).get('cows') or []
+    cow_flows = {}
+    if cow_records:
+        from oot_rando.patching import cow_adapter
+        orig_cow_rows = {row['__RowId']: row for row in Byml(decompress(nup.read(members[EVENT_SETTINGS_PATH]), d)).root}
+        orig_cow_map = lambda path: Byml(decompress(nup.read(members[path]), d)).root
+        expected_cows = cow_adapter.plan_records(full, extra, orig_cow_map, manifest['seed_id'], orig_cow_rows)
+        if expected_cows != cow_records:
+            raise ValueError('Shuffled cows differ from the spoiler.')
+        cow_settings_rows = {row['__RowId']: row for row in Byml(out(EVENT_SETTINGS_PATH)).root}
+        cow_analyzed_rows = {row['__RowId']: row for row in Byml(out(chest_flags.ANALYZED)).root}
+        for record in cow_records:
+            if cow_settings_rows.get(record['event'], {}).get('EntryPointName') != record['event']:
+                raise ValueError('Missing cow event row: ' + record['event'])
+            analyzed_subflows = set((cow_analyzed_rows.get(record['event']) or {}).get('SubFlowList') or [])
+            for req in ('ActionGuide', 'Dm_SY_Get', 'Dm_SY_GetInEvent', 'Dm_SY_Ocarina', 'GetPouchContent'):
+                if req not in analyzed_subflows:
+                    raise ValueError(f"Cow analyzed row {record['event']} missing sub-flow {req}")
+            for v in record['variants']:
+                map_edits[v['resource']].setdefault(v['index'], {})['Gyaml'] = record['actor']
+        cow_flows = cow_adapter.by_flow(cow_records)
+        report['cows'] = len(cow_records)
+    from oot_rando.patching import gossip_hints
+    full_opts_for_hints = (manifest.get('settings') or {}).get('full') or {}
+    hints_enabled = gossip_hints.enabled(full_opts_for_hints)
+    hint_skip = (manifest.get('skips') or {}).get('gossip_hints')
+    if bool(hint_skip) != hints_enabled:
+        raise ValueError('Gossip Stone stall hints patch differs from the settings.')
+    expected_hint_steps = []
+    if hints_enabled:
+        hint_flags_by_id = gossip_hints.reconstruct_tracking_flags(
+            plan['matches'],
+            manifest['seed_id'],
+            {p['id'] for p in full},
+            chest_records=chest_records,
+            cow_records=cow_records,
+            repeatables=tracking.get('repeatables', []),
+        )
+        expected_hint_steps = gossip_hints.plan_hint_steps(
+            full,
+            checks['checks'],
+            spoiler.get('playthrough', []),
+            hint_flags_by_id,
+            plan['progressive']['tokens'],
+            required_trials,
+            full_opts_for_hints,
+            bool(manifest['settings'].get('open_forest', True)),
+        )
+        hint_cfg = gossip_hints.config_from_options(full_opts_for_hints)
+        if hint_skip.get('steps') != len(expected_hint_steps) or hint_skip.get('mode') != hint_cfg['mode']:
+            raise ValueError('Gossip Stone stall hints summary differs from the spoiler.')
+        gd_doc = byml_codec.load(out(GAMEDATA))['root']['Data']
+        gd_bools = {int(e['Hash']) for e in gd_doc['Bool']}
+        gd_ints = {int(e['Hash']) for e in gd_doc['Int']}
+        gd_floats = {int(e['Hash']) for e in gd_doc['Float']}
+        exp_b, exp_i, exp_f = gossip_hints.saved_gamedata_entries(expected_hint_steps)
+        if any(murmur3(n) not in gd_bools for n in exp_b):
+            raise ValueError('Missing Gossip Stone seen flag in GameData.')
+        if any(murmur3(n) not in gd_ints for n in exp_i):
+            raise ValueError('Missing Gossip Stone int record in GameData.')
+        if any(murmur3(n) not in gd_floats for n in exp_f):
+            raise ValueError('Missing Gossip Stone stall float in GameData.')
+        for mpath in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
+            lang = mpath.split('/', 1)[1].split('.', 1)[0]
+            mals_files = sarc(out(mpath))
+            msg = msbt.load(mals_files[gossip_hints.GOSSIP_MSG_FILE])
+            for lbl in gossip_hints.message_labels(expected_hint_steps, hint_cfg, lang):
+                if msg.get(lbl) is None:
+                    raise ValueError(f'Missing Gossip Stone hint label {lbl} in {mpath}')
+        report['gossip_hints'] = len(expected_hint_steps)
     mailbox =manifest.get('skips', {}).get('ap_mailbox')
     if mailbox is not None:
         # Archipelago reception: the global sequence's watcher and its event row.
@@ -370,7 +443,9 @@ def verify(nup_path, seed_dir):
         if watch:
             from oot_rando.patching import progressive
             main_update = progressive.patch_main_update(main_update, watch['tokens'])
-        main_update = _ganon_key_watcher(main_update, manifest, nup, members)
+        main_update = _ganon_key_watcher(
+            main_update, manifest, nup, members,
+            expected_hint_steps=expected_hint_steps if hints_enabled else None)
         if (seed_dir / 'romfs' / ap_mailbox.MAIN_UPDATE).read_bytes() != main_update:
             raise ValueError('Unexpected global sequence (Archipelago reception).')
         rows = {r['__RowId']: r for r in Byml(out(ap_mailbox.EVENT_SETTINGS)).root}
@@ -396,7 +471,8 @@ def verify(nup_path, seed_dir):
         if mailbox is None:
             if (seed_dir / 'romfs' / progressive.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
                     progressive.patch_main_update(nup.read(members[progressive.MAIN_UPDATE]), all_tokens),
-                    manifest, nup, members):
+                    manifest, nup, members,
+                    expected_hint_steps=expected_hint_steps if hints_enabled else None):
                 raise ValueError('Unexpected global sequence (progressive tokens).')
         row = {r['__RowId']: r for r in Byml(out(progressive.EVENT_SETTINGS)).root}.get(progressive.WATCH_EVENT)
         if not row or row.get('EntryPointName') != progressive.CONVERTER_ENTRY or not row.get(
@@ -407,7 +483,8 @@ def verify(nup_path, seed_dir):
         from oot_rando.patching import bow_gated_arrows
         if mailbox is None and not watch:
             expected_mu = _ganon_key_watcher(
-                nup.read(members[bow_gated_arrows.MAIN_UPDATE]), manifest, nup, members)
+                nup.read(members[bow_gated_arrows.MAIN_UPDATE]), manifest, nup, members,
+                expected_hint_steps=expected_hint_steps if hints_enabled else None)
             if (seed_dir / 'romfs' / bow_gated_arrows.MAIN_UPDATE).read_bytes() != expected_mu:
                 raise ValueError('Unexpected global sequence (bow gated arrows).')
         bg_row = {r['__RowId']: r for r in Byml(out(bow_gated_arrows.EVENT_SETTINGS)).root}.get(
@@ -432,7 +509,8 @@ def verify(nup_path, seed_dir):
                 and not manifest.get('skips', {}).get('progressive_watch')
                 and not manifest.get('skips', {}).get('bow_gated_arrows')):
             if (seed_dir / 'romfs' / ganon_key.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
-                    nup.read(members[ganon_key.MAIN_UPDATE]), manifest, nup, members):
+                    nup.read(members[ganon_key.MAIN_UPDATE]), manifest, nup, members,
+                    expected_hint_steps=expected_hint_steps if hints_enabled else None):
                 raise ValueError("Unexpected global sequence (Ganon's Boss Key).")
         report['ganon_key'] = 1
     trade_skip = manifest.get('skips', {}).get('trade_quest')
@@ -455,7 +533,8 @@ def verify(nup_path, seed_dir):
                 and not manifest.get('skips', {}).get('bow_gated_arrows')
                 and not manifest.get('skips', {}).get('ganon_key')):
             if (seed_dir / 'romfs' / trade_quest.MAIN_UPDATE).read_bytes() != _ganon_key_watcher(
-                    nup.read(members[trade_quest.MAIN_UPDATE]), manifest, nup, members):
+                    nup.read(members[trade_quest.MAIN_UPDATE]), manifest, nup, members,
+                    expected_hint_steps=expected_hint_steps if hints_enabled else None):
                 raise ValueError('Unexpected global sequence (adult trade quest).')
         report['trade_quest'] = len(trade_items)
     trade_shuffle = drawn.get('adult_trade') == 'shuffle'
@@ -473,6 +552,14 @@ def verify(nup_path, seed_dir):
                 nup.read(members[gear_cycle.COUNTER_MODULE])):
             raise ValueError('Unexpected item button counter graph (quick gear switching).')
         report['gear_cycle'] = 1
+    if (hints_enabled and mailbox is None and not watch
+            and not manifest.get('skips', {}).get('bow_gated_arrows')
+            and not manifest.get('skips', {}).get('ganon_key')
+            and not manifest.get('skips', {}).get('trade_quest')):
+        expected_mu = gossip_hints.patch_main_update_stall_timer(
+            nup.read(members[gossip_hints.MAIN_UPDATE]), expected_hint_steps)
+        if (seed_dir / 'romfs' / gossip_hints.MAIN_UPDATE).read_bytes() != expected_mu:
+            raise ValueError('Unexpected global sequence (gossip stall hints).')
     blue_arrows = bool((manifest['settings'].get('full') or {}).get('blue_fire_arrows', False))
     if bool(manifest.get('skips', {}).get('blue_fire_arrows')) != blue_arrows:
         raise ValueError('Blue-fire arrow patch differs from the settings.')
@@ -898,6 +985,11 @@ def verify(nup_path, seed_dir):
             if path in chest_flows:
                 from oot_rando.patching.chest_flags import add_entries
                 original = add_entries(original, chest_flows[path])
+            if path in cow_flows:
+                from oot_rando.patching import cow_adapter
+                original = cow_adapter.add_entries(original, cow_flows[path])
+            if hints_enabled and path == gossip_hints.GOSSIP_FLOW_PATH:
+                original = gossip_hints.patch_gossip_flow(original, expected_hint_steps, full_opts_for_hints)
             before = _event_snapshot(original)
             after = _event_snapshot(out(path))
             _undo_replaced_events(after, replaced_events.get(path, ()), path)

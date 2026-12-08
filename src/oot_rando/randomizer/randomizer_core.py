@@ -1096,6 +1096,62 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for record in records:
                 full['matches'][record['id']]['tracking_flag'] = record['flag']
             skips['chest_flags'] = {'records': records, 'skipped': skipped, 'analyzed_rows': analyzed}
+            if full.get('cows'):
+                from oot_rando.patching import cow_adapter
+                from oot_rando.patching.event_info import flow_path as cow_flow_path
+                cow_records = full['cows']
+                for path, flow_records in sorted(cow_adapter.by_flow(cow_records).items()):
+                    extra_raw[path] = cow_adapter.add_entries(current_raw(path), flow_records)
+                cow_flows = lambda name: (current_raw(cow_flow_path(name)) if cow_flow_path(name) in members else None)
+                extra_raw[chest_flags.EVENT_SETTINGS] = chest_flags.add_rows(
+                    current_raw(chest_flags.EVENT_SETTINGS), cow_records)
+                extra_raw[chest_flags.ANALYZED], _ = cow_adapter.add_analyzed_rows(
+                    current_raw(chest_flags.ANALYZED), cow_records, cow_flows)
+                extra_raw[GAMEDATA] = add_saved_flags(
+                    extra_raw[GAMEDATA], {r['flag']: False for r in cow_records})
+                skips['cows'] = cow_records
+            from oot_rando.patching import gossip_hints
+            if gossip_hints.enabled(settings.full):
+                report('Dynamic Gossip Stone stall hints…')
+                hint_cfg = gossip_hints.config_from_options(settings.full)
+                hint_flags_by_id = {
+                    gid: entry['tracking_flag']
+                    for gid, entry in full['matches'].items()
+                    if entry.get('tracking_flag')
+                }
+                hint_steps = gossip_hints.plan_hint_steps(
+                    full['spoiler'],
+                    full['checks'],
+                    full['playthrough'],
+                    hint_flags_by_id,
+                    full['progressive']['tokens'],
+                    full['required_trials'],
+                    settings.full,
+                    settings.open_forest,
+                )
+                extra_raw[GAMEDATA] = gossip_hints.register_gamedata(extra_raw[GAMEDATA], hint_steps)
+                gossip_raw = current_raw(gossip_hints.GOSSIP_FLOW_PATH)
+                extra_raw[gossip_hints.GOSSIP_FLOW_PATH] = gossip_hints.patch_gossip_flow(
+                    gossip_raw, hint_steps, settings.full
+                )
+                hint_main = plain_raw.get(gossip_hints.MAIN_UPDATE) or read(gossip_hints.MAIN_UPDATE)
+                plain_raw[gossip_hints.MAIN_UPDATE] = gossip_hints.patch_main_update_stall_timer(
+                    hint_main, hint_steps
+                )
+                mals_archives = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+                for mpath in mals_archives:
+                    lang = mpath.split('/', 1)[1].split('.', 1)[0]
+                    extra_raw[mpath] = gossip_hints.patch_mals_archive(
+                        current_raw(mpath), lang, hint_steps, hint_cfg
+                    )
+                skips['gossip_hints'] = {
+                    'mode': hint_cfg['mode'],
+                    'max_stage': hint_cfg['max_stage'],
+                    'minutes': hint_cfg['minutes'],
+                    'followup': hint_cfg['followup'],
+                    'mask': hint_cfg['mask'],
+                    'steps': len(hint_steps),
+                }
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
