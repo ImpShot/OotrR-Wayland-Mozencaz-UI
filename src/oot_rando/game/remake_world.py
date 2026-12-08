@@ -465,6 +465,7 @@ BROKEN_SOURCES = frozenset({
     5803622411498968148,    # DMT_rock_17 (megaton rock hiding a Skulltula)
     8694345348366441423,    # GC_crate_1 (Skulltula crate)
     14131098108744088630,   # ZF_pot_6 (child; behind silver boulders)
+    18012345028628492631,   # ZF_pot_7 (child; behind silver boulders)
     6542764537258522428, 15851182856759542692, 1454416379990914625, 4199675919137048754,   # FiT room10 crates 1-4
     16293430382336788523, 621843243819307036,   # Jabu room17 crates 1-2
     # Spirit Temple lobby: each of its 4 pots has a second pot stacked on it, linked to a
@@ -550,8 +551,6 @@ def junk_reason(variants):
                        and dynamic.get('GetEventName') == TREASURE_GAME_EVENT)
         if dynamic.get('IsEnableRepeatOpen') and not first_prize:
             return 'repeatable'
-        if 'Drop__CheckActor' in dynamic or 'Drop__DropActor_Substitute' in dynamic:
-            return 'substitution_rule'
     return None
 
 
@@ -576,6 +575,102 @@ KNOWN_CHEST_GROUPS = {f'KokiriForest#{ident}': _MIDO_CHESTS for ident in
 KNOWN_CHEST_GROUPS.update({
     'FireTemple#5634724236470386190': ('Fire Temple Near Boss Chest',),
     'ForestTemple#1171460703078800858': ('Forest Temple First Room Chest',),
+    # Water Temple 1F East timed-torch -> 3-Spike room (room 18, [43.8, 100.0, -4.5]):
+    # reached before any locked door so dungeon-restricted key rings work with vanilla Map/Compass.
+    'WaterTemple#18099019250896853049': ('Water Temple Torches Chest',),
+    # Underground Heart Piece Grave chest (child + adult, [21.4, 85.8, 39.3]): pin it so it
+    # never merges with Adult Dampe's 2nd-4th Race chests or N64's absent Royal Family's Tomb chest.
+    'Graveyard#9622128545943056087': ('Graveyard Heart Piece Grave Chest',),
+    # Tier 1 precision pins: split verified multi-member chest groups by exact room & coordinates.
+    # Deku Tree (3):
+    'InsideTheDekuTree#11368028582977069031': ('Deku Tree Compass Room Side Chest',),
+    'InsideTheDekuTree#13027331340815880287': ('Deku Tree Slingshot Room Side Chest',),
+    'InsideTheDekuTree#12889104996486369065': ('Deku Tree Basement Chest',),
+    # Forest Temple small keys (4):
+    'ForestTemple#14776684749746592758': ('Forest Temple First Stalfos Chest',),
+    'ForestTemple#6449977980406424425': ('Forest Temple Well Chest',),
+    'ForestTemple#3433400840978782007': ('Forest Temple Red Poe Chest',),
+    'ForestTemple#7535137041266964235': ('Forest Temple Floormaster Chest',),
+    # Fire Temple small keys (5 verified rooms; Flame Maze room 10 + Highest Goron stay safely paired)
+    # and Flare Dancer chest separated from Scarecrow chests:
+    'FireTemple#3949488292768750868': ('Fire Temple Big Lava Room Lower Open Door Chest',),
+    'FireTemple#1705064956286753527': ('Fire Temple Big Lava Room Blocked Door Chest',),
+    'FireTemple#16785682308850448108': ('Fire Temple Boulder Maze Shortcut Chest',),
+    'FireTemple#12567412825200613393': ('Fire Temple Boulder Maze Side Room Chest',),
+    'FireTemple#9634924691849556346': ('Fire Temple Boulder Maze Upper Chest',),
+    'FireTemple#8757492004108970488': ('Fire Temple Flare Dancer Chest',),
+    # Shadow Temple small keys (4):
+    'ShadowTemple#1111717451118505545': ('Shadow Temple Early Silver Rupee Chest',),
+    'ShadowTemple#5781953901224064730': ('Shadow Temple Falling Spikes Switch Chest',),
+    'ShadowTemple#169081039115821925': ('Shadow Temple After Wind Hidden Chest',),
+    'ShadowTemple#17902550525792072472': ('Shadow Temple Invisible Floormaster Chest',),
+    # Spirit Temple (5 small keys + 5 non-key chests):
+    'SpiritTemple#5703423643219134246': ('Spirit Temple Child Early Torches Chest',),
+    'SpiritTemple#2203243501006528435': ('Spirit Temple Statue Room Hand Chest',),
+    'SpiritTemple#17407066694905911064': ('Spirit Temple Sun Block Room Chest',),
+    'SpiritTemple#4277978357934400600': ('Spirit Temple Early Adult Right Chest',),
+    'SpiritTemple#12042193296697281461': ('Spirit Temple Near Four Armos Chest',),
+    'SpiritTemple#1501288453962537671': ('Spirit Temple Child Climb North Chest',),
+    'SpiritTemple#12909857529499414969': ('Spirit Temple First Mirror Left Chest',),
+    'SpiritTemple#9143177002861777924': ('Spirit Temple Hallway Left Invisible Chest',),
+    'SpiritTemple#14040210993541550542': ('Spirit Temple Hallway Right Invisible Chest',),
+    'SpiritTemple#13828480906010430010': ('Spirit Temple Topmost Chest',),
+    # Dodongo's Cavern Bomb Flower Platform Chest (prevent Lower Lizalfos rupee chest from stealing it):
+    'DodongoCavern#11582649900854566065': ('Dodongos Cavern Bomb Flower Platform Chest',),
+    # Bottom of the Well (1 small key + 4 non-key chests):
+    'BottomOfTheWell#8397646530660039355': ('Bottom of the Well Right Bottom Fake Wall Chest',),
+    'BottomOfTheWell#10905582354954996284': ('Bottom of the Well Back Left Bombable Chest',),
+    'BottomOfTheWell#5429815628949128345': ('Bottom of the Well Underwater Front Chest',),
+    'BottomOfTheWell#12988877782812797760': ('Bottom of the Well Underwater Left Chest',),
+    'BottomOfTheWell#11718708984125260282': ('Bottom of the Well Invisible Chest',),
+    # Forest Temple Eye Switch & Basement chests (swapped vanilla arrows in remake):
+    'ForestTemple#15920957434854338961': ('Forest Temple Eye Switch Chest',),
+    'ForestTemple#9038700938965170329': ('Forest Temple Basement Chest',),
+    # Fire Temple remaining 2 small-key chests:
+    'FireTemple#10521366928524045067': ('Fire Temple Highest Goron Chest',),
+    'FireTemple#12945617941305968586': ('Fire Temple Boulder Maze Lower Chest',),
+    # Water Temple remaining 3 small-key chests:
+    'WaterTemple#16490222392193949581': ('Water Temple Cracked Wall Chest',),
+    'WaterTemple#2503861086004941173': ('Water Temple Dragon Chest',),
+    'WaterTemple#3693930347660122883': ('Water Temple Central Bow Target Chest',),
+    # Shadow Temple 6 non-key chests:
+    'ShadowTemple#10344372963276519235': ('Shadow Temple Invisible Blades Visible Chest',),
+    'ShadowTemple#3718790579351798247': ('Shadow Temple Invisible Blades Invisible Chest',),
+    'ShadowTemple#8858270325665149688': ('Shadow Temple Falling Spikes Lower Chest',),
+    'ShadowTemple#12345747231768877602': ('Shadow Temple Wind Hint Chest',),
+    'ShadowTemple#5681107746948738726': ('Shadow Temple After Wind Enemy Chest',),
+    'ShadowTemple#9852624243105848451': ('Shadow Temple Spike Walls Left Chest',),
+    # Gerudo Training Ground (6 non-key + 8 small-key chests):
+    'GerudoTrainingGround#2436665354602612279': ('Gerudo Training Ground Lobby Left Chest',),
+    'GerudoTrainingGround#6897789835137994741': ('Gerudo Training Ground Heavy Block Second Chest',),
+    'GerudoTrainingGround#4519534997122863169': ('Gerudo Training Ground Before Heavy Block Chest',),
+    'GerudoTrainingGround#8186301369655588602': ('Gerudo Training Ground Maze Path Second Chest',),
+    'GerudoTrainingGround#11754783663699171680': ('Gerudo Training Ground Heavy Block First Chest',),
+    'GerudoTrainingGround#3750231902048775592': ('Gerudo Training Ground Heavy Block Fourth Chest',),
+    'GerudoTrainingGround#13501407288943710656': ('Gerudo Training Ground Stalfos Chest',),
+    'GerudoTrainingGround#11563468890171962383': ('Gerudo Training Ground Eye Statue Chest',),
+    'GerudoTrainingGround#4372363658229299619': ('Gerudo Training Ground Hammer Room Switch Chest',),
+    'GerudoTrainingGround#4709724720801091788': ('Gerudo Training Ground Beamos Chest',),
+    'GerudoTrainingGround#4320448574091221496': ('Gerudo Training Ground Hidden Ceiling Chest',),
+    'GerudoTrainingGround#9911316961118170383': ('Gerudo Training Ground Near Scarecrow Chest',),
+    'GerudoTrainingGround#3717705376223508790': ('Gerudo Training Ground Underwater Silver Rupee Chest',),
+    'GerudoTrainingGround#5329807728555596183': ('Gerudo Training Ground Heavy Block Third Chest',),
+    # Inside Ganon's Castle trials (keep Light Hidden Chest 15320975652699461295 out of
+    # KNOWN_CHEST_GROUPS so both AP Ganon's Castle Small Keys remain in base when vanilla):
+    'InsideGanonCastle#16913531450403950487': ('Ganons Castle Forest Trial Chest',),
+    'InsideGanonCastle#14404733996390762670': ('Ganons Castle Water Trial Left Chest',),
+    'InsideGanonCastle#18277713685010400796': ('Ganons Castle Shadow Trial Front Chest',),
+    'InsideGanonCastle#7899179288432849355': ('Ganons Castle Spirit Trial Crystal Switch Chest',),
+})
+_GANON_LIGHT_CHESTS = (
+    'Ganons Castle Light Trial First Left Chest',
+    'Ganons Castle Light Trial First Right Chest',
+    'Ganons Castle Light Trial Second Left Chest',
+)
+KNOWN_CHEST_GROUPS.update({
+    f'InsideGanonCastle#{ident}': _GANON_LIGHT_CHESTS for ident in (
+        7461796063704896255, 14046623154429024571, 1029712040059298120,
+    )
 })
 
 
@@ -599,21 +694,107 @@ CHEST_RULE_EVENTS = {
     'HyruleField#17445672702269453589': 'LLR Ruins Hookshot Chest',  # LLR_chest_1 (-152, 162, 265)
     'DeathMountainCrater#9128916506605227251': 'DMC Lower Grotto Chest',  # DMC_chest_1, Hammer Grotto
     'BottomOfTheWell#874970148260328653': 'Well Beamos Pitfall Room Chest',   # no AP chest there
+    # Adult Dampe's Race 2nd/3rd/4th goal chests ([-6.0, 82.5, 77.6], MiniGame_DampeRace_OpenGoalTBox).
+    'Graveyard#5534919361313859554': 'Graveyard Dampe Race Chest',
+    'Graveyard#234006393181394602': 'Graveyard Dampe Race Chest',
+    'Graveyard#4322670163630771947': 'Graveyard Dampe Race Chest',
+    'KakarikoVillage#11929552275106311978': 'Kak Windmill Top Chest',
+    'SacredForestMeadow#1764383515296652106': 'SFM Storms Grotto Chest',
+    'HyruleField#5755485285664292988': 'HF Redead Grotto Chest',
+    'HyruleField#6900843020594897860': 'LH Grotto Chest',
+    'HyruleField#17023457248274633121': 'LH South Bank Chest',
+    'HyruleField#1163740567397714729': 'HF SE Arch Chest',
+    'HyruleField#9891111455604007674': 'HF East Ruins Chest',
+    'GerudoValley#15856256242099990922': 'GV Ledge Chest',
+    'GerudoValley#6463521162691873710': 'GV Silver Boulder Chest',
+    'GerudoValley#17750686910716887133': 'GV Storms Grotto Chest',
+    'GerudoValley#18413589940135955604': 'GV Storms Grotto Hidden Chest',
+    'DodongoCavern#8607798771661947511': 'DC Main Room Chest',
+    'DodongoCavern#7764016096998075927': 'DC Lower Lizalfos Chest',
+    'DodongoCavern#12253889300578348965': 'DC Staircase Chest',
+    'DodongoCavern#850464708089653824': 'DC Upper Lizalfos Chest',
+    'BottomOfTheWell#8975637636514249074': 'Well Front Left Fake Wall Chest',
+    'BottomOfTheWell#6064359710907908886': 'Well North Pitfall Chest',
+    'BottomOfTheWell#631709185320708287': 'Well Center Locked Chest',
+    'IceCavern#4128092231168513176': 'IC Block Puzzle SoT Chest Reach',
+    'FireTemple#12945617941305968586': 'FiT Flame Maze Right Chest',
+    'FireTemple#15073195886628236505': 'FiT Scarecrow Chest',
+    'FireTemple#17001858340376096722': 'FiT Scarecrow Chest',
+    'WaterTemple#11682974908842171598': 'WT Lower Central Pillar Chest',
+    'WaterTemple#16490222392193949581': 'WT 2F East Room Chest',
+    'GerudoTrainingGround#1883068192328530224': 'GTG Maze Near SoT Door Chest',
+    'InsideGanonCastle#14962432460641118089': 'GCastle Light Invisible Enemies Chest',
+    'InsideGanonCastle#4733634471038136588': 'GCastle Light Lullaby Chest',
+    'InsideGanonCastle#15320975652699461295': 'GCastle Light Hidden Key Chest',
+    'DesertColossus#1186167733408299582': 'Colossus Silver Boulder Chest Reach',
+    'ZoraFountain#15055117029957340138': 'ZF Scarecrow Chest Reach',
+    'GerudoFortress#16619432200060282313': 'GF Storms Grotto Chest',
+    'InsideJabuJabuBelly#3609242017501283521': 'Jabu B1 Southeast Room Chest',
 }
 # Chests the item matching left filler-only though AP has them by name (team sheet, 01/12: clear
 # every "logic unknown" check). Their own AP location, when no other chest took it.
 KNOWN_CHEST_LOCATIONS = {
+    'DeathMountainCrater#1158729434763801603': 'DMC Upper Grotto Chest',
+    'DeathMountainTrail#9809508929088891725': 'DMT Chest',
     'DodongoCavern#11582649900854566065': 'Dodongos Cavern Bomb Flower Platform Chest',
     'DodongoCavern#7524527082521156886': 'Dodongos Cavern End of Bridge Chest',
+    'FireTemple#862385681502746018': 'Fire Temple Scarecrow Chest',
+    'GerudoValley#13612880783193811229': 'GV Chest',
+    'HountedWasteland#8825521833684392638': 'Wasteland Chest',
+    'KokiriForest#14818888396401495482': 'KF Storms Grotto Chest',
+    'LostWood#17479747339356189279': 'LW Near Shortcuts Grotto Chest',
     'SpiritTemple#5309180490719879013': 'Spirit Temple Child Bridge Chest',
     'GerudoTrainingGround#10743352138513225188': 'Gerudo Training Ground Maze Path Third Chest',
     'GerudoTrainingGround#11683433230229591151': 'Gerudo Training Ground Maze Right Side Chest',
     'Graveyard#16912540161937823130': 'Graveyard Shield Grave Chest',
+    'KakarikoVillage#12902291359202819102': 'Kak Open Grotto Chest',
+    'ZoraRiver#8838426083116998768': 'ZR Open Grotto Chest',
 }
 # Chests the remake adds where AP has no chest at all (no AP location to match): each is a
 # location of its own, its rule the remake event of the same name (CHEST_RULE_EVENTS).
-REMAKE_ONLY_CHESTS = ('DeathMountainCrater#9128916506605227251',   # DMC Hammer Grotto (blue rupee)
-                      'BottomOfTheWell#874970148260328653')       # Well Beamos Pitfall Room Chest
+REMAKE_ONLY_CHESTS = (
+    'DeathMountainCrater#9128916506605227251',   # DMC Hammer Grotto (blue rupee)
+    'BottomOfTheWell#874970148260328653',        # Well Beamos Pitfall Room Chest
+    'Graveyard#5534919361313859554',             # Graveyard Dampe 2nd Race Chest (<1:00 PoH)
+    'Graveyard#234006393181394602',              # Graveyard Dampe 3rd Race Chest (Red Rupee)
+    'Graveyard#4322670163630771947',             # Graveyard Dampe 4th Race Chest (Blue Rupee)
+    'KakarikoVillage#11929552275106311978',      # Kak Windmill Top Chest
+    'SacredForestMeadow#1764383515296652106',    # SFM Storms Grotto Chest
+    'HyruleField#17445672702269453589',          # LLR Ruins Hookshot Chest
+    'HyruleField#2967378296224661060',           # HF Fairy Memory Chest
+    'HyruleField#5755485285664292988',           # HF Redead Grotto Chest
+    'HyruleField#6900843020594897860',           # LH Grotto Chest
+    'HyruleField#17023457248274633121',          # LH South Bank Chest
+    'HyruleField#1163740567397714729',           # HF SE Arch Chest
+    'HyruleField#9891111455604007674',           # HF East Ruins Chest
+    'GerudoValley#15856256242099990922',         # GV Ledge Chest
+    'GerudoValley#6463521162691873710',          # GV Silver Boulder Chest
+    'GerudoValley#17750686910716887133',         # GV Storms Grotto Chest
+    'GerudoValley#18413589940135955604',         # GV Storms Grotto Hidden Chest
+    'DodongoCavern#8607798771661947511',         # DC Main Room Chest
+    'DodongoCavern#7764016096998075927',         # DC Lower Lizalfos Chest
+    'DodongoCavern#12253889300578348965',        # DC Staircase Chest
+    'DodongoCavern#850464708089653824',          # DC Upper Lizalfos Chest
+    'BottomOfTheWell#8975637636514249074',       # Well Front Left Fake Wall Chest
+    'BottomOfTheWell#6064359710907908886',       # Well North Pitfall Chest
+    'BottomOfTheWell#631709185320708287',        # Well Center Locked Chest
+    'IceCavern#4128092231168513176',             # IC Block Puzzle SoT Chest
+    'FireTemple#15073195886628236505',           # FiT Scarecrow Chest 2
+    'FireTemple#17001858340376096722',           # FiT Scarecrow Chest 3
+    'WaterTemple#11682974908842171598',          # WT Lower Central Pillar Chest
+    'GerudoTrainingGround#1883068192328530224',  # GTG Maze Near SoT Door Chest
+    'InsideGanonCastle#14962432460641118089',    # GCastle Light Invisible Enemies Chest
+    'InsideGanonCastle#4733634471038136588',     # GCastle Light Lullaby Chest
+    'InsideGanonCastle#15320975652699461295',    # GCastle Light Hidden Key Chest
+    'GoronCity#9159710900681116662',             # GC Lower Ledge Chest 2
+    'GoronCity#4402942101476009858',             # GC Hammer Rock Chest
+    'GoronCity#14647422914070455120',            # GC Maze Rocks Chest 1
+    'GoronCity#1176975953041865014',             # GC Maze Rocks Chest 2
+    'DesertColossus#1186167733408299582',        # Colossus Silver Boulder Chest
+    'ZoraFountain#15055117029957340138',         # ZF Scarecrow Chest
+    'GerudoFortress#16619432200060282313',       # GF Storms Grotto Chest
+    'InsideJabuJabuBelly#3609242017501283521',   # Jabu B1 Southeast Room Chest
+)
 
 # One chest placed in two maps. The Kokiri Forest map holds a copy of the Lost Woods
 # ledge around the bridge, chest included: KokiriForest#4349272251343787229 at

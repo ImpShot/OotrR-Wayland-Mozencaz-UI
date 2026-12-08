@@ -21,6 +21,14 @@
    "rule": "is_adult and can_use(Hookshot) and at_night",
    "why": "The remake's wall Skulltula reward needs adult Link and the Hookshot (in-game report, 21/11). Its actor also exists on the child map, which does not prove the drop is collectable with the Boomerang."
   },
+  "Dodongos Cavern GS Vines Above Stairs": {
+   "rule": "(at('Dodongos Cavern Climb', True) and (can_use(Slingshot) or can_use(Boomerang) or can_use(Bow) or can_use(Hookshot) or can_use(Dins_Fire))) or (logic_dc_vines_gs and can_use(Longshot))",
+   "why": "In the remake, the Gold Skulltula on the netting above the Bomb Flower staircase cannot be damaged with melee/Bombchus while climbing; it requires a ranged weapon (Slingshot, Boomerang, Bow, Hookshot) or Din's Fire."
+  },
+  "GC Rolling Goron as Adult": {
+   "rule": "is_adult and 'Stop GC Rolling Goron as Adult'",
+   "why": "Keep GC Rolling Goron as Adult strictly Adult-only so the global Stop GC Rolling Goron event does not mark it available for Child."
+  },
   "HF Deku Scrub Grotto": {
    "rule": "is_adult and can_stun_deku",
    "why": "The remake's single-sale scrub in the grotto near Hyrule Castle is only reachable as adult Link (in-game report, 21/11). Keep the stun requirement."
@@ -41,13 +49,17 @@
    "rule": "is_child and at_night",
    "why": "The lost dog quest and Market dog/chase module are enabled from the first child visit (patching/lost_dog.py). Return Richard at night; the one-time reward reads its own saved receipt, independent of the Kakariko gate and quest progress."
   },
-  "Song from Malon": {
-   "rule": "is_child and (Zeldas_Letter or skip_child_zelda) and Ocarina and at_day",
-   "why": "Malon and Talon are back at Lon Lon Ranch once Talon was woken at the castle (Entry_LonLonRanch: Goto_HyruleCastle_IsAfter_Step04_Exp), the letter is the base world's stand-in for it. With the child castle skipped (patching/child_castle_skip.py) Talon is awake from the start and the letter is shuffled."
+  "Market Bombchu Bowling First Prize": {
+   "rule": "is_child",
+   "why": "The 2026 remake rents 10 Bombchus for 10 rupees (MiniGame_BombchuBowling: Event39/51/117) and story_fixes.open_bombchu_bowling opens the alley from the start (no Bomb Bag or Dodongo's Cavern required, unlike N64)."
   },
-  "LLR Talons Chickens": {
-   "rule": "is_child and at_day and (Zeldas_Letter or skip_child_zelda)",
-   "why": "Same as Song from Malon: Talon is at the ranch once woken at the castle, from the start with the child castle skipped."
+  "Market Bombchu Bowling Second Prize": {
+   "rule": "is_child",
+   "why": "The 2026 remake rents 10 Bombchus for 10 rupees (MiniGame_BombchuBowling: Event39/51/117) and story_fixes.open_bombchu_bowling opens the alley from the start (no Bomb Bag or Dodongo's Cavern required, unlike N64)."
+  },
+  "KF Shop Blue Rupee": {
+   "rule": "is_child",
+   "why": "The 2026 remake only places the Kokiri Shop Blue Rupee on KokiriForest_Child_Dynamic (absent from adult maps, unlike N64)."
   },
   "Song from Saria": {
    "rule": "is_child and 'Kakariko Village Gate Open' and at('GC Darunias Chamber', is_child)",
@@ -87,11 +99,11 @@
   },
   "Colossus Great Fairy Reward": {
    "rule": "can_play(Zeldas_Lullaby) and Progressive_Wallet",
-   "why": "Prudence: this Great Fairy's reward is held back until the first wallet upgrade, until her flow is checked in game."
+   "why": "Verified in Dm_FairyFountain_Nayru (Event17 EventQueryHasRuppe 300, Event23 Pay -300): exceeds the 200-rupee starting wallet and requires the Adult Wallet (500 rupees)."
   },
   "OGC Great Fairy Reward": {
    "rule": "can_play(Zeldas_Lullaby) and Progressive_Wallet",
-   "why": "Same as Colossus Great Fairy Reward."
+   "why": "Verified in Dm_FairyFountain_Courage (Event18 EventQueryHasRuppe 500, Event24 Pay -500): exceeds the 200-rupee starting wallet and requires the Adult Wallet (500 rupees)."
   },
   "Sheik at Temple": {
    "rule": "is_adult and Forest_Medallion",
@@ -112,9 +124,85 @@
   "LLR Talons Chickens": {
    "rule": "is_child and at_day and 'Met Zelda'",
    "why": "Talon's cucco game depends on the castle quest (Minigame_FindOutCucco: Goto_HyruleCastle past Step03_02), not on Zelda's Letter held."
+  },
+  "Spirit Temple Child Climb North Chest": {
+   "rule": "(is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 5)) or (is_adult and has_projectile(adult) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle))) or has_projectile(both)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Child Climb East Chest": {
+   "rule": "(is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 5)) or (is_adult and has_projectile(adult) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle))) or has_projectile(both)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple GS Sun on Floor Room": {
+   "rule": "(is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 5)) or (is_adult and (has_projectile(adult) or (can_take_damage and can_adult_attack)) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle))) or has_projectile(both) or can_use(Dins_Fire) or (is_child and can_take_damage and (Sticks or Kokiri_Sword or has_projectile(child)))",
+   "why": "In the 2026 remake, Bombchus require Bomb_Bag, adult damage boosts require can_adult_attack to kill the Skulltula, and child melee/projectile damage boost requires is_child."
+  },
+  "Spirit Temple Map Chest": {
+   "rule": "(is_child and Sticks and (Small_Key_Spirit_Temple, 5)) or (is_adult and (has_fire_source or (logic_spirit_map_chest and Bow)) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or ((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or logic_spirit_map_chest) and Bow and Sticks)) and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Sun Block Room Chest": {
+   "rule": "(is_child and Sticks and (Small_Key_Spirit_Temple, 5)) or (is_adult and (has_fire_source or (logic_spirit_sun_chest and Bow)) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or ((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or logic_spirit_sun_chest) and Bow and Sticks)) and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Central Chamber Flying Pot 1": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Central Chamber Flying Pot 2": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Hall After Sun Block Room Pot 1": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple Hall After Sun Block Room Pot 2": {
+   "rule": "(Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts or has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple GS Lobby": {
+   "rule": "(is_child and logic_spirit_lobby_gs and Boomerang and (Small_Key_Spirit_Temple, 5)) or (is_adult and (Hookshot or Hover_Boots or logic_spirit_lobby_jump) and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or (logic_spirit_lobby_gs and Boomerang and (Hookshot or Hover_Boots or logic_spirit_lobby_jump) and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "Spirit Temple GS Hall After Sun Block Room": {
+   "rule": "(is_child and Boomerang and (Small_Key_Spirit_Temple, 5)) or (is_adult and Hookshot and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) or (Boomerang and Hookshot and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic and Bomb_Bag and not entrance_shuffle)))",
+   "why": "In the 2026 remake, Bombchus cannot be held without a Bomb Bag, so the bombchus_in_logic 2-key clause also requires Bomb_Bag."
+  },
+  "ZD King Zora Thawed": {
+   "rule": "is_adult and 'King Zora Thawed'",
+   "why": "Prevent Adult-earned 'King Zora Thawed' event from making Child|ZD King Zora Thawed evaluate true."
+  },
+  "Kak Windmill Freestanding PoH": {
+   "rule": "can_use(Boomerang) or (is_adult and (logic_windmill_poh or 'Dampes Windmill Access'))",
+   "why": "Prevent Adult-only 'Dampes Windmill Access' event from leaking into Child reachability without Boomerang."
+  },
+  "Dodongos Cavern Blade Room Pot 1": {
+   "rule": "can_use(Boomerang) or (is_child and at('Dodongos Cavern Far Bridge', is_child)) or (is_adult and at('Dodongos Cavern Far Bridge', is_adult))",
+   "why": "Prevent Adult-only Hover Boots / Longshot access to Dodongos Cavern Far Bridge from leaking into Child reachability of Blade Room pots."
+  },
+  "Dodongos Cavern Blade Room Pot 2": {
+   "rule": "can_use(Boomerang) or (is_child and at('Dodongos Cavern Far Bridge', is_child)) or (is_adult and at('Dodongos Cavern Far Bridge', is_adult))",
+   "why": "Prevent Adult-only Hover Boots / Longshot access to Dodongos Cavern Far Bridge from leaking into Child reachability of Blade Room pots."
+  },
+  "Spirit Temple Silver Gauntlets Chest": {
+   "rule": "(Small_Key_Spirit_Temple, 5) or (is_adult and has_explosives and Longshot and (Small_Key_Spirit_Temple, 3))",
+   "why": "Require is_adult on the 3-key Longshot route so bare Longshot never satisfies Child reachability."
+  },
+  "Market Night Green Rupee Crate 3": {
+   "rule": "is_child and at_night and (deadly_bonks != 'ohko' or Fairy or (can_use(Nayrus_Love) and shuffle_overworld_entrances == 'off'))",
+   "why": "Restore missing 'and' after at_night so the OHKO deadly_bonks guard is enforced."
+  },
+  "OGC GS": {
+   "rule": "can_use(Hookshot)",
+   "why": "Gold Skulltula high on the ruined arch outside Ganon's Castle requires Hookshot."
   }
  },
  "exit_rules": {
+  "Dodongos Cavern Lobby -> Dodongos Cavern Far Bridge": {
+   "rule": "is_adult and at('Dodongos Cavern Far Bridge', True)",
+   "why": "Prevent Adult-only Hover Boots / Longshot reachability of Far Bridge from leaking into Child reachability via the Lobby shortcut rule before Adult actually lowers the block."
+  },
   "Market -> Market Bazaar": {
    "rule": "is_child",
    "why": "Shop opening hours are removed in patching/shop_hours.py, including attendant service checks; native age, quest and minigame state restrictions remain."
@@ -190,6 +278,30 @@
   "SFM Entryway -> SFM Wolfos Grotto": {
    "rule": "can_open_storm_grotto",
    "why": "The remake hides the Wolfos grotto under a cover the Song of Storms lifts (Discord 16/11), not under a bombable rock as in the base world."
+  },
+  "Death Mountain -> Death Mountain Summit": {
+   "rule": "here(can_blast_or_smash) or (logic_dmt_climb_hovers and can_use(Hover_Boots))",
+   "why": "In the 2026 remake, the DMT Magic Bean platform rail tops out at y=126.35 above Dodongo's Cavern, below the y=135..138 boulder wall."
+  },
+  "DMC Lower Local -> DMC Ladder Area Nearby": {
+   "rule": "is_adult and (can_use(Megaton_Hammer) or can_use(Hover_Boots) or ((logic_crater_boulder_jumpslash or logic_crater_boulder_skip) and can_use(Megaton_Hammer)) or (logic_crater_boulder_skip and can_use(Goron_Tunic)))",
+   "why": "In the 2026 remake, Megaton boulder 8679993994356197333 at [-30.35, 121.40, 26.52] blocks the takeoff ledge from Darunia's exit."
+  },
+  "DMC Central Local -> DMC Lower Nearby": {
+   "rule": "is_adult and (Hover_Boots or Hookshot or plant_beans or 'DMC Bean Planted')",
+   "why": "Child plants the crater bean via 'DMC Bean Planted' on Bolero of Fire Warp rather than entering excluded child DMC Central Local."
+  },
+  "DMC Central Local -> DMC Upper Nearby": {
+   "rule": "is_adult and (plant_beans or 'DMC Bean Planted')",
+   "why": "Child plants the crater bean via 'DMC Bean Planted' on Bolero of Fire Warp rather than entering excluded child DMC Central Local."
+  },
+  "Dodongos Cavern Lobby -> Dodongos Cavern Staircase Room": {
+   "rule": "is_adult or at('Dodongos Cavern Torch Room', is_child and (Sticks or can_use(Dins_Fire)))",
+   "why": "Prevent Adult-only Torch Room access from unlocking Staircase Room for Child without Sticks or Din's Fire."
+  },
+  "Dodongos Cavern Lower Right Side -> Dodongos Cavern Torch Room": {
+   "rule": "has_adult_sword or can_use(Sticks) or can_use(Slingshot) or Bombs or can_use(Kokiri_Sword)",
+   "why": "Use age-checked item helpers rather than bare Child items in a both-ages region."
   }
  },
  "events": {
@@ -201,8 +313,8 @@
   },
   "Kokiri Forest": {
    "KF Underwater Rupee Reach": {
-    "rule": "can_dive or can_use(Iron_Boots)",
-    "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the rupee lies under water by the shop."
+    "rule": "is_child and can_dive",
+    "why": "Child-only underwater rupee by the Kokiri shop requires Silver Scale as Child (prevent Adult Iron Boots cross-age event leak)."
    }
   },
   "Lake Hylia": {
@@ -211,14 +323,18 @@
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12): the rupees lie deep by the Water Temple."
    },
    "LH Scarecrow Rupee Reach": {
-    "rule": "Scarecrow",
-    "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the rupee by the warp pad is reached with the scarecrow."
+    "rule": "can_use(Scarecrow)",
+    "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the rupee by the warp pad is reached with the scarecrow as Adult."
+   },
+   "LH South Bank Chest": {
+    "rule": "is_adult",
+    "why": "Adult-only open chest on the south bank of Lake Hylia."
    }
   },
   "Zoras Fountain": {
    "ZF Scarecrow Chest Reach": {
-    "rule": "Scarecrow",
-    "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the chest is reached with the scarecrow."
+    "rule": "can_use(Scarecrow)",
+    "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the chest is reached with the scarecrow as Adult."
    }
   },
   "Death Mountain Summit": {
@@ -228,9 +344,19 @@
    }
   },
   "Death Mountain": {
+   "DMT Big Rocks Breakable": {
+    "rule": "can_blast_or_smash",
+    "why": "Brown crackable boulders on Death Mountain Trail require explosives or Megaton Hammer."
+   },
    "DMT Megaton Rocks Breakable": {
     "rule": "can_use(Megaton_Hammer)",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): megaton rocks break with the hammer."
+   }
+  },
+  "DMC Ladder Area Nearby": {
+   "DMC Ladder Big Rocks Breakable": {
+    "rule": "can_blast_or_smash",
+    "why": "Brown crackable boulder on DMC ladder ledge requires explosives or Megaton Hammer."
    }
   },
   "DMC Upper Local": {
@@ -283,6 +409,10 @@
    "FiT Megaton Rocks Breakable": {
     "rule": "can_use(Megaton_Hammer)",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): megaton rocks break with the hammer."
+   },
+   "FiT Flame Maze Right Chest": {
+    "rule": "True",
+    "why": "Remake small-key chest in Fire Temple Flame Maze Right (Upper)."
    }
   },
   "Desert Colossus": {
@@ -308,6 +438,18 @@
     "rule": "can_blast_or_smash",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): big rocks break with bombs or the hammer."
    },
+   "HF Bushes Cuttable": {
+    "rule": "can_cut_shrubs",
+    "why": "Tier 1 guard: Hyrule Field bushes require a way to cut shrubs (e.g. when Kokiri Sword and Master Sword are shuffled)."
+   },
+   "Child HF Bushes Cuttable": {
+    "rule": "is_child and can_cut_shrubs",
+    "why": "Age-scoped guard for Child-only Hyrule Field bushes."
+   },
+   "Adult HF Bushes Cuttable": {
+    "rule": "is_adult and can_cut_shrubs",
+    "why": "Age-scoped guard for Adult-only Hyrule Field bushes."
+   },
    "HF Northwest Storms Grotto": {
     "rule": "can_open_storm_grotto",
     "why": "A Song of Storms grotto of the remake's Hyrule Field (its crates, 30/11): the N64 field has none, so its rule is the one of every storms grotto."
@@ -315,6 +457,44 @@
    "HF Fairy Memory Chest": {
     "rule": "is_child and at('Hyrule Field', is_adult)",
     "why": "Obj_TBox_A_01_memo11 (2967378296224661060, HF_chest_1): HrlField_Note_11 exists only as adult. Reading it sets HaveReadHrlField_Note11; the native HrlField_Note_11_Treaurebox only opens as child after that memory. Conservatively require the prior adult visit even when chest tracking replaces the native opening dialogue."
+   },
+   "HF SE Arch Chest": {
+    "rule": "is_adult",
+    "why": "Adult-only open chest near the southeast arch of Hyrule Field."
+   },
+   "HF East Ruins Chest": {
+    "rule": "is_adult",
+    "why": "Adult-only open chest in the ruins east of Hyrule Castle."
+   }
+  },
+  "HF Near Kak Grotto": {
+   "HF Redead Grotto Chest": {
+    "rule": "True",
+    "why": "Remake chest inside HF Near Kak Grotto (gated by can_open_bomb_grotto on the grotto exit)."
+   }
+  },
+  "LH Grotto": {
+   "LH Grotto Chest": {
+    "rule": "can_use(Dins_Fire)",
+    "why": "Remake chest inside Lake Hylia tombstone grotto surrounded by four timed torches."
+   }
+  },
+  "SFM Storms Grotto": {
+   "SFM Storms Grotto Chest": {
+    "rule": "can_play(Song_of_Time)",
+    "why": "Remake chest inside Sacred Forest Meadow Storms Grotto behind Song of Time blocks."
+   }
+  },
+  "GF Storms Grotto": {
+   "GF Storms Grotto Chest": {
+    "rule": "True",
+    "why": "Remake chest inside Gerudo Fortress Storms Grotto."
+   }
+  },
+  "Jabu Jabus Belly Main": {
+   "Jabu B1 Southeast Room Chest": {
+    "rule": "True",
+    "why": "Remake chest in Jabu-Jabu's Belly B1 southeast room (Room 13)."
    }
   },
   "HC Garden Locations": {
@@ -327,6 +507,10 @@
    "Cojiro Access": {
     "rule": "is_adult and at_day and 'Wake Up Adult Talon'",
     "why": "Talon's brother only hands over Cojiro by day."
+   },
+   "Kak Windmill Top Chest": {
+    "rule": "is_adult and can_use(Longshot)",
+    "why": "Purple rupee chest atop Kakariko Windmill requires Longshot as Adult."
    }
   },
   "King Dodongo Boss Room": {
@@ -395,6 +579,10 @@
    "GC Silver Rock Chest": {
     "rule": "can_use(Silver_Gauntlets)",
     "why": "Goron City chests of the remake (6 where AP has 3), checked in game by Robophill (Discord 16/11): GC_chest_6 sits behind the silver boulder (Necro 16/11: the Kokiri Emerald there was given with bombs only)."
+   },
+   "Stop GC Rolling Goron as Adult": {
+    "rule": "is_adult and (Progressive_Strength_Upgrade or has_explosives)",
+    "why": "In the 2026 remake DaruniaJr only stops on an explosion (bomb flowers with Strength or explosives), not Bow."
    }
   },
   "Lon Lon Ranch": {
@@ -421,11 +609,209 @@
     "why": "DMC_chest_1 (9128916506605227251), a chest the remake adds in the Hammer Grotto of the lower crater (Ryan, 30/11): reached like the grotto's scrubs, through the rock only the Megaton Hammer breaks (AP: DMC Lower Nearby -> DMC Hammer Grotto). The team's check sheet (Token and Check naming) asks adult, Goron Tunic and hammer: the tunic is added."
    }
   },
+  "Graveyard Dampes Grave": {
+   "Graveyard Dampe Race Chest": {
+    "rule": "is_adult",
+    "why": "The 2026 remake places four goal chests at the finish of Adult Dampe's Race (Hookshot, <1:00 Heart Piece, Red Rupee, Blue Rupee; MiniGame_DampeRace_OpenGoalTBox). Giving the 2nd/3rd/4th chests this rule stops them from merging with Graveyard Heart Piece Grave Chest or Royal Family's Tomb."
+   }
+  },
+  "Kak Open Grotto": {
+   "Kak Grotto Beehives Breakable": {
+    "rule": "can_break_upper_beehive",
+    "why": "Tier 1 guard: Kakariko grotto beehives hang ~4.5-5.8 m above the shallow water floor (y=87.5-89.0 vs floor y=83.2) and require Boomerang, Hookshot, or Bombchus (if in logic)."
+   },
+   "Child Kak Grotto Beehives Breakable": {
+    "rule": "can_break_upper_beehive_child",
+    "why": "Age-scoped guard for Child-only Kakariko Open Grotto beehives."
+   },
+   "Adult Kak Grotto Beehives Breakable": {
+    "rule": "is_adult and can_break_upper_beehive",
+    "why": "Age-scoped guard for Adult-only Kakariko Open Grotto beehives."
+   }
+  },
+  "GV Crate Ledge": {
+   "GV Ledge Chest": {
+    "rule": "True",
+    "why": "Remake chest on the Gerudo Valley crate ledge."
+   }
+  },
+  "GV Octorok Grotto": {
+   "GV Silver Boulder Chest": {
+    "rule": "True",
+    "why": "Remake chest inside GV Octorok Grotto behind a Silver Gauntlets boulder."
+   }
+  },
+  "GV Storms Grotto": {
+   "GV Storms Grotto Chest": {
+    "rule": "is_adult",
+    "why": "Remake visible chest inside Adult Gerudo Valley Storms Grotto."
+   },
+   "GV Storms Grotto Hidden Chest": {
+    "rule": "is_adult",
+    "why": "Remake invisible chest inside Adult Gerudo Valley Storms Grotto (Lens guard added by chest_guards)."
+   }
+  },
+  "Hideout 1 Torch Jail": {
+   "Hideout 1 Cell Open": {
+    "rule": "can_finish_GerudoFortress",
+    "why": "Pot inside locked cell of 1-Torch Jail requires unlocking the carpenter cell."
+   }
+  },
+  "Hideout 2 Torches Jail": {
+   "Hideout 2 Cell Open": {
+    "rule": "gerudo_fortress != 'normal' or 'Hideout 2 Torches Jail Carpenter'",
+    "why": "Pot inside locked cell of 2-Torch Jail requires unlocking the cell (already open when gerudo_fortress is fast or open)."
+   }
+  },
+  "Hideout 3 Torches Jail": {
+   "Hideout 3 Cell Open": {
+    "rule": "gerudo_fortress != 'normal' or 'Hideout 3 Torches Jail Carpenter'",
+    "why": "Pot inside locked cell of 3-Torch Jail requires unlocking the cell (already open when gerudo_fortress is fast or open)."
+   }
+  },
+  "Hideout 4 Torches Jail": {
+   "Hideout 4 Cell Open": {
+    "rule": "gerudo_fortress != 'normal' or 'Hideout 4 Torches Jail Carpenter'",
+    "why": "Pot inside locked cell of 4-Torch Jail requires unlocking the cell (already open when gerudo_fortress is fast or open)."
+   }
+  },
+  "Dodongos Cavern Lobby": {
+   "DC Main Room Chest": {
+    "rule": "True",
+    "why": "Remake chest on the left side of Dodongo's Cavern Lobby."
+   }
+  },
+  "Dodongos Cavern Lower Right Side": {
+   "DC Lower Lizalfos Chest": {
+    "rule": "True",
+    "why": "Remake chest in Dodongo's Cavern Lower Lizalfos room."
+   }
+  },
+  "Dodongos Cavern Climb": {
+   "DC Staircase Chest": {
+    "rule": "True",
+    "why": "Remake chest at the top of Dodongo's Cavern bomb-flower staircase."
+   }
+  },
+  "Dodongos Cavern Upper Lizalfos": {
+   "DC Upper Lizalfos Chest": {
+    "rule": "True",
+    "why": "Remake chest in Dodongo's Cavern Upper Lizalfos room."
+   }
+  },
+  "Bottom of the Well Behind Fake Walls": {
+   "Well Front Left Fake Wall Chest": {
+    "rule": "True",
+    "why": "Remake rupee chest behind the front-left fake wall in Bottom of the Well."
+   },
+   "Well North Pitfall Chest": {
+    "rule": "True",
+    "why": "Remake chest behind the north fake wall in Bottom of the Well."
+   }
+  },
+  "Bottom of the Well Behind Locked Doors": {
+   "Well Center Locked Chest": {
+    "rule": "True",
+    "why": "Remake chest inside the locked center cell of Bottom of the Well."
+   }
+  },
+  "Fire Temple Boulder Maze Upper": {
+   "FiT Scarecrow Chest": {
+    "rule": "can_use(Scarecrow) or (logic_fire_scarecrow and Longshot)",
+    "why": "Extra remake chests atop the Fire Temple Scarecrow climb."
+   }
+  },
+  "Water Temple Middle Water Level": {
+   "WT Lower Central Pillar Chest": {
+    "rule": "((Small_Key_Water_Temple, 5) or Bow or can_use(Dins_Fire)) and can_use(Iron_Boots) and can_use(Zora_Tunic) and can_use(Hookshot)",
+    "why": "Remake rupee chest inside the underwater Central Pillar of Water Temple."
+   }
+  },
+  "Water Temple Cracked Wall": {
+   "WT 2F East Room Chest": {
+    "rule": "has_explosives and can_use(Hookshot)",
+    "why": "Remake small-key chest past the Water Temple 2F cracked wall and Hookshot gap."
+   }
+  },
+  "Gerudo Training Ground Central Maze Right": {
+   "GTG Maze Near SoT Door Chest": {
+    "rule": "True",
+    "why": "Remake small-key chest on the right side of Gerudo Training Ground central maze."
+   }
+  },
+  "Ganons Castle Light Trial": {
+   "GCastle Light Invisible Enemies Chest": {
+    "rule": "logic_lens_castle or can_use(Lens_of_Truth)",
+    "why": "Remake clear-enemy chest in the invisible-enemies room of Ganon's Castle Light Trial."
+   },
+   "GCastle Light Lullaby Chest": {
+    "rule": "(Small_Key_Ganons_Castle, 1) and can_play(Zeldas_Lullaby)",
+    "why": "Remake Zelda's Lullaby chest past the locked door of Ganon's Castle Light Trial."
+   },
+   "GCastle Light Hidden Key Chest": {
+    "rule": "(Small_Key_Ganons_Castle, 1)",
+    "why": "Remake invisible small-key chest past the locked door of Ganon's Castle Light Trial (Lens guard added by chest_guards)."
+   }
+  },
+  "Child Spawn": {
+   "Child Can Break Crate": {
+    "rule": "is_child and can_break_crate",
+    "why": "Age-scoped guard: Child-only crates require can_break_crate as Child."
+   },
+   "Child Can Cut Shrubs": {
+    "rule": "is_child and can_cut_shrubs",
+    "why": "Age-scoped guard: Child-only bushes require can_cut_shrubs as Child."
+   },
+   "Child Can Stun Deku": {
+    "rule": "is_child and can_stun_deku",
+    "why": "Age-scoped guard: Child-only Deku Scrub drops require can_stun_deku as Child."
+   }
+  },
+  "Adult Spawn": {
+   "Adult Can Break Crate": {
+    "rule": "is_adult and can_break_crate",
+    "why": "Age-scoped guard: Adult-only crates require can_break_crate as Adult."
+   },
+   "Adult Can Cut Shrubs": {
+    "rule": "is_adult and can_cut_shrubs",
+    "why": "Age-scoped guard: Adult-only bushes require can_cut_shrubs as Adult."
+   },
+   "Adult Can Stun Deku": {
+    "rule": "is_adult and can_stun_deku",
+    "why": "Age-scoped guard: Adult-only Deku Scrub drops require can_stun_deku as Adult."
+   }
+  },
   "Root Exits": {
+   "Can Break Crate": {
+    "rule": "can_break_crate",
+    "why": "Shared-age crate guard on Root Exits (prevents Sphere-0 phantom adult activation in Root)."
+   },
+   "Can Cut Shrubs": {
+    "rule": "can_cut_shrubs",
+    "why": "Shared-age bush guard on Root Exits (prevents Sphere-0 phantom adult activation in Root)."
+   },
+   "Can Stun Deku": {
+    "rule": "can_stun_deku",
+    "why": "Shared-age Deku Scrub stun guard on Root Exits (prevents Sphere-0 phantom adult activation in Root)."
+   },
+   "Can Play Eponas Song": {
+    "rule": "can_play(Eponas_Song)",
+    "why": "Tier 4 guard: Gerudo Fortress cow (remake-only 8th cow) requires playing Epona's Song."
+   },
    "Can Cut Signs": {
     "rule": "can_use(Kokiri_Sword) or has_adult_sword",
     "why": "Cuttable wooden post signs require a sword swing (Kokiri Sword as Child; Master Sword or Biggoron's Sword as Adult)."
    }
+  }
+ },
+ "helper_rules": {
+  "has_bombchus": {
+   "rule": "(Buy_Bombchu_5 or Buy_Bombchu_10 or Buy_Bombchu_20 or Bombchu_Drop) and Bomb_Bag",
+   "why": "In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (pouch capacity is 0 without Bomb Bag, so Bombchu pickups/purchases leave 0 Bombchus). Gate all Bombchu usage behind Bomb_Bag even when bombchus_in_logic is enabled."
+  },
+  "found_bombchus": {
+   "rule": "Bomb_Bag and (not bombchus_in_logic or Bombchus or Bombchus_5 or Bombchus_10 or Bombchus_20)",
+   "why": "In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag. Gating found_bombchus behind Bomb_Bag ensures Bombchu shop purchases and Bombchu Bowling's repeatable Bombchu drop never count as usable without a Bomb Bag."
   }
  },
  "location_vanilla": {
@@ -443,6 +829,11 @@
    "from": "LW Near Shortcuts Grotto",
    "to": "Lost Woods",
    "why": "Same chest: on a ledge of the Lost Woods, not in the grotto."
+  },
+  "DMC Deku Scrub": {
+   "from": "DMC Ladder Area Nearby",
+   "to": "Death Mountain Summit",
+   "why": "Tier 2.4: Enemy_Scrub_Business on DeathMountainCrater_Child_Static [-23.0, 119.1, 33.0] is reached directly by Child Link climbing down the crater entrance ladder from Death Mountain Summit without reopening excluded child DMC map actors."
   }
  }
 }

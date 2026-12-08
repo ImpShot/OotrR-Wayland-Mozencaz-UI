@@ -114,25 +114,42 @@ def process_images():
         return []
     import ctypes
     from ctypes import wintypes
-    psapi = ctypes.WinDLL('psapi')
+    psapi = ctypes.WinDLL('psapi', use_last_error=True)
+    psapi.EnumProcesses.argtypes = [
+        ctypes.POINTER(wintypes.DWORD),
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    psapi.EnumProcesses.restype = wintypes.BOOL
     k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     k32.OpenProcess.restype = wintypes.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
     array = (wintypes.DWORD * 4096)()
     needed = wintypes.DWORD()
     if not psapi.EnumProcesses(array, ctypes.sizeof(array), ctypes.byref(needed)):
         raise SavePatchRefused('Cannot list the running programs.')
     images = []
     for pid in array[:needed.value // 4]:
-        handle = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = k32.OpenProcess(0x1000, False, wintypes.DWORD(int(pid)))   # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             continue
+        h = wintypes.HANDLE(handle)
         try:
             size = wintypes.DWORD(520)
             buffer = ctypes.create_unicode_buffer(size.value)
-            if k32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            if k32.QueryFullProcessImageNameW(h, 0, buffer, ctypes.byref(size)):
                 images.append(buffer.value)
         finally:
-            k32.CloseHandle(handle)
+            k32.CloseHandle(h)
     return images
 
 

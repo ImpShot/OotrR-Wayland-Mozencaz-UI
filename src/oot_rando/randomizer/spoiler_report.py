@@ -5,6 +5,7 @@ Built only from the seed's own spoiler.json and checks.json, never from the game
 import json
 from pathlib import Path
 
+from oot_rando.game.extra_sources import shop_ware_label
 from oot_rando.game.remake_world import actor_item, zone_label
 from oot_rando.game.tracking_metadata import reward_label
 
@@ -13,7 +14,8 @@ KIND_LABELS = {
     'chest': 'Chest', 'skulltula': 'Gold Skulltula', 'freestanding': 'Freestanding item', 'shop': 'Shop',
     'pots': 'Pot', 'crates': 'Crate', 'beehives': 'Beehive', 'bushes': 'Bush', 'rocks': 'Rock', 'trees': 'Tree', 'signs': 'Sign',
     'npc': 'NPC', 'boss': 'Dungeon reward', 'bossheart': 'Boss heart container',
-    'fairy': 'Great fairy', 'quest': 'Quest reward', 'scrub': 'Business scrub',
+    'fairy': 'Great fairy', 'quest': 'Quest reward', 'scrub': 'Business scrub', 'song': 'Song',
+    'gerudo_card': 'Gerudo Membership Card', 'master_sword': 'Master Sword',
 }
 
 
@@ -52,6 +54,9 @@ def _original(before, zone):
         return ''
     if before in EXTRA_ORIGINALS:
         return EXTRA_ORIGINALS[before]
+    ware = shop_ware_label(before)        # the pack the shelf sold: 'Bombchus (30)'
+    if ware:
+        return ware
     for prefix, label in SHOP_PREFIXES.items():
         if before.startswith(prefix):
             return label

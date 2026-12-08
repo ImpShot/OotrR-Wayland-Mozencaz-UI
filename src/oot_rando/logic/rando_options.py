@@ -64,9 +64,10 @@ PILOT = ('Adapter built and checked statically; in-game behaviour still to be co
 NO_EVENT = 'Event or NPC: reward adapter still to be written and proven in game.'
 GENERIC_KEYS = 'Remake keys are generic (credited to the current dungeon): impossible outside the dungeon.'
 # Items that can be held from the start (silent pouch add at the end of the opening).
-# Tunics, trade items and dungeon items have no pouch actor of their own yet.
+# Trade items and dungeon items have no pouch actor of their own yet.
 STARTABLE_ITEMS = (
     'Kokiri Sword', 'Biggoron Sword', 'Deku Shield', 'Hylian Shield', 'Mirror Shield',
+    'Goron Tunic', 'Zora Tunic',
     'Slingshot', 'Bow', 'Boomerang', 'Progressive Hookshot', 'Megaton Hammer', 'Lens of Truth',
     'Bomb Bag', 'Bombchus (10)', 'Fire Arrows', 'Ice Arrows', 'Light Arrows', 'Dins Fire', 'Farores Wind', 'Nayrus Love',
     'Iron Boots', 'Hover Boots', 'Progressive Strength Upgrade', 'Progressive Scale', 'Progressive Wallet',
@@ -303,8 +304,9 @@ OPTIONS = [
            kind='bool', experimental=(True,)),
     Option('shuffle_frog_song_rupees', 'Items', 'Frog song rupees', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('start_inventory_from_pool', 'Items', 'Starting inventory',
-           None, {}, 'Items held from the start (copies taken out of the item pool). Hearts: '
-           '"Heart Container" or "Piece of Heart"; songs by name ("Sarias Song"). Tunics are not available yet.', kind='items'),
+           None, {}, 'Items held from the start (copies taken out of the item pool), including tunics '
+           '("Goron Tunic", "Zora Tunic"), hearts ("Heart Container" or "Piece of Heart"), and songs '
+           'by name ("Sarias Song").', kind='items'),
     Option('item_pool_value', 'Items', 'Item pool',
            (('balanced', 'Balanced', OK), ('plentiful', 'Plentiful (one extra copy of the major items)', OK),
             ('scarce', 'Scarce (fewer bottles and hearts)', OK),

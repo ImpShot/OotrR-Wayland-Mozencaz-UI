@@ -3,6 +3,7 @@
 NUP-dependent tests need OOT_NUP.
 """
 import _src_path  # noqa: F401  (src on sys.path)
+import copy
 import os
 import unittest
 from collections import Counter
@@ -25,13 +26,14 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(rando_options.parse_items(rando_options.format_items(items)), items)
         self.assertEqual(rando_options.parse_items('  '), {})
         self.assertEqual(rando_options.parse_items('zeldas lullaby'), {'Zeldas Lullaby': 1})
+        self.assertEqual(rando_options.parse_items('Goron Tunic, Zora Tunic'), {'Goron Tunic': 1, 'Zora Tunic': 1})
         with self.assertRaises(ValueError):
-            rando_options.parse_items('Goron Tunic')
+            rando_options.parse_items('Weird Egg')
 
     def test_validate_items(self):
-        values = rando_options.validate({'start_inventory_from_pool': {'Bow': 2}}, supported_only=True)
-        self.assertEqual(values['start_inventory_from_pool'], {'Bow': 2})
-        for bad in ({'Bow': 0}, {'Goron Tunic': 1}, ['Bow'], {'Bow': True}):
+        values = rando_options.validate({'start_inventory_from_pool': {'Bow': 2, 'Goron Tunic': 1}}, supported_only=True)
+        self.assertEqual(values['start_inventory_from_pool'], {'Bow': 2, 'Goron Tunic': 1})
+        for bad in ({'Bow': 0}, {'Weird Egg': 1}, ['Bow'], {'Bow': True}):
             with self.assertRaises(ValueError):
                 rando_options.validate({'start_inventory_from_pool': bad})
 
@@ -54,8 +56,8 @@ class OptionTests(unittest.TestCase):
     def test_ap_start_inventory_is_imported(self):
         imported, ignored = rando_options.from_ap_yaml(
             'game: Ocarina of Time\nOcarina of Time:\n  start_inventory:\n    Bow: 1\n    Minuet of Forest: 1\n'
-            '    Goron Tunic: 1\n')
-        self.assertEqual(imported['start_inventory_from_pool'], {'Bow': 1, 'Minuet of Forest': 1})
+            '    Goron Tunic: 1\n    Weird Egg: 1\n')
+        self.assertEqual(imported['start_inventory_from_pool'], {'Bow': 1, 'Goron Tunic': 1, 'Minuet of Forest': 1})
         self.assertEqual(len(ignored), 1)
 
     def test_newly_supported_values(self):
@@ -226,9 +228,9 @@ class Integration(unittest.TestCase):
         from oot_rando.formats.inspect_nup import Nup
         from oot_rando.formats.inspect_resources import decompress, dictionaries
         from oot_rando.game.world_maps import effective_members
-        from game_fixture import scan_maps
+        from game_fixture import scan_world
         cls.data = World()
-        _, cls.groups, cls.enemies = scan_maps()
+        _, cls.groups, cls.enemies, cls.extra = scan_world()
         nup = Nup(NUP)
         try:
             dic, members = dictionaries(nup), effective_members(nup)
@@ -237,10 +239,12 @@ class Integration(unittest.TestCase):
         finally:
             nup.stream.close()
 
-    def plan(self, overrides, seed='start'):
+    def plan(self, overrides, seed='start', with_extra=False):
         from oot_rando.randomizer import full_randomizer
         options = dict(rando_options.defaults(), **overrides)
-        return full_randomizer.plan(self.data, options, self.groups, self.enemies, seed, True)
+        extra = copy.deepcopy(self.extra) if with_extra else None
+        return full_randomizer.plan(self.data, options, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+                                    seed, True, extra=extra)
 
     def test_start_values_written_after_the_seed_marker(self):
         from oot_rando.patching.event_patch import add_collection_markers, add_pouch_items, add_start_values, start_value_events
@@ -293,6 +297,9 @@ class Integration(unittest.TestCase):
         for overrides in ({'shuffle_smallkeys': 'remove', 'shuffle_bosskeys': 'remove',
                            'shuffle_mapcompass': 'startwith'},
                           {'item_pool_value': 'plentiful'}, {'item_pool_value': 'minimal'},
+                          {'item_pool_value': 'plentiful', 'shuffle_song_items': 'dungeon',
+                           'shuffle_bosskeys': 'dungeon', 'shuffle_quest_rewards': True,
+                           'skip_child_zelda': True},
                           {'logic_no_night_tokens_without_suns_song': True, 'tokensanity': 'all'}):
             with self.subTest(overrides=overrides):
                 options = dict(rando_options.defaults(), **overrides)
@@ -303,9 +310,74 @@ class Integration(unittest.TestCase):
                 self.assertFalse([i for i in items.values() if i.startswith(('Small Key (', 'Map ('))]
                                  if 'shuffle_smallkeys' in overrides else [])
 
+    def test_no_chest_shuffle_key_rings_and_vanilla_dungeon_keys(self):
+        from oot_rando.randomizer import full_randomizer
+        for seed, overrides in (
+            ('no-chest-base', {'shuffle_chests': False, 'shuffle_mapcompass': 'vanilla'}),
+            ('no-chest-tokens', {'shuffle_chests': False, 'tokensanity': 'all', 'shuffle_mapcompass': 'vanilla'}),
+            ('no-chest-rings', {'shuffle_chests': False, 'shuffle_smallkeys': 'keysanity',
+                                'key_rings': 'all', 'tokensanity': 'overworld'}),
+            ('no-chest-traps', {'shuffle_chests': False, 'fake_item_traps': 'plentiful',
+                                'shopsanity': 'all', 'tokensanity': 'overworld'}),
+        ):
+            with self.subTest(seed=seed):
+                options = dict(rando_options.defaults(), **overrides)
+                result = self.plan(overrides, seed=seed, with_extra=True)
+                items = {p['id']: p['item'] for p in result['placements']}
+                self.assertFalse([i for i in items.values() if i.startswith('Small Key Ring (')])
+                rep = full_randomizer.replay(
+                    self.data, options, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+                    items, extra=copy.deepcopy(self.extra), seed_key=seed,
+                )
+                self.assertTrue(rep['beatable'])
 
-if __name__ == '__main__':
-    unittest.main()
+    def test_mrv_constrained_souls_and_songs_beatable_within_25_attempts(self):
+        from oot_rando.randomizer import full_randomizer
+        overrides = {
+            'shuffle_song_items': 'shuffled',
+            'shuffle_enemy_spawns': 'all',
+            'shuffle_pots': 'all',
+            'tokensanity': 'all',
+            'skip_child_zelda': True,
+        }
+        options = dict(rando_options.defaults(), **overrides)
+        result = self.plan(overrides, seed='mrv-souls-songs', with_extra=True)
+        self.assertLessEqual(result['attempts'], 25)
+        items = {p['id']: p['item'] for p in result['placements']}
+        rep = full_randomizer.replay(
+            self.data, options, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+            items, extra=copy.deepcopy(self.extra), seed_key='mrv-souls-songs',
+        )
+        self.assertTrue(rep['beatable'])
+
+    def test_self_locked_lullaby_and_water_soundness_with_game(self):
+        import time
+        from oot_rando.randomizer import full_randomizer
+        # Soundness check on real game groups: Bow on Morpha with unshuffled chests must NOT pass.
+        opts_no_chest = dict(rando_options.defaults(), shuffle_chests=False, shuffle_mapcompass='vanilla')
+        c = full_randomizer.prepare(self.data, opts_no_chest, copy.deepcopy(self.groups),
+                                    copy.deepcopy(self.enemies), 'soundness-water', extra=copy.deepcopy(self.extra))
+        st_ok, _, _ = c.sweep({})
+        self.assertTrue(st_ok.has('Triforce'))
+        for loc, it in list(c.base.items()):
+            if it in ('Bow', 'Hover Boots'):
+                c.base[loc] = 'Rupees (5)'
+        c.base['Morpha'] = 'Bow'
+        st_lock, _, _ = c.sweep({})
+        self.assertFalse(st_lock.has('Boss Key (Water Temple)'))
+        self.assertFalse(st_lock.has('Bow'))
+
+        # Fast witness self-lock rejection: Lullaby behind Great Fairies with skip_child_zelda=True.
+        groups_copy = copy.deepcopy(self.groups)
+        enemies_copy = copy.deepcopy(self.enemies)
+        extra_copy = copy.deepcopy(self.extra)
+        t0 = time.perf_counter()
+        opts_lock = dict(rando_options.defaults(), shuffle_chests=False, skip_child_zelda=True,
+                         shuffle_great_fairies=True, open_kakariko='open')
+        with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
+            full_randomizer.prepare(self.data, opts_lock, groups_copy,
+                                    enemies_copy, 'self-lock', extra=extra_copy)
+        self.assertLess(time.perf_counter() - t0, 10.0)
 
 
 class KeyRingChoiceTests(unittest.TestCase):
@@ -321,6 +393,9 @@ class KeyRingChoiceTests(unittest.TestCase):
         self.assertTrue(all(draws))
         self.assertEqual(key_ring_folders(dict(base, key_rings='random'), 'x'),
                          key_ring_folders(dict(base, key_rings='random'), 'x'))
+        for mode in ('all', 'random', 'choose'):
+            opts = dict(base, shuffle_chests=False, key_rings=mode, key_rings_list=('Fire Temple',))
+            self.assertEqual(key_ring_folders(opts, 's'), [])
 
     def test_validation(self):
         base = dict(rando_options.defaults(), shuffle_smallkeys='keysanity')
@@ -362,3 +437,58 @@ class DungeonItemTests(unittest.TestCase):
     def test_outside_modes_supported(self):
         for mode in ('any_dungeon', 'overworld', 'keysanity'):
             rando_options.validate({'shuffle_mapcompass': mode}, supported_only=True)
+
+
+class RemediationRegressionTests(unittest.TestCase):
+    def test_default_max_attempts_is_25(self):
+        from oot_rando.randomizer import full_randomizer
+        if 'OOT_MAX_ATTEMPTS' not in os.environ:
+            self.assertEqual(full_randomizer.MAX_ATTEMPTS, 25)
+
+    def test_upfront_song_subset_capacity_rejects_immediately(self):
+        import time
+        from oot_rando.game.extra_sources import _entry
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer import full_randomizer
+
+        data = World()
+        song_spots = [
+            ('Song from Impa', 'Item_Melody_Zelda'),
+            ('Song from Malon', 'Item_Melody_Epona'),
+            ('Song from Saria', 'Item_Melody_Saria'),
+            ('Song from Royal Familys Tomb', 'Item_Melody_Sun'),
+            ('Song from Ocarina of Time', 'Item_Melody_Time'),
+            ('Song from Windmill', 'Item_Melody_Storm'),
+            ('Sheik in Forest', 'Item_Melody_Minuet'),
+            ('Sheik in Crater', 'Item_Melody_Bolero'),
+            ('Sheik in Ice Cavern', 'Item_Melody_Serenade'),
+            ('Sheik at Colossus', 'Item_Melody_Requiem'),
+            ('Sheik in Kakariko', 'Item_Melody_Nocturne'),
+            ('Sheik at Temple', 'Item_Melody_Prelude'),
+        ]
+        extra_songs = {}
+        for idx, (ap_loc, actor) in enumerate(song_spots):
+            gid = f'song#{ap_loc}'
+            e = _entry('song', 'event', gid, 'Npc', actor, data.vanilla_item(ap_loc))
+            e.update(kind='exact', ap=[ap_loc], actors=[actor],
+                     variants=[{'resource': f'r{idx}', 'event': 'E', 'param': 'P', 'before': actor}])
+            extra_songs[gid] = e
+
+        tok = _entry('skulltula', 'event', 'KokiriForest#gs#1', 'KokiriForest',
+                     'Item_GoldSkulltulaToken', 'Rupees (5)')
+        tok.update(kind='exact', ap=['KF GS Know It All House'], actors=['Item_Rupee_Blue'],
+                   variants=[{'resource': 'rtok', 'event': 'E', 'param': 'P', 'before': 'Item_Rupee_Blue'}])
+        extra_songs['KokiriForest#gs#1'] = tok
+
+        # 12 songs with skip_child_zelda=True only have 11 non-castle song slots when chests=False
+        # (even when a filler token slot keeps total pool size == 13).
+        t0 = time.perf_counter()
+        opts_12_in_11 = dict(rando_options.defaults(), shuffle_chests=False, tokensanity='overworld',
+                             shuffle_song_items='shuffled', skip_child_zelda=True, open_kakariko='open')
+        with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
+            full_randomizer.prepare(data, opts_12_in_11, {}, [], 'cap-songs', extra=extra_songs)
+        self.assertLess(time.perf_counter() - t0, 10.0)
+
+
+if __name__ == '__main__':
+    unittest.main()

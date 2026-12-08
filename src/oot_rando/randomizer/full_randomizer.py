@@ -3,16 +3,16 @@
 Placement only; writing game files is done by :func:`build` callers. The RNG is
 SHA-256 counter based (rejection sampling), independent of Python's ``random``.
 """
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 import hashlib
 from dataclasses import dataclass
 from typing import Callable
 
-from oot_rando.logic.rules import TRIALS, Logic, age_member, vanilla_placements
+from oot_rando.logic.rules import TRIALS, Logic, age_member, shop_needs_wallet, shop_rule, vanilla_placements
 from oot_rando.logic import rando_options
 from oot_rando.logic.rando_options import ap_settings  # noqa: F401  (moved to logic, re-exported)
 from oot_rando.game.remake_world import (PROGRESSIVE, BASE_REQUIRED, STATIC_TIER_SOURCES, static_tier_gid, item_actor,
-                          match_locations, coverage_summary, FOLDER_DUNGEON,
+                          match_locations, coverage_summary, FOLDER_DUNGEON, CHEST_RULE_EVENTS,
                           ZONE_LABELS, TRACKED_TYPES, location_zone, source_age, zone_label,
                           TREASURE_GAME_REWARD)
 from oot_rando.game.item_forms import can_take, form_actor, underwater_actor
@@ -35,7 +35,7 @@ from oot_rando.catalog.traps import is_trap_item, planned_traps
 FILLER_PRIORITY = ('Rupee (1)', 'Rupees (5)', 'Deku Nuts (5)', 'Deku Stick (1)', 'Arrows (5)', 'Bombs (5)',
                    'Rupees (20)', 'Arrows (10)', 'Deku Seeds (30)', 'Bombchus (5)', 'Arrows (30)',
                    'Remake: Scrub Seed', 'Rupees (50)', 'Remake: Magic Jar', 'Rupees (200)')
-MAX_ATTEMPTS = int(__import__("os").environ.get("OOT_MAX_ATTEMPTS", "300"))
+MAX_ATTEMPTS = int(__import__("os").environ.get("OOT_MAX_ATTEMPTS", "25"))
 # A crate deep under water (``underwater.mark_deep``): adult Link walks to it with
 # the Iron Boots and breaks it with the Hookshot (AP's "LH GS Lab Crate" rule).
 DEEP_GUARD = 'Souls|Iron Boots|Progressive Hookshot'
@@ -272,8 +272,48 @@ def vname(group_id):
     return 'Remake|' + group_id
 
 
-# Ring-dungeon spots checked in game as reachable without any key (remake_world.KNOWN_CHEST_GROUPS).
-KEY_FREE_SPOTS = frozenset({'Fire Temple Near Boss Chest', 'Forest Temple First Room Chest'})
+# Ring-dungeon spots verified in the remake maps (Banc/<Dungeon>/*_Static/Dynamic) as
+# reachable from the dungeon entrance without opening any small-key chain lock.
+KEY_FREE_SPOTS = frozenset({
+    # Forest Temple (chain lock at room 0 -> 1 [0.0, 103.0, 44.6]):
+    'Forest Temple First Room Chest',
+    # Fire Temple (chain locks on right room 0 -> 1 and room 15 loop):
+    'Fire Temple Near Boss Chest',
+    # Water Temple (chain locks on West 2F/3F, Central Pillar 1F, North 1F):
+    'Water Temple Map Chest',
+    'Water Temple Compass Chest',
+    'Water Temple Torches Chest',
+    # Shadow Temple (first chain lock is down the pit in room 8 [96.0, 86.4, 1.4]):
+    'Shadow Temple Map Chest',
+    'Shadow Temple Hover Boots Chest',
+    'Shadow Temple Compass Chest',
+    'Shadow Temple Early Silver Rupee Chest',
+    # Spirit Temple (first chain locks are child room 5 and adult room 17):
+    'Spirit Temple Child Bridge Chest',
+    'Spirit Temple Child Early Torches Chest',
+    'Spirit Temple Compass Chest',
+    'Spirit Temple Early Adult Right Chest',
+    # Bottom of the Well (chain locks only on small side cells rooms 4 and 5):
+    'Bottom of the Well Compass Chest',
+    'Bottom of the Well Map Chest',
+    'Bottom of the Well Lens of Truth Chest',
+    # Gerudo Training Ground (chain locks only inside central maze room 8; right-side entry is unlocked):
+    'Gerudo Training Ground Lobby Left Chest',
+    'Gerudo Training Ground Heavy Block Second Chest',
+    'Gerudo Training Ground Maze Right Side Chest',
+    'Gerudo Training Ground Maze Right Central Chest',
+    # Ganon's Castle (only small-key chain lock is Light Trial back room 14 [-56.5, 99.7, -21.0]):
+    'Ganons Castle Forest Trial Chest',
+    'Ganons Castle Water Trial Left Chest',
+    'Ganons Castle Shadow Trial Front Chest',
+    'Ganons Castle Shadow Trial Golden Gauntlets Chest',
+    'Ganons Castle Spirit Trial Crystal Switch Chest',
+    'Ganons Castle Light Trial First Left Chest',
+    'Ganons Castle Light Trial First Right Chest',
+    'Ganons Castle Light Trial Second Left Chest',
+    'Ganons Castle Light Trial Second Right Chest',
+    'Ganons Castle Light Trial Third Left Chest',
+})
 
 
 class FillError(ValueError):
@@ -308,6 +348,150 @@ class FillContext:
     castle_junk: list             # skipped child castle sources: always junk
     is_key: Callable
     is_mapcompass: Callable
+    _pruned_elig: dict | None = None
+    _witness_elig: dict | None = None
+
+
+def _override_location_rule(logic, region_name, location, new_rule):
+    compiled = logic.compile(new_rule, logic.extra_location_requirements.get(location))
+    logic.regions[region_name]['locations'] = [
+        (loc, compiled if loc == location else fn)
+        for loc, fn in logic.regions[region_name]['locations']
+    ]
+    if location in logic.location_rules:
+        logic.location_rules[location] = [
+            (reg, compiled if reg == region_name else fn)
+            for reg, fn in logic.location_rules[location]
+        ]
+
+
+def _override_exit_rule(logic, region_name, target, new_rule):
+    compiled = logic.compile(new_rule, logic.extra_exit_requirements.get((region_name, target)))
+    logic.regions[region_name]['exits'] = [
+        (tgt, compiled if tgt == target else fn)
+        for tgt, fn in logic.regions[region_name]['exits']
+    ]
+
+
+def _check_bipartite_sets(item_counts, elig_by_unique, locations,
+                          label='progression items', loc_label='chests in logic'):
+    """Exact Hall / Max-Flow capacity check and tight-subset pruning."""
+    if not item_counts:
+        return {}
+    total_items = sum(item_counts.values())
+    if total_items > len(locations):
+        raise FillError(f'{total_items} {label} for {len(locations)} {loc_label}: '
+                        'enable zone matching or reduce the options.')
+    pruned = dict(elig_by_unique)
+    for item, elig in pruned.items():
+        if not elig:
+            raise FillError(f'{item_counts[item]} {label} for 0 {loc_label} ({item}): '
+                            'enable zone matching or reduce the options.')
+
+    while True:
+        set_counts = Counter()
+        for item, cnt in item_counts.items():
+            set_counts[pruned[item]] += cnt
+        distinct_sets = sorted(set_counts, key=len)
+        changed = False
+        for s in distinct_sets:
+            if not s:
+                bad_item = next(i for i, e in pruned.items() if not e)
+                raise FillError(f'{item_counts[bad_item]} {label} for 0 {loc_label} ({bad_item}): '
+                                'enable zone matching or reduce the options.')
+            sub_count = sum(cnt for e, cnt in set_counts.items() if e <= s)
+            if sub_count > len(s):
+                raise FillError(f'{sub_count} {label} for {len(s)} {loc_label}: '
+                                'enable zone matching or reduce the options.')
+            if sub_count == len(s):
+                for item, e in list(pruned.items()):
+                    if not (e <= s) and (e & s):
+                        new_e = e - s
+                        if not new_e:
+                            raise FillError(
+                                f'{sub_count + item_counts[item]} {label} for {len(s)} {loc_label}: '
+                                'enable zone matching or reduce the options.'
+                            )
+                        pruned[item] = new_e
+                        changed = True
+                if changed:
+                    break
+        if not changed:
+            break
+
+    set_counts = Counter()
+    for item, cnt in item_counts.items():
+        set_counts[pruned[item]] += cnt
+    distinct_sets = sorted(set_counts, key=len)
+    k = len(distinct_sets)
+    if k <= 1:
+        return pruned
+
+    loc_mask_counts = Counter()
+    for g in locations:
+        mask = 0
+        for idx, s in enumerate(distinct_sets):
+            if g in s:
+                mask |= 1 << idx
+        if mask:
+            loc_mask_counts[mask] += 1
+
+    masks = list(loc_mask_counts)
+    src = 0
+    item_base = 1
+    loc_base = 1 + k
+    sink = loc_base + len(masks)
+    n_nodes = sink + 1
+    cap = [defaultdict(int) for _ in range(n_nodes)]
+    total_demand = 0
+    for idx, s in enumerate(distinct_sets):
+        c = set_counts[s]
+        cap[src][item_base + idx] = c
+        total_demand += c
+    for m_idx, mask in enumerate(masks):
+        cap[loc_base + m_idx][sink] = loc_mask_counts[mask]
+        for idx in range(k):
+            if (mask >> idx) & 1:
+                cap[item_base + idx][loc_base + m_idx] = total_demand
+
+    flow = 0
+    while flow < total_demand:
+        parent = [-1] * n_nodes
+        parent[src] = src
+        q = deque([src])
+        while q and parent[sink] == -1:
+            u = q.popleft()
+            for v, rem in cap[u].items():
+                if rem > 0 and parent[v] == -1:
+                    parent[v] = u
+                    if v == sink:
+                        break
+                    q.append(v)
+        if parent[sink] == -1:
+            vis_union = set()
+            vis_items = 0
+            for idx, s in enumerate(distinct_sets):
+                if parent[item_base + idx] != -1:
+                    vis_items += set_counts[s]
+                    vis_union |= s
+            raise FillError(f'{vis_items} {label} for {len(vis_union)} {loc_label}: '
+                            'enable zone matching or reduce the options.')
+        push = total_demand - flow
+        v = sink
+        while v != src:
+            u = parent[v]
+            if cap[u][v] < push:
+                push = cap[u][v]
+            v = u
+        v = sink
+        while v != src:
+            u = parent[v]
+            cap[u][v] -= push
+            cap[v][u] += push
+            v = u
+        flow += push
+
+    return pruned
 
 
 def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None,
@@ -322,11 +506,13 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     # Random Big Poe counts: drawn from the seed, the logic sees the counts.
     options = rando_options.with_big_poe_counts(options, seed_key)
     settings = ap_settings(options, open_forest)
+    if not options['shuffle_chests'] and options.get('shuffle_smallkeys', 'vanilla') != 'remove':
+        settings['keysanity'] = False
     trials = required_trials(options, seed_key)
     if trials != TRIALS:
         settings['required_trials'] = list(trials)   # absent for the six trials: same logic settings as before
     probe = Logic(data, settings)
-    matches, unmatched_ap = match_locations(groups, data, probe, options['chest_matching'])
+    matches, unmatched_ap = match_locations(groups, data, probe, options.get('chest_matching', 'strict'))
     for entry in matches.values():
         entry.setdefault('source', 'chest')
         entry.setdefault('form', 'chest')
@@ -358,12 +544,14 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             if entry['price_after'] > CHILD_WALLET:
                 for location in entry['ap']:
                     location_requirements.setdefault(location, set()).add('Progressive Wallet')
-    if options['shuffle_chests']:
-        # Upgrades given by NPCs (bullet bag, bomb bag, quiver…) need the base
-        # item in the remake: the logic must not treat them as the first copy.
+    if options['shuffle_chests'] and not options.get('shuffle_npc_gifts'):
+        # Unshuffled NPC upgrades outside STATIC_TIER_SOURCES (where progressive tokens
+        # already handle tier 1) need the base item in the remake.
         for family in BASE_REQUIRED:
             for location in sorted(probe.location_names()):
-                if data.vanilla_item(location) == family and data.location_type(location) != 'Chest':
+                if (data.vanilla_item(location) == family
+                        and data.location_type(location) != 'Chest'
+                        and location not in STATIC_TIER_SOURCES):
                     location_requirements.setdefault(location, set()).add(family)
     # A key ring may only land where its dungeon's doors cannot lock it in: the matching of
     # remake sources to AP locations never checked the remake's own chain locks, so every
@@ -378,7 +566,6 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                     if _location not in KEY_FREE_SPOTS:
                         location_requirements.setdefault(_location, set()).add(_small_key(_folder))
     logic = Logic(data, settings, souls['exit_requirements'], location_requirements)
-    relevant = set(logic.referenced) | set(souls['items'])
 
     def is_key(item):
         return item.startswith(('Small Key (', 'Boss Key ('))
@@ -386,33 +573,72 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     def is_mapcompass(item):
         return item.startswith(('Map (', 'Compass ('))
 
+    ring_dungeon_keys = {small_key_item(folder) for folder in RING_DUNGEONS}
     # --- which dungeons can shuffle their keys inside themselves -----------
     key_dungeons = set()
-    for kind_prefix, option in (('Small Key (', 'shuffle_smallkeys'), ('Boss Key (', 'shuffle_bosskeys')):
-        if options[option] != 'dungeon':
-            continue
-        by_dungeon = defaultdict(list)
-        for entry in matches.values():
-            if entry['vanilla'].startswith(kind_prefix):
-                by_dungeon[entry['vanilla']].append(entry)
-        for item, entries in by_dungeon.items():
-            ap_sources = [l for l in logic.location_names() if data.vanilla_item(l) == item]
-            mapped = {l for e in entries for l in e['ap']}
-            if all(e['kind'] != 'junk' for e in entries) and set(ap_sources) <= mapped:
-                key_dungeons.add(item)
+    if options['shuffle_chests']:
+        for kind_prefix, option in (('Small Key (', 'shuffle_smallkeys'), ('Boss Key (', 'shuffle_bosskeys')):
+            if options[option] != 'dungeon':
+                continue
+            by_dungeon = defaultdict(list)
+            for entry in matches.values():
+                if entry['vanilla'].startswith(kind_prefix) and entry['vanilla'] not in ring_dungeon_keys:
+                    by_dungeon[entry['vanilla']].append(entry)
+            for item, entries in by_dungeon.items():
+                ap_sources = [l for l in logic.location_names() if data.vanilla_item(l) == item]
+                mapped = {l for e in entries for l in e['ap']}
+                if all(e['kind'] != 'junk' for e in entries) and set(ap_sources) <= mapped:
+                    key_dungeons.add(item)
 
     # --- key rings and dungeon-specific boss keys (key_adapter) ---------------
     ring_folders = key_ring_folders(options, seed_key)
     ring_keys = {small_key_item(folder): ring_item(folder) for folder in ring_folders}
-    specific_boss = options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity')
+    specific_boss = options['shuffle_chests'] and options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity')
     boss_keys = ({f'Boss Key ({FOLDER_DUNGEON[f]})' for f in BOSS_KEY_DUNGEONS} if specific_boss else set())
     # A ring counts as every small key of its dungeon (logic.bundles).
     logic.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
-    relevant |= set(ring_keys.values())
-    ring_dungeon_keys = {small_key_item(folder) for folder in RING_DUNGEONS}
     # "Removed" keys: every key is held from the start (start_dungeon_values), the
     # key chests hold filler instead.
     removed_keys = start_logic_items(options)
+    if not options['shuffle_chests']:
+        # Remake Water Temple physically has 4 small-key doors total (and North 1F is
+        # gated behind Longshot); when chests are unshuffled, Longshot is inside Dark Link
+        # Region so only 3 keys are needed before Dark Link (Boss Key Chest keeps 5).
+        if 'Small Key (Water Temple)' not in removed_keys:
+            _override_exit_rule(
+                logic, 'Water Temple Lobby', 'Water Temple Falling Platform Room',
+                'Raise_Water_Level and (Small_Key_Water_Temple, 3)',
+            )
+            _override_exit_rule(
+                logic, 'Water Temple Falling Platform Room', 'Water Temple Dark Link Region',
+                'can_use(Hookshot) and (Small_Key_Water_Temple, 3)',
+            )
+        # When Spirit Temple chests are unshuffled, Sun Block Room Chest holds a vanilla key
+        # and Adult cannot enter Adult Spirit before Silver Gauntlets Chest is opened as child.
+        if 'Small Key (Spirit Temple)' not in removed_keys:
+            _spirit_tail = (
+                '((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or {trick}) and Bow and Sticks)) '
+                'and (has_explosives or ((Small_Key_Spirit_Temple, 2) and bombchus_in_logic '
+                'and Bomb_Bag and not entrance_shuffle)))'
+            )
+            for _loc, _trick in (
+                ('Spirit Temple Map Chest', 'logic_spirit_map_chest'),
+                ('Spirit Temple Sun Block Room Chest', 'logic_spirit_sun_chest'),
+            ):
+                _override_location_rule(
+                    logic, 'Spirit Temple Central Chamber', _loc,
+                    f'(is_child and Sticks and (Small_Key_Spirit_Temple, 1)) '
+                    f'or (is_adult and (has_fire_source or ({_trick} and Bow)) '
+                    f'and ((Small_Key_Spirit_Temple, 3) or spirit_temple_shortcuts)) '
+                    f'or {_spirit_tail.format(trick=_trick)}',
+                )
+            if options['start_inventory_from_pool'].get('Progressive Strength Upgrade', 0) < 2:
+                _override_location_rule(
+                    logic, 'Spirit Temple Central Chamber', 'Spirit Temple Silver Gauntlets Chest',
+                    '(Small_Key_Spirit_Temple, 5) or (has_explosives and Longshot '
+                    'and (Small_Key_Spirit_Temple, 3)) or (is_child and (Small_Key_Spirit_Temple, 2))',
+                )
+    relevant = set(logic.referenced) | set(souls['items']) | set(ring_keys.values())
 
     def in_scope(entry):
         item = entry['vanilla']
@@ -422,6 +648,10 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             return entry['kind'] != 'junk' or entry['reason'] in SAFE_JUNK
         if not options['shuffle_chests']:
             return False
+        if entry['id'] == TREASURE_GAME_REWARD:
+            if forced is not None and entry['id'] in forced:
+                return True
+            return bool(options.get('shuffle_npc_gifts'))
         if item in ring_keys:
             return True       # the ring replaces every small key of the dungeon
         if item in ring_dungeon_keys:
@@ -436,7 +666,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             return options['shuffle_mapcompass'] in ('dungeon', 'remove', 'startwith', 'any_dungeon',
                                                      'overworld', 'keysanity')
         if item == 'Kokiri Sword':
-            return options['shuffle_kokiri_sword']
+            return (options['shuffle_kokiri_sword']
+                    or 'Kokiri Sword' in options['start_inventory_from_pool'])
         if item.startswith('Remake: '):
             return options['shuffle_remake_items']
         return True
@@ -454,6 +685,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         keep_purchases = options['shopsanity'] != 'all'
         referenced = {shop_purchase(i) for i in probe.referenced}
         copies = Counter(shop_purchase(shuffled[g]['vanilla']) for g in shop_slots)
+        free_copies = Counter(shop_purchase(shuffled[g]['vanilla']) for g in shop_slots
+                              if not shop_needs_wallet(shuffled[g]['vanilla']))
         # Counted per shop, not per map folder (the Market has three shops).
         from oot_rando.game.extra_sources import shop_groups
         shop_of = shop_groups({gid: shuffled[gid] for gid in shop_slots})
@@ -465,10 +698,19 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             for gid in shop_rng.shuffle(slots):
                 if wanted <= 0:
                     break
-                purchase = shop_purchase(shuffled[gid]['vanilla'])
-                if keep_purchases and purchase in referenced and copies[purchase] <= 1:
-                    continue
+                vanilla = shuffled[gid]['vanilla']
+                purchase = shop_purchase(vanilla)
+                if keep_purchases and purchase in referenced:
+                    # Keep a copy priced <= 200 rupees when one exists (Bombchu 1/3/5/8/10
+                    # vs the 210/240/300-rupee packs); else keep the last copy (600-rupee tunics).
+                    if free_copies[purchase] > 0:
+                        if not shop_needs_wallet(vanilla) and free_copies[purchase] <= 1:
+                            continue
+                    elif copies[purchase] <= 1:
+                        continue
                 copies[purchase] -= 1
+                if not shop_needs_wallet(vanilla):
+                    free_copies[purchase] -= 1
                 selected_shops.add(gid)
                 wanted -= 1
     for gid in shop_slots:
@@ -489,7 +731,13 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         if entry['kind'] in ('exact', 'group'):
             for location in entry['ap']:
                 base[location] = None
-        logic.virtual[vname(entry['id'])] = rule_members(entry) + list(entry.get('guards', []))
+        members = (shop_virtual_members(entry, shuffled, data, logic)
+                   if entry['source'] == 'shop' else rule_members(entry))
+        ring_guard = ([] if (entry['folder'] not in ring_folders
+                             or (entry['ap'] and entry['id'] not in CHEST_RULE_EVENTS
+                                 and all(loc in KEY_FREE_SPOTS for loc in entry['ap'])))
+                      else ['Souls|' + _small_key(entry['folder'])])
+        logic.virtual[vname(entry['id'])] = members + list(entry.get('guards', [])) + ring_guard
         if entry['id'] not in shuffled:
             base[vname(entry['id'])] = entry['vanilla']
     for location in unmatched_ap:
@@ -599,8 +847,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     pool.extend(sorted(ring_keys.values()))
     pool.extend(souls['items'])
     pool = balance_pool(pool, len(shuffled), removable)
-    pool = apply_item_pool(pool, options['item_pool_value'], relevant,
-                           never_extra=set(ring_keys.values()) | set(souls['items']))
+    from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
+    never_extra = (set(ring_keys.values()) | set(souls['items'])
+                   | {i for i in pool if is_key(i)} | {'Gold Skulltula Token', 'Ocarina'})
+    if options.get('shuffle_song_items', 'song') != 'everywhere':
+        never_extra |= set(SONG_ACTOR_ITEMS.values())
+    pool = apply_item_pool(pool, options['item_pool_value'], relevant, never_extra=never_extra)
     # Starting inventory: each copy found in the pool is taken out of it (OoTR /
     # AP start_inventory_from_pool); progressive copies take the lowest levels.
     start_items = []
@@ -637,13 +889,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     castle_junk = castle_junk + adult_junk
     # Whatever was added or replaced above: exactly one item per shuffled check.
     pool = balance_pool(pool, len(shuffled), removable, keep={CASTLE_JUNK: len(castle_junk)})
-    if options.get('fake_item_traps', 'none') != 'none':
-        # The castle junk stays reserved for its checks.
-        # Only plain filler (rupees, ammunition…) leaves; the castle junk stays reserved.
-        junk = {GREEN_RUPEE, *FILLER_PRIORITY}
-        spare = Counter(i for i in pool if i in junk and removable(i)) - Counter({CASTLE_JUNK: len(castle_junk)})
-        pool = add_fake_traps(pool, spare, options['fake_item_traps'])
-    logic_locations =sorted(g for g in shuffled if vname(g) in logic.virtual)
+    logic_locations = sorted(g for g in shuffled if vname(g) in logic.virtual)
     restricted_dungeon = {}   # item -> (zone rule, dungeon)
     for item in set(pool):
         if item in ring_keys.values():
@@ -658,11 +904,6 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             continue
         if rule != 'keysanity':
             restricted_dungeon[item] = (rule, item[item.index('(') + 1:-1])
-    progression = [i for i in pool if i in relevant]
-    if len(progression) > len(logic_locations):
-        raise FillError(f'{len(progression)} progression items for {len(logic_locations)} chests in logic: '
-                        'enable zone matching or reduce the options.')
-    start_actors = starting_actors(start_items)
     folder_dungeon = {gid: _dungeon_name(e['folder']) for gid, e in shuffled.items()}
 
     canonical_cache = {}
@@ -675,6 +916,15 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
 
     castle_junk_set = set(castle_junk)
     castle_skipped = bool(options.get('skip_child_zelda'))
+    song_loc_count = sum(1 for g in shuffled if g not in castle_junk_set and shuffled[g]['source'] == 'song')
+    songs_for_song_locs = sum(
+        1 for i in pool
+        if i in SONG_ACTOR_ITEMS.values() and not (castle_skipped and i == CASTLE_SONG)
+    )
+    surplus_song_locs = (
+        options.get('shuffle_song_items', 'song') == 'shuffled'
+        and songs_for_song_locs < song_loc_count
+    )
 
     def allowed(item, gid):
         if gid in castle_junk_set:
@@ -692,12 +942,66 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             # The castle skipped, Impa's song has no song location left: it goes
             # anywhere a song can be given, whatever the song mode.
             song_mode = 'everywhere'
+        elif (surplus_song_locs and song_mode == 'shuffled'
+                and shuffled[gid]['source'] == 'song' and not is_song_actor(actor)):
+            if item in relevant or item in restricted_dungeon:
+                return False
+            song_mode = 'any'
         if not song_allowed(song_mode, shuffled[gid]['source'], actor, shuffled[gid]['form']):
             return False
         if is_song_actor(actor) and set(shuffled[gid].get('ap', ())) & set(POSE_AFTER_CUTSCENE):
             return False   # given back in game with a pose (qol_patches.give_gift_after), not text-only
         return can_take(actor, shuffled[gid]['form'], shuffled[gid].get('ap', ()),
                         shuffled[gid].get('actor', ''))
+
+    progression = [i for i in pool if i in relevant]
+    if len(progression) > len(logic_locations):
+        raise FillError(f'{len(progression)} progression items for {len(logic_locations)} chests in logic: '
+                        'enable zone matching or reduce the options.')
+
+    non_prog_rd = [i for i in pool if i not in relevant and i in restricted_dungeon]
+    forced_rd_in_logic = Counter()
+    if non_prog_rd:
+        for item, cnt in Counter(non_prog_rd).items():
+            non_logic_slots = sum(
+                1 for g in shuffled
+                if g not in castle_junk_set and vname(g) not in logic.virtual and allowed(item, g)
+            )
+            if cnt > non_logic_slots:
+                forced_rd_in_logic[item] = cnt - non_logic_slots
+
+    if options.get('fake_item_traps', 'none') != 'none':
+        # Only plain filler (rupees, ammunition…) leaves; the castle junk stays reserved,
+        # and traps never exceed the free chest/world slots left after mandatory items.
+        junk = {GREEN_RUPEE, *FILLER_PRIORITY}
+        spare = Counter(i for i in pool if i in junk and removable(i)) - Counter({CASTLE_JUNK: len(castle_junk)})
+        trap_locs = {g for g in shuffled if g not in castle_junk_set
+                     and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'}
+        other_logic_locs = sum(1 for g in logic_locations if g not in trap_locs and g not in castle_junk_set)
+        trap_only_prog = sum(1 for i in progression if all(g in trap_locs for g in logic_locations if allowed(i, g)))
+        trap_only_non_prog = sum(
+            1 for i in pool
+            if i not in relevant and not removable(i) and all(g in trap_locs for g in shuffled if allowed(i, g))
+        )
+        rd_in_other_logic = sum(
+            cnt for item, cnt in forced_rd_in_logic.items()
+            if not all(g in trap_locs for g in logic_locations if allowed(item, g))
+        )
+        effective_prog_in_trap = max(trap_only_prog, len(progression) + rd_in_other_logic - other_logic_locs)
+        max_traps = max(0, len(trap_locs) - trap_only_non_prog - effective_prog_in_trap)
+        if sum(spare.values()) > max_traps:
+            rank = {name: idx for idx, name in enumerate((GREEN_RUPEE,) + FILLER_PRIORITY)}
+            capped, budget = Counter(), max_traps
+            for name in sorted(+spare, key=lambda i: (rank.get(i, len(rank)), i)):
+                take = min(budget, spare[name])
+                if take > 0:
+                    capped[name] = take
+                    budget -= take
+                if budget <= 0:
+                    break
+            spare = capped
+        pool = add_fake_traps(pool, spare, options['fake_item_traps'])
+    start_actors = starting_actors(start_items)
 
     # OoTR/AP vanilla-key compensation: with vanilla Fire Temple keys the logic
     # starts with one extra key (the vanilla layout expects the hammer door order).
@@ -723,13 +1027,278 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         state = logic.new_state(inventory)
         return _sweep_with_requirements(logic, placements, state)
 
+    pruned_elig = None
+    witness_elig = None
+    has_world_chests = bool(groups) and len(unmatched_ap) < 100
+    if forced is None and (has_world_chests or not options['shuffle_chests']):
+        prog_counts = Counter(progression)
+        combined_logic_counts = prog_counts + forced_rd_in_logic
+        if has_world_chests:
+            max_state, max_collected, _ = sweep({}, prog_counts)
+            reachable_logic = [g for g in logic_locations if vname(g) in max_collected]
+            if (not max_state.has('Triforce')
+                    or (options['accessibility'] == 'full' and len(reachable_logic) < len(logic_locations))):
+                raise FillError(
+                    f'{len(progression)} progression items for {len(reachable_logic)} chests in logic: '
+                    'enable zone matching or reduce the options.'
+                )
+        else:
+            reachable_logic = list(logic_locations)
+        elig_all = {
+            item: frozenset(g for g in reachable_logic if allowed(item, g))
+            for item in combined_logic_counts
+        }
+        pruned_elig_all = _check_bipartite_sets(
+            combined_logic_counts, elig_all, reachable_logic, 'progression items', 'chests in logic'
+        )
+        if prog_counts:
+            pruned_elig = {k: pruned_elig_all[k] for k in prog_counts}
+        if has_world_chests and prog_counts:
+            witness_elig = {}
+            for item, cnt in prog_counts.items():
+                _, wo_collected, _ = sweep({}, prog_counts - Counter({item: cnt}))
+                wit = frozenset(g for g in pruned_elig[item] if vname(g) in wo_collected)
+                if not wit:
+                    raise FillError(f'{cnt} progression items for 0 chests in logic ({item}): '
+                                    'enable zone matching or reduce the options.')
+                witness_elig[item] = wit
+            _check_bipartite_sets(
+                Counter({item: 1 for item in prog_counts}), witness_elig, reachable_logic,
+                'progression items', 'chests in logic',
+            )
+            held_fp = Counter()
+            while True:
+                st_fp, col_fp, _ = sweep({}, held_fp)
+                nxt_fp = Counter()
+                for item, cnt in prog_counts.items():
+                    avail_fp = min(cnt, sum(1 for g in pruned_elig[item] if vname(g) in col_fp))
+                    if avail_fp > 0:
+                        nxt_fp[item] = avail_fp
+                if nxt_fp == held_fp:
+                    break
+                held_fp = nxt_fp
+            fp_logic = [g for g in logic_locations if vname(g) in col_fp]
+            if (not st_fp.has('Triforce') or any(not st_fp.has(s) for s in souls['items'])
+                    or (options['accessibility'] == 'full' and len(fp_logic) < len(logic_locations))):
+                raise FillError(f'{len(progression)} progression items for {len(fp_logic)} chests in logic: '
+                                'enable zone matching or reduce the options.')
+        constrained_non_prog = [i for i in pool if i not in relevant and (i in restricted_dungeon or is_trap_item(i))]
+        if constrained_non_prog:
+            all_shuf = list(shuffled)
+            c_counts = prog_counts + Counter(constrained_non_prog)
+            c_elig = {item: frozenset(g for g in all_shuf if allowed(item, g)) for item in c_counts}
+            _check_bipartite_sets(c_counts, c_elig, all_shuf, 'progression items', 'chests in logic')
+        if has_world_chests and progression and not settings['open_door_of_time'] and settings['starting_age'] == 'child':
+            stones = {'song': (), 'vanilla': ('Goron Ruby', 'Zora Sapphire'),
+                      'all': ('Kokiri Emerald', 'Goron Ruby', 'Zora Sapphire')}[settings['door_of_time_requirement']]
+            door_goal = ('Ocarina', 'Song of Time') + stones
+            st_ba, col_ba, _ = sweep({}, prog_counts, before_adult=True)
+            child_locs = [g for g in logic_locations if vname(g) in col_ba]
+            if any(not st_ba.has(req) for req in door_goal):
+                raise FillError(f'{len(progression)} progression items for {len(child_locs)} chests in logic: '
+                                'enable zone matching or reduce the options.')
+            if len(child_locs) < len(progression):
+                mandatory = {}
+                for item, cnt in prog_counts.items():
+                    st_wo, _, _ = sweep({}, prog_counts - Counter({item: cnt}), before_adult=True)
+                    if any(not st_wo.has(req) for req in door_goal):
+                        need = cnt
+                        for k in range(1, cnt):
+                            st_k, _, _ = sweep({}, prog_counts - Counter({item: cnt - k}), before_adult=True)
+                            if all(st_k.has(req) for req in door_goal):
+                                need = k
+                                break
+                        mandatory[item] = need
+                mand_counter = Counter(mandatory)
+                mand_total = sum(mand_counter.values())
+                if mand_total > len(child_locs):
+                    raise FillError(f'{mand_total} progression items for {len(child_locs)} chests in logic: '
+                                    'enable zone matching or reduce the options.')
+                child_elig = {item: frozenset(g for g in child_locs if allowed(item, g)) for item in mand_counter}
+                _check_bipartite_sets(mand_counter, child_elig, child_locs, 'progression items', 'chests in logic')
+                if mand_total >= len(child_locs) - 4:
+                    st_m, col_m, _ = sweep({}, mand_counter, before_adult=True)
+                    m_locs = sum(1 for g in child_locs if vname(g) in col_m)
+                    if not all(st_m.has(req) for req in door_goal) or mand_total > m_locs:
+                        if mand_total + 1 > len(child_locs):
+                            raise FillError(
+                                f'{mand_total + 1} progression items for {len(child_locs)} chests in logic: '
+                                'enable zone matching or reduce the options.'
+                            )
+                        if mand_total + 2 > len(child_locs):
+                            rem_pool = prog_counts - mand_counter
+                            ok_one = False
+                            for extra_item in rem_pool:
+                                st_x, col_x, _ = sweep({}, mand_counter + Counter({extra_item: 1}), before_adult=True)
+                                if all(st_x.has(req) for req in door_goal):
+                                    if sum(1 for g in child_locs if vname(g) in col_x) >= mand_total + 1:
+                                        ok_one = True
+                                        break
+                            if not ok_one:
+                                raise FillError(
+                                    f'{mand_total + 2} progression items for {len(child_locs)} chests in logic: '
+                                    'enable zone matching or reduce the options.'
+                                )
+
     return FillContext(
         data=data, options=options, settings=settings, logic=logic, matches=matches, shuffled=shuffled,
         pool=pool, relevant=relevant, progression=progression, logic_locations=logic_locations,
         restricted_dungeon=restricted_dungeon, allowed=allowed, sweep=sweep, base=base, souls=souls,
         unmatched_ap=unmatched_ap, natives=natives, starting=starting, report=report,
         start_items=start_items, start_actors=start_actors, castle_junk=castle_junk,
-        is_key=is_key, is_mapcompass=is_mapcompass)
+        is_key=is_key, is_mapcompass=is_mapcompass, _pruned_elig=pruned_elig, _witness_elig=witness_elig)
+
+
+def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total_traps):
+    """Constructive forward bootstrap fallback for tight multi-item bottleneck seeds."""
+    unplaced = Counter(c.progression)
+    raw_reqs = list(c.logic.extra_exit_requirements.values()) + list(c.logic.extra_location_requirements.values())
+    bundles = [tuple(sorted(i for i in reqs if i in unplaced)) for reqs in raw_reqs]
+    bundles = [b for b in bundles if 1 < len(b) <= 8]
+    bundles.extend([
+        ('Ocarina', 'Song of Time'),
+        ('Ocarina', 'Zeldas Lullaby'),
+        ('Soul (Beamos)', 'Soul (Lizalfos)', 'Soul (Dodongo)'),
+        ('Kokiri Emerald', 'Goron Ruby', 'Zora Sapphire'),
+        ('Goron Ruby', 'Zora Sapphire'),
+        ('Shadow Medallion', 'Spirit Medallion'),
+        ('Forest Medallion', 'Fire Medallion', 'Water Medallion'),
+        ('Progressive Hookshot', 'Progressive Hookshot'),
+        ('Progressive Strength Upgrade', 'Progressive Strength Upgrade'),
+        ('Progressive Strength Upgrade', 'Progressive Strength Upgrade', 'Progressive Strength Upgrade'),
+        ('Progressive Scale', 'Progressive Scale'),
+    ])
+    bundles = sorted({b for b in bundles if all(i in unplaced for i in b)}, key=lambda b: (len(b), b))
+
+    while sum(unplaced.values()) > 0:
+        st, col, _ = c.sweep(placed)
+        free_reach = [g for g in c.logic_locations if g not in placed and vname(g) in col]
+        if not free_reach:
+            return False
+        cur_reach_cnt = sum(1 for g in c.logic_locations if vname(g) in col)
+        cur_tl_cnt = sum(1 for g in c.logic_locations if g in trap_locs and vname(g) in col)
+        free_tl = sum(1 for g in trap_locs if g not in placed)
+        rem_tl_only = sum(cnt for it, cnt in unplaced.items() if elig[it] <= trap_locs)
+
+        if cur_reach_cnt == len(c.logic_locations):
+            by_t = defaultdict(list)
+            for it in (+unplaced).elements():
+                by_t[(0 if it in c.restricted_dungeon else 1, len(elig[it]))].append(it)
+            for tk in sorted(by_t):
+                for it in rng.shuffle(by_t[tk]):
+                    free_now = [g for g in c.logic_locations if g not in placed and vname(g) in col]
+                    free_tl = sum(1 for g in trap_locs if g not in placed)
+                    rem_tl_only = sum(cnt for x, cnt in unplaced.items() if elig[x] <= trap_locs)
+                    valid = [g for g in free_now if g in elig[it]]
+                    if not (elig[it] <= trap_locs) and free_tl <= total_traps + rem_tl_only:
+                        non_tl = [g for g in valid if g not in trap_locs]
+                        if non_tl:
+                            valid = non_tl
+                    if not valid:
+                        return False
+                    placed[rng.choice(valid)] = it
+                    unplaced[it] -= 1
+            return True
+
+        def pick_slot(item, pool_slots, forbid_tl_for_non_tl=False):
+            valid = [g for g in pool_slots if g in elig[item]]
+            if not valid:
+                return None
+            if not (elig[item] <= trap_locs):
+                non_tl = [g for g in valid if g not in trap_locs]
+                if non_tl and (rem_tl_only > 0 or (total_traps and free_tl <= total_traps + rem_tl_only)):
+                    return rng.choice(non_tl)
+                if forbid_tl_for_non_tl and rem_tl_only > 0:
+                    return None
+            return rng.choice(valid)
+
+        best_loc = []
+        best_reg = []
+        base_reg_ev = (len(st.reached['child']) + len(st.reached['adult'])
+                       + sum(1 for k, v in st.counts.items() if v > 0))
+        for item in rng.shuffle([i for i, cnt in unplaced.items() if cnt > 0]):
+            g_try = pick_slot(item, free_reach, forbid_tl_for_non_tl=False)
+            if g_try is None:
+                continue
+            st2, col2, _ = c.sweep(placed, Counter({item: 1}))
+            g_loc = sum(1 for g in c.logic_locations if vname(g) in col2) - cur_reach_cnt
+            g_tl = sum(1 for g in c.logic_locations if g in trap_locs and vname(g) in col2) - cur_tl_cnt
+            effective_ok = (g_tl > 0) if (g_try in trap_locs and rem_tl_only > 0) else (g_loc > 0)
+            if effective_ok:
+                uses_tl = 1 if (g_try in trap_locs and not (elig[item] <= trap_locs) and rem_tl_only > 0) else 0
+                best_loc.append((-uses_tl, g_tl, g_loc, item, g_try))
+            else:
+                g_reg = ((len(st2.reached['child']) + len(st2.reached['adult'])
+                          + sum(1 for k, v in st2.counts.items() if v > 0))
+                         - base_reg_ev - (1 if not st.has(item) else 0))
+                if g_loc > 0 or g_reg > 0:
+                    g_safe = pick_slot(item, free_reach, forbid_tl_for_non_tl=True)
+                    if g_safe is not None:
+                        best_reg.append((g_loc, g_reg, item, g_safe))
+
+        if best_loc:
+            best_loc.sort(reverse=True)
+            chosen_item, chosen_g = best_loc[0][3], best_loc[0][4]
+            placed[chosen_g] = chosen_item
+            unplaced[chosen_item] -= 1
+            continue
+
+        bundle_placed = False
+        for b in rng.shuffle(bundles):
+            need_cnt = Counter(b) - Counter({i: st.count(i) for i in set(b)})
+            needed = list((+need_cnt).elements())
+            if (not needed or any(unplaced[i] < need_cnt[i] for i in need_cnt)
+                    or len(needed) > len(free_reach)):
+                continue
+            temp_slots = list(free_reach)
+            assign = {}
+            ok_b = True
+            for it in sorted(needed, key=lambda x: len(elig[x])):
+                g_it = pick_slot(it, temp_slots, forbid_tl_for_non_tl=False)
+                if g_it is None:
+                    ok_b = False
+                    break
+                assign[g_it] = it
+                temp_slots.remove(g_it)
+            if not ok_b:
+                continue
+            _, col_next, _ = c.sweep(placed, need_cnt)
+            gain = sum(1 for g in c.logic_locations if vname(g) in col_next) - cur_reach_cnt
+            tl_spent = sum(1 for g_it in assign if g_it in trap_locs)
+            tl_gain = sum(1 for g in c.logic_locations if g in trap_locs and vname(g) in col_next) - cur_tl_cnt
+            if gain > 0 and (tl_spent == 0 or tl_gain >= tl_spent or rem_tl_only == 0):
+                for g_it, it in assign.items():
+                    placed[g_it] = it
+                    unplaced[it] -= 1
+                bundle_placed = True
+                break
+        if bundle_placed:
+            continue
+
+        if best_reg:
+            best_reg.sort(reverse=True)
+            _, _, chosen_item, chosen_g = best_reg[0]
+            placed[chosen_g] = chosen_item
+            unplaced[chosen_item] -= 1
+            continue
+
+        fit_safe = rng.shuffle([i for i, cnt in unplaced.items()
+                                if cnt > 0 and pick_slot(i, free_reach, forbid_tl_for_non_tl=True) is not None])
+        if fit_safe:
+            fit_safe.sort(key=lambda i: (0 if i in c.restricted_dungeon else 1, len(witness_sets[i]), len(elig[i])))
+            chosen_item = fit_safe[0]
+            placed[pick_slot(chosen_item, free_reach, forbid_tl_for_non_tl=True)] = chosen_item
+            unplaced[chosen_item] -= 1
+            continue
+        fit_any = rng.shuffle([i for i, cnt in unplaced.items()
+                               if cnt > 0 and pick_slot(i, free_reach, forbid_tl_for_non_tl=False) is not None])
+        if not fit_any:
+            return False
+        fit_any.sort(key=lambda i: (0 if i in c.restricted_dungeon else 1, len(witness_sets[i]), len(elig[i])))
+        chosen_item = fit_any[0]
+        placed[pick_slot(chosen_item, free_reach, forbid_tl_for_non_tl=False)] = chosen_item
+        unplaced[chosen_item] -= 1
+    return True
 
 
 def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None):
@@ -759,6 +1328,19 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                 'matches': c.matches,
                 'required_trials': list(logic.settings.get('required_trials', TRIALS))}
 
+    elig_sets = c._pruned_elig or {
+        item: frozenset(g for g in logic_locations if allowed(item, g)) for item in set(progression)
+    }
+    witness_sets = c._witness_elig or elig_sets
+    max_elig = len(logic_locations)
+    castle_junk_set = set(c.castle_junk)
+    trap_locs = frozenset(
+        g for g in shuffled
+        if g not in castle_junk_set and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'
+    )
+    total_traps = sum(1 for i in pool if i not in relevant and is_trap_item(i))
+    _, base_collected, _ = sweep({})
+
     last_error = 'no attempt'
     for attempt in range(MAX_ATTEMPTS):
         placed = {gid: CASTLE_JUNK for gid in c.castle_junk}
@@ -767,56 +1349,150 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         rest_counter = Counter(rest)
         rest_counter[CASTLE_JUNK] -= len(c.castle_junk)
         # Dungeon-bound items outside the logic (maps, compasses) first, in
-        # chests the logic cannot use whenever possible.
+        # chests the logic cannot use (or deep chests) whenever possible.
         for item in rng.shuffle([i for i in rest if i in restricted_dungeon]):
             free = [g for g in shuffled if g not in placed and allowed(item, g)]
             junk_free = [g for g in free if vname(g) not in logic.virtual]
+            deep_free = [g for g in free if vname(g) not in base_collected]
             if not free:
                 failed, last_error = True, f'no free dungeon chest for {item}'
                 break
-            placed[rng.choice(junk_free or free)] = item
+            placed[rng.choice(junk_free or deep_free or free)] = item
             rest_counter[item] -= 1
         if failed:
             continue
-        ordered = (rng.shuffle([i for i in progression if i in restricted_dungeon])
-                   + rng.shuffle([i for i in progression if i not in restricted_dungeon]))
-        remaining = Counter(ordered)
-        for item in ordered:
-            remaining[item] -= 1
-            state, collected, _ = sweep(placed, +remaining)
-            options_here = [g for g in logic_locations if g not in placed and allowed(item, g)
-                            and vname(g) in collected]
-            if not options_here:
-                failed, last_error = True, f'no reachable chest for {item}'
-                break
-            # Keep early chests for the last items: prefer chests that need
-            # some of the still unplaced items, unless the attempt is a fallback.
-            if attempt % 4 != 3 and sum(remaining.values()):
-                _, early, _ = sweep(placed)
-                deep = [g for g in options_here if vname(g) not in early]
-                if deep:
-                    options_here = deep
-            placed[rng.choice(options_here)] = item
-        if failed:
-            continue
+
+        if attempt % 4 == 3 and progression:
+            if not _forward_bootstrap_fill(c, placed, rng, elig_sets, witness_sets, trap_locs, total_traps):
+                last_error = 'no forward bootstrap placement'
+                continue
+        else:
+            sign = -1 if attempt % 2 == 1 else 1
+            by_bucket = defaultdict(list)
+            for item in progression:
+                e_len = len(elig_sets[item])
+                w_len = len(witness_sets[item])
+                if item in restricted_dungeon:
+                    b = (0, e_len // 4, sign * (w_len // 2))
+                elif e_len < max_elig - 2:
+                    b = (1, e_len // 8, sign * (w_len // 6))
+                else:
+                    b = (2, sign * (w_len // 8), 0)
+                by_bucket[b].append(item)
+            todo = deque()
+            for bkey in sorted(by_bucket):
+                todo.extend(rng.shuffle(by_bucket[bkey]))
+
+            remaining = Counter(todo)
+            swaps = 0
+            max_swaps = max(60, len(progression))
+            last_evicted_gid = None
+
+            while todo:
+                item = todo.popleft()
+                remaining[item] -= 1
+                state, collected, _ = sweep(placed, +remaining)
+                options_here = [g for g in logic_locations if g not in placed and g in elig_sets[item]
+                                and vname(g) in collected]
+                if total_traps and options_here and not (elig_sets[item] <= trap_locs):
+                    free_tl = sum(1 for g in trap_locs if g not in placed)
+                    rem_tl_only = sum(cnt for it, cnt in remaining.items() if elig_sets[it] <= trap_locs)
+                    if free_tl <= total_traps + rem_tl_only:
+                        non_trap = [g for g in options_here if g not in trap_locs]
+                        if non_trap:
+                            options_here = non_trap
+                if not options_here:
+                    if swaps < max_swaps:
+                        cands = rng.shuffle([
+                            g for g in logic_locations
+                            if g in placed and g not in castle_junk_set and g != last_evicted_gid
+                            and placed[g] in relevant and placed[g] != item
+                            and g in elig_sets[item] and vname(g) in collected
+                        ])
+                        cands.sort(key=lambda g: -len(witness_sets.get(placed[g], ())))
+                        augmented = False
+                        for g_swap in cands[:6]:
+                            evicted = placed[g_swap]
+                            placed[g_swap] = item
+                            _, col2, _ = sweep(placed, +remaining)
+                            oh_ev = [g2 for g2 in logic_locations if g2 not in placed and g2 in elig_sets[evicted]
+                                     and vname(g2) in col2]
+                            if oh_ev:
+                                placed[rng.choice(oh_ev)] = evicted
+                                swaps += 1
+                                last_evicted_gid = g_swap
+                                augmented = True
+                                break
+                            placed[g_swap] = evicted
+                        if augmented:
+                            continue
+                        if not cands:
+                            reloc = rng.shuffle([
+                                g for g in logic_locations
+                                if g in placed and g not in castle_junk_set and g != last_evicted_gid
+                                and placed[g] in relevant and vname(g) not in collected
+                            ])
+                            reloc.sort(key=lambda g: len(witness_sets.get(placed[g], ())))
+                            if reloc:
+                                g_rel = reloc[0]
+                                ev = placed.pop(g_rel)
+                                remaining[item] += 1
+                                remaining[ev] += 1
+                                todo.appendleft(ev)
+                                todo.append(item)
+                                last_evicted_gid = g_rel
+                                swaps += 1
+                                continue
+                        if cands:
+                            g_swap = rng.choice(cands[:4])
+                            evicted = placed[g_swap]
+                            placed[g_swap] = item
+                            remaining[evicted] += 1
+                            todo.append(evicted)
+                            last_evicted_gid = g_swap
+                            swaps += 1
+                            continue
+                    failed, last_error = True, f'no reachable chest for {item}'
+                    break
+                # Keep early chests for the last items: prefer chests that need
+                # some of the still unplaced items, unless swaps have occurred.
+                if sum(remaining.values()) and swaps == 0:
+                    _, early, _ = sweep(placed)
+                    deep = [g for g in options_here if vname(g) not in early]
+                    if deep:
+                        options_here = deep
+                placed[rng.choice(options_here)] = item
+            if failed:
+                continue
+
         # Fake item traps (chests and ground checks, item_forms.can_take): placed
         # after progression across all remaining allowed spots so they are not
         # concentrated in non-logic chests while still avoiding NPC gifts and shops.
         for item in rng.shuffle([i for i in rest if is_trap_item(i)]):
             free = [g for g in shuffled if g not in placed and allowed(item, g)]
             if not free:
-                failed, last_error = True, f"no free trap spot for {item}"
+                failed, last_error = True, f'no free trap spot for {item}'
                 break
             placed[rng.choice(free)] = item
             rest_counter[item] -= 1
         if failed:
             continue
-        free = rng.shuffle([g for g in shuffled if g not in placed])
-        filler = sorted((+rest_counter).elements())
-        filler = rng.shuffle(filler)
-        if len(free) != len(filler):
+        free_list = rng.shuffle([g for g in shuffled if g not in placed])
+        filler = rng.shuffle(sorted((+rest_counter).elements()))
+        if len(free_list) != len(filler):
             raise FillError('Item and chest counts do not match.')
-        placed.update(zip(free, filler))
+        if any(shuffled[g]['form'] == 'shop' for g in free_list):
+            constrained_f = [i for i in filler if not all(allowed(i, g) for g in free_list)]
+            universal_f = [i for i in filler if all(allowed(i, g) for g in free_list)]
+            rem_free = list(free_list)
+            for item in constrained_f:
+                valid_g = [g for g in rem_free if allowed(item, g)]
+                pick = valid_g[0] if valid_g else rem_free[0]
+                placed[pick] = item
+                rem_free.remove(pick)
+            placed.update(zip(rem_free, universal_f))
+        else:
+            placed.update(zip(free_list, filler))
         # --- independent verification -----------------------------------------
         child_missing = child_door_missing(c, placed)
         if child_missing:
@@ -868,6 +1544,8 @@ STARTING_UNSUPPORTED = ('Map (', 'Compass (', 'Small Key (', 'Boss Key (', 'Smal
 
 def key_ring_folders(options, seed_key):
     """Dungeon folders whose small keys become a key ring."""
+    if not options.get('shuffle_chests', True):
+        return []
     folders = sorted(RING_DUNGEONS)
     mode = options['key_rings']
     if mode == 'all':
@@ -997,6 +1675,16 @@ SHOP_PURCHASE = {item: group for group, items in SHOP_EQUIVALENTS for item in it
 def shop_purchase(item):
     """What a shop slot's purchase counts as for the keep-one-copy rule."""
     return SHOP_PURCHASE.get(item, item)
+
+
+def shop_virtual_members(entry, shuffled, data, logic):
+    """Entering the shop suffices for a 10-rupee shuffled slot; a kept shelf also
+    needs the purchase rule of its vanilla ware (wallet, adult tunic, bottle, bag)."""
+    region = logic.location_region[entry['ap'][0]]
+    needed = None if entry['id'] in shuffled else shop_rule(entry['vanilla'])
+    if needed is None:
+        return ['Region|' + region]
+    return [loc for loc in entry['ap'] if shop_rule(data.vanilla_item(loc)) == needed] or list(entry['ap'])
 
 
 def shop_count(value, rng):
@@ -1248,6 +1936,14 @@ def _patches(entry):
                 result.append({'resource': variant['resource'],
                                'path': ['Actors', variant['index'], 'Dynamic', 'DropViewActor'],
                                'before': variant['dynamic']['DropViewActor']})
+            if 'Drop__DropActor_Substitute' in (variant.get('dynamic') or {}):
+                result.append({'resource': variant['resource'],
+                               'path': ['Actors', variant['index'], 'Dynamic', 'Drop__DropActor_Substitute'],
+                               'before': variant['dynamic']['Drop__DropActor_Substitute']})
+            if variant.get('drop_table'):
+                result.append({'resource': variant['resource'],
+                               'path': ['Actors', variant['index'], 'Dynamic', 'Drop__DropTable'],
+                               'before': variant['drop_table'], 'after': ''})
     return result
 
 

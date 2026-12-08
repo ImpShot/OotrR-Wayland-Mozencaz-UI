@@ -103,6 +103,28 @@ class Units(unittest.TestCase):
         self.assertIn('trap', trap_texts('USen')[0])
         self.assertIn('piège', trap_texts('EUfr')[0])
 
+    def test_freestanding_traps_match_real_item_lift_and_scale(self):
+        from oot_rando.game.item_forms import WORLD_PREFIX, ground_lift, model_of, world_scale
+        self.assertEqual(model_of('Item_Trap_Bolero'), 'Dm_Item_Sheik_Harp')
+        self.assertEqual(model_of('Item_Trap_Bow2'), 'Item_Range_Bow')
+        self.assertEqual(
+            ground_lift('Obj_Heart_Piece', WORLD_PREFIX + 'Item_Trap_NayrusLove'),
+            ground_lift('Obj_Heart_Piece', WORLD_PREFIX + 'Item_NayruLove'),
+        )
+        self.assertEqual(
+            ground_lift('Obj_Heart_Piece', WORLD_PREFIX + 'Item_Trap_Bolero'),
+            ground_lift('Obj_Heart_Piece', WORLD_PREFIX + 'Item_Melody_FireBolero'),
+        )
+        self.assertEqual(
+            world_scale(WORLD_PREFIX + 'Item_Trap_Agony'),
+            world_scale(WORLD_PREFIX + 'Item_AgonyStone'),
+        )
+        self.assertGreater(world_scale(WORLD_PREFIX + 'Item_Trap_Agony'), 1.0)
+        self.assertEqual(
+            world_scale(WORLD_PREFIX + 'Item_Trap_Strength'),
+            world_scale(WORLD_PREFIX + 'Item_Gauntlet_Goron'),
+        )
+
 
 @unittest.skipUnless(NUP, 'OOT_NUP absent')
 class Game(unittest.TestCase):
@@ -284,7 +306,7 @@ class Game(unittest.TestCase):
     def test_every_trap_builds_as_repeatable_drop_pack(self):
         from oot_rando.formats import byml_codec
         from oot_rando.formats.inspect_resources import sarc
-        from oot_rando.game.item_forms import DROP_PREFIX, build_pack
+        from oot_rando.game.item_forms import DROP_PREFIX, WATER_PREFIX, WORLD_PREFIX, build_pack
         from oot_rando.patching import fake_traps as f
         traps = [t.trap_item(item) for item in t.ALL_TRAPPED]
         _, new = f.build_trap_files(self.read, traps, [])
@@ -302,8 +324,18 @@ class Game(unittest.TestCase):
             return packs[actor]
 
         for trap in traps:
-            raw, _ = build_pack(DROP_PREFIX + t.trap_actor(trap), read_pack, byml_codec)
-            self.assertTrue(raw, trap)
+            actor = t.trap_actor(trap)
+            for prefix in (DROP_PREFIX, WORLD_PREFIX, WATER_PREFIX):
+                derived = prefix + actor
+                raw, _ = build_pack(derived, read_pack, byml_codec)
+                files = sarc(raw)
+                self.assertIn(t.trap_event_member(actor), files, derived)
+                comps = byml_codec.load(files[f'Actor/{derived}.engine__actor__ActorParam.bgyml'])['root']['Components']
+                ev_ref = comps.get('EventPerformerRef', '')
+                self.assertTrue(ev_ref.startswith('?'), derived)
+                ev_root = byml_codec.load(files[ev_ref[1:]])['root']
+                self.assertEqual(ev_root.get('EventUniqueAin'), t.trap_event_ain(actor), derived)
+                self.assertTrue(ev_root.get('UseEventUniqueAin'), derived)
 
     def test_traps_spread_across_non_chest_sources_and_skip_shops_events(self):
         from oot_rando.logic.world import World
@@ -330,9 +362,13 @@ class Game(unittest.TestCase):
             self.assertGreaterEqual(len({p['source'] for p in non_chest}), 2, level)
 
     def test_repeatable_drop_traps_build_and_verify(self):
+        import ainb
         import json
         import tempfile
         from pathlib import Path
+        from oot_rando.formats import byml_codec
+        from oot_rando.formats.inspect_resources import decompress, dictionaries, sarc
+        from oot_rando.patching import song_models
         from oot_rando.randomizer import verify
         from oot_rando.randomizer.randomizer_core import Settings, generate
         options = dict(
@@ -340,15 +376,40 @@ class Game(unittest.TestCase):
             fake_item_traps='plentiful',
             shuffle_crates='all',
         )
+        dics = dictionaries(self.nup)
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory) / 'seed'
             generate(NUP, out, Settings('trap-drop-repro', randomize_chests=False, full=options))
             tracking = json.loads((out / 'tracking.json').read_text(encoding='utf-8'))
+            spoiler = json.loads((out / 'spoiler.json').read_text(encoding='utf-8'))
             rep_traps = [
                 r for r in tracking.get('repeatables', [])
                 if t.is_trap_actor(r['canonical'])
             ]
             self.assertTrue(rep_traps, 'Expected at least one fake trap on a repeatable drop source')
+            for rec in rep_traps:
+                pack = sarc(decompress((out / 'romfs' / f"Pack/Actor/{rec['actor']}.pack.zs").read_bytes(), dics))
+                ev_ainb = pack['AI/' + rec['event_filename'] + '.ainb']
+                nodes = ainb.AINB.from_binary(ev_ainb).as_dict()['Nodes']
+                written = {
+                    inp['Default Value']
+                    for n in nodes if n['Name'] == 'OneShotSetNonStructGameDataBool'
+                    for inp in n.get('Parameters', {}).get('Inputs', {}).get('String', [])
+                    if inp.get('Name') == 'GameDataFullName'
+                }
+                self.assertIn('IsGet.' + rec['canonical'], written, rec['actor'])
+            song_traps = {
+                t.trap_actor(p['ap_item']): t.model_actor(p['ap_item'])
+                for p in spoiler['placements']
+                if t.is_trap_item(p['ap_item']) and t.model_actor(p['ap_item']) in song_models.SONG_COLOURS
+            }
+            self.assertTrue(song_traps, 'Expected song traps on plentiful')
+            for trap_act, melody_act in song_traps.items():
+                pack = sarc(decompress((out / 'romfs' / f'Pack/Actor/{trap_act}.pack.zs').read_bytes(), dics))
+                mi = byml_codec.load(pack[f'Component/ModelInfo/{trap_act}.engine__component__ModelInfo.bgyml'])['root']
+                self.assertEqual(mi['FmdbName'], song_models.HARP_FMDB, trap_act)
+                self.assertEqual(mi['ModelProjectName'], song_models.project_of(melody_act), trap_act)
+                self.assertTrue((out / 'romfs' / song_models.model_path(melody_act)).exists(), melody_act)
             report = verify.verify(NUP, out)
             self.assertTrue(report['child_freeze'])
 

@@ -76,10 +76,10 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.27'  # Merge of main 0.8.6 (trials, Big Poes, map tracker) into dev
+GENERATOR_VERSION = '0.12.28'  # Remake logic audit, solver swap repairs, and story/source fixes
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 1
+PATCH_REVISION = 12
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -152,6 +152,10 @@ def starting_pouch_items(full):
             if adult_start.enabled(options) and not (options or {}).get('shuffle_master_sword') else ())
     non_heart_actors = []
     piece_actors = []
+    direct_pouch_armor = {
+        'Obj_Armor_Goron': 'Armor_Adult_Goron',
+        'Obj_Armor_Zora': 'Armor_Adult_Zora',
+    }
     for s in starting:
         actor = s['actor']
         item = s.get('item', '')
@@ -160,6 +164,12 @@ def starting_pouch_items(full):
         if actor in HEART_PIECE_ACTORS or item in ('Piece of Heart', 'Piece of Heart (Treasure Chest Game)'):
             piece_actors.append('Obj_Heart_Piece')
             continue
+        if item == 'Goron Tunic':
+            actor = 'Armor_Adult_Goron'
+        elif item == 'Zora Tunic':
+            actor = 'Armor_Adult_Zora'
+        else:
+            actor = direct_pouch_armor.get(actor, actor)
         non_heart_actors.append(actor)
     rem_pieces = piece_actors[:len(piece_actors) % 4]
     return list(STARTING_ITEMS) + list(held) + non_heart_actors + rem_pieces
@@ -671,6 +681,17 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
+            # Never re-add a duplicate/lower-tier Ocarina to PouchMgr in RAM when Link already holds one.
+            ocarina_guards = {}
+            for path, event_name, _ in story_fixes.OCARINA_CUTSCENE_ADDS:
+                current_oca = extra_raw.get(path) or decompress(read(path), d)
+                oca_actor = story_fixes.ocarina_add_actor(current_oca, event_name)
+                if oca_actor is not None:
+                    extra_raw[path], ocarina_guards[path] = story_fixes.guard_duplicate_ocarina(
+                        current_oca, event_name, oca_actor
+                    )
+            if ocarina_guards:
+                story['ocarina_guards'] = ocarina_guards
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -924,8 +945,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             flow_names = {p[len('Event/EventFlow/'):-len('.bfevfl.zs')] for p in members
                           if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')}
             original_flow = lambda path: decompress(nup.read(members[path]), d)
-            candidates = [n for n in skip_window_candidates(decompress(read(EVENT_SETTINGS), d))
-                          if 'Event/EventFlow/' + n + '.bfevfl.zs' not in extra_raw]
+            base_candidates = skip_window_candidates(decompress(read(EVENT_SETTINGS), d))
+            candidates = []
+            for n in base_candidates:
+                if 'Event/EventFlow/' + n + '.bfevfl.zs' not in extra_raw:
+                    candidates.append(n)
+                if n + '.110' in flow_names and 'Event/EventFlow/' + n + '.110.bfevfl.zs' not in extra_raw:
+                    candidates.append(n + '.110')
             flows, skips['cutscene_windows'] = cutscene_window_files(original_flow, flow_names, candidates)
             extra_raw.update(flows)
         report('Analyzing event flow dependencies…')
@@ -934,7 +960,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # area presentation rows always pause like the fountains (their skip windows).
         report('Dialogues and area presentations skippable with + …')
         extra_raw[EVENT_SETTINGS], skips['dialogues'] = patch_dialogues(
-            decompress(read(EVENT_SETTINGS), d), settings.skip_auto_dialogues, True)
+            decompress(read(EVENT_SETTINGS), d),
+            settings.skip_auto_dialogues,
+            True,
+            tuple(skips.get('cutscene_windows', ())),
+        )
         plain_raw = {}
         mailbox_items = ap_records(settings)
         if mailbox_items:
@@ -1216,10 +1246,15 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     for placement in plan['placements'] + natives:
         unchanged = placement['after'] == placement['before']
         for patch in placement['patches']:
-            if 'after' in patch:      # own value (scrub price), whatever the item
-                event_changes[patch['resource']].append(
-                    (patch['event'], patch['param'], patch['before'], patch['after']))
-            elif unchanged:
+            if 'after' in patch:      # own value (scrub price or Tier 3 Drop__DropTable clear)
+                if 'event' in patch:
+                    event_changes[patch['resource']].append(
+                        (patch['event'], patch['param'], patch['before'], patch['after']))
+                elif not unchanged:
+                    changes[patch['resource']].append({'path': tuple(patch['path']), 'before': patch['before'],
+                                                       'after': patch['after']})
+            elif unchanged and (list(patch.get('path', ()))[-1:] != ['Drop__DropActor_Substitute']
+                                or patch.get('before') == placement['after']):
                 continue
             elif 'event' in patch:
                 event_changes[patch['resource']].append(
@@ -1316,6 +1351,29 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             ap_modified, ap_new = build_ap_files(ap_read, ap_items, messages)
             modified.update(ap_modified)
             new.update(ap_new)
+    # Songs in chests or as pickups (and song fake traps): drawn as Sheik's harp in their colour
+    # (patching/song_models.py). Built before fake_traps so song traps inherit the tinted harp model.
+    from oot_rando.catalog.traps import actor_trap, is_trap_actor, model_actor
+
+    def _harp_song(placement):
+        reward = _reward(placement)
+        if reward in song_models.SONG_COLOURS:
+            return reward
+        if is_trap_actor(reward):
+            lender = model_actor(actor_trap(reward))
+            if lender in song_models.SONG_COLOURS:
+                return lender
+        return None
+
+    harp_songs = sorted({s for p in plan['placements'] if p['form'] in ('chest', 'world')
+                         for s in (_harp_song(p),) if s is not None})
+    plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
+    if harp_songs:
+        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
+        harp_modified, harp_new = song_models.build_files(
+            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
+        modified.update(harp_modified)
+        new.update(harp_new)
     # Fake item traps: the imitation items, their freeze sensor and texts (patching/fake_traps.py).
     from oot_rando.patching.fake_traps import build_trap_files, placed_traps, trap_records
     traps = placed_traps(plan['placements'])
@@ -1440,24 +1498,31 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         if raw is None:
             raw = decompress(read(GAMEDATA), dictionaries_)
         modified[GAMEDATA] = add_saved_flags(raw, saved_flags)
-    # Shuffled shelves are sold once by the shop itself: the slot stays selectable.
-    for seller, slots in sorted(shop_stock_edits(repeatables, maps).items()):
-        path = 'Pack/Actor/' + seller + '.pack.zs'
-        if path in modified or path in new:
-            raise ValueError('Shopkeeper pack already modified: ' + seller)
-        modified[path], _ = limit_shop_stock(decompress(read(path), dictionaries_), slots)
-    # Songs in chests or as pickups: drawn as Sheik's harp in their colour (patching/song_models.py).
-    harp_songs = sorted({_reward(p) for p in plan['placements']
-                         if p['form'] in ('chest', 'world') and _reward(p) in song_models.SONG_COLOURS})
-    plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
-    if harp_songs:
-        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
-        harp_modified, harp_new = song_models.build_files(
-            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
-        modified.update(harp_modified)
-        new.update(harp_new)
+    # Shuffled shelves are sold once at SHOP_PRICE (10r) with vanilla sold-out gates cleared.
+    shop_edits = shop_stock_edits(repeatables, maps)
+    if shop_edits:
+        pouch_path = RSDB_FILES['PouchActorInfo']
+        pouch_raw = modified[pouch_path] if pouch_path in modified else decompress(read(pouch_path), dictionaries_)
+        shop_prices = {
+            row['__RowId']: int(row['BuyingPrice'])
+            for row in byml_codec.load(pouch_raw)['root']
+            if isinstance(row, dict) and str(row.get('__RowId', '')).startswith('Shop_') and 'BuyingPrice' in row
+        }
+        for seller, slots in sorted(shop_edits.items()):
+            path = 'Pack/Actor/' + seller + '.pack.zs'
+            if path in modified or path in new:
+                raise ValueError('Shopkeeper pack already modified: ' + seller)
+            modified[path], _ = limit_shop_stock(
+                decompress(read(path), dictionaries_), slots, vanilla_prices=shop_prices
+            )
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
-    if derived or repeatables:
+    from oot_rando.patching.source_textures import (
+        build_files as build_source_texture_files,
+        collect_skulltula_source_records,
+        persist_skulltula_dead_flags,
+    )
+    gs_source_records = collect_skulltula_source_records(plan, maps, raw_maps)
+    if derived or repeatables or gs_source_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1484,16 +1549,21 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
-        from oot_rando.patching.source_textures import build_files as build_source_texture_files
         report('Building unchecked source textures…')
-        new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        new.update(build_source_texture_files(
+            repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
-    if repeatables:
+    plan['skulltula_sources'] = gs_source_records
+    if repeatables or gs_source_records:
         raw = modified.get(GAMEDATA)
         if raw is None:
             raw = decompress(read(GAMEDATA), dictionaries_)
-        modified[GAMEDATA], plan['repeatable_flags'] = register_repeatable_flags(raw, repeatables)
+        if repeatables:
+            raw, plan['repeatable_flags'] = register_repeatable_flags(raw, repeatables)
+        if gs_source_records:
+            raw = persist_skulltula_dead_flags(raw, gs_source_records)
+        modified[GAMEDATA] = raw
     plan['master_sword_flows'] = {}
     for path in special_item_shuffle.flow_paths(settings.full, members):
         raw = modified.get(path)

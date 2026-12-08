@@ -17,9 +17,11 @@ from typing import Dict, List, Optional, Tuple
 
 from oot_rando.midnas_devotion.core.formats import (
     BARS_EXTS,
+    RSDB_EXTS,
     CodecBundle,
     analyze_actor_pack_compatibility,
     analyze_bars_compatibility,
+    analyze_rsdb_compatibility,
     read_bars_raw,
     read_maybe_zstd,
 )
@@ -35,8 +37,20 @@ MANAGED_MOD_NAMES = {
     "Merged_Zelda_Rando",
 }
 
+MIDNA_MERGE_SCHEMA_VERSION = 3
+
 UI_MERGE_EXTS = (".blarc.zs", ".blarc", ".bntx.zs", ".bntx")
 ACTOR_PACK_EXTS = (".pack.zs", ".pack")
+
+
+def _is_mergeable_pack_rel(rel_path: str) -> bool:
+    """Return True for ``Pack/Actor/*.pack*`` and top-level ``Pack/*.pack*`` (excluding ``ZsDic``)."""
+    rl = rel_path.replace("\\", "/").lower()
+    if not rl.endswith(ACTOR_PACK_EXTS):
+        return False
+    if rl.startswith("pack/actor/"):
+        return True
+    return rl.startswith("pack/") and rl.count("/") == 1 and not rl.startswith("pack/zsdic.")
 
 
 def _norm_path_key(path: str) -> str:
@@ -927,6 +941,10 @@ class AppConfig:
     @staticmethod
     def _classify_asset_kind(rel_path: str) -> str:
         low = rel_path.replace(chr(92), "/").lower()
+        if low.startswith("rsdb/") and low.endswith(RSDB_EXTS):
+            return "Game Database (RSDB)"
+        if low.startswith("elink2/") and low.endswith((".belnk.zs", ".belnk")):
+            return "Effect Table (ELink2)"
         if low.endswith((".bfres.zs", ".bfres")):
             return "Model / Scene (.bfres)"
         if low.endswith((".blarc.zs", ".blarc")):
@@ -937,6 +955,8 @@ class AppConfig:
             return "Audio Table (.bars)"
         if low.startswith("pack/actor/") and low.endswith(ACTOR_PACK_EXTS):
             return "Actor Pack (.pack)"
+        if _is_mergeable_pack_rel(low):
+            return "System Pack (.pack)"
         if "message" in low or "mals" in low or low.endswith((".msbt", ".msbt.zs")):
             return "Message / Mals"
         if (
@@ -1248,7 +1268,11 @@ class AppConfig:
             low = rel.replace("\\", "/").lower()
             if low.endswith(UI_MERGE_EXTS) or low.startswith("mals/"):
                 has_ui_or_mals = True
-            if low.startswith("pack/actor/") and low.endswith(ACTOR_PACK_EXTS):
+            if (
+                _is_mergeable_pack_rel(low)
+                or (low.startswith("rsdb/") and low.endswith(RSDB_EXTS))
+                or low == "elink2/elink2.product.110.belnk.zs"
+            ):
                 has_actor_pack = True
             if "resourcesizetable" in low:
                 has_rstb = True
@@ -1467,10 +1491,11 @@ class AppConfig:
         file_owners: Dict[str, List[str]] = {}
         bars_sources_by_rel: Dict[str, List[Tuple[str, str]]] = {}
         pack_sources_by_rel: Dict[str, List[Tuple[str, str]]] = {}
+        rsdb_sources_by_rel: Dict[str, List[Tuple[str, str]]] = {}
 
-        def _is_actor_pack(r: str) -> bool:
+        def _is_rsdb_rel(r: str) -> bool:
             rl = r.replace("\\", "/").lower()
-            return rl.startswith("pack/actor/") and rl.endswith(ACTOR_PACK_EXTS)
+            return rl.startswith("rsdb/") and rl.endswith(RSDB_EXTS)
 
         # Compare against the currently selected Step 1 Character + Randomizer seed directly
         if char_path and os.path.isdir(os.path.join(char_path, "romfs")):
@@ -1480,8 +1505,10 @@ class AppConfig:
                 full_cp = os.path.join(char_path, "romfs", *rel.split("/"))
                 if rel.endswith(BARS_EXTS):
                     bars_sources_by_rel.setdefault(rel, []).append((c_label, full_cp))
-                elif _is_actor_pack(rel):
+                elif _is_mergeable_pack_rel(rel):
                     pack_sources_by_rel.setdefault(rel, []).append((c_label, full_cp))
+                elif _is_rsdb_rel(rel):
+                    rsdb_sources_by_rel.setdefault(rel, []).append((c_label, full_cp))
 
         if rando_path and os.path.isdir(os.path.join(rando_path, "romfs")):
             r_label = "Randomizer Seed"
@@ -1490,21 +1517,25 @@ class AppConfig:
                 full_rp = os.path.join(rando_path, "romfs", *rel.split("/"))
                 if rel.endswith(BARS_EXTS):
                     bars_sources_by_rel.setdefault(rel, []).append((r_label, full_rp))
-                elif _is_actor_pack(rel):
+                elif _is_mergeable_pack_rel(rel):
                     pack_sources_by_rel.setdefault(rel, []).append((r_label, full_rp))
+                elif _is_rsdb_rel(rel):
+                    rsdb_sources_by_rel.setdefault(rel, []).append((r_label, full_rp))
 
         for mod in enabled_mods:
             if self.is_malon_skeleton_conflict(char_path, mod.source_path):
                 continue
             for rel in mod.rel_files:
                 file_owners.setdefault(rel, []).append(mod.name)
-                if rel.endswith(BARS_EXTS) or _is_actor_pack(rel):
+                if rel.endswith(BARS_EXTS) or _is_mergeable_pack_rel(rel) or _is_rsdb_rel(rel):
                     p = self.resolve_mod_file_path(mod, rel)
                     if os.path.isfile(p):
                         if rel.endswith(BARS_EXTS):
                             bars_sources_by_rel.setdefault(rel, []).append((mod.name, p))
-                        else:
+                        elif _is_mergeable_pack_rel(rel):
                             pack_sources_by_rel.setdefault(rel, []).append((mod.name, p))
+                        else:
+                            rsdb_sources_by_rel.setdefault(rel, []).append((mod.name, p))
 
         real_conflicts: Dict[str, List[str]] = {}
         auto_merged: Dict[str, Tuple[List[str], List[str]]] = {}
@@ -1525,7 +1556,30 @@ class AppConfig:
             if low.endswith(UI_MERGE_EXTS):
                 auto_merged[rel] = (owners, ["UI archive"])
                 continue
-            if low.startswith("pack/actor/") and low.endswith(ACTOR_PACK_EXTS):
+            if low == "elink2/elink2.product.110.belnk.zs":
+                auto_merged[rel] = (owners, ["Effect table (ELink2)"])
+                continue
+            if _is_rsdb_rel(low):
+                van_rsdb = os.path.join(self.romfs_dir, *rel.split("/")) if self.romfs_dir else ""
+                rsources = rsdb_sources_by_rel.get(rel, [])
+                if van_rsdb and os.path.isfile(van_rsdb) and len(rsources) >= 2:
+                    if not codecs_checked:
+                        codecs = self.get_codecs()
+                        codecs_checked = True
+                    if codecs is not None:
+                        try:
+                            base_raw, _ = read_maybe_zstd(van_rsdb, codecs)
+                            blobs = [(name, read_maybe_zstd(p, codecs)[0]) for name, p in rsources]
+                            ok_rsdb, rsdb_reasons, _ = analyze_rsdb_compatibility(base_raw, blobs)
+                            if ok_rsdb:
+                                auto_merged[rel] = (
+                                    [n for n, _ in blobs],
+                                    rsdb_reasons or ["RSDB table (row-level 3-way BYML)"],
+                                )
+                                continue
+                        except Exception:
+                            _LOG.debug("RSDB compatibility analysis failed for %s", rel, exc_info=True)
+            if _is_mergeable_pack_rel(low):
                 van_pack = os.path.join(self.romfs_dir, *rel.split("/")) if self.romfs_dir else ""
                 psources = pack_sources_by_rel.get(rel, [])
                 if van_pack and os.path.isfile(van_pack) and len(psources) >= 2:
@@ -1541,7 +1595,7 @@ class AppConfig:
                                 auto_merged[rel] = ([n for n, _ in blobs], pack_reasons or ["Actor pack (3-way SARC)"])
                                 continue
                         except Exception:
-                            _LOG.debug("Actor pack compatibility analysis failed for %s", rel, exc_info=True)
+                            _LOG.debug("Pack compatibility analysis failed for %s", rel, exc_info=True)
             if rel.endswith(BARS_EXTS):
                 van_p = os.path.join(self.romfs_dir, rel)
                 sources = bars_sources_by_rel.get(rel, [])

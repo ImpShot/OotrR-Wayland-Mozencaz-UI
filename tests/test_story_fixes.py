@@ -721,6 +721,7 @@ class GameFlows(unittest.TestCase):
         steps = self.steps()
         self.assertEqual(tuple(steps['SageOfWater']), s.SAGE_OF_WATER_STEPS)
         self.assertEqual(tuple(steps['Defeat_Ganon']), s.DEFEAT_GANON_STEPS)
+        self.assertEqual(tuple(steps['Get_Epona']), s.GET_EPONA_STEPS)
 
     def test_scene_expressions_in_game_data(self):
         from oot_rando.patching.soul_adapter import GAMEDATA, murmur3
@@ -728,7 +729,7 @@ class GameFlows(unittest.TestCase):
         self.assertFalse(s.scene_expressions_applied(source))
         raw, report = s.scene_expressions(source)
         self.assertTrue(s.scene_expressions_applied(raw))
-        self.assertEqual(report['expressions'], [s.WATER_GATE_OPEN, s.BRIDGE_READY])
+        self.assertEqual(report['expressions'], [s.WATER_GATE_OPEN, s.BRIDGE_READY, s.EPONA_SONG_READY])
         programs = {e['Hash']: [list(v) for v in e['Values']] for e in Byml(raw).root['Data']['BoolExp']}
         # Water: Step05 passed OR NOT childhood. Bridge: vanilla OR (both medals AND NOT shown).
         self.assertEqual(programs[murmur3(s.WATER_GATE_OPEN)],
@@ -736,6 +737,8 @@ class GameFlows(unittest.TestCase):
         self.assertEqual(programs[murmur3(s.BRIDGE_READY)],
                          [[10, murmur3(s.BRIDGE_VANILLA)], [0, murmur3(s.BRIDGE_MEDALS[0])],
                           [0, murmur3(s.BRIDGE_MEDALS[1])], [3], [0, murmur3(s.BRIDGE_PLAYED)], [5], [3], [4]])
+        self.assertEqual(programs[murmur3(s.EPONA_SONG_READY)],
+                         [[10, murmur3(s.EPONA_TALON_BACK)], [0, murmur3(s.EPONA_SONG_PLAYED)], [5], [3]])
         with self.assertRaises(ValueError):    # never applied twice
             s.scene_expressions(raw)
         for bridge, flags in s.BRIDGE_REWARDS.items():    # stricter bridge: every reward, no revelation
@@ -756,6 +759,32 @@ class GameFlows(unittest.TestCase):
         self.assertEqual(unflagged_links(nodes), [])
         with self.assertRaises(ValueError):
             s.water_gate_for_adult(raw)
+
+    def test_epona_song_111_softlock_fix(self):
+        from test_world_openings import unflagged_links
+        # Layer 1: LonLonRanch_Child_NoTerrain_Prefab_5286 reads RandoEponaSong_Ready (Output 0).
+        raw_ainb, _ = s.epona_song_corral_always_ready(self.module(s.EPONA_CORRAL_MODULE))
+        nodes = self.nodes(raw_ainb)
+        self.assertEqual(nodes[4]['Name'], 'HoldGameDataGetBoolExpSimple')
+        self.assertEqual(nodes[4]['Parameters']['Inputs']['String'][0]['Default Value'], s.EPONA_SONG_READY)
+        self.assertEqual(sorted(s._links_to(nodes, 4)), [(0, 'Logic_Create', 0)])
+        self.assertEqual(unflagged_links(nodes), [])
+        with self.assertRaises(ValueError):
+            s.epona_song_corral_always_ready(raw_ainb)
+        # Layer 2: Child Malon repeat daytime corral talks clear Forbid_MelodyGet_Epona.
+        raw_child, report_child = s.malon_child_clears_forbid(self.read(s.MALON_CHILD_FLOW))
+        self.assertEqual(report_child['chained'], ['Event80', 'Event85', 'Event86'])
+        with self.assertRaises(ValueError):
+            s.malon_child_clears_forbid(raw_child)
+        # Layer 3: Adult Malon never rolls Get_Epona back to GuideToLonLonRanchAdult once Talon is back.
+        raw_adult, report_adult = s.malon_adult_keeps_epona_step(self.read(s.MALON_ADULT_FLOW))
+        self.assertEqual(report_adult['flag'], s.EPONA_TALON_BACK)
+        with self.assertRaises(ValueError):
+            s.malon_adult_keeps_epona_step(raw_adult)
+        # Layer 4: Dm_MelodyGet_Epona never rolls Get_Epona back once past AfterGetEponaSong or Complete.
+        raw_demo, report_demo = s.epona_song_keeps_quest_forward(self.read(s.EPONA_SONG_DEMO_FLOW))
+        self.assertEqual(len(report_demo['guarded']), 1)
+        self.assertEqual(report_demo['expressions'], [s.EPONA_PAST_SONG, s.EPONA_COMPLETED])
 
     def test_bombchu_shop_ignores_the_fire_stone_quest(self):
         from test_world_openings import unflagged_links
