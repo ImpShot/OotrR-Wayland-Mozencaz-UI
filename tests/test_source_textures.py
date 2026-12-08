@@ -138,6 +138,127 @@ class NativeSourceTextureTests(unittest.TestCase):
                 native_game_row = next(r for r in self.tables['GameActorInfo'] if r['__RowId'] == source)
                 self.assertEqual(game_row.get('IsRespawn'), native_game_row.get('IsRespawn'))
 
+    def test_skulltula_bonk_trees_and_bean_patches_modes_and_verify(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from oot_rando.game.item_forms import resolve_components
+        from oot_rando.randomizer import randomizer_core
+        from oot_rando.randomizer.verify import verify
+
+        nup_path = os.environ['OOT_NUP']
+        # Load all Banc/*_Static.bcett.byml.zs maps once to test collect_skulltula_source_records directly
+        maps = {}
+        for path in sorted(self.members):
+            if path.startswith('Banc/') and path.endswith('.bcett.byml.zs'):
+                raw = self.read(path)
+                maps[path] = {'raw': raw, 'root': codec.load(raw)['root']}
+
+        # 1. Full Randomizer with tokensanity='off', shuffle_trees=True:
+        #    5 tree records / 7 Obj_Tree_A_01 instances, 0 bean patches
+        tree_only_recs = textures.collect_skulltula_source_records(
+            {}, maps, {}, options={'tokensanity': 'off', 'shuffle_trees': True}
+        )
+        self.assertEqual(len(tree_only_recs), 5)
+        tree_variants = [v for r in tree_only_recs for v in r['variants']]
+        self.assertEqual(len(tree_variants), 7)
+        self.assertTrue(all(v['source'].startswith(('Obj_Tree', 'Land_Tree')) for v in tree_variants))
+        self.assertTrue(all(r['actor'] is None for r in tree_only_recs))
+
+        # Verify DropRef is preserved (not overridden) when actor is None, and GameDataList grows by +40 bytes
+        tables_copy = copy.deepcopy(self.tables)
+        raw_maps = {}
+        files = textures.build_files(tree_only_recs, maps, raw_maps, self.pack, self.read, tables_copy)
+        for rec in tree_only_recs:
+            actor_name = rec['variants'][0]['textured_actor']
+            pack = sarc(files[f'Pack/Actor/{actor_name}.pack.zs'][0])
+            components = resolve_components(pack, actor_name, codec)
+            original = resolve_components(self.pack(rec['variants'][0]['source']), rec['variants'][0]['source'], codec)
+            self.assertEqual(components['DropRef'], original['DropRef'])
+
+        gd_path = next(p for p in self.members if p.startswith('GameData/GameDataList.Product.') and p.endswith('.byml.zs'))
+        gd_before = self.read(gd_path)
+        meta_before = codec.load(gd_before)['root']['MetaData']
+        gd_after = textures.persist_skulltula_dead_flags(gd_before, tree_only_recs)
+        meta_after = codec.load(gd_after)['root']['MetaData']
+        self.assertEqual(meta_after['SaveDataSize'][0] - meta_before['SaveDataSize'][0], 40)
+        self.assertEqual(meta_after['SaveDataOffsetPos'][0] - meta_before['SaveDataOffsetPos'][0], 40)
+
+        # 3. tokensanity='all': all 7 bonk-tree instances + all 10 Magic Bean soil patches (incl. DMC)
+        all_recs = textures.collect_skulltula_source_records(
+            {}, maps, {}, options={'tokensanity': 'all', 'shuffle_trees': True}
+        )
+        all_variants = [v for r in all_recs for v in r['variants']]
+        tree_vars = [v for v in all_variants if v['source'].startswith(('Obj_Tree', 'Land_Tree'))]
+        bean_vars = [v for v in all_variants if v['source'] in ('Obj_SmallFarm_A_01', 'Obj_SmallFarm_A_02')]
+        self.assertEqual(len(tree_vars), 7)
+        self.assertEqual(len(bean_vars), 10)
+        self.assertTrue(
+            any('DeathMountainCrater_Child_Static' in v['resource'] for v in bean_vars),
+            'DMC GS Bean Patch must be included when tokensanity=all',
+        )
+
+        # 4. End-to-end generate + verify() for both tokensanity='off' and tokensanity='all'
+        with tempfile.TemporaryDirectory() as td:
+            out_off = Path(td) / 'seed_tokens_off'
+            settings_off = randomizer_core.Settings(
+                seed='BONKTREE1',
+                randomize_chests=False,
+                open_forest=True,
+                categories=dict.fromkeys(randomizer_core.CATEGORIES, False),
+                full={'tokensanity': 'off', 'shuffle_trees': True},
+            )
+            randomizer_core.generate(nup_path, out_off, settings_off)
+            tracking_off = json.loads((out_off / 'tracking.json').read_text(encoding='utf-8'))
+            self.assertEqual(len(tracking_off.get('skulltula_sources') or []), 5)
+            self.assertEqual(
+                sum(len(r['variants']) for r in tracking_off['skulltula_sources']),
+                7,
+            )
+            rep_off = verify(nup_path, out_off)
+            self.assertTrue(rep_off['beatable'])
+
+            out_all = Path(td) / 'seed_tokens_all'
+            settings_all = randomizer_core.Settings(
+                seed='BONKTREE2',
+                randomize_chests=False,
+                open_forest=True,
+                categories=dict.fromkeys(randomizer_core.CATEGORIES, False),
+                full={'tokensanity': 'all', 'shuffle_trees': True},
+            )
+            randomizer_core.generate(nup_path, out_all, settings_all)
+            tracking_all = json.loads((out_all / 'tracking.json').read_text(encoding='utf-8'))
+            all_tr_vars = [v for r in tracking_all.get('skulltula_sources') or [] for v in r['variants']]
+            self.assertEqual(sum(1 for v in all_tr_vars if v['source'].startswith(('Obj_Tree', 'Land_Tree'))), 7)
+            self.assertEqual(sum(1 for v in all_tr_vars if v['source'] in ('Obj_SmallFarm_A_01', 'Obj_SmallFarm_A_02')), 10)
+            rep_all = verify(nup_path, out_all)
+            self.assertTrue(rep_all['beatable'])
+
+            # 5. skip_child_zelda=True must NOT apply Triforce textures to HyruleCastle pots/crates/trees or HC GS Tree
+            skip_recs = textures.collect_skulltula_source_records(
+                {}, maps, {}, options={'tokensanity': 'off', 'shuffle_trees': True, 'skip_child_zelda': True}
+            )
+            self.assertFalse(
+                any('/HyruleCastle/' in v['resource'] for r in skip_recs for v in r['variants']),
+                'HyruleCastle GS Tree must not get Triforce banner when skip_child_zelda=True',
+            )
+            out_skip = Path(td) / 'seed_skip_zelda'
+            settings_skip = randomizer_core.Settings(
+                seed='SKIPZELDA1',
+                randomize_chests=False,
+                open_forest=True,
+                categories=dict.fromkeys(randomizer_core.CATEGORIES, False),
+                full={'tokensanity': 'off', 'shuffle_trees': True, 'shuffle_pots': 'all', 'skip_child_zelda': True},
+            )
+            randomizer_core.generate(nup_path, out_skip, settings_skip)
+            tracking_skip = json.loads((out_skip / 'tracking.json').read_text(encoding='utf-8'))
+            hc_textured = [
+                v for r in (tracking_skip.get('repeatables') or []) + (tracking_skip.get('skulltula_sources') or [])
+                for v in r.get('variants', ())
+                if '/HyruleCastle/' in v.get('resource', '') and v.get('textured_actor')
+            ]
+            self.assertEqual(hc_textured, [], 'No HyruleCastle source should get a Triforce texture under skip_child_zelda')
+
 
 if __name__ == '__main__':
     unittest.main()

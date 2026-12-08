@@ -30,6 +30,9 @@ where = ["src"]
 [tool.setuptools.package-data]
 oot_rando = ["logic/world/*.json", "logic/world/*.txt", "logic/world/regions/*.json",
              "patching/title_badge.rgba.zlib", "patching/source_textures/*.zstd",
+             "assets/longshot_toasts/mod.toml", "assets/longshot_toasts/tsconfig.json",
+             "assets/longshot_toasts/app/*", "assets/longshot_toasts/images/*.png",
+             "assets/longshot_toasts/src/*.json",
              "tracker/map_pins.json", "tracker/check_twins.json",
              "tracker/placeholder_maps.json"]
 

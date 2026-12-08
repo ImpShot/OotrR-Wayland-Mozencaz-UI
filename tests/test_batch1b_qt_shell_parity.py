@@ -63,15 +63,17 @@ class QtShellParityBatch1BTests(unittest.TestCase):
                 called = []
                 page = SetupPage(
                     state,
-                    on_install_qol=lambda intro, chests: called.append((intro, chests)),
+                    on_install_qol=lambda intro, chests, toasts: called.append((intro, chests, toasts)),
                 )
                 page.qol_intro_cb.setChecked(False)
                 page.qol_chests_cb.setChecked(True)
+                page.qol_toasts_cb.setChecked(False)
                 page._handle_qol_click()
-                self.assertEqual(called, [(False, True)])
+                self.assertEqual(called, [(False, True, False)])
                 saved = QtAppState.read_app_state()
                 self.assertFalse(saved.get("qol_intro_skip", True))
                 self.assertTrue(saved.get("qol_fast_chests", False))
+                self.assertFalse(saved.get("qol_in_game_toasts", True))
 
     def test_qol_worker_runs_install_qol(self):
         with tempfile.TemporaryDirectory() as tmp:
