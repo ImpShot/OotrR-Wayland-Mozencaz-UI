@@ -61,6 +61,31 @@ class AutoSkipCutscenesNupTest(unittest.TestCase):
     def _raw_flow(self, name: str) -> bytes:
         return decompress(self.nup.read(self.members[f'Event/EventFlow/{name}.bfevfl.zs']), self.d)
 
+    def _assert_open_house(self, seed_dir, manifest):
+        self.assertIs(manifest['skips']['link_house_open'], True)
+        initial = manifest['start_values']
+        house_flags = auto_skip_cutscenes.LINK_HOUSE_START_VALUES
+        self.assertEqual({name: initial[name] for name in house_flags}, house_flags)
+        self.assertNotIn('Dm_Kokiri_0050_After_Near_End', initial)
+        self.assertNotIn('HavePlayedEvent.Dm_Kokiri_0060', initial)
+        self.assertNotIn(qol_patches.flow_path(qol_patches.LINK_HOUSE_EXIT), manifest['files'])
+        opening = seed_dir / 'romfs' / qol_patches.flow_path('OpeningEvent')
+        chart = parse_flow(decompress(opening.read_bytes(), self.d)).flowchart
+        marker = next(e for e in chart.events if e.name == 'RandoCollected_Event3')
+        flags = {}
+        seen, stack = set(), [marker]
+        while stack:
+            ev = stack.pop()
+            if ev.name in seen:
+                continue
+            seen.add(ev.name)
+            if ev.name.startswith('RandoStartValue_'):
+                self.assertEqual(ev.data.actor_action.v.v, 'EventTriggerSetGameDataBool'
+                                 if type(ev.data.params.data['Value']) is bool else 'EventTriggerSetGameDataInt')
+                flags[ev.data.params.data['GameDataName']] = ev.data.params.data['Value']
+            stack.extend(next_events(ev))
+        self.assertEqual({name: flags[name] for name in house_flags}, house_flags)
+
     def test_timeline_cutscene_count_and_exclusions(self):
         self.assertEqual(len(self.tl_ids), 85)
         self.assertIn('Dm_Kokiri_0000', self.tl_ids)
@@ -103,6 +128,48 @@ class AutoSkipCutscenesNupTest(unittest.TestCase):
         self.assertTrue(e['Event81'].data.params.data['IsWaitEnd'])
         self.assertEqual(e['Event77'].data.params.data['EventName'], 'Dm_Kokiri_0050')
         self.assertEqual(e['Event58'].data.actor_action.v.v, 'EventPlayerWarpToStarterLinkAnchor')
+
+    def test_house_flags_drive_the_native_open_door_and_leave_the_followup_asleep(self):
+        import ainb
+        from oot_rando.formats.inspect_resources import Byml
+
+        flags = auto_skip_cutscenes.LINK_HOUSE_START_VALUES
+        path = 'Logic/Land_Kokiri_House_A_Prefab_5d58.logic.module.ainb'
+        nodes = ainb.AINB.from_binary(self.nup.read(self.members[path])).as_dict()['Nodes']
+
+        def plug(node, kind, name):
+            return next(x for x in nodes[node]['Parameters']['Inputs'][kind] if x['Name'] == name)
+
+        def sources(node):
+            return [(s['Node Index'], s['Output Index']) for s in plug(node, 'Bool', 'BoolMulti')['Sources']]
+
+        self.assertEqual(nodes[3]['Name'], 'ActorLogicEventDoor')
+        self.assertEqual(plug(3, 'Bool', 'Logic_Delete')['Node Index'], 5)
+        self.assertIn((12, 1), sources(5))
+        self.assertIn((13, 0), sources(12))
+        self.assertTrue(flags[plug(13, 'String', 'GameDataNameBool')['Default Value']])
+        self.assertEqual(nodes[11]['Name'], 'ActorLogicSimpleActor')
+        self.assertEqual(plug(11, 'Bool', 'Logic_Create')['Node Index'], 0)
+        self.assertIn((1, 0), sources(0))
+        self.assertTrue(flags['HavePlayedEvent.' + plug(1, 'String', 'EventName')['Default Value']])
+        self.assertEqual(plug(7, 'Bool', 'EventRequestTrigger')['Node Index'], 8)
+        self.assertEqual(plug(8, 'Bool', 'BoolMulti')['Node Index'], 9)
+        self.assertNotIn(plug(9, 'String', 'GameDataNameBool')['Default Value'], flags)
+
+        map_path = 'Banc/KokiriForest/KokiriForest_Child_Static.bcett.byml.zs'
+        kokiri = Byml(decompress(self.nup.read(self.members[map_path]), self.d)).root
+        group = next(g for g in kokiri['AiGroups'] if 'Land_Kokiri_House_A_Prefab_5d58' in g['Logic'])
+        actors = {a['Hash']: a['Gyaml'] for a in kokiri['Actors']}
+        self.assertEqual([actors[r['Reference']] for r in group['References']],
+                         ['Obj_Kokiri_Door_A_01', 'EventRequestActor', 'Obj_Kokiri_Door_A_04'])
+
+    def test_legacy_seed_with_auto_skip_opens_house_at_start(self):
+        settings = randomizer_core.Settings('auto-skip-house-legacy', randomize_chests=False,
+                                            auto_skip_cutscenes=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            seed_dir = Path(tmp) / 'seed'
+            manifest = randomizer_core.generate(NUP, seed_dir, settings)
+            self._assert_open_house(seed_dir, manifest)
 
     def test_boss_intro_keeps_pre_battle_setup_and_runs_boss_appear_skip(self):
         for fname, tl_ev, skip_sw, skip_target in (
@@ -197,6 +264,7 @@ class AutoSkipCutscenesNupTest(unittest.TestCase):
             manifest = randomizer_core.generate(NUP, seed_dir, settings)
             self.assertTrue(manifest['settings']['auto_skip_cutscenes'])
             self.assertTrue(manifest['settings']['full']['auto_skip_cutscenes'])
+            self._assert_open_house(seed_dir, manifest)
             self.assertGreaterEqual(len(manifest['skips']['auto_skip_cutscenes']), 190)
             rep = verify.verify(NUP, seed_dir)
             self.assertTrue(rep['beatable'])
@@ -254,6 +322,8 @@ class AutoSkipCutscenesNupTest(unittest.TestCase):
             seed_dir = Path(tmp) / 'seed_manual'
             manifest = randomizer_core.generate(NUP, seed_dir, settings)
             self.assertNotIn('auto_skip_cutscenes', manifest['skips'])
+            self.assertNotIn('link_house_open', manifest['skips'])
+            self.assertFalse(set(auto_skip_cutscenes.LINK_HOUSE_START_VALUES) & set(manifest['start_values']))
             self.assertIn('Dm_Kokiri_0060', manifest['skips']['cutscene_windows'])
             self.assertIn('Dm_Kokiri_0075', manifest['skips']['cutscene_windows'])
             self.assertGreaterEqual(manifest['skips']['dialogues'].get('cutscene_rows', 0), 10)

@@ -207,6 +207,17 @@ START_VALUES = {
     'Market_Child_TimeTemple_DeleteLightShaft_FirstTime_00': True,
 }
 
+# The house already has a static open door. Its map logic creates it once
+# Dm_Kokiri_0050 is played, and removes the interactive door on that flag or
+# LinkHouseDoor_Open. Mark 0045 too so the later ladder encounter is eligible.
+# Leave 0050_After_Near_End false: that flag requests the post-movie warp.
+LINK_HOUSE_START_VALUES = {
+    'HavePlayedEvent.' + LINK_HOUSE_EXIT: True,
+    'HavePlayedEvent.Dm_Kokiri_0050': True,
+    'KokiriForest_LinkHouseDoor_Open': True,
+    'IsVisitLocation.KokiriForest': True,
+}
+
 
 def start_values():
     """GameData values the new-game opening writes when auto-skip is on (full mode)."""
