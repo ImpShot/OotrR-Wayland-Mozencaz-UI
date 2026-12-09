@@ -681,7 +681,7 @@ class Application(PartiesPage):
         ttk.Label(parent, text='MORE DETAILS', style='PageField.TLabel').pack(anchor='w', pady=(10, 8))
         sections = [
             ('Prepare a game', 'In Setup, choose your .nup file and the mods folder. In New seed, pick an adventure, then click Generate and install: the seed is written straight into the mods folder. Close the game during installation.'),
-            ('Play on a PC port (Hookshot, Longshot...)', 'Choose the mods folder next to the game exe (hookshot.exe, longshot.exe...). Each seed is installed in its own sub-folder. Only one seed of this application stays active at a time; the previous one is archived.'),
+            ('Play on a PC port (Hookshot, Longshot...)', 'For Longshot 4, use Open mods folder in the Launcher and choose that folder here. On older PC ports, choose mods next to the game exe. Each seed is installed in its own sub-folder. Only one seed of this application stays active at a time; the previous one is archived.'),
             ('Track the exploration', 'The tracker follows the most recent save by itself. Locations are updated after the game saves. Rewards of completed checks appear next to their name.'),
             ('Understand the states', 'Available: the logic estimates you can get the reward with your inventory. Blocked: a known condition is missing. Unknown: the data does not allow a conclusion. These locations stay visible by default.'),
             ('Keep the right save', 'Generate a new seed, start a new game, then save after the intro. The tracker picks the newest save; choose another in Setup. An old save cannot be linked automatically. The tracker never changes its files.'),
@@ -706,7 +706,7 @@ class Application(PartiesPage):
     TUTORIAL = [
         ('setup', 'Tell the app where your game is',
          'Open Setup and choose two things: your game file (.nup) and the mods folder. On a PC port '
-         '(Hookshot, Longshot…), the mods folder sits next to the game exe. On an emulator, it is the title '
+         '(Hookshot, older Longshot), the mods folder sits next to the game exe. On Longshot 4, use Open mods folder in the Launcher. On an emulator, it is the title '
          f'folder {TITLE} in the emulator\'s load folder. A green tick under each field means it was recognised. '
          'You only do this once.', 'Open Setup ›', 'setup'),
         ('seed', 'Create your first seed',
@@ -970,7 +970,7 @@ class Application(PartiesPage):
             ok, text = True, f'Game file found ({size:.1f} GB).'
         self.nup_check.configure(text=('\u2713 ' if ok else '\u2715 ') + text, style='Ok.TLabel' if ok else 'Bad.TLabel')
         mods = self.mods.get().strip()
-        where = ('PC port: the mods folder next to the game exe (Hookshot, Longshot…). Emulator: the title '
+        where = ('Longshot 4: open the profile mods folder in the Launcher. Older PC ports: mods next to the game exe. Emulator: the title '
                  f'folder {TITLE} in its load folder.')
         if not mods:
             ok, text = False, 'Choose where seeds go. ' + where

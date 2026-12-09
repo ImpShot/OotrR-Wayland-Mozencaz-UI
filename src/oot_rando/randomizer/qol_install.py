@@ -105,7 +105,10 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     report('Writing the mod…')
     if destination.exists():
         shutil.rmtree(destination)
-    publish_mod(destination, files, {'manifest.json': json_document(manifest)})
+    from oot_rando.longshot_v4 import mod_document, register_install
+    publish_mod(destination, files, {'manifest.json': json_document(manifest),
+                                     'mod.toml': mod_document(destination)})
+    register_install(destination, nup_path)
     report('Installed: ' + str(destination))
     return QolInstall(destination, warnings)
 

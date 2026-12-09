@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from oot_rando.patching.randomize_kokiri import TITLE
-from oot_rando.pc_port import is_port_folder
+from oot_rando.pc_port import is_port_mods_dir
 from oot_rando.randomizer.artifact import (QOL_FOLDER, is_qol_install, is_randomizer_seed, manifest_of,
                                           read_artifact)
 from oot_rando.randomizer.randomizer_core import settings_identity
@@ -33,17 +33,18 @@ def archive_previous_seeds(title_directory, archive, keep=None):
 
 def validate_mod_directory(directory):
     """Accept an emulator title folder or the mods folder of a built PC port (Hookshot, Longshot...)."""
+    from oot_rando.longshot_v4 import profile_dir_for_mods
     directory = Path(directory).resolve()
+    if profile := profile_dir_for_mods(directory):
+        directory = profile / 'mods'
     if directory.exists() and not directory.is_dir():
         raise ValueError('The selected mods folder is a file.')
     if directory.name.upper() == TITLE:
         return directory
-    game = directory.parent
-    if directory.name.lower() == 'mods' and is_port_folder(game):
+    if is_port_mods_dir(directory):
         return directory
     raise ValueError('Choose the mods folder of title ' + TITLE
-                     + ' (emulator), or the mods folder of a PC port (next to image.bin and romfs:'
-                     + ' Hookshot, Longshot...).')
+                     + ' (emulator), a PC port mods folder, or a Longshot 4 profile / its mods folder.')
 
 
 def conflicting_mods(title_directory, manifest, skip):
@@ -206,9 +207,11 @@ def generate_in_mods(nup, title_directory, settings, progress=None, archive=None
             _move_to_archive(destination, Path(archive), '')
         raise ValueError('Resources shared with: ' + ', '.join(conflicts)
                          + '. Move these mods out of the title folder, then generate again.')
+    from oot_rando.longshot_v4 import register_install
+    registered = register_install(destination, nup)
     if archive is not None:
         archive_previous_seeds(title_directory, Path(archive), keep=name)
-    warning = qol_seed_warning(title_directory)
+    warning = None if registered else qol_seed_warning(title_directory)
     if warning:
         report('Warning: ' + warning)
     return destination

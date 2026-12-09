@@ -148,7 +148,10 @@ def channel_display_name(channel_key):
 def is_port_mods_dir(path):
     """True when ``path`` is the ``mods`` folder of a built port."""
     path = Path(path)
-    return path.name.lower() == 'mods' and is_port_folder(path.parent)
+    if path.name.lower() != 'mods':
+        return False
+    from oot_rando.longshot_v4 import profile_dir_for_mods
+    return is_port_folder(path.parent) or profile_dir_for_mods(path) is not None
 
 
 def _port_mtime(folder):
@@ -301,6 +304,9 @@ def normalize_port_mods_dir(path):
     if not raw:
         return ''
     folder = Path(os.path.normpath(os.path.expanduser(raw)))
+    from oot_rando.longshot_v4 import profile_dir_for_mods
+    if profile := profile_dir_for_mods(folder):
+        return str(profile / 'mods')
     return str(folder / 'mods') if is_port_folder(folder) else str(folder)
 
 
