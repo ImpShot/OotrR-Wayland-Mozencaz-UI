@@ -7,7 +7,6 @@ import json
 import os
 import unittest
 
-from evfl.common import Argument
 from evfl.event import ActionEvent, SubFlowEvent
 
 from oot_rando.formats.evfl_tools import case_target, event_params_of, links_to, parse_flow
