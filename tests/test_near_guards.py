@@ -38,7 +38,7 @@ class NearGuardTests(unittest.TestCase):
 
     def test_patterns(self):
         names = {'Obj_SongOfTimeBlock_A_01': TIME, 'Obj_FireTemple_HookShotTarget_A_01': HOOK,
-                 'Obj_HookShotTarget_A_01': HOOK, 'Obj_ScarecrowMarker_B_01': 'Souls|Progressive Hookshot|Ocarina',
+                 'Obj_HookShotTarget_A_01': HOOK, 'Obj_ScarecrowMarker_B_01': 'Souls|Progressive Hookshot|Ocarina|Scarecrow Song',
                  'Obj_Well_GlassTruth_A_01': rw.LENS_GUARD, 'WallCrack_0a1b': rw.BOMBS_GUARD,
                  'Obj_CandleStick_TimeExtinguish_A_01': 'Souls|Dins Fire|Magic Meter'}
         for name, guard in names.items():

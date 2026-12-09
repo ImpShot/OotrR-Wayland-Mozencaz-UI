@@ -34,6 +34,11 @@ from oot_rando.gui_qt.starting_items_dialog_qt import StartingItemsDialog
 from oot_rando.gui_qt.state import ARCHIVE, QtAppState
 from oot_rando.gui_qt.theme_qt import COLORS
 from oot_rando.logic import rando_options
+from oot_rando.patching.item_replacements import (
+    DEFAULT_ECONOMY_PRESET,
+    ECONOMY_PRESETS,
+    economy_preset_tooltip,
+)
 from oot_rando.patching.item_toasts import TOAST_PLACEMENT_LABELS, normalize_toast_placement
 from oot_rando.randomizer import mods_folder as randomizer_services, settings_string
 from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION, Settings
@@ -60,19 +65,24 @@ SETTING_GROUPS = (
      ["game:open_forest", "starting_age", "open_kakariko", "open_door_of_time", "door_of_time_requirement",
       "spiritual_stones", "zora_fountain", "gerudo_fortress", "open_gerudo_valley_bridge", "skip_child_zelda"]),
     ("Goal", "What opens the way to Ganon.",
-     ["bridge", "ganon_trials", "trials", "medallion_locked_trials"]),
+     ["bridge", "bridge_stones", "bridge_medallions", "bridge_rewards", "bridge_tokens", "bridge_hearts",
+      "shuffle_ganon_bosskey", "ganon_bosskey_stones", "ganon_bosskey_medallions", "ganon_bosskey_rewards",
+      "ganon_bosskey_tokens", "ganon_bosskey_hearts", "ganon_trials", "trials", "medallion_locked_trials"]),
     ("Logic and accessibility", "",
-     ["accessibility", "logic_no_night_tokens_without_suns_song", "game:skulltulas_always_present"]),
+     ["accessibility", "seed_pacing", "logic_no_night_tokens_without_suns_song",
+      "game:skulltulas_always_present", "free_scarecrow"]),
     ("Item pool", "What is shuffled and what you start with.",
-     ["item_pool_value", "start_inventory_from_pool", "shuffle_kokiri_sword",
+     ["item_pool_value", "game:economy_preset", "start_inventory_from_pool", "shuffle_kokiri_sword",
       "shuffle_master_sword", "shuffle_gerudo_card", "shuffle_remake_items", "blue_fire_arrows",
-      "fake_item_traps"]),
+      "fake_item_traps", "fill_hardness"]),
     ("Shuffled locations", "Where items can be found.",
-     ["shuffle_chests", "tokensanity", "shuffle_freestanding_items", "shuffle_npc_gifts",
-      "shuffle_quest_rewards", "shuffle_boss_rewards", "shuffle_great_fairies", "shuffle_song_items",
-      "shopsanity", "shuffle_scrubs", "shuffle_cows"]),
+     ["shuffle_chests", "shuffle_boss_hearts", "shuffle_freestanding_hearts", "tokensanity",
+      "shuffle_freestanding_items", "shuffle_npc_gifts", "shuffle_child_trade", "adult_trade",
+      "adult_trade_count", "shuffle_biggoron_sword", "shuffle_quest_rewards", "shuffle_boss_rewards",
+      "shuffle_great_fairies", "shuffle_song_items", "shopsanity", "shuffle_scrubs", "shuffle_cows"]),
     ("Pots, crates and scenery", "The first item of each source is shuffled, then the vanilla loot.",
-     ["shuffle_pots", "shuffle_crates", "shuffle_beehives", "shuffle_bushes", "shuffle_rocks", "shuffle_trees", "shuffle_signs"]),
+     ["shuffle_pots", "shuffle_crates", "shuffle_beehives", "shuffle_bushes", "shuffle_rocks",
+      "shuffle_trees", "shuffle_signs", "keep_minor_when_full"]),
     ("Dungeon contents", "",
      ["shuffle_mapcompass", "shuffle_smallkeys", "key_rings", "key_rings_list", "shuffle_bosskeys"]),
     ("Souls & languages", "", ["shuffle_enemy_spawns", "shuffle_npc_souls", "shuffle_languages"]),
@@ -96,11 +106,13 @@ HIDDEN_OPTIONS = (
 
 GAME_OPTION_COPY = {
     "open_forest": "Open the way from Kokiri Forest to Hyrule Field",
+    "economy_preset": "Rupee Mania",
     "skulltulas_always_present": "Night-only gold skulltulas present day and night",
 }
 
 GAME_OPTION_TIPS = {
     "open_forest": "Removes Mido from the Kokiri Forest exit so you can reach Hyrule Field immediately.",
+    "economy_preset": economy_preset_tooltip(),
     "skulltulas_always_present": "Makes night-only Gold Skulltulas appear during the day too.",
 }
 
@@ -120,8 +132,24 @@ MANUAL_SKIP_KEYS = ("skip_locked_cutscenes", "skip_auto_dialogues")
 
 QT_OPTION_LABELS = {
     "accessibility": "Accessibility goal",
+    "seed_pacing": "Seed pacing (sphere depth)",
     "logic_no_night_tokens_without_suns_song": "Night Skulltulas require Sun's Song",
+    "free_scarecrow": "Free Scarecrows",
+    "shuffle_ganon_bosskey": "Ganon's Castle Boss Key",
+    "bridge_stones": "Spiritual Stones for bridge",
+    "bridge_medallions": "Medallions for bridge",
+    "bridge_rewards": "Dungeon rewards for bridge",
+    "bridge_tokens": "Skulltula tokens for bridge",
+    "bridge_hearts": "Hearts for bridge",
+    "ganon_bosskey_stones": "Spiritual Stones for Boss Key",
+    "ganon_bosskey_medallions": "Medallions for Boss Key",
+    "ganon_bosskey_rewards": "Dungeon rewards for Boss Key",
+    "ganon_bosskey_tokens": "Skulltula tokens for Boss Key",
+    "ganon_bosskey_hearts": "Hearts for Boss Key",
+    "fill_hardness": "Progression depth",
     "shuffle_chests": "Shuffle chest contents",
+    "shuffle_boss_hearts": "Boss Heart Containers",
+    "shuffle_freestanding_hearts": "Freestanding Pieces of Heart",
     "shuffle_kokiri_sword": "Shuffle Kokiri Sword",
     "shuffle_master_sword": "Shuffle Master Sword",
     "shuffle_gerudo_card": "Shuffle Gerudo Membership Card",
@@ -129,6 +157,10 @@ QT_OPTION_LABELS = {
     "shopsanity": "Shops",
     "shuffle_freestanding_items": "Freestanding items",
     "shuffle_npc_gifts": "NPC gifts and minigames",
+    "shuffle_child_trade": "Child trading sequence",
+    "adult_trade": "Adult trading sequence",
+    "adult_trade_count": "Trade item shuffled (from end)",
+    "shuffle_biggoron_sword": "Shuffle Biggoron Sword",
     "shuffle_boss_rewards": "Boss and dungeon rewards",
     "shuffle_great_fairies": "Great Fairy rewards",
     "shuffle_quest_rewards": "Main quest rewards",
@@ -138,9 +170,17 @@ QT_OPTION_LABELS = {
     "shuffle_rocks": "Rocks and boulders",
     "shuffle_trees": "Trees",
     "shuffle_signs": "Wooden signs",
+    "keep_minor_when_full": "Keep minor refills when full",
     "big_poe_first_count": "Big Poes for 1st reward",
     "big_poe_count": "Big Poes for 2nd reward",
     "chicken_count": "Cuccos to return in Kakariko",
+}
+
+_NAMED_INT_LABELS = {"random": "Random", "vanilla": "Vanilla"}
+_GOAL_COUNT_KEYS = {
+    name: (setting, goal)
+    for goal, names in rando_options.GOAL_COUNTS.items()
+    for setting, name in (("bridge", names[0]), ("shuffle_ganon_bosskey", names[1]))
 }
 
 
@@ -678,6 +718,8 @@ class NewSeedPageQt(QWidget):
         self._group_tabs: Dict[str, _GroupTabButton] = {}
         self._group_order: List[str] = []
         self._game_cbs: Dict[str, QCheckBox] = {}
+        self._game_combos: Dict[str, QComboBox] = {}
+        self._custom_rupee_replacements: Dict[str, List[str]] = {}
         self._skip_cbs: Dict[str, QCheckBox] = {}
         # Exact (locked, auto) pair from a loaded seed/loadout whose two manual skips
         # differ; kept until the user touches the checkbox so seed identity survives.
@@ -1004,25 +1046,51 @@ class NewSeedPageQt(QWidget):
                     lbl.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
                     leader = _RowLeader(row_wrap)
                     row_wrap.add_leader(leader)
-                    cb = QCheckBox("", row_wrap)
-                    cb.setObjectName("RightCheckBox")
-                    cb.setAccessibleName(text)
-                    cb.setChecked(key == "open_forest" or (key == "skulltulas_always_present" and self.state.skulltulas_always_present))
-                    if key == "skulltulas_always_present":
-                        cb.toggled.connect(lambda v: self.state.write_app_state(skulltulas_always_present=bool(v)))
-                    self._game_cbs[key] = cb
-                    row_wrap.bind_checkbox(cb, lbl)
-                    top.addWidget(lbl)
-                    top.addWidget(leader, 1)
-                    if tip:
-                        ib, hl = self._make_info_toggle(row_wrap, tip)
-                        top.addWidget(ib)
-                        top.addWidget(cb)
-                        rw_lay.addLayout(top)
-                        rw_lay.addWidget(hl)
+                    if key == "economy_preset":
+                        combo = QComboBox(row_wrap)
+                        combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+                        combo.setMinimumContentsLength(14)
+                        combo.setMinimumWidth(185)
+                        combo.setMaximumWidth(275)
+                        for p_key, preset in ECONOMY_PRESETS.items():
+                            if p_key == "custom":
+                                continue
+                            combo.addItem(preset.label, p_key)
+                        idx = combo.findData(DEFAULT_ECONOMY_PRESET)
+                        if idx >= 0:
+                            combo.setCurrentIndex(idx)
+                        self._game_combos[key] = combo
+                        top.addWidget(lbl)
+                        top.addWidget(leader, 1)
+                        if tip:
+                            ib, hl = self._make_info_toggle(row_wrap, tip)
+                            top.addWidget(ib)
+                            top.addWidget(combo)
+                            rw_lay.addLayout(top)
+                            rw_lay.addWidget(hl)
+                        else:
+                            top.addWidget(combo)
+                            rw_lay.addLayout(top)
                     else:
-                        top.addWidget(cb)
-                        rw_lay.addLayout(top)
+                        cb = QCheckBox("", row_wrap)
+                        cb.setObjectName("RightCheckBox")
+                        cb.setAccessibleName(text)
+                        cb.setChecked(key == "open_forest" or (key == "skulltulas_always_present" and self.state.skulltulas_always_present))
+                        if key == "skulltulas_always_present":
+                            cb.toggled.connect(lambda v: self.state.write_app_state(skulltulas_always_present=bool(v)))
+                        self._game_cbs[key] = cb
+                        row_wrap.bind_checkbox(cb, lbl)
+                        top.addWidget(lbl)
+                        top.addWidget(leader, 1)
+                        if tip:
+                            ib, hl = self._make_info_toggle(row_wrap, tip)
+                            top.addWidget(ib)
+                            top.addWidget(cb)
+                            rw_lay.addLayout(top)
+                            rw_lay.addWidget(hl)
+                        else:
+                            top.addWidget(cb)
+                            rw_lay.addLayout(top)
                     c_lay.addWidget(row_wrap)
                     self._setting_rows["game:" + key] = {
                         "group": title,
@@ -1335,17 +1403,24 @@ class NewSeedPageQt(QWidget):
             if info_btn is not None:
                 top.addWidget(info_btn)
 
-            if opt.kind == "int" and bool(getattr(opt, "random", False)):
+            if opt.kind == "int" and (bool(getattr(opt, "random", False)) or bool(getattr(opt, "named", ()))):
                 combo = QComboBox(row_wrap)
                 combo.setMinimumWidth(110)
-                combo.addItem("Random", "random")
-                int_choices = (
-                    [v for v in opt.supported_ints if v != "random"]
+                seen_vals = set()
+                for iv in (
+                    list(opt.supported_ints)
                     if getattr(opt, "supported_ints", None)
                     else list(range(int(opt.minimum), int(opt.maximum) + 1))
-                )
-                for iv in int_choices:
-                    combo.addItem(str(iv), int(iv))
+                ):
+                    if iv in seen_vals:
+                        continue
+                    seen_vals.add(iv)
+                    if isinstance(iv, str):
+                        combo.addItem(_NAMED_INT_LABELS.get(iv, iv.title()), iv)
+                    else:
+                        combo.addItem(str(iv), int(iv))
+                if bool(getattr(opt, "random", False)) and "random" not in seen_vals:
+                    combo.addItem("Random", "random")
                 combo.currentIndexChanged.connect(
                     lambda _idx, n=opt.name, c=combo: self._on_option_changed(n, c.currentData())
                 )
@@ -1410,6 +1485,13 @@ class NewSeedPageQt(QWidget):
             elif name == "trials":
                 val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
                 rec["widget"].setVisible(match and val == "set")
+            elif name == "adult_trade_count":
+                val = str(self._full_values.get("adult_trade") or "vanilla").strip().lower()
+                rec["widget"].setVisible(match and val == "reduced")
+            elif name in _GOAL_COUNT_KEYS:
+                g_setting, g_mode = _GOAL_COUNT_KEYS[name]
+                cur_mode = str(self._full_values.get(g_setting) or "vanilla").strip().lower()
+                rec["widget"].setVisible(match and cur_mode == g_mode)
             elif name in ("gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"):
                 val = str(self._full_values.get("gossip_stall_hints") or "off").strip().lower()
                 rec["widget"].setVisible(match and val != "off")
@@ -1499,17 +1581,27 @@ class NewSeedPageQt(QWidget):
         preview_lbl.setVisible(not items)
 
     def _sync_key_rings_visibility(self) -> None:
+        query = self.setting_search.text().strip().casefold()
         if self._key_rings_container is not None:
             val = str(self._full_values.get("key_rings") or "").strip().lower()
             self._key_rings_container.setVisible(val == "choose")
         trials_rec = self._setting_rows.get("trials")
         if trials_rec is not None:
             gt_val = str(self._full_values.get("ganon_trials") or "set").strip().lower()
-            query = self.setting_search.text().strip().casefold()
             match = (not query) or (query in trials_rec["search"])
             trials_rec["widget"].setVisible(match and gt_val == "set")
+        at_rec = self._setting_rows.get("adult_trade_count")
+        if at_rec is not None:
+            at_val = str(self._full_values.get("adult_trade") or "vanilla").strip().lower()
+            match = (not query) or (query in at_rec["search"])
+            at_rec["widget"].setVisible(match and at_val == "reduced")
+        for g_name, (g_setting, g_mode) in _GOAL_COUNT_KEYS.items():
+            g_rec = self._setting_rows.get(g_name)
+            if g_rec is not None:
+                cur_mode = str(self._full_values.get(g_setting) or "vanilla").strip().lower()
+                match = (not query) or (query in g_rec["search"])
+                g_rec["widget"].setVisible(match and cur_mode == g_mode)
         gh_val = str(self._full_values.get("gossip_stall_hints") or "off").strip().lower()
-        query = self.setting_search.text().strip().casefold()
         for sub_name in ("gossip_stall_minutes", "gossip_stall_followup", "gossip_stall_mask"):
             sub_rec = self._setting_rows.get(sub_name)
             if sub_rec is not None:
@@ -1544,7 +1636,13 @@ class NewSeedPageQt(QWidget):
                     clamped = max(widget.minimum(), min(widget.maximum(), int(val)))
                     widget.setValue(clamped)
             elif kind == "int_or_random":
-                target = "random" if str(val).lower() in ("random", "randomized") else int(val)
+                low = str(val).lower()
+                if low in ("random", "randomized"):
+                    target: Any = "random"
+                elif low in _NAMED_INT_LABELS:
+                    target = low
+                else:
+                    target = int(val)
                 idx = widget.findData(target)
                 if idx >= 0:
                     widget.setCurrentIndex(idx)
@@ -1581,7 +1679,7 @@ class NewSeedPageQt(QWidget):
             return
         self._full_values[name] = value
         self._reconcile_dependent_options(changed_key=name)
-        if name in ("key_rings", "ganon_trials", "gossip_stall_hints"):
+        if name in ("key_rings", "ganon_trials", "gossip_stall_hints", "bridge", "shuffle_ganon_bosskey", "adult_trade"):
             self._sync_key_rings_visibility()
         self._update_changes_and_presets()
         self._push_full_options_to_state()
@@ -1638,11 +1736,17 @@ class NewSeedPageQt(QWidget):
                     widget.setValue(clamped)
                     self._full_values[name] = clamped
                 elif kind == "int_or_random":
-                    if str(val).lower() in ("random", "randomized"):
+                    low = str(val).lower()
+                    if low in ("random", "randomized"):
                         idx = widget.findData("random")
                         if idx >= 0:
                             widget.setCurrentIndex(idx)
                         self._full_values[name] = "random"
+                    elif low in _NAMED_INT_LABELS:
+                        idx = widget.findData(low)
+                        if idx >= 0:
+                            widget.setCurrentIndex(idx)
+                        self._full_values[name] = low
                     else:
                         opt = rando_options.BY_NAME.get(name)
                         iv = int(val)
@@ -1732,11 +1836,16 @@ class NewSeedPageQt(QWidget):
         in_game_toasts_cb = (
             self._skip_cbs["in_game_toasts"].isChecked() if "in_game_toasts" in self._skip_cbs else True
         )
+        econ_combo = self._game_combos.get("economy_preset")
+        economy_preset = str(econ_combo.currentData() or DEFAULT_ECONOMY_PRESET) if econ_combo is not None else DEFAULT_ECONOMY_PRESET
+        custom_rupees = dict(self._custom_rupee_replacements) if economy_preset == "custom" else {}
         return Settings(
             seed=seed_text,
             randomize_chests=False,
             avoid_vanilla=True,
             open_forest=self._game_cbs["open_forest"].isChecked() if "open_forest" in self._game_cbs else True,
+            economy_preset=economy_preset,
+            custom_rupee_replacements=custom_rupees,
             skip_locked_cutscenes=self._manual_skip_values()[0],
             skip_auto_dialogues=self._manual_skip_values()[1],
             skip_chest_cutscenes=self._skip_cbs["skip_chest_cutscenes"].isChecked(),
@@ -1862,9 +1971,12 @@ class NewSeedPageQt(QWidget):
 
     def _capture_seed_loadout_kwargs(self) -> Dict[str, Any]:
         coerced, _ = coerce_full_options(self._full_values)
+        econ_combo = self._game_combos.get("economy_preset")
+        economy_preset = str(econ_combo.currentData() or DEFAULT_ECONOMY_PRESET) if econ_combo is not None else DEFAULT_ECONOMY_PRESET
         return {
             "open_forest": self._game_cbs["open_forest"].isChecked() if "open_forest" in self._game_cbs else True,
             "skulltulas_always_present": self._game_cbs["skulltulas_always_present"].isChecked() if "skulltulas_always_present" in self._game_cbs else False,
+            "economy_preset": economy_preset,
             "skip_locked_cutscenes": self._manual_skip_values()[0],
             "skip_auto_dialogues": self._manual_skip_values()[1],
             "skip_chest_cutscenes": self._skip_cbs["skip_chest_cutscenes"].isChecked(),
@@ -1919,6 +2031,10 @@ class NewSeedPageQt(QWidget):
             self._game_cbs["open_forest"].setChecked(bool(payload["open_forest"]))
         if "skulltulas_always_present" in self._game_cbs:
             self._game_cbs["skulltulas_always_present"].setChecked(bool(payload["skulltulas_always_present"]))
+        if "economy_preset" in self._game_combos:
+            econ_combo = self._game_combos["economy_preset"]
+            econ_idx = econ_combo.findData(str(payload.get("economy_preset") or DEFAULT_ECONOMY_PRESET))
+            econ_combo.setCurrentIndex(econ_idx if econ_idx >= 0 else 0)
         self._set_manual_skip(
             bool(payload.get("skip_locked_cutscenes", True)),
             bool(payload.get("skip_auto_dialogues", True)),
@@ -2143,6 +2259,14 @@ class NewSeedPageQt(QWidget):
             self._game_cbs["open_forest"].setChecked(bool(settings.open_forest))
         if "skulltulas_always_present" in self._game_cbs:
             self._game_cbs["skulltulas_always_present"].setChecked(bool(settings.skulltulas_always_present))
+        self._custom_rupee_replacements = dict(getattr(settings, "custom_rupee_replacements", None) or {})
+        if "economy_preset" in self._game_combos:
+            econ_combo = self._game_combos["economy_preset"]
+            econ_val = str(getattr(settings, "economy_preset", DEFAULT_ECONOMY_PRESET) or DEFAULT_ECONOMY_PRESET)
+            if econ_val == "custom" and econ_combo.findData("custom") < 0:
+                econ_combo.addItem(ECONOMY_PRESETS["custom"].label, "custom")
+            econ_idx = econ_combo.findData(econ_val)
+            econ_combo.setCurrentIndex(econ_idx if econ_idx >= 0 else 0)
         for key, cb in self._skip_cbs.items():
             if key == "manual_skip":
                 continue

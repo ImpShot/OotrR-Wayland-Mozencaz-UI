@@ -154,6 +154,10 @@ ACTOR_ITEMS = {
     'Item_Ocarina_Fairy': 'Ocarina', 'Item_Ocarina_Time': 'Ocarina',
     'Item_ZeldaLetter': 'Zeldas Letter', 'Item_Arrow_Light': 'Light Arrows',
     'Item_Bottle_Letter': 'Rutos Letter',
+    'Item_WeirdEgg': 'Weird Egg', 'Item_PocketEgg': 'Pocket Egg', 'Item_PocketCucco': 'Pocket Cucco',
+    'Item_CojiroCucco': 'Cojiro', 'Item_OddMushroom': 'Odd Mushroom', 'Item_OddPowder': 'Odd Potion',
+    'Item_PoacherSaw': 'Poachers Saw', 'Item_BrokenSword': 'Broken Sword', 'Item_Prescription': 'Prescription',
+    'Item_EyeballFrog': 'Eyeball Frog', 'Item_EyeDrop': 'Eyedrops', 'Item_ClaimCheck': 'Claim Check',
     'Obj_Armor_Goron': 'Goron Tunic', 'Obj_Armor_Zora': 'Zora Tunic',
     'Item_Sword_Biggoron': 'Biggoron Sword',
     'Weapon_Sword_Master': 'Master Sword', 'Item_Rando_MasterSword': 'Master Sword',
@@ -378,7 +382,7 @@ def enemy_mechanics(root):
     return result
 
 
-def scan_maps(nup, dictionaries, members, progress=None):
+def scan_maps(nup, dictionaries, members, progress=None, raw_cache: dict[str, bytes] | None = None):
     """Return decoded maps, chest groups and enemy instances (read-only)."""
     from oot_rando.formats.inspect_resources import Byml, decompress  # zstd: not needed by the logic
     report = progress or (lambda message: None)
@@ -400,7 +404,12 @@ def scan_maps(nup, dictionaries, members, progress=None):
         if index % 20 == 0:
             report(f'Reading maps: {index + 1}/{len(names)}')
         compressed = nup.read(members[path])
-        raw = decompress(compressed, dictionaries)
+        if raw_cache is not None and path in raw_cache:
+            raw = raw_cache[path]
+        else:
+            raw = decompress(compressed, dictionaries)
+            if raw_cache is not None:
+                raw_cache[path] = raw
         root = Byml(raw).root
         maps[path] = {'raw': raw, 'root': root, 'compressed': compressed}
         folder = path.split('/')[1]
@@ -860,7 +869,7 @@ BOMBS_GUARD = 'Souls|Bomb Bag'
 NEAR_GUARDS = (
     (re.compile(r'^(Obj_SongOfTime(Block|Sign)|CheckAttentionActor_TimeBlock)'), 10.0, 'Souls|Ocarina|Song of Time'),
     (re.compile(r'^Obj_(.*_)?HookShotTarget'), 10.0, 'Souls|Progressive Hookshot'),
-    (re.compile(r'^Obj_ScarecrowMarker'), 10.0, 'Souls|Progressive Hookshot|Ocarina'),
+    (re.compile(r'^Obj_ScarecrowMarker'), 10.0, 'Souls|Progressive Hookshot|Ocarina|Scarecrow Song'),
     (re.compile(r'^Obj_.*GlassTruth'), 8.0, LENS_GUARD),
     (re.compile(r'^Obj_CandleStick_TimeExtinguish'), 10.0, 'Souls|Dins Fire|Magic Meter'),
     (re.compile(r'^(Obj_.*Crack(Wall|Floor)|WallCrack_)'), 6.0, BOMBS_GUARD),

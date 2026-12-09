@@ -307,6 +307,24 @@ class AutoTrackerTests(unittest.TestCase):
         upgrade_tracker_logic(up_checks, up_meta, lg2)
         self.assertIn('Souls|Child Can Break Crate', lg2.virtual['Remake|HyruleCastle#crates#1'])
 
+    def test_saved_rupee_is_checked_off_by_its_seen_flag_when_asked(self):
+        """A pot's rupee kept for later (full wallet) sets only its seen flag: the row is done
+        with "Check off saved rupees and hearts", not without it (Discord 03/12)."""
+        session = TrackerSession.__new__(TrackerSession)
+        import threading
+        session._lock, session._fingerprint, session.metadata = threading.RLock(), 'old', {}
+        session._check_off_saved = True
+        row = {'collection': {'type': 'bool', 'hash': '7'}, 'seen': {'type': 'bool', 'hash': '8'}}
+        kept = {'bool': {7: False, 8: True}}
+        self.assertTrue(session._row_collected(row, kept))
+        session.check_off_saved = False
+        self.assertIsNone(session._fingerprint)         # read again with the new choice
+        self.assertFalse(session._row_collected(row, kept))
+        self.assertTrue(session._row_collected(row, {'bool': {7: True, 8: True}}))
+        # Older seeds: no seen flag, only the check's own.
+        session.check_off_saved = True
+        self.assertFalse(session._row_collected({'collection': row['collection']}, kept))
+
 
 if __name__ == '__main__':
     unittest.main()

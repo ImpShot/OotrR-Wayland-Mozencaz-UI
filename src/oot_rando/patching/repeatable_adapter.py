@@ -9,7 +9,11 @@ one) checks the flag when it spawns and hands over to the source's vanilla drop
 (:func:`vanilla_drop_files`). A minor reward (rupees, ammunition, hearts) keeps
 the native short pick-up, which runs no get event once an item of its kind was
 ever got: its drop AI sets the check flag when it spawns instead, if the pouch can
-take the reward then. Gameplay validation remains required.
+take the reward then (``keep_when_full``: a full wallet keeps a rupee for later; off,
+the flag is set even when the reward is lost). With a reward kept for later, a second
+saved flag (``seen_flag``, :data:`SEEN_PREFIX`) is set at every spawn: the tracker can
+check the location off anyway (its own "Check off saved rupees and hearts" switch).
+Gameplay validation remains required.
 
 Shop shelves holding a shuffled item (``Shop_Rando_*``) are bought once the same
 way: each gets its own actor whose shop AI writes the check flag when the item is
@@ -63,6 +67,9 @@ MINOR_PREFIXES = ('TBox_Rupee_', 'TBox_ArrowBundle_', 'TBox_DekuNutBundle', 'TBo
                   'Item_ScrubBusinessSeed')
 MINOR_ACTORS = frozenset(('Obj_Heart', 'Obj_MagicJar_Small', 'Obj_MagicJar_Large'))   # recovery heart / small & large magic jars
 SHOP_ONCE_PREFIX = 'Shop_RandoOnce_'
+# Set whenever a minor reward drops, room in the pouch or not: what the tracker reads
+# when a reward saved for later is checked off anyway.
+SEEN_PREFIX = 'Rando.Seen.'
 SHOP_AI_MEMBER = 'AI/Shop_Item_Base.root.ainb'
 SHOP_EVENT_MEMBER = 'AI/NpcCommon.event.root.ainb'
 
@@ -468,7 +475,8 @@ def _bool_selector(template, index, guid, query_index, true_index, false_index):
     return selector
 
 
-def instrument_drop_ai(raw, flag, filename, event_raw, mark_on_spawn=None, restore_raw=None):
+def instrument_drop_ai(raw, flag, filename, event_raw, mark_on_spawn=None, restore_raw=None,
+                       keep_when_full=True, seen_flag=None):
     """Clone the native drop AI so that a pickup spawned after its check is not a reward.
 
     The start-up sequence of the root (one frame of nothing, then the rotation AS)
@@ -490,7 +498,11 @@ def instrument_drop_ai(raw, flag, filename, event_raw, mark_on_spawn=None, resto
     ``mark_on_spawn``: the canonical reward of a minor check, whose short pick-up runs
     no get event that could write ``flag``. The sequence then sets ``flag`` right
     after that check, when the pouch can take the reward then (a full wallet keeps a
-    rupee check for later).
+    rupee check for later). ``keep_when_full=False``: it is set at once, room or not
+    (the reward of a full pouch is lost, the check is done).
+
+    ``seen_flag``: a second saved flag set first thing at every spawn, whatever the
+    pouch holds (the tracker's "checked off anyway" for a reward kept for later).
     """
     try:
         import ainb
@@ -569,10 +581,25 @@ def instrument_drop_ai(raw, flag, filename, event_raw, mark_on_spawn=None, resto
                               query_index, gone_index, noop_index)
     starts[0]['Plugs']['Child'].insert(0, {'Node Index': selector_index, 'Name': ''})
     nodes.extend([query, gone, noop, selector] + handover)
-    if mark_on_spawn:
+    if mark_on_spawn and not keep_when_full:
         setter_index = len(nodes)
         nodes.append(_flag_setter(setter_index, flag, stable_guid(flag + '/drop-mark')))
         starts[0]['Plugs']['Child'].insert(1, {'Node Index': setter_index, 'Name': ''})
+    elif mark_on_spawn:
+        can_index, setter_index, skip_index, mark_index = range(len(nodes), len(nodes) + 4)
+        can_add = native(templates, 'QueryPouchMgrIsEnablePushToPouch')
+        can_add.update({'Node Index': can_index, 'GUID': stable_guid(flag + '/drop-can-add'), 'Queries': [], 'Plugs': {}})
+        can_add['Parameters']['Inputs'] = {'String': [ainb_default('ActorName', mark_on_spawn)]}
+        skip = copy.deepcopy(noop_template)
+        skip.update({'Node Index': skip_index, 'GUID': stable_guid(flag + '/drop-mark-later')})
+        nodes.extend([can_add, _flag_setter(setter_index, flag, stable_guid(flag + '/drop-mark')), skip,
+                      _bool_selector(selector_template, mark_index, stable_guid(flag + '/drop-mark-if-room'),
+                                     can_index, setter_index, skip_index)])
+        starts[0]['Plugs']['Child'].insert(1, {'Node Index': mark_index, 'Name': ''})
+    if seen_flag:
+        seen_index = len(nodes)
+        nodes.append(_flag_setter(seen_index, seen_flag, stable_guid(seen_flag + '/drop-seen')))
+        starts[0]['Plugs']['Child'].insert(0, {'Node Index': seen_index, 'Name': ''})
     document['Filename'] = filename
     binary = build(document)
     result = ainb.AINB.from_binary(binary).as_dict()
@@ -583,11 +610,16 @@ def instrument_drop_ai(raw, flag, filename, event_raw, mark_on_spawn=None, resto
     return binary
 
 
-def prepare_repeatables(plan, maps):
+def prepare_repeatables(plan, maps, keep_when_full=True):
     """Give repeatable rewards and the shuffled letter their own saved checks.
 
     Must run BEFORE the normal placement map patches are composed. Original
     placements keep their AP item/spoiler actor; only the physical pickup changes.
+
+    Minor rewards of pots, rocks... (:func:`is_minor_reward`): ``keep_when_full``
+    keeps one for later while the pouch is full (wallet, hearts, quiver...), and the
+    record gets a ``seen_flag`` set when it drops, for the tracker. Off: the check is
+    collected when it drops (``keep_when_full: False`` in the record), room or not.
     """
     records = []
     for placement in plan['placements']:
@@ -629,6 +661,12 @@ def prepare_repeatables(plan, maps):
                   'underwater': bool(placement.get('underwater')) and not shop,
                   'original_reward_actor': previous, 'flag': flag, 'flag_hash': murmur3(flag),
                   'event_filename': 'RandoOnce_' + key + '.event.root', 'variants': variants}
+        if not shop and not placed and is_minor_reward(canonical):
+            if not keep_when_full:
+                record['keep_when_full'] = False
+            else:
+                record['seen_flag'] = SEEN_PREFIX + key
+                record['seen_flag_hash'] = murmur3(record['seen_flag'])
         if shop:
             record['shelves'] = [{'resource': patch['resource'], 'index': patch['path'][1], 'shelf': placement['before'],
                                   'board_hash': int.from_bytes(hashlib.sha256(
@@ -801,7 +839,8 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
         ai_info = f'AI/AIInfo/{record["actor"]}.engine__actor__AIInfo.bgyml'
         files['AI/' + root + '.ainb'] = instrument_drop_ai(
             drop_ai, record['flag'], root, event, mark_on_spawn=record['canonical'] if minor else None,
-            restore_raw=handover_ai if drop_ref is not None else None)
+            restore_raw=handover_ai if drop_ref is not None else None,
+            keep_when_full=record.get('keep_when_full', True), seen_flag=record.get('seen_flag') if minor else None)
         files[ai_info] = byml_codec.dump({'endian': '<', 'version': 7,
                                           'root': {'RootAIRef': 'Work/AI/Root/' + root + '.ain'}})
         components['AIInfoRef'] = '?' + ai_info
@@ -962,7 +1001,7 @@ def patch_repeatable_sources(records, maps, raw_maps):
 
 
 def register_repeatable_flags(raw, records):
-    """Add the saved collection flag of each record (an 8-byte typed Bool).
+    """Add the saved collection flag of each record (an 8-byte typed Bool), and its seen flag.
 
     Returns (raw_GameData, summary). No names or rewards are stored in saves.
     """
@@ -977,10 +1016,12 @@ def register_repeatable_flags(raw, records):
     if bool_template is None:
         raise ValueError('Saved collection flag template missing.')
     added_bool = []
-    for record in records:
-        value = int(record['flag_hash'])
-        if value != murmur3(record['flag']) or value in known:
-            raise ValueError('Collection flag collision: ' + record['flag'])
+    flags = [(record['flag'], record['flag_hash']) for record in records]
+    flags += [(record['seen_flag'], record['seen_flag_hash']) for record in records if record.get('seen_flag')]
+    for name, hashed in flags:
+        value = int(hashed)
+        if value != murmur3(name) or value in known:
+            raise ValueError('Collection flag collision: ' + name)
         entry = copy.deepcopy(bool_template)
         entry['Hash'] = byml_codec.U32(value)
         data['Bool'].append(entry)

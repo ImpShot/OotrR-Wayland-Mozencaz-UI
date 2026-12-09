@@ -56,6 +56,22 @@ class CastleChecks(unittest.TestCase):
         self.assertFalse(cs.enabled(rando_options.defaults()))
 
 
+class CastleTalon(unittest.TestCase):
+    def test_castle_talon_only_while_asleep(self):
+        from oot_rando.formats import byml_codec
+        actors = [{'Gyaml': 'Obj_Crate', 'Hash': byml_codec.U64(1)},
+                  {'Gyaml': cs.CASTLE_TALON, 'Hash': byml_codec.U64(cs.CASTLE_TALON_HASH)}]
+        raw = byml_codec.dump({'endian': '<', 'version': 7, 'root': {'Actors': actors}})
+        patched, index = cs.hide_awake_castle_talon(raw)
+        self.assertEqual(index, 1)
+        result = byml_codec.load(patched)['root']['Actors']
+        self.assertEqual(result[1]['Presence'], cs.CASTLE_TALON_PRESENCE)
+        self.assertNotIn('Presence', result[0])
+        self.assertTrue(cs.CASTLE_TALON_PRESENCE['IsNegation'])
+        with self.assertRaises(ValueError):          # never patched twice
+            cs.hide_awake_castle_talon(patched)
+
+
 class CastleLogic(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -257,6 +273,15 @@ class CastleFlows(unittest.TestCase):
                 else:
                     self.assertEqual((step, expression), ('Step01', cs.DOOR_PAST_STEP01))
             self.assertNotIn('Complete', [step for _, step, _ in guarded])
+
+    def test_castle_talon_in_the_game(self):
+        from oot_rando.formats.inspect_resources import Byml
+        actors = Byml(self.read(cs.CASTLE_TALON_MAP)).root['Actors']
+        self.assertEqual(actors[cs.castle_talon_index(actors)]['Gyaml'], cs.CASTLE_TALON)
+
+    def test_zelda_met_so_link_can_sleep(self):
+        # LinkSleepInBed offers sleep only once Zelda's courtyard scene has played (03/12).
+        self.assertIs(cs.START_VALUES['HavePlayedEvent.HyruleCastle_Goto_HyruleCastle_MeetZelda'], True)
 
     def test_start_values_are_saved_flags(self):
         from oot_rando.patching.key_adapter import check_start_values

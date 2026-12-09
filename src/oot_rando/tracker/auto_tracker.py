@@ -1076,19 +1076,20 @@ def port_appdata_names(root):
     Both spellings are kept (``longshot`` from the exe, ``Longshot`` as the port writes it): they
     are one folder on Windows (find_save_slots merges them) but two on case-sensitive systems."""
     exe = port_exe(root) if root.is_dir() else None
-    names = [exe.stem] if exe else []
+    names = [port_save_name(exe.stem)] if exe else []
     for known in KNOWN_EXES:
-        name = Path(known).stem.capitalize()
+        name = port_save_name(Path(known).stem).capitalize()
         if name not in names:
             names.append(name)
     return names
 
 
-def linux_data_home():
-    """``$XDG_DATA_HOME``, else ``~/.local/share`` (None on Windows)."""
-    if os.name == 'nt':
-        return None
-    return Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share')
+def port_save_name(stem):
+    """The save folder name of a port exe: Longshot 4.x's game (``longshot-game``) saves as ``Longshot``."""
+    return stem[:-len('-game')] if stem.lower().endswith('-game') else stem
+
+
+LONGSHOT4_PROFILES = ('Longshot', 'data', 'profiles')   # below %LOCALAPPDATA%
 
 
 def macos_app_support():
@@ -1099,14 +1100,35 @@ def macos_app_support():
     return Path.home() / 'Library' / 'Application Support'
 
 
+def longshot4_save_roots():
+    """Save folders of Longshot 4.x: ``%LOCALAPPDATA%/Longshot/data/profiles/<profile>/saves``,
+    one per profile (``default`` unless the player made others). Empty off Windows or without 4.x."""
+    local = os.environ.get('LOCALAPPDATA')
+    if not local:
+        return []
+    profiles = Path(local).joinpath(*LONGSHOT4_PROFILES)
+    try:
+        folders = sorted(p for p in profiles.iterdir() if p.is_dir())
+    except OSError:
+        return []
+    return [folder / 'saves' for folder in folders]
+
+
+def linux_data_home():
+    """``$XDG_DATA_HOME``, else ``~/.local/share`` (None on Windows)."""
+    if os.name == 'nt':
+        return None
+    return Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share')
+
+
 def save_roots(hookshot_root=None, mods=None):
     """Save folders of a PC port (``<game>/user/save``, or ``%APPDATA%/<Port>/save`` where Longshot
     moves them on import, renaming the old folder ``save.moved-<date>``; Longshot's Linux build:
     ``~/.local/share/longshot/save``), of a portable emulator holding ``mods`` (its mods folder or
-    a seed in it), and of Eden in %APPDATA% (NAND user saves)."""
+    a seed in it), of Longshot 4.x's profiles (always: they don't depend on the game folder), and
+    of Eden in %APPDATA% (NAND user saves)."""
     roots = []
     appdata = os.environ.get('APPDATA')
-    data = linux_data_home()
     if hookshot_root:
         root = Path(hookshot_root)
         if root.name.lower() == 'mods':
@@ -1130,26 +1152,20 @@ def save_roots(hookshot_root=None, mods=None):
         except Exception:
             pass
         if appdata:
-            for name in port_appdata_names(root):
-                roots.append(Path(appdata) / name / 'save')
-                roots.append(Path(appdata) / name / 'save-work')
+            roots.extend(Path(appdata) / name / 'save' for name in port_appdata_names(root))
+        data = linux_data_home()
         if data:
             names = dict.fromkeys(name.lower() for name in port_appdata_names(root))
-            for name in names:
-                roots.append(data / name / 'save')
-                roots.append(data / name / 'save-work')
-
-    if hookshot_root or not mods:
-        for std_root in default_port_save_roots():
-            roots.append(std_root)
+            roots.extend(data / name / 'save' for name in names)
 
     portable = emulator_save_root(mods) if mods else None
     if portable:
         roots.append(portable)
+    if not hookshot_root and not mods:
+        roots.extend(default_port_save_roots())
+    roots.extend(longshot4_save_roots())   # 4.x keeps its saves in a profile, whatever the game folder
     if appdata:
         roots.append(Path(appdata) / 'eden' / 'nand' / 'user' / 'save')
-    if data:
-        roots.append(data / 'eden' / 'nand' / 'user' / 'save')
     unique = []
     for root in roots:
         if root not in unique:
@@ -1199,7 +1215,7 @@ def newest_save(hookshot_root=None, title=None, mods=None):
 
 
 def default_port_save_roots():
-    """Standard OS save folders for known PC ports across Windows, Linux, and macOS."""
+    """Standard OS save folders for known PC ports when no port root is specified."""
     roots = []
     names = list(dict.fromkeys(port_appdata_names(Path(".")) + ['ImpShot', 'impshot']))
     def _add_base_roots(base_path, dir_names):
@@ -1225,6 +1241,7 @@ def default_port_save_roots():
     if mac:
         all_names = list(dict.fromkeys(list(names) + [n.lower() for n in names]))
         _add_base_roots(mac, all_names)
+    roots.extend(longshot4_save_roots())
     unique = []
     for root in roots:
         if root not in unique:
@@ -1594,7 +1611,6 @@ class TrackerSession:
         self.directory = Path(directory)
         self.live, self.live_status = live, ''   # live_memory.LiveGameData, optional
         self.live_bool64 = False
-        self.live_connected = False
         self.manifest, catalogue = read_artifact(directory)
         self.seed_id, self.slot = self.manifest['seed_id'], slot
         self.checks = catalogue['checks']
@@ -1648,12 +1664,31 @@ class TrackerSession:
         self._logic, self._logic_error, self._fixed, self._earned = None, '', {}, frozenset()
         self._observed, self._goal = False, False
         self._link = 'none'   # see ``link``
+        # A rupee or heart kept for later (full wallet or hearts) checks its row off anyway.
+        self._check_off_saved = True
         self._source_path = ''
         self._good_summary = None
         active_count = sum(1 for c in self.checks if c.get('id') not in self._unshuffled_ids)
         self._summary = {'status': 'Choose a save to enable automatic tracking.',
                          'updated_at': '', 'automatic': 0, 'available': 0, 'blocked': 0,
                          'unknown': active_count}
+
+    @property
+    def check_off_saved(self):
+        return self._check_off_saved
+
+    @check_off_saved.setter
+    def check_off_saved(self, value):
+        with self._lock:
+            self._check_off_saved = bool(value)
+            self._fingerprint = None             # read the save again
+
+    def _row_collected(self, row, snapshot):
+        """A row's own flag, or (check off saved) the flag of its minor reward having dropped."""
+        if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True:
+            return True
+        return bool(self._check_off_saved and row.get('seen')
+                    and self._collected(row['seen'], snapshot, self.metadata) is True)
 
     @property
     def link(self):
@@ -1933,7 +1968,11 @@ class TrackerSession:
     # prove a shield bought, a stick from a Deku Baba, adult Link or the way past King Zora, and
     # every check behind them shows "logic unknown".
     FIXED_TYPES = ('Shop', 'Drop', 'Event')
-    FIXED_LOCATIONS = ('Master Sword Pedestal',)
+    # The bean salesman is never shuffled: reached as child, the logic has the beans (Ryan, 07/12).
+    FIXED_LOCATIONS = ('Master Sword Pedestal', 'ZR Magic Bean Salesman')
+    # Beans the logic may also name but no seed places (beans are not shuffled): with the
+    # salesman fixed they are never assumed, so a bean spot is red until he is reachable.
+    UNPLACED_BEANS = ('Magic Bean', 'Magic Bean Pack')
 
     @classmethod
     def fixed_items(cls, data, logic, unshuffled_ids=None, checks_meta=None, options=None, active_ring_sk=None):
@@ -2003,6 +2042,10 @@ class TrackerSession:
         if (options or {}).get('multi_piece_forging'):
             for rec in forging.active_recipes(options):
                 fixed.setdefault(f'Craft|{rec.id}', rec.ap_item)
+        from oot_rando.logic.rando_options import GANON_KEY_GOALS
+        if (getattr(logic, 'settings', None) or {}).get('shuffle_ganon_bosskey') in GANON_KEY_GOALS:
+            # Ganon's Boss Key given on its goal: the logic gets it there (full_randomizer).
+            fixed['Gift from Sages'] = 'Boss Key (Ganons Castle)'
         return fixed
 
     @staticmethod
@@ -2067,6 +2110,8 @@ class TrackerSession:
         # The remake's own events too (remake.json: "GC Lower Ledge Chests", "DMC Lower Grotto
         # Chest"…): a chest behind one that is not earned yet is blocked (red), not unknown.
         events |= {name for names in (getattr(data, 'remake', {}) or {}).get('events', {}).values() for name in names}
+        if 'Buy Magic Bean' in fixed.values():
+            events |= set(TrackerSession.UNPLACED_BEANS)
         return frozenset(events | set(fixed.values()))
 
     def _availability(self, snapshot, metadata, *, automatic=None):
@@ -2141,22 +2186,9 @@ class TrackerSession:
         mf = getattr(self, "manifest", None)
         start_hc, start_hp = count_starting_hearts(mf)
         for item, amount in observed_counts.items():
-            if item in ('Heart Container', 'Piece of Heart'):
-                continue
-            if item.startswith(('Small Key (', 'Small Key Ring (', 'Boss Key (')) or item == 'Gold Skulltula Token':
+            if item.startswith(('Small Key (', 'Small Key Ring (', 'Boss Key (')) or item in (
+                    'Gold Skulltula Token', 'Heart Container', 'Piece of Heart'):
                 counts[item] = max(counts[item], amount)
-        total_hc = start_hc + int(observed_counts.get('Heart Container', 0)) + int(
-            observed_counts.get('Piece of Heart (Treasure Chest Game)', 0) and 0
-        )
-        total_hp = (
-            start_hp
-            + int(observed_counts.get('Piece of Heart', 0))
-            + int(observed_counts.get('Piece of Heart (Treasure Chest Game)', 0))
-        )
-        if total_hc > 0:
-            counts['Heart Container'] = max(counts['Heart Container'], total_hc)
-        if total_hp > 0:
-            counts['Piece of Heart'] = max(counts['Piece of Heart'], total_hp)
         self.saved_counts(snapshot, metadata, logic.referenced, counts, known)
         opts_cur = self._dungeon_options()
         _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts, options=opts_cur)
@@ -2186,6 +2218,7 @@ class TrackerSession:
         normalize_item_aliases(counts, known)
         _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
         self.stand_ins(counts, known, logic.referenced)
+        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts)
         placements = {location: None for location in logic.location_names()}
         placements.update({location: None for location in logic.virtual})
         placements.update(getattr(self, '_fixed', None) or {})
@@ -2656,7 +2689,7 @@ class TrackerSession:
         return snap
 
     def refresh(self):
-        """Called off the UI thread. Invalid reads retain the last good display."""
+        """Called off the Tk thread. Invalid reads retain the last good display."""
         path = str(self.save_path).strip()
         if not self.metadata:
             with self._lock:
@@ -2750,8 +2783,7 @@ class TrackerSession:
                     return dict(self._summary)
             from oot_rando.tracker.dream_trophies import evaluate_dream_trophies
             dream_trophies = evaluate_dream_trophies(snapshot)
-            automatic = {gid for gid, row in self.metadata['checks'].items()
-                         if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True}
+            automatic = {gid for gid, row in self.metadata['checks'].items() if self._row_collected(row, snapshot)}
             goal_key = self.metadata.get('goal_marker')
             goal = bool(goal_key) and snapshot['bool'].get(int(goal_key)) is True
             access = self._availability(snapshot, self.metadata, automatic=automatic)
@@ -2780,11 +2812,11 @@ class TrackerSession:
             status = 'Synced with end-of-run snapshot' if retained_end_of_run else 'Synced with the latest save'
             if live_digest:
                 stamp = datetime.now().strftime('%H:%M:%S')
-                status = 'Real time (game memory)' + ('' if self.live_bool64 else ' · chests at the latest save')
+                status = 'Real time (game memory)' + ('' if self.live_bool64 else ' • chests at the latest save')
             elif self.live_status:
-                status += ' · real time unavailable: ' + self.live_status
+                status += ' • real time unavailable: ' + self.live_status
             if self._logic_error:
-                status += ' · accessibility unavailable: ' + self._logic_error
+                status += ' • accessibility unavailable: ' + self._logic_error
             elif not self.metadata.get('logic'):
                 status += ' · accessibility not available for this seed'
             slot_lbl = Path(path).parent.name if (path and Path(path).parent.name.startswith("slot_")) else "Live"
@@ -2818,16 +2850,20 @@ class TrackerSession:
             return self._failure('Lecture indisponible : ' + str(error))
 
     def _merge_live(self, snapshot, marker):
-        """Overlay the running game bools/ints/enums on the save; None when not usable."""
+        """Overlay the running game's bools on the save's; None when not usable.
+
+        Live bools are used only when the running game also carries this seed's marker
+        (title screen, another seed or a game not started: save only). The live Bool64bitKey
+        flags replace the save's when they could be read; otherwise they stay from the save.
+        """
         from oot_rando.tracker.live_memory import LiveUnavailable
-        self.live_connected = False
         try:
             live = self.live.snapshot()
         except LiveUnavailable as error:
             self.live_status = str(error)
             return None
         if live['bool'].get(marker) is not True:
-            self.live_status = "the running game is not this seed" + chr(39) + "s"
+            self.live_status = 'the running game is not this seed\'s'
             return None
         snapshot['bool'] = {**snapshot['bool'], **live['bool']}
         self.live_bool64 = live.get('bool64_complete', False)
@@ -2856,6 +2892,7 @@ class TrackerSession:
         unshuffled = getattr(self, '_unshuffled_ids', frozenset()) or frozenset()
         active_count = sum(1 for c in self.checks if c.get('id') not in unshuffled)
         with self._lock:
+            # A different slot must never inherit collection from the previous one.
             if reset or (self._source_path and str(self.save_path).strip() != self._source_path):
                 self._automatic, self._access, self._soul_reasons = set(), {}, {}
                 self._available_ages = {}
@@ -2869,8 +2906,6 @@ class TrackerSession:
                 self.game_map = ''
                 self._last_snapshot = None
                 self._goal = False
-                self._last_live_run = None
-                self._last_live_only = None
                 self._fingerprint, self._observed, self._source_path = None, False, ''
                 self._good_summary = None
                 self._summary.update(updated_at='', automatic=0, available=0, blocked=0, unknown=active_count)

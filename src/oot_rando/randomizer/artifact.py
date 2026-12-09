@@ -23,7 +23,9 @@ ACCEPTED_GENERATORS = (
     ('0.12.19', 'ap-glitchless-v5'), ('0.12.20', 'ap-glitchless-v5'),
     ('0.12.21', 'ap-glitchless-v5'), ('0.12.22', 'ap-glitchless-v5'), ('0.12.23', 'ap-glitchless-v5'),
     ('0.12.24', 'ap-glitchless-v5'), ('0.12.25', 'ap-glitchless-v5'), ('0.12.26', 'ap-glitchless-v5'),
-    ('0.12.27', 'ap-glitchless-v5'), ('0.12.28', 'ap-glitchless-v5'), ('0.12.29', 'ap-glitchless-v5'))
+    ('0.12.27', 'ap-glitchless-v5'), ('0.12.28', 'ap-glitchless-v5'), ('0.12.29', 'ap-glitchless-v5'),
+    ('0.12.30', 'ap-glitchless-v5'), ('0.12.31', 'ap-glitchless-v5'), ('0.12.32', 'ap-glitchless-v5'),
+    ('0.12.33', 'ap-glitchless-v5'), ('0.12.34', 'ap-glitchless-v5'), ('0.12.35', 'ap-glitchless-v5'))
 
 
 QOL_FOLDER = 'OoT_QoL'
@@ -68,7 +70,8 @@ def read_artifact(directory):
     if version[0] in {'0.2.0', '0.3.0', '0.4.0', '0.5.0', '0.6.0', '0.7.0', '0.8.0', '0.9.0', '0.10.0', '0.11.0',
                       '0.11.1', '0.11.2', '0.11.3', '0.11.4', '0.10.1', '0.12.0', '0.12.1', '0.12.2', '0.12.3',
                       '0.12.16', '0.12.18', '0.12.19', '0.12.20', '0.12.21', '0.12.22', '0.12.23', '0.12.24',
-                      '0.12.25', '0.12.26', '0.12.27', '0.12.28', '0.12.29'}:
+                      '0.12.25', '0.12.26', '0.12.27', '0.12.28', '0.12.29', '0.12.30', '0.12.31', '0.12.32',
+                      '0.12.33', '0.12.34', '0.12.35'}:
         settings.validate_supported()
     if version[0] in ('0.1.0', '0.4.0', '0.9.0', '0.10.0', '0.11.0', '0.11.1', '0.11.2', '0.11.3', '0.11.4', '0.10.1'):
         # Early 0.1 manifests predate the categories field and 0.4 manifests the
@@ -128,14 +131,7 @@ MIN_REGENERATION_VERSION = '0.8.5'
 
 
 def regeneration_settings(manifest, current_version=None, current_patch_revision=None):
-    """Settings to generate an accepted seed again with this version of the application, or None.
-
-    ``manifest`` must come from :func:`read_artifact`, which refuses the seeds this version no
-    longer supports. Seeds made prior to ``MIN_REGENERATION_VERSION`` (0.8.5), including seeds
-    that do not record ``app_version``, are never offered for regeneration. Offered when a
-    0.8.5+ seed was made by an older version of the application or by an older ``patch_revision``
-    of the current version. The settings are read back unchanged, so the regenerated seed keeps
-    its name and settings."""
+    """Settings to generate an accepted seed again with this version of the application, or None."""
     from oot_rando import __version__ as app_version
     if current_version is None:
         current_version = app_version
@@ -155,24 +151,25 @@ def regeneration_settings(manifest, current_version=None, current_patch_revision
         return None
     if not is_newer(current_version, made_str):
         try:
-            seed_rev = int(manifest.get('patch_revision') or 0)
+            made_rev = int(manifest.get('patch_revision') or 0)
         except (TypeError, ValueError):
-            seed_rev = 0
-        if seed_rev >= int(current_patch_revision):
+            made_rev = 0
+        if made_rev >= int(current_patch_revision):
             return None
     try:
         return Settings.from_dict(manifest['settings']).validate_supported()
     except (KeyError, TypeError, ValueError):
         return None
 
-def installed_regeneration(directory, current_version=None):
+
+def installed_regeneration(directory, current_version=None, current_patch_revision=None):
     """Settings to regenerate the seed installed in ``directory``, or None when it is up to
     date, missing, or no longer accepted by this version (see :func:`regeneration_settings`)."""
     try:
         manifest, _ = read_artifact(directory)
     except (OSError, KeyError, TypeError, ValueError):
         return None
-    return regeneration_settings(manifest, current_version)
+    return regeneration_settings(manifest, current_version, current_patch_revision)
 
 
 def is_randomizer_seed(directory):

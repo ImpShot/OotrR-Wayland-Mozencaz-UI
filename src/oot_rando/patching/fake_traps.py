@@ -362,19 +362,26 @@ def child_ice_shell(raw_elink, scale=CHILD_FROZEN_SCALE):
     shell tree (whole/lower body, 16 poses, cap; see :data:`FROZEN_CALLS`) and the shatter
     (``Ply_Frozen_*_Adult`` emitter sets), scaled down to ``0.75x`` so Child Link and child-sized
     playable characters fit cleanly without altering ``Player_Adult``."""
-    raw_elink = _repair_call_hashes(raw_elink)
+    raw_elink = xlink.repair_call_hashes(raw_elink)
+    has_scale = True
     for key, source in FROZEN_CALLS.items():
-        if xlink.call_structure(raw_elink, CHILD_EFFECTS, (key,)) != xlink.call_structure(raw_elink, ADULT_EFFECTS, source):
+        try:
+            same = xlink.call_structure(raw_elink, CHILD_EFFECTS, (key,)) == xlink.call_structure(raw_elink, ADULT_EFFECTS, source)
+        except ValueError:
+            has_scale = False
+            same = xlink.call_tree(raw_elink, CHILD_EFFECTS, (key,)) == xlink.call_tree(raw_elink, ADULT_EFFECTS, source)
+        if not same:
             raw_elink = xlink.graft_call(raw_elink, ADULT_EFFECTS, CHILD_EFFECTS, key, source)
-    end_scales = xlink.leaf_scales(raw_elink, CHILD_EFFECTS, ('Condition_Frozen_End',))
-    cur_scale = end_scales[0][1] if end_scales and end_scales[0][1] is not None else 1.0
-    if abs(cur_scale - scale) > 1e-5:
-        raw_elink = xlink.scale_calls(
-            raw_elink,
-            CHILD_EFFECTS,
-            tuple((key,) for key in FROZEN_CALLS),
-            scale / cur_scale,
-        )
+    if has_scale:
+        end_scales = xlink.leaf_scales(raw_elink, CHILD_EFFECTS, ('Condition_Frozen_End',))
+        cur_scale = end_scales[0][1] if end_scales and end_scales[0][1] is not None else 1.0
+        if abs(cur_scale - scale) > 1e-5:
+            raw_elink = xlink.scale_calls(
+                raw_elink,
+                CHILD_EFFECTS,
+                tuple((key,) for key in FROZEN_CALLS),
+                scale / cur_scale,
+            )
     return raw_elink
 
 

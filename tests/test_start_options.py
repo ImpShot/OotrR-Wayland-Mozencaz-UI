@@ -138,8 +138,13 @@ class GuiSourceTests(unittest.TestCase):
         for name in placed:
             if name.startswith('game:'):
                 key = name[len('game:'):]
-                self.assertIn(key, g.GAME_OPTION_COPY)
-                self.assertTrue(g.OPTION_TIPS.get(key), key)
+                if key in g.GAME_CHOICE_OPTIONS:
+                    option = g.GAME_CHOICE_OPTIONS[key]
+                    self.assertTrue(option.label, key)
+                    self.assertTrue(option.help, key)
+                else:
+                    self.assertIn(key, g.GAME_OPTION_COPY)
+                    self.assertTrue(g.OPTION_TIPS.get(key), key)
         shown_names = set()
         # Every option the page shows has its card (names of options absent from this
         # version are skipped by the layout).

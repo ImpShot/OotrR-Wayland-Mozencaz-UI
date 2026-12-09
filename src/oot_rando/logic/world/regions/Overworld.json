@@ -1708,7 +1708,7 @@
   "events": {
    "Goron City Child Fire": "is_child and can_use(Dins_Fire)",
    "GC Woods Warp Open": "can_blast_or_smash or can_use(Dins_Fire) or can_use(Bow) or Progressive_Strength_Upgrade or 'Goron City Child Fire'",
-   "Stop GC Rolling Goron as Adult": "is_adult and (Progressive_Strength_Upgrade or has_explosives or Bow or (logic_link_goron_dins and can_use(Dins_Fire)))"
+   "Stop GC Rolling Goron as Adult": "is_adult and (Progressive_Strength_Upgrade or has_explosives)"
   },
   "locations": {
    "GC Maze Left Chest": "can_use(Megaton_Hammer) or can_use(Silver_Gauntlets) or (logic_goron_city_leftmost and has_explosives and can_use(Hover_Boots))",

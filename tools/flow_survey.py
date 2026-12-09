@@ -5,6 +5,10 @@ query, parameters and where it goes next, so a reward and the tests before it ca
 Names and numbers only.
 
     python tools/flow_survey.py GAME.nup Npc_Hylia_048_BottleShop [--report flow_survey.txt]
+    python tools/flow_survey.py GAME.nup --find Sleep Bed [--report flow_survey.txt]
+
+``--find``: every flow whose name, or one of whose events, mentions a word (any case);
+the matching flows are dumped whole.
 """
 import argparse
 import sys
@@ -64,22 +68,46 @@ def describe(event):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('nup')
-    parser.add_argument('flow', help='flow name, e.g. Npc_Hylia_048_BottleShop')
+    parser.add_argument('flow', nargs='?', help='flow name, e.g. Npc_Hylia_048_BottleShop')
+    parser.add_argument('--find', nargs='+', metavar='WORD', help='search every flow for these words')
     parser.add_argument('--report', default='flow_survey.txt')
     args = parser.parse_args(argv)
+    if not args.flow and not args.find:
+        parser.error('give a flow name or --find WORD')
     lines = []
     nup = Nup(args.nup)
     try:
         dicts = dictionaries(nup)
         files = members(nup)
-        paths = [p for p in (f'Event/EventFlow/{args.flow}.bfevfl.zs', f'Event/EventFlow/{args.flow}.110.bfevfl.zs')
-                 if p in files]
+        if args.find:
+            words = [w.lower() for w in args.find]
+            paths, skipped = [], 0
+            for path in sorted(p for p in files if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')):
+                try:
+                    flow = parse_flow(decompress(nup.read(files[path]), dicts))
+                except Exception:
+                    skipped += 1
+                    continue
+                events = flow.flowchart.events if flow.flowchart is not None else ()   # timeline only
+                text = path + '\n' + '\n'.join(describe(e) for e in events)
+                if any(w in text.lower() for w in words):
+                    paths.append(path)
+            lines.append(f'# --find {" ".join(args.find)}: {len(paths)} flows' + (f' ({skipped} unreadable)' if skipped else ''))
+            lines.extend('#   ' + p for p in paths)
+            lines.append('')
+        else:
+            paths = [p for p in (f'Event/EventFlow/{args.flow}.bfevfl.zs', f'Event/EventFlow/{args.flow}.110.bfevfl.zs')
+                     if p in files]
         if not paths:
-            print('No such flow:', args.flow)
+            print('No such flow:', args.flow or ' '.join(args.find))
             return 1
         for path in paths:
             flow = parse_flow(decompress(nup.read(files[path]), dicts))
             chart = flow.flowchart
+            if chart is None:
+                lines.append(f'== {path}: no flowchart (timeline only)')
+                lines.append('')
+                continue
             lines.append(f'== {path}: {len(chart.events)} events')
             for entry in chart.entry_points:
                 lines.append(f'  entry {entry.name} -> {name_of(entry.main_event)}')

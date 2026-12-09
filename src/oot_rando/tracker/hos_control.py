@@ -763,39 +763,9 @@ def write_companion_bridge_state(
     mod_folder: str = "impshot-companion",
 ) -> Tuple[Path, int]:
     """Atomically write `<profile>/mods/<mod_folder>/src/bridge_state.json` and notify `impshot_bridge_seq`."""
-    pdir = Path(profile_dir)
-    src_dir = pdir / "mods" / mod_folder / "src"
-    src_dir.mkdir(parents=True, exist_ok=True)
-    target = src_dir / "bridge_state.json"
+    from oot_rando.longshot_v4 import write_companion_bridge_state_file
 
-    existing: Dict[str, Any] = {}
-    if target.is_file():
-        with contextlib.suppress(Exception):
-            old = json.loads(target.read_text(encoding="utf-8"))
-            if isinstance(old, dict):
-                existing = old
-
-    doc = dict(existing)
-    doc.update(state_payload)
-    if "seq" not in state_payload:
-        prev_seq = int(existing.get("seq") or 0)
-        doc["seq"] = prev_seq + 1
-    seq = int(doc["seq"])
-    pad = " " if (seq % 2) else ""
-
-    fd, tmp_name = tempfile.mkstemp(prefix=".bridge_state_", suffix=".tmp", dir=str(src_dir))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(doc, fh, indent=2, ensure_ascii=False)
-            fh.write(pad + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, str(target))
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
-        raise
-
+    target, seq = write_companion_bridge_state_file(profile_dir, state_payload, mod_folder=mod_folder)
     if client is not None:
         with contextlib.suppress(HosControlError):
             client.option_set("impshot_bridge_seq", seq)

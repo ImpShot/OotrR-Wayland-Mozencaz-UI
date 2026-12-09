@@ -23,7 +23,8 @@ class ServiceTests(unittest.TestCase):
         identity = settings_identity(settings)
         manifest = {'schema_version': 1, 'title_id': TITLE, 'build_id': BUILD,
                     'generator_version': GENERATOR_VERSION, 'adapter_version': ADAPTER_VERSION,
-                    'app_version': APP_VERSION, 'patch_revision': PATCH_REVISION, 'seed_id': identity, 'settings': settings.to_dict(),
+                    'app_version': APP_VERSION, 'patch_revision': PATCH_REVISION,
+                    'seed_id': identity, 'settings': settings.to_dict(),
                     'files': {'resource': {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}}}
         (root / 'manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
         (root / 'checks.json').write_text(json.dumps({'seed_id': identity, 'checks': []}), encoding='utf-8')
@@ -224,6 +225,7 @@ class ServiceTests(unittest.TestCase):
             self.assertIsNone(installed_regeneration(base / 'missing'))
             self.assertIsNone(regeneration_settings(None))
             self.assertIsNone(regeneration_settings({'generator_version': '0.10.0', 'settings': {'bad': 1}}))
+
     def test_regeneration_rebuilds_the_same_settings_from_the_manifest(self):
         from oot_rando.logic import rando_options
         full = rando_options.defaults()

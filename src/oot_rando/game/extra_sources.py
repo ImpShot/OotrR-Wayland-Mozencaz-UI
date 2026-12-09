@@ -561,16 +561,43 @@ NPC_GIFTS = (
     # rupee at the 10th (the AP location; big_poe_count).
     ((), ('Souls|Market Big Poes 1st Reward',), 'Npc_Hylia_048_BottleShop', (('Event329', 'Item_Bottle'),)),
     (('Market 10 Big Poes',), (), 'Npc_Hylia_048_BottleShop', (('Event330', 'Obj_Rupee_Gold'),)),
+    # The child Market potion shop's bug tutorial (a remake reward, flow read 05/12): Event171
+    # gives the empty bottle the bug is caught in; Event172 later fills that bottle with a
+    # Red Potion (a refill, left as it is).
+    ((), ('Souls|Market Potion Shop Bottle',), 'Npc_Hylia_020_Shop_Child', (('Event171', 'Item_Bottle'),)),
     (('LLR Talons Chickens',), (), 'Minigame_FindOutCucco', (('Event23', 'Item_Bottle_Milk'),)),
     (('Kak 10 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event398', 'Item_Wallet_Medium'),)),
     (('Kak 20 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event75', 'Item_AgonyStone'),)),
     (('Kak 30 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event194', 'Item_Wallet_Large'),)),
     (('Kak 40 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event200', 'Item_BombchuBundle_Large'),)),
     (('Kak 50 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event219', 'Obj_Heart_Piece'),)),
+    # Trade quests (flow surveys 06/12; they follow Child / Adult Trading, not the NPC gifts:
+    # full_randomizer.TRADE_FAMILIES). Malon's egg get (then the castle quest's Step03); Anju's
+    # hand-over of the Pocket Egg (then SubEvent_GetSwordBigGoron's StartSubEvent).
+    (('HC Malon Egg',), (), 'Goto_HyruleCastle', (('Event35', 'Item_WeirdEgg'),)),
+    (('Kak Anju as Adult',), (), 'Npc_Hylia_049_Adult', (('Event264', 'Item_PocketEgg'),)),
+    # Adult Trading "Shuffled": each trader's hand-over (remake events in remake.json; the show-item
+    # tables start each trade whatever the quest step: pack surveys 06/12). Repeat gives after a
+    # spoiled item (the timers are off then) are the same check.
+    *(((), ('Souls|' + name,), stem, sites) for name, stem, sites in (
+        ('Kak Anju Trade Pocket Cucco', 'Npc_Hylia_049_Adult', (('Event234', 'Item_CojiroCucco'),)),
+        ('LW Grog Trade Cojiro', 'Npc_Hylia_017_Adult', (('Event100', 'Item_OddMushroom'), ('Event116', 'Item_OddMushroom'))),
+        ('Kak Granny Trade Odd Mushroom', 'Npc_Hylia_053_Adult', (('Event167', 'Item_OddPowder'),)),
+        ('LW Fado Trade Odd Potion', 'Npc_Kokiri_Fado_Adult', (('Event123', 'Item_PoacherSaw'),)),
+        ('GV Carpenter Trade Poachers Saw', 'Npc_Hylia_012_Adult', (('Event58', 'Item_BrokenSword'),)),
+        ('DMT Biggoron Trade Broken Sword', 'Npc_Goron_Biggoron_Adult', (('Event232', 'Item_Prescription'),)),
+        ('ZD King Zora Trade Prescription', 'Npc_Zora_KingZora_adult',
+         (('Event131', 'Item_EyeballFrog'), ('Event87', 'Item_EyeballFrog'))),
+        ('LH Scientist Trade Eyeball Frog', 'Npc_Hylia_045_Adult',
+         (('Event26', 'Item_EyeDrop'), ('Event27', 'Item_EyeDrop'), ('Event45', 'Item_EyeDrop'))),
+        ('DMT Biggoron Trade Eyedrops', 'Dm_DeathMtTrail_0050', (('Event21', 'Item_ClaimCheck'),)))),
 )
+# The trades of Adult Trading "Shuffled" (their remake events, above).
+TRADE_EVENTS = tuple(guards[0][len('Souls|'):] for ap, guards, _, _ in NPC_GIFTS
+                     if not ap and guards and 'Trade' in guards[0])
 # Never shuffled, whatever the options (documented exclusions).
-EXCLUDED_NPC_LOCATIONS = ('DMT Biggoron', 'Kak Anju as Adult', 'GC Medigoron', 'Wasteland Bombchu Salesman',
-                          'ZR Magic Bean Salesman', 'HC Malon Egg', 'HC Zeldas Letter', 'HF Ocarina of Time Item')
+EXCLUDED_NPC_LOCATIONS = ('GC Medigoron', 'Wasteland Bombchu Salesman', 'ZR Magic Bean Salesman',
+                          'HF Ocarina of Time Item')
 # Ruto's Letter: the bottle Link fishes out of Lake Hylia is a placed pickup of the
 # child Hyrule Field map (``Obj_Bottle_Letter``, its AP location below). It is a
 # story reward (``quest``): the generic get sequence (``Dm_SY_Get``) sets
@@ -1222,6 +1249,14 @@ def _normalize_exact_guards(entry, guards):
     return out
 
 
+# Checks matched to a whole group (every Skulltula of a dungeon) whose label names a gimmick the
+# group's rules ignore: label pattern -> remake event (remake.json) also needed.
+GROUP_LABEL_EVENTS = (
+    (r'^DC GS Scarecrow$', 'DC GS Scarecrow Reach'),
+    (r'^SpT GS Big Statue Scarecrow$', 'SpT GS Big Statue Scarecrow Reach'),
+)
+
+
 def apply_label_rules(entries, logic, used=(), unmatched=False):
     """Checks the whole-area rule leaves "logic unknown", by label (LABEL_LOCATIONS, LABEL_RULES):
     map-based sources here, chests too (full_randomizer.prepare). ``area`` entries change, and with
@@ -1229,6 +1264,12 @@ def apply_label_rules(entries, logic, used=(), unmatched=False):
     from oot_rando.game.check_names import entry_label
     taken = set(used) | {l for e in entries.values() if e['kind'] in ('exact', 'group') for l in e['ap']}
     for entry in entries.values():
+        if entry['kind'] == 'group':
+            label = re.sub(r'\s*\((?:child|adult)\)$', '', entry_label(entry) or '')
+            for pattern, event in GROUP_LABEL_EVENTS:
+                if re.match(pattern, label) and 'Souls|' + event not in entry.get('guards', ()):
+                    entry['guards'] = list(entry.get('guards', ())) + ['Souls|' + event]
+            continue
         if not (entry['kind'] == 'area' or (unmatched and entry['kind'] == 'junk'
                                             and entry.get('reason') == 'no_reliable_ap_match')):
             continue
@@ -1493,7 +1534,7 @@ def area_locations(data, logic, folder):
                   and data.location_type(l) not in ('HintStone', 'Hint', 'Drop', 'Event'))
 
 
-def collect(nup, dictionaries, members, maps):
+def collect(nup, dictionaries, members, maps, raw_cache: dict[str, bytes] | None = None):
     """All candidate entries of the local game (read-only)."""
     from oot_rando.formats.inspect_resources import Byml, decompress, sarc
     from oot_rando.formats import byml_codec
@@ -1526,7 +1567,13 @@ def collect(nup, dictionaries, members, maps):
 
     def read_event(path):
         flow = EventFlow()
-        flow.read(decompress(nup.read(members[path]), dictionaries))
+        if raw_cache is not None and path in raw_cache:
+            raw = raw_cache[path]
+        else:
+            raw = decompress(nup.read(members[path]), dictionaries)
+            if raw_cache is not None:
+                raw_cache[path] = raw
+        flow.read(raw)
         return flow
 
     entries = scan_map_sources(maps, instance_param, world_respawn)
@@ -1554,12 +1601,12 @@ def mark_underwater(nup, dictionaries, members, maps, extra):
     return marked
 
 
-def scan_world(nup, dictionaries, members, progress=None):
+def scan_world(nup, dictionaries, members, progress=None, raw_cache: dict[str, bytes] | None = None):
     """Maps, chest groups, enemies and the other reward sources."""
     from oot_rando.game.remake_world import scan_maps
     from oot_rando.game.check_names import label_entries
-    maps, groups, enemies = scan_maps(nup, dictionaries, members, progress)
-    extra = collect(nup, dictionaries, members, maps)
+    maps, groups, enemies = scan_maps(nup, dictionaries, members, progress, raw_cache=raw_cache)
+    extra = collect(nup, dictionaries, members, maps, raw_cache=raw_cache)
     label_entries(maps, groups, extra)   # readable check names (game/check_names.py)
     mark_underwater(nup, dictionaries, members, maps, extra)
     return maps, groups, enemies, extra

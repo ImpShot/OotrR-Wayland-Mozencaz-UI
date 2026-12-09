@@ -49,7 +49,7 @@ MAX_PATCH_BYTES = 256 * 1024 * 1024
 # Item standing in for another player's item: given by any location form.
 FOREIGN_STANDIN = 'Rupee (1)'
 # Remake options that are not exposed to Archipelago (fixed, or replaced by an AP common option).
-AP_SKIPPED = {'accessibility', 'fake_item_traps', 'seed_pacing'}
+AP_SKIPPED = {'accessibility', 'fake_item_traps', 'seed_pacing', 'fill_hardness'}
 FILLER = ('Rupee', 'Rupees (', 'Deku Nuts (', 'Deku Stick', 'Arrows (', 'Bombs (', 'Deku Seeds (', 'Bombchus (',
           'Map (', 'Compass (', 'Remake: ', 'Recovery Heart', 'Ice Trap')
 
@@ -102,6 +102,12 @@ def ap_option_specs():
         values = [v for v in option.allowed() if option.supported(v)]
         if option.name in AP_SKIPPED or (len(values) < 2 and option.kind != 'list'):
             continue
+        legacy = rando_options.LEGACY_VALUES.get(option.name)
+        if legacy:
+            # Once a switch: its old false / true stay the first two choices, so a player file
+            # written with true or false (index 0 / 1, or the text) keeps its meaning.
+            first = [legacy[False], legacy[True]]
+            values = first + [v for v in values if v not in first]
         specs.append({'name': option.name, 'kind': option.kind, 'label': option.label, 'default': option.default,
                       'values': values, 'help': option.help})
     return specs
@@ -187,7 +193,9 @@ def _catalog_variants():
                       shuffle_master_sword=True, shuffle_gerudo_card=True,
                       shuffle_bushes=True, shuffle_rocks=True, shuffle_trees=True, shuffle_signs=True, shuffle_mapcompass='dungeon',
                       shuffle_smallkeys='keysanity', shuffle_bosskeys='keysanity',
-                      shuffle_song_items='any', multi_piece_forging=True)
+                      shuffle_song_items='any', multi_piece_forging=True,
+                      shuffle_child_trade='shuffle', adult_trade='shuffle',
+                      shuffle_biggoron_sword=True)
     for spawns in ('off', 'bosses', 'regional', 'all'):
         for rings in ('off', 'all'):
             # Remake small keys are generic: out of their dungeon only as key rings.

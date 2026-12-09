@@ -22,10 +22,22 @@ class Statuses(unittest.TestCase):
         self.assertEqual(mm.check_status(chest, {'access': 'available'}), 'available')
         self.assertEqual(mm.check_status(chest, {'access': 'blocked'}), 'blocked')
         self.assertEqual(mm.check_status(shop, {'access': 'blocked'}), 'inspectable')
-        self.assertEqual(mm.check_status(shop, {'access': 'available'}), 'inspectable')   # blue until noted
+        self.assertEqual(mm.check_status(shop, {'access': 'available'}), 'available')     # in logic: green first
         self.assertEqual(mm.check_status(shop, {'access': 'available'}, inspectable=()), 'available')
         self.assertEqual(mm.check_status(chest, {'access': 'partial'}), 'unknown')
         self.assertEqual(mm.check_status(chest, {}), 'unknown')
+
+    def test_items_in_plain_view(self):
+        """Kak Windmill and Graveyard freestanding PoH: green in logic, else blue until noted, then red."""
+        for name in ('Graveyard Freestanding PoH', 'Kak Windmill Freestanding PoH (child)'):
+            poh = {'category': 'full_freestanding', 'name': name}
+            self.assertEqual(mm.check_status(poh, {'access': 'blocked'}), 'inspectable')
+            self.assertEqual(mm.check_status(poh, {'access': 'unknown'}), 'inspectable')
+            self.assertEqual(mm.check_status(poh, {'access': 'available'}), 'available')
+            self.assertEqual(mm.check_status(poh, {'access': 'blocked'}, inspectable=()), 'blocked')   # noted
+            self.assertEqual(mm.check_status(poh, {'completed': True}), 'cleared')
+        other = {'category': 'full_freestanding', 'name': 'LH Freestanding PoH'}
+        self.assertEqual(mm.check_status(other, {'access': 'blocked'}), 'blocked')
 
     def test_several_checks_at_one_spot(self):
         self.assertEqual(mm.marker_status(['available', 'available']), 'available')
@@ -60,8 +72,8 @@ class Markers(unittest.TestCase):
         found = mm.markers(self.rows, states, 'KokiriForest_Child', notes={'shop2': 'Hookshot'})
         self.assertEqual(len(found), 2)                                    # shelf + chest; junk hidden
         shelf = next(m for m in found if len(m.checks) == 2)
-        self.assertEqual(shelf.status, 'inspectable')                     # nothing picked yet: blue
-        self.assertEqual(shelf.colour, mm.COLOURS['inspectable'])
+        self.assertEqual(shelf.statuses, {'shop1': 'available', 'shop2': 'inspectable'})   # in logic: green; else blue
+        self.assertEqual(shelf.status, 'partial')
         self.assertIn('Shop item 2: Inspectable  [Hookshot]', shelf.lines())
         self.assertEqual(shelf.title(), 'Shop')                            # one marker per shop
         picked = mm.markers(self.rows, states, 'KokiriForest_Child', notes={'shop1': 'item:Icon/Weapon_Range_Bow'})
@@ -69,7 +81,7 @@ class Markers(unittest.TestCase):
         with_filler = mm.markers(self.rows, states, 'KokiriForest_Child', show_filler=True)
         self.assertEqual(len(with_filler), 3)
         self.assertEqual(next(m for m in with_filler if m.checks[0].id == 'junk').status, 'unknown')
-        self.assertEqual(mm.counts(found), {'inspectable': 2, 'blocked': 1})
+        self.assertEqual(mm.counts(found), {'available': 1, 'inspectable': 1, 'partial': 1, 'blocked': 1})
 
     def test_a_shop_shows_its_shuffled_shelves_as_one_marker(self):
         rows = [row(f's{i}', 10.0 + i * 3, 10.0, 'full_shop', name=f'KF Shop Item {i}') for i in (2, 7, 5)]

@@ -209,6 +209,9 @@ class Logic:
         self.data = data
         self.settings = dict(AP_VANILLA_SETTINGS)
         self.settings.update(settings or {})
+        # Items a "Souls|" guard no longer asks for: with free_scarecrow, Pierre comes with
+        # the Ocarina alone (rules: helper can_call_scarecrow; guards: game/remake_world.py).
+        self.waived = frozenset({'Scarecrow Song'} if self.settings.get('free_scarecrow') else ())
         required = self.settings.get('required_trials')
         if required is None:
             trials = self.settings['trials']
@@ -639,7 +642,7 @@ class Logic:
         if location in self.virtual_rules:
             return bool(self.virtual_rules[location](state, state.counts, 'child'))
         if location.startswith('Souls|'):
-            return all(state.counts.get(item, 0) >= 1 for item in location.split('|')[1:])
+            return all(state.counts.get(item, 0) >= 1 or item in self.waived for item in location.split('|')[1:])
         only, location = split_age_member(location)
         if location.startswith(REGION_MEMBER):         # being in a region is enough (trees)
             region = location[len(REGION_MEMBER):]

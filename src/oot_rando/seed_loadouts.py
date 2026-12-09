@@ -146,9 +146,16 @@ def coerce_full_options(raw_full: Any) -> Tuple[Dict[str, Any], List[str]]:
                 or "random" in getattr(opt, "choices", ())
                 or "random" in opt.allowed()
             )
+            named_vals = tuple(getattr(opt, "named", ()) or ())
             if isinstance(raw_val, str) and raw_val.strip().lower() in ("random", "randomized") and allows_random:
                 if opt.supported("random"):
                     result[key] = "random"
+                else:
+                    notes.append(f"Reset unsupported {key}={raw_val!r}")
+            elif isinstance(raw_val, str) and raw_val.strip().lower() in named_vals:
+                matched_named = raw_val.strip().lower()
+                if opt.supported(matched_named):
+                    result[key] = matched_named
                 else:
                     notes.append(f"Reset unsupported {key}={raw_val!r}")
             elif isinstance(raw_val, int) and not isinstance(raw_val, bool):
@@ -295,6 +302,7 @@ class SeedLoadoutStore:
         full_values: Dict[str, Any],
         auto_skip_cutscenes: bool = False,
         in_game_toasts: bool = True,
+        economy_preset: str = "vanilla",
         linked_mod_loadout: Optional[str] = None,
     ) -> Dict[str, Any]:
         key = _clean_name(name)
@@ -313,6 +321,7 @@ class SeedLoadoutStore:
             "skip_chest_cutscenes": bool(skip_chest_cutscenes),
             "auto_skip_cutscenes": bool(auto_skip_cutscenes),
             "in_game_toasts": bool(in_game_toasts),
+            "economy_preset": str(economy_preset or "vanilla"),
             "full": serialize_full_for_json(full_values),
             "linked_mod_loadout": mod_link,
             "updated": datetime.now(timezone.utc).isoformat(),
@@ -384,6 +393,7 @@ class SeedLoadoutStore:
                 or coerced_full.get("auto_skip_cutscenes") is True
             ),
             "in_game_toasts": raw.get("in_game_toasts", True) is not False,
+            "economy_preset": str(raw.get("economy_preset") or "vanilla"),
             "full": coerced_full,
             "linked_mod_loadout": str(raw.get("linked_mod_loadout") or "").strip(),
         }

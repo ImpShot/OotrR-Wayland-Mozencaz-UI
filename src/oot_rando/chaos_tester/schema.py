@@ -152,13 +152,13 @@ def _reconcile_constraints(
 
     # 3. Big Poe 1st < 2nd count constraint
     p1 = opts.get("big_poe_first_count", 5)
-    p2 = opts.get("big_poe_count", 10)
-    if "random" not in (p1, p2) and int(p2) <= int(p1):
-        if "big_poe_count" not in pinned and int(p1) < 10:
-            sup2 = [x for x in rando_options.BY_NAME["big_poe_count"].supported_ints if isinstance(x, int) and x > int(p1)]
+    p2 = opts.get("big_poe_count", "vanilla")
+    if isinstance(p1, int) and not isinstance(p1, bool) and isinstance(p2, int) and not isinstance(p2, bool) and p2 <= p1:
+        if "big_poe_count" not in pinned and p1 < 10:
+            sup2 = [x for x in rando_options.BY_NAME["big_poe_count"].supported_ints if isinstance(x, int) and x > p1]
             opts["big_poe_count"] = rng.choice(sup2) if sup2 else 10
-        elif "big_poe_first_count" not in pinned and int(p2) > 1:
-            sup1 = [x for x in rando_options.BY_NAME["big_poe_first_count"].supported_ints if isinstance(x, int) and x < int(p2)]
+        elif "big_poe_first_count" not in pinned and p2 > 1:
+            sup1 = [x for x in rando_options.BY_NAME["big_poe_first_count"].supported_ints if isinstance(x, int) and x < p2]
             opts["big_poe_first_count"] = rng.choice(sup1) if sup1 else 1
         else:
             opts["big_poe_first_count"] = 1

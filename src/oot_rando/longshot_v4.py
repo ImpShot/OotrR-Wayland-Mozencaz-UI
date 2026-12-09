@@ -1523,6 +1523,91 @@ def write_companion_seed_actors(profile_dir: Path | str, seed_dir: Path | str) -
     return len(actor_map)
 
 
+TOAST_PLACEMENTS = (
+    "top_right",
+    "top_center",
+    "top_left",
+    "bottom_right",
+    "bottom_center",
+    "bottom_left",
+)
+TOAST_PLACEMENT_LABELS = (
+    ("top_right", "Top Right"),
+    ("top_center", "Top Center"),
+    ("top_left", "Top Left"),
+    ("bottom_right", "Bottom Right"),
+    ("bottom_center", "Bottom Center"),
+    ("bottom_left", "Bottom Left"),
+)
+TOAST_DURATIONS = (2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
+TOAST_DURATION_LABELS = tuple((val, f"{int(val)}s") for val in TOAST_DURATIONS)
+DEFAULT_TOAST_DURATION = 4.0
+
+
+def normalize_toast_placement(value: object) -> str:
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    return raw if raw in TOAST_PLACEMENTS else "top_right"
+
+
+def normalize_toast_duration(value: object) -> float:
+    if value is None or isinstance(value, bool):
+        return DEFAULT_TOAST_DURATION
+    raw = value
+    if isinstance(raw, str):
+        raw = raw.strip().lower()
+        if raw.endswith("s"):
+            raw = raw[:-1].strip()
+    try:
+        parsed = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return DEFAULT_TOAST_DURATION
+    if parsed != parsed or parsed in (float("inf"), float("-inf")):
+        return DEFAULT_TOAST_DURATION
+    return min(TOAST_DURATIONS, key=lambda preset: (abs(preset - parsed), preset))
+
+
+def write_companion_bridge_state_file(
+    profile_dir: Path | str,
+    state_payload: Mapping[str, Any],
+    *,
+    mod_folder: str = COMPANION_MOD_FOLDER,
+) -> Tuple[Path, int]:
+    """Atomically write ``<profile>/mods/<mod_folder>/src/bridge_state.json``."""
+    pdir = Path(profile_dir)
+    src_dir = pdir / "mods" / mod_folder / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    target = src_dir / "bridge_state.json"
+
+    existing: Dict[str, Any] = {}
+    if target.is_file():
+        with contextlib.suppress(Exception):
+            old = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(old, dict):
+                existing = old
+
+    doc = dict(existing)
+    doc.update(state_payload)
+    if "seq" not in state_payload:
+        prev_seq = int(existing.get("seq") or 0)
+        doc["seq"] = prev_seq + 1
+    seq = int(doc["seq"])
+    pad = " " if (seq % 2) else ""
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".bridge_state_", suffix=".tmp", dir=str(src_dir))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump(doc, fh, indent=2, ensure_ascii=False)
+            fh.write(pad + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, str(target))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+    return target, seq
+
+
 def sync_companion_toast_settings(
     profile_dir: Path | str,
     *,
@@ -1531,14 +1616,7 @@ def sync_companion_toast_settings(
     duration: Optional[float] = None,
     notify_live: bool = True,
 ) -> Dict[str, Any]:
-    """Sync custom HUD toast settings into ``settings.toml``, ``bridge_state.json``, and live HOS_CONTROL."""
-    from oot_rando.patching.item_toasts import (
-        TOAST_DURATIONS,
-        TOAST_PLACEMENTS,
-        normalize_toast_duration,
-        normalize_toast_placement,
-    )
-
+    """Sync custom HUD toast settings into ``settings.toml`` and ``bridge_state.json``."""
     pdir = Path(profile_dir)
     toml_updates: Dict[str, Any] = {}
     bridge_patch: Dict[str, Any] = {}
@@ -1571,9 +1649,7 @@ def sync_companion_toast_settings(
 
     if bridge_patch and (pdir / "mods" / COMPANION_MOD_FOLDER).is_dir():
         with contextlib.suppress(Exception):
-            from oot_rando.tracker.hos_control import write_companion_bridge_state
-
-            write_companion_bridge_state(pdir, bridge_patch)
+            write_companion_bridge_state_file(pdir, bridge_patch)
 
     return {"toml": toml_updates, "bridge": bridge_patch}
 

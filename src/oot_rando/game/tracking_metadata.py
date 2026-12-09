@@ -227,7 +227,7 @@ def build_tracking(seed_id, checks, full, read_raw):
     for actor, item in sorted(actors.items()):
         if item.startswith(('Rupee', 'Remake:')) or item in counted or item == 'Recovery Heart':
             continue
-        if actor in ACTOR_ITEMS:
+        if actor in ACTOR_ITEMS and actor not in TRADE_ACTORS:
             canonical = pouch_actor(actor)
         else:                                   # TRADE_ACTORS: some names are guesses, so a
             try:                                # missing actor must never stop the seed

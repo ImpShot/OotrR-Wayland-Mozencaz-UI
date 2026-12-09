@@ -2,7 +2,8 @@ import _src_path  # noqa: F401  (src on sys.path)
 import unittest
 
 from oot_rando.formats import byml_codec
-from oot_rando.patching.qol_patches import KOKIRI_SHOP_FLAG, open_kokiri_shop, release_kokiri_shop_goods
+from oot_rando.patching.qol_patches import (KOKIRI_SHOP_FLAG, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop,
+                                           release_kokiri_shop_goods)
 from oot_rando.formats.inspect_resources import sarc
 
 
@@ -29,6 +30,16 @@ class KokiriShopTests(unittest.TestCase):
             self.assertEqual(actor['Presence'], {'FlagName': 'RandoSeed.test', 'IsCheckLazy': True,
                                                  'IsNegation': True})
         self.assertEqual(result[4]['Presence'], presence(True))
+
+    def test_short_stock_hidden_by_its_own_flag_not_the_seed_marker(self):
+        # With the seed marker, a save without it showed both stocks: two shopkeepers and
+        # two items per shelf spot (Discord, 05/12). The flag is saved, default True.
+        from oot_rando.randomizer.randomizer_core import SEED_MARKER_PREFIX
+        self.assertFalse(KOKIRI_SHORT_STOCK_HIDDEN.startswith(SEED_MARKER_PREFIX))
+        from pathlib import Path
+        source = (Path(__file__).resolve().parents[1] / 'src/oot_rando/randomizer/randomizer_core.py').read_text(encoding='utf-8')
+        self.assertIn('open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)', source)
+        self.assertIn('{KOKIRI_SHORT_STOCK_HIDDEN: True}', source)
 
     def test_map_without_shop_is_untouched(self):
         raw = byml_codec.dump({'endian': '<', 'version': 7, 'root': {'Actors': [{'Gyaml': 'Obj_Tree'}]}})

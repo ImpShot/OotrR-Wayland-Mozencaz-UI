@@ -38,7 +38,9 @@ from oot_rando.formats import byml_codec
 from oot_rando.game.tracking_metadata import add_saved_flags
 from oot_rando.patching.progressive import (
     ACTION_GUIDE,
+    EVENT_SETTINGS as EVENT_SETTINGS,
     GUIDE_ENTRIES,
+    MAIN_UPDATE as MAIN_UPDATE,
     WATCH_TEMPLATE_ANALYZED,
     WATCH_TEMPLATE_ROW,
     FlowEditor,

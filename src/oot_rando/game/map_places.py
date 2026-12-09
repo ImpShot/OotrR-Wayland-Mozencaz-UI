@@ -190,6 +190,14 @@ def _one_age(map_name):
 # (``Npc_SkullKid_Child``), which stands in one area's layouts: that is where the gift is got.
 
 EVENT_SOURCES = ('npc', 'scrub', 'fairy', 'quest', 'song')
+# Scripts not named after their NPC, or NPCs standing in several areas: the NPC to look for and
+# the area (map folder) it gives the item in. The trade quests (Child / Adult Trading).
+EVENT_ACTORS = {
+    'Goto_HyruleCastle': ('Npc_Hylia_Malon_Child', 'HyruleCastle'),     # Malon's Weird Egg
+    'Dm_HrlCastle_0050': ('Npc_Hylia_Zelda_Child', 'HyruleCastle'),     # Zelda's Letter
+    'Npc_Hylia_049_Adult': ('Npc_Hylia_049_Adult', 'KakarikoVillage'),  # Anju's Pocket Egg and cucco trade
+    'Dm_DeathMtTrail_0050': ('Npc_Goron_Biggoron_Adult', None),         # Biggoron's Claim Check
+}
 
 
 def actor_index(maps):
@@ -214,7 +222,10 @@ def event_places(matches, maps):
         if entry.get('source') not in EVENT_SOURCES:
             continue
         stems = {re.sub(r'\..*$', '', str(v.get('resource', '')).rsplit('/', 1)[-1]) for v in entry.get('variants') or ()}
-        found = [hit for stem in stems for hit in index.get(stem, ())]
+        found = []
+        for stem in stems:
+            actor, area = EVENT_ACTORS.get(stem, (stem, None))
+            found += [hit for hit in index.get(actor, ()) if area is None or (map_of(hit[0]) or ('',))[0] == area]
         if not found:
             continue
         per_map = {}

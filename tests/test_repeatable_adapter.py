@@ -153,6 +153,13 @@ class RepeatableSourceTests(unittest.TestCase):
         self.assertIsNone(add_sold_out_board(actors, 0, 3))
         self.assertEqual(len(actors), 2)
 
+    def test_sold_out_board_stays_on_the_shelf_under_a_raised_item(self):
+        # A shelf whose item was raised off the board (item_forms.ground_lift, 04/12).
+        actors = [{'Gyaml': 'Shop_Rando_Item_Medal_Light', 'Hash': 1, 'Translate': [0.0, 2.193, 0.0]}]
+        board = add_sold_out_board(actors, 0, 5, y=2.0)
+        self.assertEqual(board['Translate'][1], 2.0)
+        self.assertEqual(add_sold_out_board([dict(actors[0], Links=[])], 0, 6)['Translate'][1], 2.193)
+
     def test_shop_goods_of_shuffled_slots_are_sold_once(self):
         def good(actor, **extra):
             return {'Actor': f'Work/Actor/{actor}.engine__actor__ActorParam.gyml', 'StockNum': -1, **extra}
@@ -704,6 +711,119 @@ class LocalGraphTests(unittest.TestCase):
         # The test before it reads the flag once, on entering: setting it does not
         # delete the pickup that has just spawned.
         self.assertIs({p['Name']: p['Default Value'] for p in query['Properties']['Bool']}['OutputOnlyOnEnter'], True)
+
+
+class SavedForLaterTests(unittest.TestCase):
+    """Rupees and hearts of pots, rocks... kept while the pouch is full (keep_minor_when_full),
+    and the seen flag that lets the tracker check them off anyway (Discord 03/12, Mikus64)."""
+
+    def fixtures(self, after):
+        actor = {'Hash': byml_codec.U64(98765432123456789), 'Gyaml': 'Obj_Pot_A_01',
+                 'Translate': [1., 2., 3.], 'Dynamic': {'Drop__DropTable': 'original-table'}}
+        original = {'Actors': [actor], 'AiGroups': []}
+        maps = {'map': {'root': original, 'raw': byml_codec.dump({'root': original, 'endian': '<', 'version': 7})}}
+        plan = {'placements': [{'id': 'zone#pots#98765432123456789', 'source': 'pots', 'after': after,
+                'before': 'Obj_Rupee_Green',
+                'patches': [{'resource': 'map', 'path': ['Actors', 0, 'Dynamic', 'Drop__DropActor']}]}],
+                'matches': {}}
+        return plan, maps
+
+    def test_a_kept_rupee_gets_a_seen_flag(self):
+        from oot_rando.patching.repeatable_adapter import SEEN_PREFIX
+        from oot_rando.patching.soul_adapter import murmur3
+        record, = prepare_repeatables(*self.fixtures('Obj_Rando_TBox_Rupee_Blue'))
+        self.assertTrue(record['seen_flag'].startswith(SEEN_PREFIX))
+        self.assertEqual(record['seen_flag'][len(SEEN_PREFIX):], record['flag'].rsplit('.', 1)[-1])
+        self.assertEqual(record['seen_flag_hash'], murmur3(record['seen_flag']))
+        self.assertNotIn('keep_when_full', record)
+
+    def test_not_kept_rupee_is_done_when_it_drops(self):
+        record, = prepare_repeatables(*self.fixtures('Obj_Rando_TBox_Rupee_Blue'), keep_when_full=False)
+        self.assertIs(record['keep_when_full'], False)
+        self.assertNotIn('seen_flag', record)
+
+    def test_key_items_have_no_seen_flag(self):
+        for keep in (True, False):
+            record, = prepare_repeatables(*self.fixtures('Obj_Rando_Item_BombBag_Small'), keep_when_full=keep)
+            self.assertNotIn('seen_flag', record)
+            self.assertNotIn('keep_when_full', record)
+
+    def test_seen_flag_is_saved_too(self):
+        records = prepare_repeatables(*self.fixtures('Obj_Rando_TBox_Rupee_Blue'))
+        schema = {'Data': {'Bool': [{'Hash': byml_codec.U32(123), 'DefaultValue': False,
+                                     'SaveFileIndex': 0, 'ResetTypeValue': 8}]},
+                  'MetaData': {'SaveDataSize': [100], 'SaveDataOffsetPos': [80],
+                               'AllDataSaveSize': 100, 'AllDataSaveOffset': 80}}
+        raw = byml_codec.dump({'root': schema, 'endian': '<', 'version': 7})
+        after, report = register_repeatable_flags(raw, records)
+        self.assertEqual(report['saved_bytes_added'], 16)
+        hashes = {int(e['Hash']) for e in byml_codec.load(after)['root']['Data']['Bool']}
+        self.assertEqual(hashes, {123, records[0]['flag_hash'], records[0]['seen_flag_hash']})
+
+    def test_option_is_off_for_new_settings_and_on_for_older_seeds(self):
+        from oot_rando.logic import rando_options
+        self.assertIs(rando_options.BY_NAME['keep_minor_when_full'].default, False)
+        self.assertIs(rando_options.preset('ap_defaults')['keep_minor_when_full'], False)
+        # New settings store it; settings stored before it existed keep the reward, and their identity.
+        self.assertIs(rando_options.recorded(rando_options.validate(rando_options.defaults()))
+                      ['keep_minor_when_full'], False)
+        old = rando_options.recorded(rando_options.validate({}))
+        old.pop('keep_minor_when_full', None)
+        self.assertIs(rando_options.validate(old)['keep_minor_when_full'], True)
+        self.assertEqual(rando_options.recorded(rando_options.validate(old)), old)
+        self.assertIs(rando_options.stored_value({}, 'keep_minor_when_full'), True)
+
+    @unittest.skipUnless(os.environ.get('OOT_NUP'), 'OOT_NUP absent')
+    def test_drop_ai_marks_and_sees_as_chosen(self):
+        """Replay the start-up sequence: the seen flag at every spawn, the check flag with
+        room only when kept for later, always when not."""
+        from oot_rando.formats.inspect_nup import Nup
+        from oot_rando.formats.inspect_resources import dictionaries
+        from oot_rando.game.world_maps import effective_members
+        from oot_rando.patching.repeatable_adapter import (DROP_AI_MEMBER, EVENT_MEMBER, EVENT_PACK,
+                                                           HANDOVER_AI_MEMBER, instrument_drop_ai)
+        nup = Nup(os.environ['OOT_NUP'])
+        try:
+            dic, members = dictionaries(nup), effective_members(nup)
+            pack = sarc(decompress(nup.read(members[EVENT_PACK]), dic))
+        finally:
+            nup.stream.close()
+        check, seen = 'Rando.Check.test', 'Rando.Seen.test'
+        for keep, restore in ((True, None), (False, None), (True, HANDOVER_AI_MEMBER), (False, HANDOVER_AI_MEMBER)):
+            raw = instrument_drop_ai(pack[DROP_AI_MEMBER], check, 'Obj_RandoOnce_test.root', pack[EVENT_MEMBER],
+                                     mark_on_spawn='TBox_Rupee_Red', keep_when_full=keep,
+                                     seen_flag=seen if keep else None,
+                                     restore_raw=pack[restore] if restore else None)
+            nodes = _nodes(raw)
+            self.assertEqual(len(_flag_nodes(raw, 'OneShotSetNonStructGameDataBool', seen)), 1 if keep else 0)
+            self.assertEqual(len([n for n in nodes if n['Name'] == 'QueryPouchMgrIsEnablePushToPouch']), 1 if keep else 0)
+            start = next(n for n in nodes if n['Node Type'] == 'Element_Sequential'
+                         and n['Node Index'] < len(_nodes(pack[DROP_AI_MEMBER])))
+            for room in (True, False):
+                with self.subTest(keep=keep, restore=bool(restore), room=room):
+                    flags = {check: False, seen: False}
+
+                    def execute(index):
+                        node = nodes[index]
+                        if node['Node Type'] == 'Element_Sequential':
+                            for plug in node['Plugs']['Child']:
+                                execute(plug['Node Index'])
+                        elif node['Node Type'] == 'Element_BoolSelector':
+                            query = nodes[node['Queries'][0]]
+                            if query['Name'] == 'QueryGetNonStructGameDataBool':
+                                value = flags[query['Parameters']['Inputs']['String'][0]['Default Value']]
+                            elif query['Name'] == 'QueryPouchMgrIsEnablePushToPouch':
+                                value = room
+                            else:
+                                return
+                            execute(next(p['Node Index'] for p in node['Plugs']['Child']
+                                         if p['Name'] == ('True' if value else 'False')))
+                        elif node['Name'] == 'OneShotSetNonStructGameDataBool':
+                            flags[node['Parameters']['Inputs']['String'][0]['Default Value']] = True
+
+                    execute(start['Node Index'])
+                    self.assertEqual(flags[check], room or not keep)
+                    self.assertEqual(flags[seen], keep)
 
 
 def _nodes(raw):

@@ -72,6 +72,15 @@ GREAT_FAIRIES = (
     ('Wisdom', 'Event144', 'Item_FairyBless_MPDouble'), ('Courage', 'Event144', 'Item_FairyBless_DefenseDouble'),
 )
 GREAT_FAIRY_FLAG_PREFIX = 'RandoGreatFairy_'
+# The fairies' own gets (Dm_SY_GetInEvent) end with a gauge animation for their reward: the
+# magic meter (Din), double magic (Wisdom) or double defence (Courage), waited for. Another
+# item given through them can hang there for good: a heart container (or a piece completing a
+# heart) also animates the heart gauge, and the scene never ends (Discord 05/12, Amoon, Pippo:
+# soft lock at the Death Mountain fairy). Any other reward takes the plain get of the same
+# scene: ``GetInEvent_Demo_NotLookatObjectEntry`` (Event118: the same DemoNotLookAtTurnOff get,
+# the item's ActionGuide and the fairies' own tidy-up Event80, without the gauge).
+FAIRY_GAUGE_ENTRIES = ('GetInEvent_GreatFairyDin', 'GetInEvent_GreatFairyCourge', 'GetInEvent_GreatFairyWisdom')
+FAIRY_PLAIN_GET = 'GetInEvent_Demo_NotLookatObjectEntry'
 
 
 def fairy_flow(name):
@@ -367,6 +376,7 @@ def _fairy_reward_flag(name, reward, actor):
                 event.data.cases[key] = make_index(marker)
             else:
                 event.data.forks[key] = make_index(marker)
+        plain = _plain_fairy_get(flow, gift, actor)
         replaced = _read_fairy_flags(flow)
         if not any(flow.events[e].data.params.data['GameDataName'] == flag for e in replaced):
             raise ValueError('Great Fairy without a test of her own item: ' + name)
@@ -376,8 +386,23 @@ def _fairy_reward_flag(name, reward, actor):
                 e.data.params is not None and e.data.params.data.get('GameDataName') == 'IsGet.' + actor
                 for e in events.values() if type(e.data).__name__ == 'SwitchEvent'):
             raise ValueError('Great Fairy flag wrongly chained: ' + name)
-        return result, {'flow': fairy_flow(name), 'flag': flag, 'before': reward, 'queries': replaced}
+        report = {'flow': fairy_flow(name), 'flag': flag, 'before': reward, 'queries': replaced}
+        if plain:
+            report['plain_get'] = plain
+        return result, report
     return fix
+
+
+def _plain_fairy_get(flow, gift, actor):
+    """The fairy's gauge get kept for her own reward; any other item: the same scene's plain
+    get (see :data:`FAIRY_GAUGE_ENTRIES`). Returns the item, or None."""
+    if gift.data.res_flowchart_name != 'Dm_SY_GetInEvent' or gift.data.entry_point_name not in FAIRY_GAUGE_ENTRIES:
+        return None
+    placed = event_params_of(gift).get('ActorName')
+    if not placed or placed == actor:
+        return None
+    gift.data.entry_point_name = FAIRY_PLAIN_GET
+    return placed
 
 
 def great_fairy_count(raw):
@@ -1409,6 +1434,7 @@ BRIDGE_MEDALS = ('IsGet.Item_Medal_Shadow', 'IsGet.Item_Medal_Spirit')
 BRIDGE_ALL_MEDALS = tuple('IsGet.Item_Medal_' + name for name in ('Forest', 'Fire', 'Water', 'Shadow', 'Spirit', 'Light'))
 BRIDGE_REWARDS = {'medallions': BRIDGE_ALL_MEDALS,
                   'dungeons': BRIDGE_ALL_MEDALS + tuple(STONE_FLAG_PREFIX + n for n in STONE_SETS['all'])}
+# Counted modes (stones, medallions, rewards, tokens, hearts): patching/goal_conditions.py.
 ALL_SAGE_FLOW = 'Event/EventFlow/AllSage.bfevfl.zs'
 DEFEAT_GANON_STEPS = ('Ready', 'Step01', 'Step02', 'Step03', 'Step04', 'Step05', 'Step06', 'Step07',
                       'Step08', 'Step09')
@@ -1496,26 +1522,46 @@ def door_song_condition_applied(gamedata_raw, requirement='song'):
             == _door_song_program(requirement))
 
 
-def _bridge_program(bridge):
+BRIDGE_HELPER_PREFIX = 'RandoGanonBridge_AtLeast_'
+
+
+def bridge_requirement(bridge):
+    """``(mode, count)`` of a ``bridge`` value: ``'vanilla'``, a mode with its count, or (older
+    seeds) ``'medallions'`` / ``'dungeons'`` alone, meaning all of them."""
+    if isinstance(bridge, (list, tuple)):
+        return tuple(bridge)
+    from oot_rando.patching.goal_conditions import REWARD_FLAGS
+    if bridge in REWARD_FLAGS:
+        return bridge, len(REWARD_FLAGS[bridge])
+    return bridge, None
+
+
+def _bridge_programs(bridge):
+    """``(BRIDGE_READY program, helper BoolExps)`` of a ``bridge`` value (:func:`bridge_requirement`)."""
     from oot_rando.patching.soul_adapter import murmur3
-    if bridge == 'vanilla':
+    from oot_rando.patching.goal_conditions import COUNT_INTS, REWARD_FLAGS, at_least
+    mode, count = bridge_requirement(bridge)
+    if mode == 'vanilla':
         medals = [[0, murmur3(name)] for name in BRIDGE_MEDALS] + [[3]]
-        return [[10, murmur3(BRIDGE_VANILLA)], *medals, [0, murmur3(BRIDGE_PLAYED)], [5], [3], [4]]
-    if bridge not in BRIDGE_REWARDS:
+        return [[10, murmur3(BRIDGE_VANILLA)], *medals, [0, murmur3(BRIDGE_PLAYED)], [5], [3], [4]], {}
+    if mode not in REWARD_FLAGS and mode not in COUNT_INTS:
         raise ValueError('No game adapter for the rainbow bridge requirement: ' + str(bridge))
-    names = BRIDGE_REWARDS[bridge]
-    program = [[0, murmur3(names[0])]]
-    for name in names[1:]:
-        program.extend([[0, murmur3(name)], [3]])
-    return program + [[0, murmur3(BRIDGE_PLAYED)], [5], [3]]
+    program, helpers = at_least(BRIDGE_HELPER_PREFIX, mode, count)
+    return program + [[0, murmur3(BRIDGE_PLAYED)], [5], [3]], helpers
+
+
+def _bridge_program(bridge):
+    """The :data:`BRIDGE_READY` program alone (its helpers: :func:`_bridge_programs`)."""
+    return _bridge_programs(bridge)[0]
 
 
 def _scene_programs(bridge='vanilla'):
     """{BoolExp name: postfix program}; push Bool 0 / BoolExp 10, AND 3, OR 4, NOT 5."""
     from oot_rando.patching.soul_adapter import murmur3
+    ready, helpers = _bridge_programs(bridge)
     return {
         WATER_GATE_OPEN: [[10, murmur3(WATER_GATE_STEP)], [0, murmur3(CHILDHOOD)], [5], [4]],
-        BRIDGE_READY: _bridge_program(bridge),
+        BRIDGE_READY: ready, **helpers,
         EPONA_SONG_READY: [[10, murmur3(EPONA_TALON_BACK)], [0, murmur3(EPONA_SONG_PLAYED)], [5], [3]],
     }
 
@@ -1531,10 +1577,14 @@ def scene_expressions(gamedata_raw, bridge='vanilla'):
     expressions = {int(e['Hash']) for e in data['BoolExp']}
     if any(murmur3(name) in known for name in programs):
         raise ValueError('Scene conditions already present.')
-    flags = {CHILDHOOD, BRIDGE_PLAYED, EPONA_SONG_PLAYED, *BRIDGE_MEDALS, *BRIDGE_REWARDS.get(bridge, ())}
+    flags = {CHILDHOOD, BRIDGE_PLAYED, EPONA_SONG_PLAYED, *BRIDGE_MEDALS}
     if (any(murmur3(name) not in bools for name in flags)
             or any(murmur3(name) not in expressions for name in (WATER_GATE_STEP, BRIDGE_VANILLA, EPONA_TALON_BACK))):
         raise ValueError('Scene conditions: flag missing from the game data.')
+    mode, _ = bridge_requirement(bridge)
+    if mode != 'vanilla':
+        from oot_rando.patching.goal_conditions import check_names
+        check_names(data, mode)
     for name, program in programs.items():
         data['BoolExp'].append({'Hash': byml_codec.U32(murmur3(name)), 'ResetTypeValue': 0, 'SaveFileIndex': -1,
                                 'Values': [[byml_codec.U64(v) for v in step] for step in program]})
@@ -2060,6 +2110,42 @@ def guard_duplicate_ocarina(raw, event_name: str, actor: str | None = None):
     return result, {'event': event_name, 'actor': placed}
 
 
+# --- Potion shop bottle: the bug tutorial never traps Link --------------------
+# The Market potion shop owner gives a bottle (Event171), then starts a tutorial (Event38:
+# ``Market_Item_Bottle_TutorialEvent_Started``): a bug flies in and the door
+# (``CheckRestrictedDoor``: Event72 Started -> Event60 Cleared) keeps Link inside until he
+# catches it. With the bottle shuffled he may have none: soft lock (Discord 07/12, Ryan). The
+# tutorial now ends as soon as it would start (Cleared, challenge Complete), and a save already
+# inside it is let out: the door's "not cleared" case clears it too.
+POTION_FLOW = 'Event/EventFlow/Npc_Hylia_020_Shop_Child.bfevfl.zs'
+POTION_TUTORIAL_STARTED = 'Market_Item_Bottle_TutorialEvent_Started'
+POTION_TUTORIAL_CLEARED = 'Market_Item_Bottle_TutorialEvent_Cleared'
+
+
+def potion_bug_tutorial_optional(raw):
+    """``Npc_Hylia_020_Shop_Child``: no bug to catch before leaving. Returns (bytes, report)."""
+    from evfl.util import make_index
+    flow = _Chart(raw)
+    talk, start = flow.event('Event37', 'ActionEvent'), flow.event('Event38', 'ActionEvent')
+    reset, cleared = flow.event('Event69', 'ActionEvent'), flow.event('Event58', 'ActionEvent')
+    playing, complete = flow.event('Event75', 'ActionEvent'), flow.event('Event76', 'ActionEvent')
+    door = flow.event('Event60', 'SwitchEvent')
+    if (talk.data.nxt.v is not start or start.data.nxt.v is not reset or reset.data.nxt.v is not playing
+            or event_params_of(start).get('GameDataName') != POTION_TUTORIAL_STARTED
+            or event_params_of(cleared).get('GameDataName') != POTION_TUTORIAL_CLEARED
+            or cleared.data.nxt.v is not complete
+            or event_params_of(playing).get('StepName') != 'Playing'
+            or event_params_of(complete).get('StepName') != 'Complete'
+            or event_params_of(door).get('GameDataName') != POTION_TUTORIAL_CLEARED
+            or case_target(door, 0) is None or case_target(door, 1) is None
+            or case_target(door, 1).name != 'Event73'):
+        raise ValueError('Unexpected potion shop bug tutorial (already patched?).')
+    talk.data.nxt = make_index(reset)            # never Started
+    reset.data.nxt = make_index(cleared)         # Cleared, challenge Complete
+    door.data.cases[1] = make_index(cleared)     # a save inside the tutorial: let out
+    result, _ = flow.write()
+    return result, {'flow': POTION_FLOW, 'started': False, 'door': 'cleared'}
+
 def flow_fixes(stones, npc_gifts=None):
     """``(flow, report key, fix)`` of every story fix; the escape checks ask for ``stones``."""
     npc_gifts = npc_gifts or {}
@@ -2072,6 +2158,7 @@ def flow_fixes(stones, npc_gifts=None):
     from oot_rando.patching import lost_dog, shop_hours
     return (
         *shop_hours.flow_fixes(),
+        (POTION_FLOW, 'potion_bug_tutorial', potion_bug_tutorial_optional),
         (lost_dog.FLOW, 'lost_dog_reward', lost_dog.reward_until_received),
         (link_goron.FLOW, 'link_goron_forward', link_goron.keep_quest_forward),
         (gerudo.SPIRIT_FLOW, 'gerudo_prison_card',

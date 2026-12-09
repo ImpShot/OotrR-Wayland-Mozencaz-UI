@@ -202,7 +202,7 @@ class TestToastPouchGuide(unittest.TestCase):
             self.assertEqual(set(actual), set(_expected_subflow_indices(chart, entries[ep_name])))
 
         # Execute ActionGuide and ActionGuideForShop via FlowRun to prove hooks run and terminate cleanly at None
-        from tests.test_progressive import FlowRun
+        from test_progressive import FlowRun
 
         pouch_names = {actor: progressive.pouch_name(actor) for tiers in progressive.PROGRESSIVE.values() for actor in tiers}
         runner = FlowRun(patched, pouch_names)

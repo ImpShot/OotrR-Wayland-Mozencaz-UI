@@ -207,14 +207,39 @@ def is_consumable(item):
     return item.startswith(CONSUMABLE_PREFIXES) or item in CONSUMABLES
 
 
-def add_entries(raw, items, *, toasts=True):
-    """Non-blocking entries per record + shared ``RandoAP_Dispatch`` in Dm_SY_GetInEvent."""
+CHALLENGE_ACTOR = 'ChallengeSystemActor'
+
+
+def _ensure_actor(editor, identifier, donor):
+    """``identifier`` in the edited flow: copied, with its parameters, from the flow ``donor``."""
+    if any(str(a.identifier) == identifier for a in editor.chart.actors):
+        return
+    if donor is None:
+        raise ValueError(f'{editor.name} has no {identifier} and no flow to copy it from.')
+    from evfl.actor import Actor
+    from evfl.common import ActorIdentifier
+    from evfl.container import Container
+    from oot_rando.patching.progressive import FlowEditor
+    source = next((a for a in FlowEditor(donor, 'donor').chart.actors if str(a.identifier) == identifier), None)
+    if source is None:
+        raise ValueError(f'The donor flow has no {identifier}.')
+    owner = Actor()
+    owner.identifier = ActorIdentifier(identifier)
+    owner.concurrent_clips = getattr(source, 'concurrent_clips', 1)
+    owner.params = Container()
+    owner.params.data = dict(source.params.data) if getattr(source, 'params', None) is not None else {}
+    editor.chart.actors.append(owner)
+
+
+def add_entries(raw, items, dispatch=None, donor=None, *, toasts=True):
+    """Non-blocking entries per record (+ shared ``RandoAP_Dispatch`` for mailbox items) in Dm_SY_GetInEvent."""
     from evfl.entry_point import EntryPoint
     from evfl.event import SubFlowEvent
     from evfl.util import make_index
     from oot_rando.patching.event_info import reachable
     from oot_rando.patching.progressive import FlowEditor, add_tier_chain, link
     toasts = bool(toasts)
+    use_dispatch = (bool(items) and all('recv' in r for r in items)) if dispatch is None else bool(dispatch)
     editor = FlowEditor(raw, FLOW)
     chart = editor.chart
     entries = {e.name for e in chart.entry_points}
@@ -282,6 +307,19 @@ def add_entries(raw, items, *, toasts=True):
             first, sub_flows = add_tier_chain(editor, name, record['tiers'], give_events, got)
             add_entry(name, first, sub_flows)
             continue
+        if record['style'] == 'steps':
+            # A quest moved to a step (patching/trade_quest.py): no item, no window.
+            _ensure_actor(editor, CHALLENGE_ACTOR, donor)
+            chain = [editor.action(name if index == 0 else f'{name}_Step{index}', CHALLENGE_ACTOR,
+                                   'EventExecuteProgressChallengeStep',
+                                   {'ChallengeName': challenge, 'StepName': step, 'IsIgnoreCompletedChallenge': True,
+                                    'IsWaitEnd': True, 'IsIgnoreChallengeProgressUI': True})
+                     for index, (challenge, step) in enumerate(record['steps'])]
+            for before, after in zip(chain, chain[1:]):
+                link(before, after)
+            link(chain[-1], got_event(record))
+            add_entry(name, chain[0], [])
+            continue
         if record['style'] == 'pickup':
             actor = record['actor']
             first = pouch_add(name, actor)
@@ -298,7 +336,7 @@ def add_entries(raw, items, *, toasts=True):
             first, last, sub_flows = give_events(name, record['actor'])
         link(last, got_event(record))
         add_entry(name, first, sub_flows)
-    if items:
+    if items and use_dispatch:
         if DISPATCH in entries or any(e == DISPATCH or e.startswith(DISPATCH + '_') for e in events):
             raise ValueError('Reception dispatcher already present: ' + DISPATCH)
         next_record = None
@@ -321,7 +359,7 @@ def add_entries(raw, items, *, toasts=True):
         add_entry(DISPATCH, pending_clear, calls)
     result, checked = editor.write('The reception entries')
     written = {e.name: e for e in checked.flowchart.entry_points}
-    added_names = [r['event'] for r in items] + ([DISPATCH] if items else [])
+    added_names = [r['event'] for r in items] + ([DISPATCH] if items and use_dispatch else [])
     for entry_name in added_names:
         ep = written[entry_name]
         direct = sorted(checked.flowchart.events.index(ev)
@@ -338,6 +376,11 @@ def add_entries(raw, items, *, toasts=True):
             chain.append(event.name)
             event = _next_event(event)
         name = record['event']
+        if record['style'] == 'steps':
+            wanted = [name] + [f'{name}_Step{i}' for i in range(1, len(record['steps']))] + [name + '_Got']
+            if chain != wanted:
+                raise ValueError('Reception entry wrongly chained: ' + name)
+            continue
         actor = record['actor']
         if record['style'] == 'pickup':
             wanted = [name, name + '_Heart'] + toast_names(name) + [name + '_Got']
@@ -348,7 +391,7 @@ def add_entries(raw, items, *, toasts=True):
             parsed_actor, after = _given_chain(written[name].main_event.v, require_guide=True, toasts=toasts)
         if chain != wanted or parsed_actor != actor or after is None or after.name != name + '_Got':
             raise ValueError('Reception entry wrongly chained: ' + name)
-    if items:
+    if items and use_dispatch:
         _check_dispatch(written[DISPATCH], items)
     return result
 
@@ -391,66 +434,102 @@ def _check_dispatch(entry, items):
         cur = skipped
 
 
-def add_event_rows(settings_raw, items):
-    """Single non-blocking EventSetting row for ``RandoAP_Dispatch`` from ``DefaultBootEvent``."""
+def add_event_rows(settings_raw, items, dispatch=None):
+    """Non-blocking EventSetting row(s) from ``DefaultBootEvent``."""
     from oot_rando.formats import byml_codec
     document = byml_codec.load(settings_raw)
     if not items:
         return byml_codec.dump(document)
+    use_dispatch = all('recv' in r for r in items) if dispatch is None else bool(dispatch)
     rows = document['root']
     by_id = {row['__RowId']: row for row in rows}
-    if DISPATCH in by_id:
-        raise ValueError('EventSetting row already present: ' + DISPATCH)
-    row = copy.deepcopy(by_id[TEMPLATE_ROW])
-    row.pop('EventEffectSetting', None)
-    row['__RowId'] = DISPATCH
-    row['FlowchartFileName'] = f'Work/Event/EventFlow/{FLOW}.evfc'
-    row['EntryPointName'] = DISPATCH
-    rows.append(row)
-    by_id[DISPATCH] = row
+    names = [DISPATCH] if use_dispatch else [record['event'] for record in items]
+    for event_name in names:
+        if event_name in by_id:
+            raise ValueError('EventSetting row already present: ' + event_name)
+        row = copy.deepcopy(by_id[TEMPLATE_ROW])
+        row.pop('EventEffectSetting', None)
+        row['__RowId'] = event_name
+        row['FlowchartFileName'] = f'Work/Event/EventFlow/{FLOW}.evfc'
+        row['EntryPointName'] = event_name
+        rows.append(row)
+        by_id[event_name] = row
     rows.sort(key=lambda r: r['__RowId'])
     return byml_codec.dump(document)
 
 
-def add_analyzed_rows(info_raw, items, current):
-    """GameAnalyzedEventInfo row for ``RandoAP_Dispatch``: transitive sub-flows & child events."""
+def add_analyzed_rows(info_raw, items, current, dispatch=None):
+    """GameAnalyzedEventInfo row(s): transitive sub-flows & child events."""
     from oot_rando.formats import byml_codec
     from oot_rando.patching.event_info import SWITCH_CALL, cached_charts, closure, reachable_transitions
     document = byml_codec.load(info_raw)
     if not items:
         return byml_codec.dump(document), {'subflows': [], 'children': []}
+    use_dispatch = all('recv' in r for r in items) if dispatch is None else bool(dispatch)
     rows = document['root']
     by_id = {row['__RowId']: row for row in rows}
-    if DISPATCH in by_id:
-        raise ValueError('GameAnalyzedEventInfo row already present: ' + DISPATCH)
     current = cached_charts(current)
-    row = copy.deepcopy(by_id[TEMPLATE_ANALYZED])
-    roots = {(FLOW, DISPATCH)} | {(FLOW, record['event']) for record in items}
-    flows = closure(roots, current) - {FLOW}
-    if SWITCH_CALL[0] in flows:
-        raise ValueError('Reception sub-flow reaches a message sub-flow switch.')
-    if flows:
-        row['SubFlowList'] = sorted(flows, key=str.lower)
-    memo = {}
-    children = set()
-    for call in roots:
-        children.update(reachable_transitions(call, current, memo))
-    stack = list(children)
-    while stack:
-        child = stack.pop()
-        for sub in (by_id.get(child) or {}).get('ChildEventList') or []:
-            if sub not in children:
-                children.add(sub)
-                stack.append(sub)
-    children.discard(DISPATCH)
-    if children:
-        row['ChildEventList'] = sorted(children, key=str.lower)
-    row['__RowId'] = DISPATCH
-    rows.append(row)
-    by_id[DISPATCH] = row
+    if use_dispatch:
+        if DISPATCH in by_id:
+            raise ValueError('GameAnalyzedEventInfo row already present: ' + DISPATCH)
+        row = copy.deepcopy(by_id[TEMPLATE_ANALYZED])
+        roots = {(FLOW, DISPATCH)} | {(FLOW, record['event']) for record in items}
+        flows = closure(roots, current) - {FLOW}
+        if SWITCH_CALL[0] in flows:
+            raise ValueError('Reception sub-flow reaches a message sub-flow switch.')
+        if flows:
+            row['SubFlowList'] = sorted(flows, key=str.lower)
+        memo = {}
+        children = set()
+        for call in roots:
+            children.update(reachable_transitions(call, current, memo))
+        stack = list(children)
+        while stack:
+            child = stack.pop()
+            for sub in (by_id.get(child) or {}).get('ChildEventList') or []:
+                if sub not in children:
+                    children.add(sub)
+                    stack.append(sub)
+        children.discard(DISPATCH)
+        if children:
+            row['ChildEventList'] = sorted(children, key=str.lower)
+        row['__RowId'] = DISPATCH
+        rows.append(row)
+        by_id[DISPATCH] = row
+        last_row = row
+    else:
+        memo = {}
+        last_row = {}
+        for record in items:
+            event_name = record['event']
+            if event_name in by_id:
+                raise ValueError('GameAnalyzedEventInfo row already present: ' + event_name)
+            row = copy.deepcopy(by_id[TEMPLATE_ANALYZED])
+            if record.get('style') != 'steps':
+                roots = {(FLOW, event_name)}
+                flows = closure(roots, current) - {FLOW}
+                if SWITCH_CALL[0] in flows:
+                    raise ValueError('Reception sub-flow reaches a message sub-flow switch.')
+                if flows:
+                    row['SubFlowList'] = sorted(flows, key=str.lower)
+                children = set(reachable_transitions((FLOW, event_name), current, memo))
+                stack = list(children)
+                while stack:
+                    child = stack.pop()
+                    for sub in (by_id.get(child) or {}).get('ChildEventList') or []:
+                        if sub not in children:
+                            children.add(sub)
+                            stack.append(sub)
+                children.discard(event_name)
+                if children:
+                    row['ChildEventList'] = sorted(children, key=str.lower)
+            row['__RowId'] = event_name
+            rows.append(row)
+            by_id[event_name] = row
+            last_row = row
     rows.sort(key=lambda r: r['__RowId'])
-    return byml_codec.dump(document), {'subflows': row.get('SubFlowList', []),
-                                       'children': row.get('ChildEventList', [])}
+    return byml_codec.dump(document), {'subflows': last_row.get('SubFlowList', []),
+                                       'children': last_row.get('ChildEventList', [])}
 
 
 def __getattr__(name):

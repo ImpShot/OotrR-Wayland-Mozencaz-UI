@@ -155,6 +155,8 @@ class FlowRun:
                     self.add(params['Actor'], params['Num'])
                 elif action == 'EventTriggerRequestOpenPickUpWindow':
                     self.windows.append(params['ActorName'])
+                elif action in ('EventTriggerSetForGetWindow', 'EventTriggerRequestOpenSimpleInfo'):
+                    pass
                 else:
                     raise AssertionError('Unexpected action: ' + action)
             elif kind == 'SubFlowEvent':

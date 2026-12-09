@@ -24,6 +24,7 @@ class Option:
     supported_ints: tuple = ()
     experimental: tuple = ()  # supported values requiring an in-game pilot
     random: bool = False      # int: 'random' is also a value (drawn from the seed)
+    named: tuple = ()         # int: other named values ('vanilla'...)
 
     def supported(self, value):
         if self.kind in ('items', 'list'):
@@ -54,11 +55,14 @@ class Option:
         if self.kind == 'bool':
             return (False, True)
         if self.kind == 'int':
-            return tuple(range(self.minimum, self.maximum + 1)) + (('random',) if self.random else ())
+            return (tuple(self.named) + tuple(range(self.minimum, self.maximum + 1))
+                    + (('random',) if self.random else ()))
         return tuple(v for v, _, _ in self.values)
 
 
 NO_ADAPTER = 'No proven game adapter for this value.'
+PILOT = ('Adapter built and checked statically; in-game behaviour still to be confirmed by a pilot. '
+         'Every ticked category is shuffled together.')
 NO_EVENT = 'Event or NPC: reward adapter still to be written and proven in game.'
 GENERIC_KEYS = 'Remake keys are generic (credited to the current dungeon): impossible outside the dungeon.'
 # Items that can be held from the start (silent pouch add at the end of the opening).
@@ -152,11 +156,25 @@ OPTIONS = [
     # ------------------------------------------------------------------- Goal
     Option('bridge', 'Goal', 'Rainbow Bridge',
            (('vanilla', 'Shadow and Spirit medallions (vanilla)', OK), ('open', 'Open', NO_ADAPTER),
-            ('stones', 'Stones', NO_ADAPTER), ('medallions', 'All medallions', OK),
-            ('dungeons', 'All medallions and stones', OK), ('tokens', 'Skulltulas', NO_ADAPTER),
-            ('hearts', 'Hearts', NO_ADAPTER)), 'vanilla',
-           'What raises the Rainbow Bridge to Ganon\'s Castle: Shadow and Spirit Medallions, all six '
-           'Medallions, or all six Medallions and all three Spiritual Stones.'),
+            ('stones', 'Spiritual Stones', OK), ('medallions', 'Medallions', OK),
+            ('dungeons', 'Dungeon Rewards', OK), ('tokens', 'Gold Skulltula Tokens', OK),
+            ('hearts', 'Hearts', OK), ('random', 'Random', OK)), 'vanilla',
+           'What raises the bridge to Ganon\'s Castle. Vanilla: the Shadow and Spirit Medallions (Zelda\'s '
+           'revelation no longer needed). Spiritual Stones, Medallions (Light included), Dungeon Rewards '
+           '(stones and medallions), Gold Skulltula Tokens or Hearts: the number set below. Random: one of '
+           'these, with a random number. A sign before the bridge tells what it needs. The logic requires '
+           'the same. To be confirmed in game.',
+           experimental=('stones', 'medallions', 'dungeons', 'tokens', 'hearts', 'random')),
+    *(Option(name, 'Goal', label, None, top, kind='int', minimum=1, maximum=top,
+             supported_ints=tuple(range(1, top + 1)) + ('random',),
+             experimental=tuple(range(1, top + 1)) + ('random',), random=True,
+             help=f'With the "{mode}" bridge: how many are needed (1 to {top}, or random).')
+      for name, label, mode, top in (
+          ('bridge_stones', 'Bridge: Spiritual Stones needed', 'Spiritual Stones', 3),
+          ('bridge_medallions', 'Bridge: Medallions needed', 'Medallions', 6),
+          ('bridge_rewards', 'Bridge: Dungeon Rewards needed', 'Dungeon Rewards', 9),
+          ('bridge_tokens', 'Bridge: Gold Skulltula Tokens needed', 'Gold Skulltula Tokens', 100),
+          ('bridge_hearts', 'Bridge: Hearts needed', 'Hearts', 20))),
     Option('ganon_trials', 'Goal', 'Ganon\'s Castle trials',
            (('set', 'Set number', OK), ('skip', 'Skip', OK), ('random', 'Random number', OK)), 'set',
            'Skip dispels the Ganon\'s Tower barrier from the start. Set number picks that many trials at '
@@ -169,9 +187,27 @@ OPTIONS = [
            'Locks each Ganon\'s Castle trial door until you hold its matching Medallion.',
            kind='bool'),
     Option('shuffle_ganon_bosskey', 'Goal', 'Ganon\'s Boss Key',
-           (('vanilla', 'Vanilla', OK), ('remove', 'Removed', NO_ADAPTER), ('dungeon', 'In the castle', NO_ADAPTER),
-            ('medallions', 'Medallions', NO_ADAPTER), ('stones', 'Stones', NO_ADAPTER),
-            ('dungeons', 'Dungeons', NO_ADAPTER), ('tokens', 'Skulltulas', NO_ADAPTER)), 'vanilla'),
+           (('vanilla', 'Vanilla', OK), ('remove', 'Removed', NO_ADAPTER), ('dungeon', 'Own Dungeon', OK),
+            ('overworld', 'Overworld Only', OK), ('any_dungeon', 'Any Dungeon', OK), ('keysanity', 'Anywhere', OK),
+            ('stones', 'Spiritual Stones', OK), ('medallions', 'Medallions', OK),
+            ('dungeons', 'Dungeon Rewards', OK), ('tokens', 'Gold Skulltula Tokens', OK), ('hearts', 'Hearts', OK)),
+           'vanilla',
+           'Vanilla: in its chest of Ganon\'s Tower. Own Dungeon: anywhere inside Ganon\'s Castle. Overworld '
+           'Only: anywhere outside the dungeons. Any Dungeon: inside a dungeon, not necessarily Ganon\'s Castle. '
+           'Anywhere: anywhere in the world. Spiritual Stones, Medallions, Dungeon Rewards, Gold Skulltula '
+           'Tokens, Hearts: given automatically once you hold the number set below; its chest holds '
+           'another item. To be confirmed in game.',
+           experimental=('dungeon', 'overworld', 'any_dungeon', 'keysanity', 'stones', 'medallions', 'dungeons',
+                         'tokens', 'hearts')),
+    *(Option(name, 'Goal', label, None, top, kind='int', minimum=1, maximum=top,
+             supported_ints=tuple(range(1, top + 1)), experimental=tuple(range(1, top + 1)),
+             help=f'With the "{mode}" Ganon\'s Boss Key: how many give the key (1 to {top}).')
+      for name, label, mode, top in (
+          ('ganon_bosskey_stones', "Ganon's Boss Key: Spiritual Stones needed", 'Spiritual Stones', 3),
+          ('ganon_bosskey_medallions', "Ganon's Boss Key: Medallions needed", 'Medallions', 6),
+          ('ganon_bosskey_rewards', "Ganon's Boss Key: Dungeon Rewards needed", 'Dungeon Rewards', 9),
+          ('ganon_bosskey_tokens', "Ganon's Boss Key: Gold Skulltula Tokens needed", 'Gold Skulltula Tokens', 100),
+          ('ganon_bosskey_hearts', "Ganon's Boss Key: Hearts needed", 'Hearts', 20))),
     Option('triforce_hunt', 'Goal', 'Triforce hunt', ((False, OK), (True, NO_ADAPTER)), False, kind='bool'),
     # ------------------------------------------------------------------ Items
     Option('blue_fire_arrows', 'Items', 'Ice arrows melt red ice',
@@ -207,15 +243,21 @@ OPTIONS = [
     Option('shuffle_scrubs', 'Items', 'Business Scrubs',
            (('off', 'Vanilla', OK), ('low', 'Low price (10 rupees)', OK), ('regular', 'Remake price', OK),
             ('random', 'Random prices (10 to 99 rupees)', OK)), 'off',
-           'Single-purchase Business Scrubs sell randomized items at 10 rupees, vanilla prices (40 or 100 '
-           'rupees), or random prices from 10 to 99 rupees.'),
+           PILOT + ' Single-sale remake scrubs: stick upgrade (Lost Woods bridge), nut upgrade '
+           '(Lost Woods), field and crater heart pieces. "Remake price": 40 and 100 rupees '
+           '(100 needs the Adult\'s Wallet). The scrub still announces its vanilla item; the item given '
+           'is the placed one. Refill scrubs (3 items) and Dream World scrubs not included.',
+           experimental=('low', 'regular', 'random')),
     Option('shuffle_cows', 'Items', 'Cows', ((False, OK), (True, OK)), False,
-           'Playing Epona\'s Song to each cow grants a randomized item the first time (no empty bottle needed), '
-           'then normal Lon Lon Milk refills afterward.',
+           'Playing Epona\'s Song for a cow grants a randomized item the first time, then refills milk.',
            kind='bool'),
     Option('shuffle_ocarinas', 'Items', 'Ocarinas', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
-    Option('shuffle_child_trade', 'Items', 'Child trade quest',
-           (('vanilla', 'Vanilla', OK), ('shuffle', 'Shuffled', NO_EVENT), ('skip_child_zelda', 'Skip Zelda', NO_EVENT)), 'vanilla'),
+    Option('shuffle_child_trade', 'Items', 'Child Trading',
+           (('vanilla', 'Vanilla', OK), ('shuffle', 'Shuffled', OK), ('skip_child_zelda', 'Skip Zelda', NO_EVENT)), 'vanilla',
+           'Vanilla: Malon gives the Weird Egg, which hatches into the chicken, and Zelda gives her letter. '
+           'Shuffled: the Weird Egg and Zelda\'s Letter are shuffled (Malon and Zelda give random items); the '
+           'egg still hatches into the chicken. The masks stay vanilla. To be validated in game.',
+           experimental=('shuffle',)),
     Option('shuffle_master_sword', 'Items', 'Master Sword', ((False, OK), (True, OK)), False,
            'Shuffles the Master Sword and places a randomized item at the Pedestal of Time while keeping '
            'time travel available at the pedestal.', kind='bool'),
@@ -226,17 +268,49 @@ OPTIONS = [
     Option('shuffle_beans', 'Items', 'Magic beans', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('shuffle_medigoron_carpet_salesman', 'Items', 'Medigoron and carpet salesman',
            ((False, OK), (True, NO_EVENT)), False, kind='bool'),
-    Option('shuffle_freestanding_items', 'Items', 'Freestanding items (heart pieces, rupees, hearts)',
+    Option('shuffle_freestanding_items', 'Items', 'Freestanding rupees and hearts',
            (('off', 'Vanilla', OK), ('dungeons', 'Dungeons', OK), ('overworld', 'Overworld', OK),
             ('all', 'All', OK)), 'off',
            'Shuffles freestanding Pieces of Heart, hearts, and rupees lying in dungeons or the overworld.'),
     Option('shuffle_npc_gifts', 'Items', 'NPC gifts and minigames',
            ((False, OK), (True, OK)), False,
-           'Shuffles item rewards given by NPCs and minigames.', kind='bool'),
-    Option('shuffle_boss_rewards', 'Items', 'Bosses and dungeon rewards',
-           ((False, OK), (True, OK)), False,
-           'Shuffles Spiritual Stones, Medallions (including Light Medallion), and boss Heart Containers.',
+           PILOT + ' Out of scope: trades up to the Biggoron Sword, songs, boss rewards, '
+           'child trade, cows, masks, great fairies.', kind='bool', experimental=(True,)),
+    Option('adult_trade', 'Items', 'Adult Trading',
+           (('vanilla', 'Vanilla', OK), ('reduced', 'Vanilla Reduced', OK),
+            ('cucco_claim', 'Pocket Cucco and Claim Check', OK), ('shuffle', 'Shuffled', OK)), 'vanilla',
+           'Vanilla: every trade item at its usual character, with the vanilla timers. Vanilla Reduced: one '
+           'trade item, set by the counter below, is shuffled; the quest picks up from it, the rest keeps the '
+           'vanilla timers (the shuffled item itself never spoils). Pocket Cucco and Claim Check: both are '
+           'shuffled; the Claim Check goes straight to Biggoron. In these two modes the cucco lady gives a '
+           'random item instead of the Pocket Egg. Shuffled: every trade item shuffled and every trade a check, '
+           'in any order; no timers, warping allowed. To be validated in game.',
+           experimental=('reduced', 'cucco_claim', 'shuffle')),
+    Option('adult_trade_count', 'Items', 'Adult Trading: item shuffled', None, 1, kind='int',
+           minimum=1, maximum=10, supported_ints=tuple(range(1, 11)),
+           help='With Vanilla Reduced: which trade item is shuffled, counted from the end of the sequence '
+                '(1: Claim Check, 2: Eyedrops, 3: Eyeball Frog … 10: Pocket Egg).'),
+    Option('shuffle_biggoron_sword', 'Items', "Shuffle Biggoron's Sword", ((False, OK), (True, OK)), True,
+           "On: Biggoron gives a random item for the Claim Check and his sword is shuffled. Off: his sword "
+           "stays his reward for the Claim Check.", kind='bool'),
+    Option('shuffle_boss_rewards', 'Items', 'Dungeon rewards',
+           (('vanilla', 'Vanilla Locations', OK), ('reward', 'Dungeon Reward Locations', OK),
+            ('dungeon', 'Own Dungeon', OK), ('overworld', 'Overworld Only', OK), ('any_dungeon', 'Any Dungeon', OK),
+            ('anywhere', 'Anywhere', OK)), 'vanilla',
+           'Where the Spiritual Stones and Medallions can appear. Vanilla Locations: as in the game. Dungeon Reward '
+           'Locations: given by the bosses (and Rauru), not necessarily the boss\'s own reward; in a multiworld '
+           'they stay in their own world. Own Dungeon: each one in its own dungeon, not necessarily on the boss '
+           '(the Light Medallion in the Temple of Time). Overworld Only: outside the dungeons. Any Dungeon: inside '
+           'the dungeons. Anywhere: anywhere in the world. The game scenes are kept, only the item given changes.',
+           experimental=('reward', 'dungeon', 'overworld', 'any_dungeon', 'anywhere')),
+    Option('shuffle_boss_hearts', 'Items', 'Boss heart containers',
+           ((False, OK), (True, OK)), True,
+           'The heart container each boss leaves is shuffled. It is placed as soon as the boss room is entered.',
            kind='bool'),
+    Option('shuffle_freestanding_hearts', 'Items', 'Freestanding heart pieces',
+           ((False, OK), (True, OK)), True,
+           'The pieces of heart lying in the world are shuffled, anywhere. Pieces from chests, characters, '
+           'minigames and scrubs follow their own options.', kind='bool'),
     Option('shuffle_great_fairies', 'Items', 'Great Fairies',
            ((False, OK), (True, OK)), False,
            'Shuffles Great Fairy spells (Din\'s Fire, Farore\'s Wind, Nayru\'s Love), Magic Meter upgrades, '
@@ -244,9 +318,9 @@ OPTIONS = [
            kind='bool'),
     Option('shuffle_quest_rewards', 'Items', 'Quest rewards',
            ((False, OK), (True, OK)), False,
-           'Shuffles major quest rewards: Fairy Ocarina, Ocarina of Time, Zelda\'s Letter (when open Kakariko '
-           'or skip child castle is active), Light Arrows, Fire Arrows, Biggoron Sword, and Ruto\'s Letter.',
-           kind='bool'),
+           'Fairy Ocarina (Saria), Ocarina of Time, Light Arrows, Fire Arrows (Lake Hylia sun), Ruto\'s Letter. '
+           'Zelda\'s Letter follows Child Trading, Biggoron\'s Sword its own option. '
+           'Vanilla cutscene kept, only the item given changes. To be validated in game. Out of scope: trade items, songs.', kind='bool', experimental=(True,)),
     Option('shuffle_pots', 'Items', 'Pots (as checks)',
            (('off', 'Vanilla', OK), ('all', 'All', OK)), 'off',
            'Pots grant a randomized item the first time they are broken.'),
@@ -314,7 +388,9 @@ OPTIONS = [
     Option('shuffle_enemy_spawns', 'Souls', 'Enemy souls',
            (('off', 'Off', OK), ('bosses', 'Bosses only', OK), ('regional', 'One soul per region', OK),
             ('all', 'One soul per enemy type', OK)), 'off',
-           'Enemies and bosses only spawn once their matching Soul item is obtained (requires a new save).'),
+           'An enemy only appears once its soul is obtained (OoTR Dev-Rob). Logic: each dungeon or boss '
+           'room requires the souls present there. A new save is required.',
+           experimental=('bosses', 'regional', 'all')),
     Option('shuffle_npc_souls', 'Souls', 'NPC souls',
            (('off', 'Off', OK), ('regional', 'One soul per region', OK), ('named', 'Key NPCs', OK),
             ('all', 'All NPCs', OK)), 'off',
@@ -334,6 +410,13 @@ OPTIONS = [
     Option('no_epona_race', 'Quality of life', 'Epona without the race', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('fast_chests', 'Quality of life', 'Fast chest opening', ((False, OK), (True, OK)), False,
            'Removes slow chest opening cutscenes so items are granted right away.',
+           kind='bool'),
+    Option('keep_minor_when_full', 'Quality of life', 'Save rupees and hearts if wallet and hearts are full',
+           ((False, OK), (True, OK)), False,
+           'Shuffled pots, crates, rocks, bushes, trees and beehives keep their rupees, recovery hearts and '
+           'ammunition while your wallet, hearts or ammo are full: come back later for them. Off (default): '
+           'the check is done once you collect it, even if the reward is wasted; a reward you leave on the '
+           'ground comes back with the source. The tracker can check saved ones off anyway.',
            kind='bool'),
     Option('auto_skip_cutscenes', 'Quality of life', 'Auto-skip all cutscenes and story dialogues', ((False, OK), (True, OK)), False,
            'Automatically bypasses gameplay timeline movies and forced story/Navi dialogue sequences without pressing + or mashing A. '
@@ -359,15 +442,33 @@ OPTIONS = [
             ('mask_of_truth', 'Require Mask of Truth', OK)), 'none',
            'No mask required lets both Child and Adult Link consult Gossip Stones directly; '
            'Require Mask of Truth keeps the vanilla mask requirement.'),
-    Option('free_scarecrow', 'Quality of life', 'Free scarecrow', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
+    Option('free_scarecrow', 'Quality of life', 'Free Scarecrows', ((False, OK), (True, OK)), False,
+           'No need to learn Scarecrow\'s Song: taking the ocarina out where a scarecrow can appear '
+           'calls him there (once he stands there, the ocarina plays as usual). Logic: every scarecrow '
+           'spot needs the ocarina only. Not validated in game.',
+           kind='bool', experimental=(True,)),
     Option('big_poe_first_count', 'Quality of life', 'Big Poes to bring back: 1st reward', None, 5,
            'How many Big Poes the Poe Collector requires for his 1st reward (vanilla: 5).',
            kind='int', minimum=1, maximum=9, supported_ints=tuple(range(1, 10)) + ('random',),
-           random=True),
-    Option('big_poe_count', 'Quality of life', 'Big Poes to bring back: 2nd reward', None, 10,
-           'How many Big Poes the Poe Collector requires for his 2nd reward (vanilla: 10).',
-           kind='int', minimum=2, maximum=10, supported_ints=tuple(range(2, 11)) + ('random',),
-           random=True),
+           experimental=tuple(v for v in range(1, 10) if v != 5) + ('random',), random=True),
+    Option('big_poe_count', 'Quality of life', 'Big Poes to bring back: 2nd reward', None, 'vanilla',
+           'Vanilla: the Poe collector\'s 2nd reward is not shuffled: his gold rupee after 10 Big Poes, as in '
+           'the game. A number: the reward is a shuffled check, given after this many Big Poes (2 to 10, or '
+           'random). To be confirmed in game.',
+           kind='int', minimum=2, maximum=10, supported_ints=('vanilla',) + tuple(range(2, 11)) + ('random',),
+           experimental=tuple(range(2, 10)) + ('random',), random=True, named=('vanilla',)),
+    Option('fill_hardness', 'Items', 'Placement difficulty',
+           (('easy', 'Easy (standard placement)', OK),
+            ('medium', 'Medium (major items deeper)', OK),
+            ('hard', 'Hard (major items much deeper)', OK)), 'easy',
+           'How the progression items are placed. The logic is the same, so every seed stays beatable. '
+           'Medium and hard place the major items first (those many locations depend on, and every '
+           'item the goal needs, such as the Light Arrows) and favour locations that need many other '
+           'items: they come later and the early locations hold more filler. Medium keeps the major '
+           'items out of the locations that need nothing, hard out of those that need two items or '
+           'fewer, whenever the logic allows it. Hard is only slightly deeper than medium. '
+           'Not available for Archipelago (its own fill places the items).',
+           experimental=('medium', 'hard')),
     Option('chicken_count', 'Quality of life', 'Cuccos to bring back', None, 7,
            'How many Cuccos Anju in Kakariko Village requires for her reward (vanilla: 7).',
            kind='int', minimum=0, maximum=7, supported_ints=tuple(range(1, 8))),
@@ -409,11 +510,18 @@ OUT_OF_SCOPE = ('Entrance shuffle, Master Quest and multiworld: out of scope '
 
 
 # Options added after a release, left out of the stored settings at this value: stored settings
-# without the option mean it, and seeds made before the option keep their identity.
+# without the option mean it, and seeds made before the option keep their identity. A value
+# may differ from the option's default (keep_minor_when_full: older seeds kept the reward, new
+# settings do not): ``validate`` fills a missing option with it, presets and the interface with
+# the default.
 UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'blue_fire_arrows': False,
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
               'ganon_trials': 'set', 'medallion_locked_trials': False, 'shuffle_signs': False,
-              'auto_skip_cutscenes': False,
+              'fill_hardness': 'easy', 'keep_minor_when_full': True,
+              'bridge_stones': 3, 'bridge_medallions': 6, 'bridge_rewards': 9, 'bridge_tokens': 100,
+              'bridge_hearts': 20, 'ganon_bosskey_stones': 3, 'ganon_bosskey_medallions': 6,
+              'ganon_bosskey_rewards': 9, 'ganon_bosskey_tokens': 100, 'ganon_bosskey_hearts': 20,
+              'adult_trade': 'vanilla', 'adult_trade_count': 1, 'auto_skip_cutscenes': False,
               'shuffle_npc_souls': 'off', 'shuffle_languages': 'off',
               'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
               'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none',
@@ -423,9 +531,116 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'seed_pacing': 'balanced'}
 
 
+# Options that were on/off switches before: their old values still mean these choices (settings,
+# seed strings, AP YAMLs), and a seed stores them the old way, so its identity stays the same.
+LEGACY_VALUES = {'shuffle_boss_rewards': {False: 'vanilla', True: 'anywhere'}}
+# Boss heart containers were part of the dungeon reward switch: a seed made before their own
+# option shuffled them with the rewards (switch on). Missing, the option follows that switch,
+# and a seed whose hearts match it does not store them (its identity stays the same).
+HEARTS_FROM = ('shuffle_boss_hearts', 'shuffle_boss_rewards')
+# Freestanding pieces of heart were part of the freestanding items: a seed made before their own
+# option shuffled them with the rupees and hearts. Missing, the option follows that value (on when
+# not vanilla), and a seed whose pieces match it does not store them (its identity stays the same).
+PIECES_FROM = ('shuffle_freestanding_hearts', 'shuffle_freestanding_items')
+# Biggoron's Sword was a quest reward: missing, its option follows the quest rewards switch, and a
+# seed whose sword matches it does not store it (its identity stays the same).
+SWORD_FROM = ('shuffle_biggoron_sword', 'shuffle_quest_rewards')
+
+
+def legacy_pieces(loose):
+    """The freestanding heart pieces of a seed made before their option, from its freestanding value."""
+    return loose not in ('off', False, None)
+
+
+def legacy_hearts(rewards):
+    """The boss hearts of a seed made before their option, from its dungeon reward value."""
+    return rewards is True or rewards == 'anywhere'
+
+
+def from_legacy(values):
+    """``values`` with old switch values turned into their choice."""
+    values = dict(values)
+    for name, mapping in LEGACY_VALUES.items():
+        if type(values.get(name)) is bool:
+            values[name] = mapping[values[name]]
+    return values
+
+
+def legacy_form(values):
+    """``values`` with each choice that a switch had written the old way (what a seed stores)."""
+    values = dict(values)
+    for name, mapping in LEGACY_VALUES.items():
+        back = {choice: old for old, choice in mapping.items()}
+        if values.get(name) in back:
+            values[name] = back[values[name]]
+    return values
+
+
+def boss_rewards_mode(options):
+    """Where the stones and medallions go: an ``shuffle_boss_rewards`` value (an old True / False too)."""
+    return from_legacy({'shuffle_boss_rewards': options.get('shuffle_boss_rewards', 'vanilla')})['shuffle_boss_rewards']
+
+
+def boss_hearts_shuffled(options):
+    """Boss heart containers shuffled (an option set made before their own option: the reward switch)."""
+    if 'shuffle_boss_hearts' in options:
+        return bool(options['shuffle_boss_hearts'])
+    return legacy_hearts(options.get('shuffle_boss_rewards', False))
+
+
+def biggoron_sword_shuffled(options):
+    """Biggoron's Sword shuffled (an option set made before its own option: the quest rewards)."""
+    sword, quest = SWORD_FROM
+    if sword in options:
+        return bool(options[sword])
+    return bool(options.get(quest, False))
+
+
+ADULT_TRADE_SHUFFLED = ('reduced', 'cucco_claim', 'shuffle')
+# The adult trade sequence, first to last (the Pocket Egg stands for the egg and its cucco).
+ADULT_TRADE_SEQUENCE = ('Pocket Egg', 'Cojiro', 'Odd Mushroom', 'Odd Potion', 'Poachers Saw', 'Broken Sword',
+                        'Prescription', 'Eyeball Frog', 'Eyedrops', 'Claim Check')
+
+
+def counted_trade_item(count):
+    """The trade item Vanilla Reduced shuffles: the ``count``-th from the end (1: Claim Check)."""
+    if not 1 <= count <= len(ADULT_TRADE_SEQUENCE):
+        raise ValueError(f'Adult trade count out of range: {count}')
+    return ADULT_TRADE_SEQUENCE[-count]
+
+
+def adult_trade_items(options):
+    """The adult trade items the pool gets (Anju's check holds a random item): none when vanilla."""
+    mode = options.get('adult_trade', 'vanilla')
+    if mode == 'reduced':
+        return [counted_trade_item(int(options.get('adult_trade_count', 1)))]
+    if mode == 'cucco_claim':
+        return ['Pocket Cucco', 'Claim Check']
+    return []
+
+
+def freestanding_hearts_shuffled(options):
+    """Freestanding pieces of heart shuffled (an option set made before their own option: the
+    freestanding items value)."""
+    pieces, loose = PIECES_FROM
+    if pieces in options:
+        return bool(options[pieces])
+    return legacy_pieces(options.get(loose, 'off'))
+
+
 def recorded(values):
     """``values`` without the options at their unrecorded value: what a seed stores and hashes."""
-    return {name: value for name, value in values.items() if UNRECORDED.get(name) != value}
+    stored = legacy_form(values)
+    hearts, rewards = HEARTS_FROM
+    if hearts in stored and stored[hearts] == legacy_hearts(stored.get(rewards, False)):
+        del stored[hearts]
+    pieces, loose = PIECES_FROM
+    if pieces in stored and stored[pieces] == legacy_pieces(stored.get(loose, 'off')):
+        del stored[pieces]
+    sword, quest = SWORD_FROM
+    if sword in stored and stored[sword] == bool(stored.get(quest, False)):
+        del stored[sword]
+    return {name: value for name, value in stored.items() if UNRECORDED.get(name) != value}
 
 
 def stored_value(values, name):
@@ -437,6 +652,16 @@ def escape_requirement(values):
     """Independent escape choice; linked older seeds retain their original rules."""
     value = stored_value(values, 'spiritual_stones')
     return stored_value(values, 'door_of_time_requirement') if value == 'door' else value
+
+
+def stored_defaults():
+    """What stored settings mean by a missing option: :func:`defaults`, but for the options
+    added after a release, at their ``UNRECORDED`` value (what seeds did before them)."""
+    stored = dict(defaults(), **UNRECORDED)
+    del stored[HEARTS_FROM[0]]   # missing: from the dungeon reward value (validate)
+    del stored[PIECES_FROM[0]]   # missing: the freestanding items value (validate)
+    del stored[SWORD_FROM[0]]    # missing: the quest rewards value (validate)
+    return stored
 
 
 def defaults():
@@ -480,8 +705,14 @@ def validate(values, supported_only=False):
     unknown = set(values) - set(BY_NAME)
     if unknown:
         raise ValueError('Unknown options: ' + ', '.join(sorted(unknown)))
-    result = defaults()
-    result.update(values)
+    result = stored_defaults()
+    result.update(from_legacy(values))
+    if HEARTS_FROM[0] not in values:
+        result[HEARTS_FROM[0]] = legacy_hearts(values.get(HEARTS_FROM[1], False))
+    if PIECES_FROM[0] not in values:
+        result[PIECES_FROM[0]] = legacy_pieces(result[PIECES_FROM[1]])
+    if SWORD_FROM[0] not in values:
+        result[SWORD_FROM[0]] = bool(result[SWORD_FROM[1]])
     if 'big_poe_first_count' not in values and type(result['big_poe_count']) is int:
         # Settings from before the 1st reward (01/12): keep it below the 2nd.
         result['big_poe_count'] = max(2, result['big_poe_count'])
@@ -502,7 +733,7 @@ def validate(values, supported_only=False):
             if type(value) is not bool:
                 raise ValueError(f'{name} must be a boolean.')
         elif option.kind == 'int':
-            if option.random and value == 'random':
+            if (option.random and value == 'random') or value in option.named:
                 pass
             elif type(value) is not int or not option.minimum <= value <= option.maximum:
                 raise ValueError(f'{name} must be an integer between {option.minimum} and {option.maximum}.')
@@ -511,7 +742,7 @@ def validate(values, supported_only=False):
         if supported_only and not option.supported(value):
             raise ValueError(f'{option.label} = {value!r}: {option.reason(value)}')
     if ('random' not in (result['big_poe_count'], result['big_poe_first_count'])
-            and result['big_poe_count'] <= result['big_poe_first_count']):
+            and big_poe_second(result) <= result['big_poe_first_count']):
         raise ValueError('Big Poes to bring back: the 2nd reward must ask for more Big Poes than the 1st.')
     if result['starting_age'] == 'adult':
         result['open_door_of_time'] = True   # the adult starts beyond the door: it stands open
@@ -536,8 +767,11 @@ PRESETS = {
         'shuffle_chests': True, 'shuffle_kokiri_sword': True, 'shuffle_remake_items': True,
         'shuffle_mapcompass': 'dungeon', 'shuffle_smallkeys': 'keysanity', 'key_rings': 'all', 'shuffle_bosskeys': 'keysanity',
         'shuffle_enemy_spawns': 'all',
-        'tokensanity': 'all', 'shopsanity': '4', 'shuffle_freestanding_items': 'all', 'shuffle_npc_gifts': True,
-        'shuffle_boss_rewards': True, 'shuffle_great_fairies': True, 'shuffle_quest_rewards': True,
+        'tokensanity': 'all', 'shopsanity': '4', 'shuffle_freestanding_items': 'all', 'shuffle_freestanding_hearts': True,
+        'shuffle_child_trade': 'shuffle', 'adult_trade': 'shuffle', 'shuffle_biggoron_sword': True,
+        'shuffle_npc_gifts': True,
+        'shuffle_boss_rewards': 'anywhere', 'shuffle_boss_hearts': True, 'shuffle_great_fairies': True,
+        'shuffle_quest_rewards': True,
         'shuffle_master_sword': True, 'shuffle_gerudo_card': True,
         'shuffle_song_items': 'everywhere', 'blue_fire_arrows': True,
         'shuffle_pots': 'all', 'shuffle_crates': 'all', 'shuffle_beehives': True, 'shuffle_bushes': True,
@@ -616,6 +850,8 @@ def from_ap_yaml(text):
             raw = raw if isinstance(raw, bool) else str(raw).lower() in ('true', 'on', '1')
         elif option.kind == 'int' and option.random and str(raw).lower() in ('random', 'randomized'):
             raw = 'random'
+        elif option.kind == 'int' and str(raw).lower() in option.named:
+            raw = str(raw).lower()
         elif option.kind == 'int':
             try:
                 raw = int(raw)
@@ -624,6 +860,8 @@ def from_ap_yaml(text):
                 continue
         elif key == 'logic_tricks':
             raw = 'none' if not raw else 'custom'
+        elif key in LEGACY_VALUES and (isinstance(raw, bool) or str(raw).lower() in ('true', 'false')):
+            raw = LEGACY_VALUES[key][raw if isinstance(raw, bool) else str(raw).lower() == 'true']
         elif isinstance(raw, bool):
             # YAML 1.1 reads ``off``/``on`` as booleans.
             raw = 'off' if raw is False else 'on'
@@ -641,7 +879,8 @@ def from_ap_yaml(text):
 REMAKE_ONLY = ('shuffle_chests', 'shuffle_remake_items',
                'shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages',
                'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees', 'shuffle_signs',
-               'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_quest_rewards',
+               'shuffle_boss_rewards', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'shuffle_great_fairies',
+               'shuffle_quest_rewards', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
                'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask',
                'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
                'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card',
@@ -654,7 +893,11 @@ STANDALONE_FORGING_OVERRIDES = {
     'shuffle_npc_gifts': False,
     'shuffle_great_fairies': False,
     'shuffle_quest_rewards': False,
-    'shuffle_boss_rewards': False,
+    'shuffle_boss_rewards': 'vanilla',
+    'shuffle_boss_hearts': False,
+    'shuffle_freestanding_hearts': False,
+    'adult_trade': 'vanilla',
+    'shuffle_biggoron_sword': False,
     'tokensanity': 'off',
     'shopsanity': 'off',
     'shuffle_scrubs': 'off',
@@ -695,7 +938,9 @@ AP_APP_SECTION = 'OoT Remake application'
 # ((option, value when checked, value when unchecked), …). Categories absent
 # here have no proven adapter and stay greyed in complete mode.
 CATEGORY_OPTIONS = {
-    'world_chests': (('shuffle_chests', True, False),),
+    # Boss heart containers and freestanding heart pieces go with the chests (on by default too).
+    'world_chests': (('shuffle_chests', True, False), ('shuffle_boss_hearts', True, False),
+                     ('shuffle_freestanding_hearts', True, False)),
     'pots': (('shuffle_pots', 'all', 'off'),),
     'bushes': (('shuffle_bushes', True, False),),
     'crates': (('shuffle_crates', 'all', 'off'),),
@@ -704,9 +949,10 @@ CATEGORY_OPTIONS = {
     'signs': (('shuffle_signs', True, False),),
     'beehives': (('shuffle_beehives', True, False),),
     'npc_gifts': (('shuffle_npc_gifts', True, False),),
+    'trades': (('shuffle_child_trade', 'shuffle', 'vanilla'), ('adult_trade', 'shuffle', 'vanilla')),
     'minigames': (('shuffle_npc_gifts', True, False),),
     'quest_rewards': (('shuffle_quest_rewards', True, False),),
-    'boss_rewards': (('shuffle_boss_rewards', True, False),),
+    'boss_rewards': (('shuffle_boss_rewards', 'anywhere', 'vanilla'),),
     'fairies': (('shuffle_great_fairies', True, False),),
     'skulltulas': (('tokensanity', 'all', 'off'),),
     'shops': (('shopsanity', '4', 'off'),),
@@ -729,12 +975,26 @@ def set_category(values, category, checked):
     return result
 
 
+BIG_POE_VANILLA_SECOND = 10
+
+
+def big_poe_second(options):
+    """The 2nd reward's count as a number: ``'vanilla'`` (the reward not shuffled) asks for 10."""
+    value = options.get('big_poe_count', BIG_POE_VANILLA_SECOND)
+    return BIG_POE_VANILLA_SECOND if value == 'vanilla' else value
+
+
+def big_poe_second_shuffled(options):
+    """False when the Poe collector's 2nd reward keeps its vanilla gold rupee (``'vanilla'``)."""
+    return options.get('big_poe_count', BIG_POE_VANILLA_SECOND) != 'vanilla'
+
+
 def big_poe_counts(options, seed_key):
     """``(1st reward, 2nd reward)``: the Big Poe counts of a seed, a ``'random'`` one drawn from
     ``seed_key`` (always the same for a seed). 1 <= 1st < 2nd <= 10."""
     import hashlib
     import random
-    first, second = options.get('big_poe_first_count', 5), options.get('big_poe_count', 10)
+    first, second = options.get('big_poe_first_count', 5), big_poe_second(options)
     if 'random' not in (first, second):
         return first, second
     rng = random.Random(hashlib.sha256((seed_key + '\0big-poes-v1').encode('utf-8')).digest())
@@ -746,10 +1006,72 @@ def big_poe_counts(options, seed_key):
     return first, rng.randint(first + 1, 10)
 
 
+# Counted goals of the bridge and of Ganon's Boss Key: mode -> (bridge option, key option, maximum).
+GOAL_COUNTS = {'stones': ('bridge_stones', 'ganon_bosskey_stones', 3),
+               'medallions': ('bridge_medallions', 'ganon_bosskey_medallions', 6),
+               'dungeons': ('bridge_rewards', 'ganon_bosskey_rewards', 9),
+               'tokens': ('bridge_tokens', 'ganon_bosskey_tokens', 100),
+               'hearts': ('bridge_hearts', 'ganon_bosskey_hearts', 20)}
+# Ganon's Boss Key modes giving the key on a counted goal (the others place it).
+GANON_KEY_GOALS = tuple(GOAL_COUNTS)
+# Ganon's Boss Key modes shuffling the key itself (a check holds it).
+GANON_KEY_PLACED = ('dungeon', 'overworld', 'any_dungeon', 'keysanity')
+
+
+def bridge_requirement(options, seed_key):
+    """``(mode, count)`` of the rainbow bridge, a ``'random'`` mode or count drawn from ``seed_key``
+    (always the same for a seed). ``count`` is None for the vanilla bridge."""
+    import hashlib
+    import random
+    mode = options.get('bridge', 'vanilla')
+    rng = random.Random(hashlib.sha256((seed_key + '\0bridge-v1').encode('utf-8')).digest())
+    if mode == 'random':
+        mode = rng.choice(sorted(GOAL_COUNTS))
+        return mode, rng.randint(1, GOAL_COUNTS[mode][2])
+    if mode not in GOAL_COUNTS:
+        return mode, None
+    name, _, top = GOAL_COUNTS[mode]
+    count = options.get(name, top)
+    return mode, (rng.randint(1, top) if count == 'random' else count)
+
+
+def drawn_bridge(options):
+    """The bridge of drawn options (:func:`with_drawn`): ``'vanilla'`` or ``(mode, count)``."""
+    mode = options.get('bridge', 'vanilla')
+    if mode in GOAL_COUNTS:
+        name, _, top = GOAL_COUNTS[mode]
+        return mode, options.get(name, top)
+    return mode
+
+
+def ganon_key_requirement(options):
+    """``(mode, count)`` giving Ganon's Boss Key, or None when the key is placed (vanilla included)."""
+    mode = options.get('shuffle_ganon_bosskey', 'vanilla')
+    if mode not in GANON_KEY_GOALS:
+        return None
+    _, name, top = GOAL_COUNTS[mode]
+    return mode, options.get(name, top)
+
+
+def with_drawn(options, seed_key):
+    """``options`` with the seed's drawn values (Big Poe counts, random bridge) in place of ``'random'``."""
+    first, second = big_poe_counts(options, seed_key)
+    # A vanilla 2nd reward stays 'vanilla' (not shuffled; full_randomizer reads it after this).
+    result = dict(options, big_poe_first_count=first,
+                  big_poe_count='vanilla' if options.get('big_poe_count') == 'vanilla' else second)
+    mode, count = bridge_requirement(options, seed_key)
+    result['bridge'] = mode
+    if count is not None:
+        result[GOAL_COUNTS[mode][0]] = count
+    for name, _, top in GOAL_COUNTS.values():   # random counts of the other modes: unused, the maximum
+        if result.get(name) == 'random':
+            result[name] = top
+    return result
+
+
 def with_big_poe_counts(options, seed_key):
     """``options`` with the seed's Big Poe counts in place of ``'random'``."""
-    first, second = big_poe_counts(options, seed_key)
-    return dict(options, big_poe_first_count=first, big_poe_count=second)
+    return with_drawn(options, seed_key)
 
 
 def ap_settings(options, open_forest):
@@ -763,6 +1085,17 @@ def ap_settings(options, open_forest):
                                                'logic_no_night_tokens_without_suns_song',
                                                'skip_child_zelda')}
     values['open_forest'] = 'closed_deku' if open_forest else 'closed'
+    # The rules count Big Poes: a 2nd reward left vanilla still asks for its 10.
+    values['big_poe_count'] = big_poe_second(options)
+    # Counted bridge / Ganon's Boss Key goals: absent at the maximum (the AP default), so the
+    # logic settings of the seeds made before them stay the same.
+    for names in GOAL_COUNTS.values():
+        for name in names[:2]:
+            if options.get(name, names[2]) != names[2]:
+                values[name] = options[name]
+    if options.get('adult_trade', 'vanilla') in ADULT_TRADE_SHUFFLED:
+        # A shuffled trade item never spoils (patching/trade_quest.py); absent when vanilla.
+        values['disable_trade_revert'] = True
     if options.get('medallion_locked_trials'):
         values['medallion_locked_trials'] = True   # absent when off: the logic settings stay as before
     # Which trials remain is drawn from the seed key (full_randomizer.required_trials), not here.

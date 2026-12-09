@@ -21,6 +21,7 @@ backups/
 chaos_reports/
 src/oot_rando/chaos_tester/libchaos_cuda_bundled.so
 *.spec.bak
+*.apworld
 
 # Local game data and dumps (never commit game assets)
 *.nup
