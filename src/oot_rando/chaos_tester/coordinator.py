@@ -176,6 +176,8 @@ class ChaosCoordinator:
         # Per-(option, value) telemetry
         self._opt_stats: dict[tuple[str, str], list[float]] = {}
         # [tested, hard_fail, precheck, multi_attempt, sum_spheres, sphere_n]
+        self._opt_archetypes: dict[tuple[str, str], set[int]] = {}
+        self._seen_archetypes: set[int] = set()
 
     @property
     def is_running(self) -> bool:
@@ -222,6 +224,57 @@ class ChaosCoordinator:
         )
         self._thread.start()
 
+    # Pure runtime/cosmetic QoL options that never alter solver logic or reachability.
+    _NON_LOGIC_TELEMETRY_OPTIONS: frozenset[str] = frozenset({
+        "auto_skip_cutscenes",
+        "fast_chests",
+        "keep_minor_when_full",
+        "no_escape_sequence",
+        "no_guard_stealth",
+        "no_epona_race",
+        "gossip_stall_hints",
+        "gossip_stall_minutes",
+        "gossip_stall_followup",
+        "gossip_stall_mask",
+        "economy_preset",
+    })
+
+    # Conditional child options only recorded when their parent option activates them.
+    _CONDITIONAL_OPTION_PARENTS: dict[str, tuple[str, Any]] = {
+        "bridge_stones": ("bridge", "stones"),
+        "bridge_medallions": ("bridge", "medallions"),
+        "bridge_rewards": ("bridge", "dungeons"),
+        "bridge_tokens": ("bridge", "tokens"),
+        "bridge_hearts": ("bridge", "hearts"),
+        "ganon_bosskey_stones": ("shuffle_ganon_bosskey", "stones"),
+        "ganon_bosskey_medallions": ("shuffle_ganon_bosskey", "medallions"),
+        "ganon_bosskey_rewards": ("shuffle_ganon_bosskey", "dungeons"),
+        "ganon_bosskey_tokens": ("shuffle_ganon_bosskey", "tokens"),
+        "ganon_bosskey_hearts": ("shuffle_ganon_bosskey", "hearts"),
+        "trials": ("ganon_trials", "set"),
+        "adult_trade_count": ("adult_trade", "reduced"),
+        "key_rings_list": ("key_rings", "choose"),
+        "door_of_time_requirement": ("open_door_of_time", False),
+        "forging_bag_upgrades": ("multi_piece_forging", True),
+        "forging_scales": ("multi_piece_forging", True),
+        "forging_core_items": ("multi_piece_forging", True),
+        "forging_fairy_spells": ("multi_piece_forging", True),
+        "forging_elemental_arrows": ("multi_piece_forging", True),
+        "forging_membership_card": ("multi_piece_forging", True),
+        "forging_cost_tier": ("multi_piece_forging", True),
+    }
+
+    @classmethod
+    def _is_option_active_for_telemetry(cls, name: str, opts: dict[str, Any]) -> bool:
+        if name in cls._NON_LOGIC_TELEMETRY_OPTIONS:
+            return False
+        cond = cls._CONDITIONAL_OPTION_PARENTS.get(name)
+        if cond is not None:
+            parent_key, expected_val = cond
+            if opts.get(parent_key) != expected_val:
+                return False
+        return True
+
     def _record_option_telemetry(self, opts: dict[str, Any], open_forest: bool, status: str, attempts: int, spheres: int) -> None:
         is_hard = 1.0 if status in ("solver_exhausted", "pool_mismatch", "invariant_violation", "exception") else 0.0
         is_pre = 1.0 if status == "precheck_overconstrained" else 0.0
@@ -229,6 +282,8 @@ class ChaosCoordinator:
 
         pairs = [("open_forest", str(bool(open_forest)))]
         for k, v in opts.items():
+            if not self._is_option_active_for_telemetry(k, opts):
+                continue
             if isinstance(v, dict):
                 val_str = f"{len(v)}_items" if v else "empty"
             elif isinstance(v, (list, tuple)):
@@ -236,6 +291,9 @@ class ChaosCoordinator:
             else:
                 val_str = str(v)
             pairs.append((k, val_str))
+
+        arch_fp = hash(frozenset(pairs))
+        self._seen_archetypes.add(arch_fp)
 
         for key in pairs:
             row = self._opt_stats.get(key)
@@ -249,6 +307,11 @@ class ChaosCoordinator:
             if spheres > 0:
                 row[4] += float(spheres)
                 row[5] += 1.0
+            arch_set = self._opt_archetypes.get(key)
+            if arch_set is None:
+                self._opt_archetypes[key] = {arch_fp}
+            elif len(arch_set) < 1000:
+                arch_set.add(arch_fp)
 
     def _ingest_seed_result_locked(self, res: dict[str, Any], count_seed: bool = True) -> None:
         if count_seed:
@@ -346,17 +409,26 @@ class ChaosCoordinator:
             med_sph = _hist_percentile(self._sphere_hist, 0.50)
             p90_sph = _hist_percentile(self._sphere_hist, 0.90)
 
+            min_archetypes = 3 if len(self._seen_archetypes) >= 3 else 1
             risk_rows = []
             for (opt_name, val_str), vals in self._opt_stats.items():
                 tested = int(vals[0])
                 if tested < 1:
                     continue
+                hard_fail = int(vals[1])
+                precheck = int(vals[2])
+                arch_count = len(self._opt_archetypes.get((opt_name, val_str), ()))
+                # Require >= 3 distinct archetypes for passing friction rows so single-archetype
+                # proxy values do not pollute the ranking, while always surfacing any hard/precheck failure.
+                if hard_fail == 0 and precheck == 0 and arch_count < min_archetypes:
+                    continue
                 risk_rows.append({
                     "option": opt_name,
                     "value": val_str,
                     "tested": tested,
-                    "hard_fail": int(vals[1]),
-                    "precheck": int(vals[2]),
+                    "archetypes": arch_count,
+                    "hard_fail": hard_fail,
+                    "precheck": precheck,
                     "retry_pct": round(100.0 * vals[3] / tested, 2),
                     "avg_spheres": round(vals[4] / vals[5], 1) if vals[5] > 0 else 0.0,
                     "risk_score": vals[1] * 1000.0 + (vals[3] / tested) * 50.0 + vals[2] * 2.0 + (vals[4] / max(1.0, vals[5])) * 0.1,

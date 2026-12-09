@@ -78,16 +78,16 @@ class SyntheticFillerRollUnitTests(unittest.TestCase):
         self.assertAlmostEqual(counts['Rupees (200)'] / rupees, 0.005, delta=0.003)
         self.assertAlmostEqual(counts['Rupees (5)'] / rupees, 0.845, delta=0.015)
 
-        # Step 3: 50% of 75% = 37.5% Recovery Heart
-        self.assertAlmostEqual(counts['Recovery Heart'] / non_nothing, 0.375, delta=0.008)
+        # Step 3: 32% of 75% = 24.0% Recovery Heart
+        self.assertAlmostEqual(counts['Recovery Heart'] / non_nothing, 0.24, delta=0.008)
 
-        # Step 4: 50% of 37.5% = 18.75% Magic Jar, split 50/50 Small vs Large (9.375% each)
-        self.assertAlmostEqual(counts[SMALL_MAGIC_JAR] / non_nothing, 0.09375, delta=0.006)
-        self.assertAlmostEqual(counts[LARGE_MAGIC_JAR] / non_nothing, 0.09375, delta=0.006)
+        # Step 4: 40% of 51% = 20.4% Magic Jar, split 50/50 Small vs Large (10.2% each)
+        self.assertAlmostEqual(counts[SMALL_MAGIC_JAR] / non_nothing, 0.102, delta=0.006)
+        self.assertAlmostEqual(counts[LARGE_MAGIC_JAR] / non_nothing, 0.102, delta=0.006)
 
-        # Step 5 (Child): equal 1/4 share across Child ammo (18.75% / 4 = 4.6875% each)
+        # Step 5 (Child): equal 1/4 share across Child ammo (30.6% / 4 = 7.65% each)
         for ammo in CHILD_AMMO:
-            self.assertAlmostEqual(counts[ammo] / non_nothing, 0.1875 / 4, delta=0.005, msg=ammo)
+            self.assertAlmostEqual(counts[ammo] / non_nothing, 0.306 / 4, delta=0.006, msg=ammo)
 
     def test_step_one_ice_trap_rate_and_short_circuit(self):
         rng = DetRandom(hashlib.sha256(b'dist-traps-on').digest())

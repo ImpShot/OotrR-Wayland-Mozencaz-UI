@@ -14,14 +14,15 @@ Decision chain per synthetic filler slot:
    - ``5.0%`` Purple Rupee (``Rupees (50)``),
    - ``10.0%`` Red Rupee (``Rupees (20)``),
    - ``84.5%`` Blue Rupee (``Rupees (5)``).
-3. Else ``50%`` (``1/2``) chance to roll ``Recovery Heart``.
-4. Else ``50%`` (``1/2``) chance to roll a Magic Jar, with ``50/50`` chance of
-   Small Magic Jar (``Remake: Small Magic Jar``) vs Large Magic Jar
-   (``Remake: Magic Jar``).
-5. Else equal chance across age-appropriate non-progression ammo replenishment
-   items for the check's collection age (Child: Bombs, Deku Nuts, Deku Seeds,
-   Deku Stick; Adult: Arrows, Bombs, Deku Nuts; Shared: Bombs, Deku Nuts; shop
-   shelves draw from shop-buyable ammo for that age).
+3. Else ``32%`` (``8/25``) conditional chance (``24.0%`` net) to roll
+   ``Recovery Heart``.
+4. Else ``40%`` (``2/5``) conditional chance (``20.4%`` net) to roll a Magic Jar,
+   with ``50/50`` chance of Small Magic Jar (``Remake: Small Magic Jar``) vs
+   Large Magic Jar (``Remake: Magic Jar``).
+5. Else (``30.6%`` net) equal chance across age-appropriate non-progression ammo
+   replenishment items for the check's collection age (Child: Bombs, Deku Nuts,
+   Deku Seeds, Deku Stick; Adult: Arrows, Bombs, Deku Nuts; Shared: Bombs,
+   Deku Nuts; shop shelves draw from shop-buyable ammo for that age).
 6. Final roll on non-trap outcomes: ``0.5%`` (``1/200``) chance that the final
    reward becomes ``Remake: Nothing``.
 """
@@ -199,13 +200,13 @@ def roll_synthetic_filler_item(
             item = 'Rupees (20)'
         else:
             item = 'Rupees (5)'
-    # Step 3: 50/50 chance of Recovery Heart.
-    elif rng.below(2) == 0:
+    # Step 3: 32% (8/25) conditional chance of Recovery Heart (24.0% net).
+    elif rng.below(25) < 8:
         item = 'Recovery Heart'
-    # Step 4: 50/50 chance of Magic Jar -> 50/50 Small vs Large Magic Jar.
-    elif rng.below(2) == 0:
+    # Step 4: 40% (2/5) conditional chance of Magic Jar (20.4% net) -> 50/50 Small vs Large.
+    elif rng.below(5) < 2:
         item = SMALL_MAGIC_JAR if rng.below(2) == 0 else LARGE_MAGIC_JAR
-    # Step 5: Equal chance across age-appropriate ammo replenishment items.
+    # Step 5: Remainder (30.6% net) -> equal chance across age-appropriate ammo replenishment items.
     else:
         if form == 'shop':
             choices = CHILD_SHOP_AMMO if age == 'child' else SHARED_SHOP_AMMO

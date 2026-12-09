@@ -206,6 +206,47 @@ class ChaosTesterSuite(unittest.TestCase):
         import oot_rando.chaos_tester.gui_qt as gui_mod
         self.assertTrue(callable(gui_mod.run_gui))
 
+    def test_option_friction_telemetry_filters_qol_inactive_and_low_archetype_noise(self):
+        coord = ChaosCoordinator()
+        # Feed 4 distinct passing archetypes:
+        # - shopsanity="all" appears in 3 distinct archetypes -> kept
+        # - bridge_tokens=73 appears only in 1 archetype with bridge="stones" (inactive) -> excluded
+        # - bridge_tokens=50 appears only in 1 archetype with bridge="tokens" (<3 archetypes, passing) -> excluded
+        # - gossip_stall_minutes=39 / auto_skip_cutscenes=True -> non-logic QoL -> excluded
+        # - forging_cost_tier="high" when multi_piece_forging=False -> inactive -> excluded
+        # - fill_hardness="hard" fails on 1 archetype -> ALWAYS surfaced despite <3 archetypes
+        samples = [
+            ({"shopsanity": "all", "bridge": "stones", "bridge_tokens": 73, "gossip_stall_minutes": 39,
+              "auto_skip_cutscenes": True, "multi_piece_forging": False, "forging_cost_tier": "high",
+              "fill_hardness": "easy"}, True, "passed", 2, 24),
+            ({"shopsanity": "all", "bridge": "medallions", "bridge_tokens": 73, "gossip_stall_minutes": 39,
+              "auto_skip_cutscenes": True, "multi_piece_forging": False, "forging_cost_tier": "high",
+              "fill_hardness": "medium"}, True, "passed", 1, 22),
+            ({"shopsanity": "all", "bridge": "tokens", "bridge_tokens": 50, "gossip_stall_minutes": 39,
+              "auto_skip_cutscenes": False, "multi_piece_forging": True, "forging_cost_tier": "normal",
+              "fill_hardness": "easy"}, False, "passed", 2, 28),
+            ({"shopsanity": "off", "bridge": "vanilla", "bridge_tokens": 73, "gossip_stall_minutes": 39,
+              "auto_skip_cutscenes": True, "multi_piece_forging": False, "forging_cost_tier": "high",
+              "fill_hardness": "hard"}, True, "solver_exhausted", 25, 0),
+        ]
+        for opts, of, status, att, sph in samples:
+            coord._record_option_telemetry(opts, of, status, att, sph)
+
+        snap = coord.get_snapshot()
+        rows = {(r["option"], r["value"]): r for r in snap["option_risk_top"]}
+        self.assertIn(("shopsanity", "all"), rows)
+        self.assertEqual(rows[("shopsanity", "all")]["archetypes"], 3)
+        self.assertIn(("fill_hardness", "hard"), rows)
+        self.assertEqual(rows[("fill_hardness", "hard")]["hard_fail"], 1)
+        # Non-logic QoL excluded
+        self.assertNotIn(("gossip_stall_minutes", "39"), rows)
+        self.assertNotIn(("auto_skip_cutscenes", "True"), rows)
+        # Inactive conditional options excluded
+        self.assertNotIn(("bridge_tokens", "73"), rows)
+        self.assertNotIn(("forging_cost_tier", "high"), rows)
+        # Passing single-archetype option filtered out (< 3 distinct archetypes)
+        self.assertNotIn(("bridge_tokens", "50"), rows)
+
 
 if __name__ == "__main__":
     unittest.main()
