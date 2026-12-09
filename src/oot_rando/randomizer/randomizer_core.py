@@ -120,7 +120,7 @@ CHECKS = [{'id': str(ident), 'region': 'Kokiri Forest',
 PRUDENT_POOL = [name for name in POOL if name.startswith('TBox_Rupee_')]
 SKIP_OPTIONS = ('skip_locked_cutscenes', 'skip_auto_dialogues', 'skip_chest_cutscenes')
 # Omitted from ``to_dict`` while False (earlier seeds keep their identity).
-OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present',)
+OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present', 'auto_skip_cutscenes')
 # Removed options (≤ 0.7): their patches are part of the broader skips.
 LEGACY_SKIPS = {'skip_intro': 'skip_locked_cutscenes'}
 # Removed without replacement: NPC dialogue skips crashed in game (turbo A instead).
@@ -142,6 +142,8 @@ class Settings:
     skip_auto_dialogues: bool = False
     # Big chests: lid animation, Link holds the item up, no chest performance.
     skip_chest_cutscenes: bool = False
+    # Automatically bypass gameplay timeline movies and forced story/Navi dialogues.
+    auto_skip_cutscenes: bool = False
     # Night-only gold skulltulas present day and night (the logic stays unchanged).
     skulltulas_always_present: bool = False
     custom_rupee_replacements: dict[str, list[str]] = field(default_factory=dict)
@@ -306,6 +308,7 @@ def settings_from_patch(patch, skulltulas_always_present=False):
     return Settings(seed=seed, randomize_chests=False, open_forest=bool(patch['open_forest']),
                     categories=dict.fromkeys(CATEGORIES, False), full=options,
                     archipelago=patch, skulltulas_always_present=bool(skulltulas_always_present),
+                    auto_skip_cutscenes=bool(options.get('auto_skip_cutscenes', False)),
                     **dict.fromkeys(SKIP_OPTIONS, True)).validate()
 
 
@@ -924,6 +927,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             report('Chests without cutscene…')
             extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
             extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(current_flow(SMALL_CHEST_FLOW))
+        auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        if auto_skip:
+            report('Auto-skipping cutscenes and story dialogues…')
+            from oot_rando.patching.auto_skip_cutscenes import auto_skip_files
+            all_flow_paths = [p for p in members if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')]
+            auto_flows, skips['auto_skip_cutscenes'] = auto_skip_files(
+                current_flow, all_flow_paths, decompress(read(EVENT_SETTINGS), d))
+            extra_raw.update(auto_flows)
         if settings.skip_locked_cutscenes:
             # Flow-driven cutscenes: native skip windows up to each
             # event, with idempotent state writes replayed when skipped. Analysed on
@@ -1146,7 +1157,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             headroom = max(0x40000, len(raw) // 8) if custom_model else 0x1000
             new_sizes[path] = max((len(raw) + headroom + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
-        if settings.skip_locked_cutscenes:
+        if settings.skip_locked_cutscenes or auto_skip:
             report('Skippable cutscenes…')
             cutscenes, skips['cutscenes'] = cutscene_files(read)
             files.update(cutscenes)

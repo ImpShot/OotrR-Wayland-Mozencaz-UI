@@ -476,6 +476,12 @@ def verify(nup_path, seed_dir):
     blue_arrows = bool((manifest['settings'].get('full') or {}).get('blue_fire_arrows', False))
     if bool(manifest.get('skips', {}).get('blue_fire_arrows')) != blue_arrows:
         raise ValueError('Blue-fire arrow patch differs from the settings.')
+    auto_skip_enabled = bool(
+        manifest['settings'].get('auto_skip_cutscenes', False)
+        or (manifest['settings'].get('full') or {}).get('auto_skip_cutscenes', False)
+    )
+    if bool(manifest.get('skips', {}).get('auto_skip_cutscenes')) != auto_skip_enabled:
+        raise ValueError('Auto-skip cutscenes patch differs from the settings.')
     for path, fix in blue_fire_arrows.resource_fixes():
         source = decompress(nup.read(nup.latest('romfs/' + path)), d)
         destination = seed_dir / 'romfs' / path
@@ -640,6 +646,7 @@ def verify(nup_path, seed_dir):
     if (((manifest.get('settings') or {}).get('full') or {}).get('free_scarecrow')
             and free_scarecrow.FLOW_PATH not in manifest['files']):
         raise ValueError('Free scarecrow flow missing.')
+    auto_skip_context = [None, None]
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
@@ -870,6 +877,22 @@ def verify(nup_path, seed_dir):
                     # Adult Trading "Shuffled": Anju trades whenever the cucco is in the pouch.
                     original = trade_quest.anju_any_order(original)[0]
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
+            if auto_skip_enabled:
+                from oot_rando.patching import auto_skip_cutscenes
+                if auto_skip_context[0] is None:
+                    ev_set_raw = decompress(nup.read(members[EVENT_SETTINGS_PATH]), d)
+                    auto_skip_context[0] = frozenset(auto_skip_cutscenes.timeline_cutscene_ids(ev_set_raw))
+                    auto_skip_context[1] = auto_skip_cutscenes.mixed_quest_entry_map(ev_set_raw)
+                fname = auto_skip_cutscenes.flow_name_from_path(path)
+                if fname:
+                    original, auto_rep = auto_skip_cutscenes.patch_flow(
+                        fname, original, auto_skip_context[0], auto_skip_context[1]
+                    )
+                    expected_auto_rep = (skips.get('auto_skip_cutscenes') or {}).get(fname)
+                    if auto_rep != expected_auto_rep:
+                        raise ValueError('Unexpected auto-skip cutscene flow: ' + path)
+                    if auto_rep is not None:
+                        report['auto_skip_flows'] = report.get('auto_skip_flows', 0) + 1
             if path in trial_flows:
                 original = ganon_trials.add_entries(original, trial_flows[path])
             if path in chest_flows:

@@ -52,7 +52,8 @@ GAME_OPTIONS = [('randomize_chests', 'Randomize the four Kokiri chests (child an
                 ('skulltulas_always_present', 'Night-only gold skulltulas present day and night')]
 SKIP_OPTIONS = [('skip_locked_cutscenes', 'Skippable cutscenes: intro, title screen demo and end credits'),
                 ('skip_auto_dialogues', 'Automatic dialogues skippable with + (minigames, Navi: 12 sequences)'),
-                ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained')]
+                ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained'),
+                ('auto_skip_cutscenes', 'Auto-skip all cutscenes and story dialogues (zero mashing)')]
 OPTIONS = GAME_OPTIONS + SKIP_OPTIONS
 ARCHIVE = data_dir() / 'seeds-uninstalled'
 TRACKER_KINDS = {
@@ -317,7 +318,7 @@ SETTING_GROUPS = (
     ('Minigames', '', ['big_poe_first_count', 'big_poe_count', 'chicken_count']),
 )
 # Kept in settings files (older seeds, AP YAML), but never shown.
-HIDDEN_OPTIONS = ('progressive_order', 'progressive_strict', 'fast_chests')
+HIDDEN_OPTIONS = ('progressive_order', 'progressive_strict', 'fast_chests', 'auto_skip_cutscenes')
 GAME_OPTION_COPY = {'open_forest': 'Open the way from Kokiri Forest to Hyrule Field',
                     'economy': 'Economy replacement preset',
                     'economy_preset': 'Economy replacement preset',
@@ -442,6 +443,7 @@ class Application(PartiesPage):
         self.options = {name: tk.BooleanVar(value=True) for name, _ in OPTIONS}
         self.options['randomize_chests'].set(False)
         self.options['skulltulas_always_present'].set(False)
+        self.options['auto_skip_cutscenes'].set(False)
         self.pool = {name: tk.BooleanVar(value=name.startswith('TBox_Rupee_')) for name in POOL}
         self.categories = {name: tk.BooleanVar(value=False) for name in CATEGORIES}
         self.excluded = {check['id']: tk.BooleanVar(value=False) for check in CHECKS}
@@ -1544,7 +1546,7 @@ class Application(PartiesPage):
         base = rando_options.validate(rando_options.preset(self.base_preset))
         counts = {}
         for name, record in self.setting_rows.items():
-            if name not in base or name == 'fast_chests':
+            if name not in base or name in ('fast_chests', 'auto_skip_cutscenes'):
                 continue
             try:
                 changed = self.full_value(rando_options.BY_NAME[name]) != base[name]
@@ -1578,7 +1580,8 @@ class Application(PartiesPage):
             return
         current = next((key for key in self.preset_cards
                         if dict(rando_options.validate(rando_options.preset(key)),
-                                fast_chests=values['fast_chests']) == values), None)
+                                fast_chests=values['fast_chests'],
+                                auto_skip_cutscenes=values['auto_skip_cutscenes']) == values), None)
         self.current_preset = current
         if current:
             self.base_preset = current
@@ -2518,6 +2521,8 @@ class Application(PartiesPage):
                   if option.name in self.full_vars}
         if 'fast_chests' in values:
             values['fast_chests'] = self.options['skip_chest_cutscenes'].get()
+        if 'auto_skip_cutscenes' in values:
+            values['auto_skip_cutscenes'] = self.options['auto_skip_cutscenes'].get()
         return values
 
     def apply_full(self, values, enable=None):
@@ -2552,6 +2557,8 @@ class Application(PartiesPage):
                 supported = {k: (v if rando_options.BY_NAME[k].supported(v) else rando_options.BY_NAME[k].default)
                              for k, v in values.items()}
                 self.options['skip_chest_cutscenes'].set(supported['fast_chests'])
+                if 'auto_skip_cutscenes' in supported:
+                    self.options['auto_skip_cutscenes'].set(supported['auto_skip_cutscenes'])
                 self.apply_full(supported, enable=True)
                 if ignored:
                     self.show_notice('info', 'YAML imported. Some values were ignored or replaced by the supported value',
@@ -2674,6 +2681,8 @@ class Application(PartiesPage):
         # The old complete-mode alias and the general setting share one control.
         self.options['skip_chest_cutscenes'].set(
             settings.skip_chest_cutscenes or bool((settings.full or {}).get('fast_chests')))
+        self.options['auto_skip_cutscenes'].set(
+            settings.auto_skip_cutscenes or bool((settings.full or {}).get('auto_skip_cutscenes')))
         for name, variable in self.pool.items():
             variable.set(name in settings.pool and name.startswith('TBox_Rupee_'))
         for name, variable in self.excluded.items():

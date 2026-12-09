@@ -449,6 +449,10 @@ OPTIONS = [
            'the check is done once you collect it, even if the reward is wasted; a reward you leave on the '
            'ground comes back with the source. The tracker can check saved ones off anyway.',
            kind='bool'),
+    Option('auto_skip_cutscenes', 'Quality of life', 'Auto-skip all cutscenes and story dialogues', ((False, OK), (True, OK)), False,
+           'Automatically bypasses gameplay timeline movies and forced story/Navi dialogue sequences without pressing + or mashing A. '
+           'Keeps all item grants, quest flags, shops, minigames, signs, gossip stones, and ending credits intact.',
+           kind='bool'),
     Option('free_scarecrow', 'Quality of life', 'Free Scarecrows', ((False, OK), (True, OK)), False,
            'No need to learn Scarecrow\'s Song: taking the ocarina out where a scarecrow can appear '
            'calls him there (once he stands there, the ocarina plays as usual). Logic: every scarecrow '
@@ -498,7 +502,7 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'bridge_stones': 3, 'bridge_medallions': 6, 'bridge_rewards': 9, 'bridge_tokens': 100,
               'bridge_hearts': 20, 'ganon_bosskey_stones': 3, 'ganon_bosskey_medallions': 6,
               'ganon_bosskey_rewards': 9, 'ganon_bosskey_tokens': 100, 'ganon_bosskey_hearts': 20,
-              'adult_trade': 'vanilla', 'adult_trade_count': 1}
+              'adult_trade': 'vanilla', 'adult_trade_count': 1, 'auto_skip_cutscenes': False}
 
 
 # Options that were on/off switches before: their old values still mean these choices (settings,
