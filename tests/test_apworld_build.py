@@ -42,6 +42,8 @@ class ApworldBuildTest(unittest.TestCase):
     def test_manifest_matches(self):
         stored = json.loads(self.archive.read(f'{apworld_build.PACKAGE}/archipelago.json'))
         self.assertEqual(stored, apworld_build.manifest())
+        # Release 0.6.8 uses container version 7; 8 falls back to legacy loading.
+        self.assertEqual((stored['version'], stored['compatible_version']), (7, 7))
 
     def test_catalog_matches_input(self):
         stored = json.loads(self.archive.read(f'{apworld_build.PACKAGE}/catalog.json'))

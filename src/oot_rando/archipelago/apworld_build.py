@@ -19,7 +19,7 @@ from oot_rando.patching.randomize_kokiri import BUILD
 from oot_rando.patching.randomize_kokiri import check_supported_game
 
 PACKAGE = 'oot_remake'
-WORLD_VERSION = '0.1.0'
+WORLD_VERSION = '0.1.1'
 MINIMUM_AP_VERSION = '0.6.2'
 # Modules needed by the preparation and the bridge: pure Python, no zstd/evfl.
 VENDORED = ('__init__.py', 'paths.py',
@@ -41,7 +41,7 @@ DOCS = ('archipelago/docs/setup_en.md', 'archipelago/docs/en_OoT Remake.md')
 
 
 def scan_game(nup_path, progress=None):
-    """(game build, groups, enemies, extra) of a supported NUP, read-only."""
+    """(game build, groups, enemies, extra, npcs) of a supported NUP, read-only."""
     nup = Nup(nup_path)
     try:
         return _scan(nup, progress)
@@ -51,8 +51,13 @@ def scan_game(nup_path, progress=None):
 
 def _scan(nup, progress):
     check_supported_game(nup)
-    _, groups, enemies, extra = scan_world(nup, dictionaries(nup), effective_members(nup), progress)
-    return BUILD, groups, enemies, extra
+    from oot_rando.randomizer.randomizer_core import scan_seed_npcs
+
+    dictionaries_ = dictionaries(nup)
+    members = effective_members(nup)
+    maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, progress)
+    npcs = scan_seed_npcs(maps, {'shuffle_npc_souls': 'all'}, {}, lambda path: nup.read(members[path]), dictionaries_)
+    return BUILD, groups, enemies, extra, npcs
 
 
 def vendored_files():
@@ -78,7 +83,7 @@ def doc_files():
 
 def manifest():
     return {'game': 'OoT Remake', 'world_version': WORLD_VERSION, 'minimum_ap_version': MINIMUM_AP_VERSION,
-            'authors': ['OoT Randomizer'], 'version': 8, 'compatible_version': 8}
+            'authors': ['OoT Randomizer'], 'version': 7, 'compatible_version': 7}
 
 
 def write_apworld(catalog, output):
@@ -103,7 +108,7 @@ def build_apworld(nup_path, output, progress=None):
     from oot_rando.archipelago.bridge import build_catalog
     report = progress or (lambda message: None)
     report('Reading the game…')
-    build, groups, enemies, extra = scan_game(nup_path, report)
-    catalog = build_catalog(World(), groups, enemies, extra, build, report)
+    build, groups, enemies, extra, npcs = scan_game(nup_path, report)
+    catalog = build_catalog(World(), groups, enemies, extra, build, report, npcs=npcs)
     report(f'{len(catalog["locations"])} locations, {len(catalog["items"])} items.')
     return write_apworld(catalog, output)

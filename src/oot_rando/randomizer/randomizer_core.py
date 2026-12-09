@@ -1411,8 +1411,12 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
-        if (patch['game_build'] != BUILD or patch['world'] != data.fingerprint()
-                or patch['scan'] != bridge.scan_fingerprint(groups, enemies, extra)):
+        needs_npcs = settings.full.get('shuffle_npc_souls', 'off') != 'off'
+        scan = bridge.scan_fingerprint(groups, enemies, extra, npcs if needs_npcs else None)
+        if needs_npcs and patch['scan'] == bridge.scan_fingerprint(groups, enemies, extra):
+            raise ValueError('This Archipelago patch predates the native NPC soul catalog: '
+                             'rebuild the apworld and generate again.')
+        if patch['game_build'] != BUILD or patch['world'] != data.fingerprint() or patch['scan'] != scan:
             raise ValueError('This Archipelago patch was generated with an apworld built from another game '
                              'or another version of the application: rebuild the apworld and generate again.')
         report('Applying the Archipelago placements…')

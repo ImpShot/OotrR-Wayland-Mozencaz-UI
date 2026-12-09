@@ -126,6 +126,58 @@ class GoalOptions(unittest.TestCase):
         self.assertIsNone(rando_options.ganon_key_requirement(rando_options.validate(
             {'shuffle_ganon_bosskey': 'overworld'})))
 
+    def test_token_goals_stop_at_the_native_remake_maximum(self):
+        from oot_rando.archipelago import bridge
+
+        specs = {spec['name']: spec for spec in bridge.ap_option_specs()}
+        for count, mode in rando_options.TOKEN_GOAL_MODES.items():
+            with self.subTest(count=count):
+                top = rando_options.MAX_GOAL_TOKENS
+                self.assertEqual(top, 98)
+                self.assertEqual(specs[count]['default'], top)
+                self.assertIn(top, specs[count]['values'])
+                self.assertNotIn(top + 1, specs[count]['values'])
+                self.assertNotIn(100, specs[count]['values'])
+                for legacy in (99, 100):
+                    saved = rando_options.validate({count: legacy})
+                    self.assertEqual(saved[count], top)
+                    self.assertNotIn(count, rando_options.recorded(saved))
+                    with self.assertRaisesRegex(ValueError, 'choose at most 98'):
+                        rando_options.validate({mode: 'tokens', count: legacy}, supported_only=True)
+                active = rando_options.validate({mode: 'tokens'}, supported_only=True)
+                self.assertEqual(rando_options.recorded(active)[count], top)
+                self.assertEqual(rando_options.ap_settings(active, True)[count], top)
+
+    def test_import_of_legacy_yaml_reports_only_an_active_unreachable_goal(self):
+        old = "game: OoT Remake\nOoT Remake:\n  bridge_tokens: '100'\n  ganon_bosskey_tokens: '99'\n"
+        values, ignored = rando_options.from_ap_yaml(old)
+        self.assertFalse(ignored)
+        self.assertEqual(values['bridge_tokens'], 98)
+        self.assertEqual(values['ganon_bosskey_tokens'], 98)
+        values, ignored = rando_options.from_ap_yaml(old + "  bridge: {tokens: 1}\n")
+        self.assertEqual(values['bridge'], 'tokens')
+        self.assertEqual(values['bridge_tokens'], 98)
+        self.assertEqual(len(ignored), 1)
+        self.assertIn('bridge_tokens: 100 is not reachable', ignored[0])
+
+    def test_archipelago_ice_arrows_reach_the_blue_fire_logic(self):
+        from oot_rando.archipelago.bridge import full_options
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+
+        data = World()
+        inventory = {'Bow': 1, 'Ice Arrows': 1, 'Magic Meter': 1}
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                options, open_forest = full_options({'blue_fire_arrows': enabled})
+                settings = rando_options.ap_settings(options, open_forest)
+                self.assertEqual('blue_fire_arrows' in settings, enabled)
+                logic = Logic(data, settings)
+                state = logic.new_state(inventory)
+                blue_fire = logic.compile('Blue_Fire')
+                self.assertEqual(bool(blue_fire(state, state.counts, 'adult')), enabled)
+                self.assertFalse(blue_fire(state, state.counts, 'child'))
+
     def test_logic_gates_the_castle_and_the_key(self):
         from oot_rando.logic.rules import MEDALLIONS, STONES, Logic
         from oot_rando.logic.world import World
@@ -253,6 +305,24 @@ class Planning(unittest.TestCase):
                                         seed_key=seed)
         self.assertTrue(replay['beatable'])
         return result
+
+    def test_all_native_tokens_open_both_goals_with_and_without_tokensanity(self):
+        from oot_rando.archipelago.bridge import full_options
+        from oot_rando.randomizer.full_randomizer import prepare
+
+        for tokensanity, pool_count in (('off', 0), ('all', 98)):
+            with self.subTest(tokensanity=tokensanity):
+                options, open_forest = full_options(dict(bridge='tokens', shuffle_ganon_bosskey='tokens',
+                                                         tokensanity=tokensanity))
+                run = prepare(self.data, options, self.groups, self.enemies, 'ap-token-goals',
+                              open_forest, extra=self.extra)
+                pool = Counter(run.pool)
+                self.assertEqual(pool['Gold Skulltula Token'], pool_count)
+                state, collected, _ = run.sweep({}, pool)
+                self.assertEqual(state.counts['Gold Skulltula Token'], 98)
+                self.assertNotIn('DMC GS Crate', collected)
+                self.assertNotIn('DMC GS Bean Patch', collected)
+                self.assertTrue(state.has('Triforce'))
 
     def test_key_given_on_its_goal_leaves_the_pool(self):
         result = self.plan('goal-1', bridge='tokens', bridge_tokens=20, tokensanity='all',
