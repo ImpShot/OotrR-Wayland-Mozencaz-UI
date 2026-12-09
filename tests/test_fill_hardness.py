@@ -145,6 +145,38 @@ class WithGame(unittest.TestCase):
                 self.assertTrue(result['placements'])
                 self.assertLessEqual(result['attempts'], 5)
 
+    def test_shopsanity_forging_souls_deep_pacing_solves_cleanly(self):
+        """Regression (arch-00083 shape): shopsanity='all' + forging + enemy souls + deep pacing."""
+        from oot_rando.logic.world import World
+        base = dict(
+            rando_options.defaults(),
+            shopsanity='all',
+            multi_piece_forging=True,
+            forging_cost_tier='low',
+            shuffle_enemy_spawns='all',
+            seed_pacing='deep',
+            adult_trade='reduced',
+            adult_trade_count=6,
+            bridge='dungeons',
+            shuffle_smallkeys='dungeon',
+            shuffle_bosskeys='keysanity',
+            shuffle_boss_rewards='anywhere',
+            shuffle_song_items='any',
+            shuffle_signs=True,
+            key_rings='all',
+            item_pool_value='plentiful',
+            fake_item_traps='some',
+        )
+        for level in ('easy', 'medium'):
+            with self.subTest(level=level):
+                _, groups, enemies, extra = copy.deepcopy(self.scan)
+                result = full_randomizer.plan(
+                    World(), dict(base, fill_hardness=level), groups, enemies,
+                    'chaos-2026-arch-00083-gpu-155812', extra=extra,
+                )
+                self.assertTrue(result['placements'])
+                self.assertLessEqual(result['attempts'], 5)
+
 
 if __name__ == '__main__':
     unittest.main()

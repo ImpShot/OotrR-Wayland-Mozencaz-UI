@@ -42,12 +42,12 @@ class DropTuningConfig:
     rupee_gold_200_pct: float = 0.5
     rupee_purple_50_pct: float = 5.0
     rupee_red_20_pct: float = 10.0
-    # Step 3: Conditional chance of Recovery Heart after Step 2 miss (default 50.0% -> 37.5% net)
-    step3_heart_cond_pct: float = 50.0
-    # Step 4: Conditional chance of Magic Jar after Step 3 miss (default 50.0% -> 18.75% net)
-    step4_magic_cond_pct: float = 50.0
+    # Step 3: Conditional chance of Recovery Heart after Step 2 miss (default 32.0% -> 24.0% net)
+    step3_heart_cond_pct: float = 32.0
+    # Step 4: Conditional chance of Magic Jar after Step 3 miss (default 40.0% -> 20.4% net)
+    step4_magic_cond_pct: float = 40.0
     magic_large_share_pct: float = 50.0
-    # Step 5 receives (100% - step4_magic_cond_pct) -> Age-appropriate Ammo (default 18.75% net)
+    # Step 5 receives (100% - step4_magic_cond_pct) -> Age-appropriate Ammo (default 30.6% net)
     # Step 6: Final override roll turning non-trap outcome into Remake: Nothing (default 0.5% = 1/200)
     step6_nothing_pct: float = 0.5
     # Forging rupee upgrade weights (20r : 50r : 200r when multi_piece_forging=True, default 11:7:2)
@@ -86,16 +86,16 @@ DROP_PRESETS: dict[str, tuple[str, DropTuningConfig]] = {
         DropTuningConfig(enabled=False),
     ),
     "ammo_rich_combat": (
-        "Ammo-Rich Combat (Less Heart Spam, +70% More Ammo)",
+        "Ammo-Rich Combat (Low Hearts, +66% More Ammo)",
         DropTuningConfig(
             enabled=True,
             step1_trap_pct=5.0,
-            step2_rupee_pct=25.0,
+            step2_rupee_pct=20.0,
             rupee_gold_200_pct=0.8,
             rupee_purple_50_pct=6.2,
             rupee_red_20_pct=15.0,
-            step3_heart_cond_pct=30.0,   # 22.5% net hearts instead of 37.5%
-            step4_magic_cond_pct=38.0,   # ~20.0% net magic, leaving ~32.5% net ammo!
+            step3_heart_cond_pct=15.0,   # 12.0% net hearts instead of 24.0%
+            step4_magic_cond_pct=25.0,   # 17.0% net magic, leaving 51.0% net ammo!
             magic_large_share_pct=55.0,
             step6_nothing_pct=0.5,
         ),
