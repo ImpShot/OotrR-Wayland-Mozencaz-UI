@@ -32,6 +32,25 @@ class NpcLanguagePlanTest(unittest.TestCase):
             PREFIX + 'Npc_Kokiri_Saria_Child' + SUFFIX: {'Talk', 'StoryComplete_NearActorsTalk'},
         })
 
+    def test_solver_cannot_place_a_language_behind_its_own_dialogue(self):
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+
+        plan = npc.plan_languages('four')
+        logic = Logic(World(), extra_exit_requirements=plan['exit_requirements'],
+                      extra_location_requirements=plan['location_requirements'])
+        state = logic.new_state({'Ocarina': 1, 'Eponas Song': 1, 'Gerudo Membership Card': 1})
+        state.tod['adult'] = True
+        checks = [
+            (dict(logic.regions['Lon Lon Ranch']['events'])['Epona'], 'Hylian'),
+            (dict(logic.regions['Gerudo Fortress']['events'])['GF Gate Open'], 'Gerudo'),
+            (dict(logic.regions['Gerudo Fortress']['exits'])['Gerudo Training Ground Lobby'], 'Gerudo'),
+        ]
+        for rule, tribe in checks:
+            with self.subTest(tribe=tribe, rule=rule):
+                self.assertFalse(rule(state, state.counts, 'adult'))
+                self.assertTrue(rule(state, {**state.counts, soul_item('Lang:' + tribe): 1}, 'adult'))
+
 
 @unittest.skipUnless(os.environ.get('OOT_NUP'), 'OOT_NUP absent')
 class NpcLanguageNupTest(unittest.TestCase):
@@ -88,6 +107,9 @@ class NpcLanguageNupTest(unittest.TestCase):
         for name, talks in {
             'Npc_Hylia_002_Adult': {'Talk', 'NearActorsTalk', 'SageOfForest_IsAfter_Step03_Exp_NearActorsTalk'},
             'Npc_Hylia_024': {'Talk', 'Completed_Talk'},  # Subflow-only, no speaker in original.
+            'Npc_SkullChild_001': {'Talk'},  # Hylian despite not having the tribe prefix.
+            'MiniGame_Fishing': {'Step01_Adult_Talk', 'Step01_Child_Talk'},
+            'MiniGame_HitTarget': {'Ready_Npc_Hylia_019_Shop_Child_Talk'},
             'Npc_Goron_002_Child': {'StoneOfFire_IsCompleted_Talk'},
             'Npc_Kokiri_Saria_Child': {'Talk', 'Meet_DekuTree_IsAfter_Step01_Exp_Talk'},
             'Npc_Gerudo_001': {'Talk_Meeting'},
@@ -96,6 +118,8 @@ class NpcLanguageNupTest(unittest.TestCase):
             self.assertLessEqual(talks, entries[PREFIX + name + SUFFIX])
         dampe_variant = PREFIX + 'Npc_Hylia_Dampe_001.110' + SUFFIX
         self.assertIn(dampe_variant, output)
+        self.assertNotIn('Talk_TakeOffHat', entries[PREFIX + 'MiniGame_Fishing' + SUFFIX])
+        self.assertNotIn('MiniGame_HitTarget_GiveupTalk', entries[PREFIX + 'MiniGame_HitTarget' + SUFFIX])
         self.assertNotIn(PREFIX + 'Npc_Kokiri_Mido_Child' + SUFFIX, output)
         saria = PREFIX + 'Npc_Kokiri_Saria_Child' + SUFFIX
         self.assertNotIn('KokiriForest_StopInFrontOfLinkHouse', entries[saria])

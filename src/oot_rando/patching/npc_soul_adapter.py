@@ -91,11 +91,11 @@ TRIBE_FOLK = {
 FOLK_IDS = frozenset(TRIBE_FOLK.values())
 
 TRIBE_FLOW_PREFIX = {
-    'Hylian': 'Npc_Hylia_',
-    'Gerudo': 'Npc_Gerudo_',
-    'Zora': 'Npc_Zora_',
-    'Goron': 'Npc_Goron_',
-    'Kokiri': 'Npc_Kokiri_',
+    'Hylian': ('Npc_Hylia_', 'Npc_SkullDad', 'Npc_SkullChild_'),
+    'Gerudo': ('Npc_Gerudo_',),
+    'Zora': ('Npc_Zora_',),
+    'Goron': ('Npc_Goron_',),
+    'Kokiri': ('Npc_Kokiri_',),
 }
 
 # Only ordinary player-initiated conversations. Forced interruptions, proximity
@@ -105,6 +105,18 @@ TALK_COMPONENTS = frozenset((
     'NPCTalk', 'NPCTalkNoPause', 'NPCGatherTalkNoPause', 'NPCChaseTalkNoPause',
     'NPCTalkForDiggingHoleTour', 'ObstacleHideEvent',
 ))
+
+# The two Hylian minigame hosts also have interactions registered under the
+# minigame's flow rather than the NPC's own. Do not gate exits and give-up paths.
+HYLIAN_MINIGAME_TALKS = {
+    'MiniGame_Fishing': frozenset(('Step01_Child_Talk', 'Step01_Adult_Talk', 'Ready_Child_Talk', 'Ready_Adult_Talk')),
+    'MiniGame_HitTarget': frozenset(('Ready_Npc_Hylia_019_Shop_Child_Talk', 'Ready_Child_Talk', 'Ready_Adult_Talk')),
+}
+
+# Native Npc_Gerudo_006 opens the Wasteland gate; Npc_Gerudo_004 opens GTG.
+# Ingo starts the ranch race. Model these before placing their languages.
+LANGUAGE_EVENT_GATES = {'GF Gate Open': 'Gerudo', 'Epona': 'Hylian', 'Links Cow': 'Hylian'}
+LANGUAGE_EXIT_GATES = {('Gerudo Fortress', 'Gerudo Training Ground Lobby'): 'Gerudo'}
 
 # AP location -> (npc_family_id, language_tribe_or_None, map_folder)
 NPC_LOCATION_GATES = {
@@ -303,12 +315,16 @@ def plan_languages(mode):
     for loc, (_npc_id, tribe, _folder) in NPC_LOCATION_GATES.items():
         if tribe in tribe_set:
             loc_req.setdefault(loc, set()).add(soul_item('Lang:' + tribe))
+    for event, tribe in LANGUAGE_EVENT_GATES.items():
+        if tribe in tribe_set:
+            loc_req.setdefault(event, set()).add(soul_item('Lang:' + tribe))
     return {
         'mode': mode,
         'tribes': list(tribes),
         'items': items,
         'location_requirements': {k: sorted(v) for k, v in sorted(loc_req.items())},
-        'exit_requirements': {},
+        'exit_requirements': {edge: {soul_item('Lang:' + tribe)}
+                              for edge, tribe in LANGUAGE_EXIT_GATES.items() if tribe in tribe_set},
     }
 
 
@@ -335,14 +351,16 @@ def patch_language_messages(raw_archive, language, tribes):
 
 
 def flow_tribe_of(member_path):
-    """Return the language tribe of an ``Event/EventFlow/Npc_*.bfevfl.zs`` member, or ``None``."""
-    if not member_path.startswith('Event/EventFlow/Npc_') or not member_path.endswith('.bfevfl.zs'):
+    """Return the tribe for a flow with registered language-sensitive entries."""
+    if not member_path.startswith('Event/EventFlow/') or not member_path.endswith('.bfevfl.zs'):
         return None
     stem = member_path.split('/')[-1].split('.')[0]
+    if stem in HYLIAN_MINIGAME_TALKS:
+        return 'Hylian'
     if any(stem.startswith(p) for p in NPC_EXCLUDED_PREFIXES):
         return None
-    for tribe, prefix in TRIBE_FLOW_PREFIX.items():
-        if stem.startswith(prefix):
+    for tribe, prefixes in TRIBE_FLOW_PREFIX.items():
+        if stem.startswith(prefixes):
             return tribe
     return None
 
@@ -356,11 +374,17 @@ def language_talk_entries(event_settings):
             continue
         path = 'Event/EventFlow/' + flow.removesuffix('.evfc') + '.bfevfl.zs'
         tribe = flow_tribe_of(path)
-        if not tribe or not row.get('__RowId', '').startswith(TRIBE_FLOW_PREFIX[tribe]):
+        if not tribe:
             continue
         component = (row.get('EventSettingComponentList') or '').rsplit('/', 1)[-1].split('.', 1)[0]
         entry = row.get('EntryPointName')
-        if component in TALK_COMPONENTS and entry and not entry.startswith('CheckRestrictedDoor'):
+        if component not in TALK_COMPONENTS or not entry:
+            continue
+        extras = HYLIAN_MINIGAME_TALKS.get(flow.removesuffix('.evfc'))
+        if extras is not None:
+            if entry in extras:
+                entries[path].add(entry)
+        elif row.get('__RowId', '').startswith(TRIBE_FLOW_PREFIX[tribe]) and not entry.startswith('CheckRestrictedDoor'):
             entries[path].add(entry)
     return entries
 
