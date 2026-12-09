@@ -29,6 +29,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 oot_rando = ["logic/world/*.json", "logic/world/*.txt", "logic/world/regions/*.json",
+             "game/label_overrides.json",
+             "archipelago/*.py.in", "archipelago/docs/*.md",
              "patching/title_badge.rgba.zlib", "patching/source_textures/*.zstd",
              "patching/song_textures/*.zstd", "patching/key_assets/*.zstd",
              "patching/soul_assets/*.zstd",

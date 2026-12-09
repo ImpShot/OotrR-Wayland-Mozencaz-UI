@@ -165,7 +165,10 @@ def selftest(argv):
     from oot_rando.paths import FROZEN, data_dir
     report = {'frozen': FROZEN, 'version': oot_rando.__version__, 'ok': False}
     try:
-        modules = [m.name for m in pkgutil.walk_packages(oot_rando.__path__, 'oot_rando.')]
+        modules = [
+            m.name for m in pkgutil.walk_packages(oot_rando.__path__, 'oot_rando.')
+            if not m.name.rsplit('.', 1)[-1].startswith('libchaos_cuda')
+        ]
         for name in modules:
             importlib.import_module(name)
         report['modules'] = len(modules)

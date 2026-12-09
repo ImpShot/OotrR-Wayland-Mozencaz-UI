@@ -46,7 +46,7 @@ FILLER_PRIORITY = ('Rupee (1)', 'Rupees (5)', NOTHING_ITEM, 'Deku Nuts (5)', 'De
                    'Arrows (5)', 'Bombs (5)', SMALL_MAGIC_JAR, 'Rupees (20)', 'Arrows (10)',
                    'Deku Seeds (30)', 'Bombchus (5)', 'Arrows (30)', 'Remake: Scrub Seed',
                    'Rupees (50)', LARGE_MAGIC_JAR, 'Rupees (200)')
-MAX_ATTEMPTS = int(__import__("os").environ.get("OOT_MAX_ATTEMPTS", "25"))
+MAX_ATTEMPTS = int(__import__("os").environ.get("OOT_MAX_ATTEMPTS", "300"))
 # A crate deep under water (``underwater.mark_deep``): adult Link walks to it with
 # the Iron Boots and breaks it with the Hookshot (AP's "LH GS Lab Crate" rule).
 DEEP_GUARD = 'Souls|Iron Boots|Progressive Hookshot'
@@ -189,7 +189,6 @@ def enabled_sources(options):
                                 ('cow', 'shuffle_cows', False),
                                 ('master_sword', 'shuffle_master_sword', False),
                                 ('gerudo_card', 'shuffle_gerudo_card', False),
-                                ('cow', 'shuffle_cows', False),
                                 ('song', 'shuffle_song_items', 'song')):
         value = options.get(option, off)
         if source == 'boss':
