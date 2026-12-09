@@ -19,6 +19,7 @@ data/
 Parties/
 backups/
 *.spec.bak
+*.apworld
 
 # Local game data and dumps (never commit game assets)
 *.nup

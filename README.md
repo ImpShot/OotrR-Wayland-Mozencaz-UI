@@ -169,9 +169,10 @@ multiworld as the game **OoT Remake**: Archipelago places the items over every
 world, with the same locations, item pool and glitchless rules as the built-in fill.
 
 1. **Build the apworld** (Settings tab, or `python -m oot_rando apworld GAME.nup`):
-   it holds the logic and a catalog of the remake's locations read from your game
-   (identifiers only, no game asset). Whoever generates the multiworld copies
-   `oot_remake.apworld` into Archipelago's `custom_worlds` folder.
+   the archive is generated locally, not stored in the repository. It holds the
+   logic and a catalog of locations read from your game (identifiers only, no
+   game assets). Whoever generates the multiworld copies `oot_remake.apworld`
+   into Archipelago's `custom_worlds` folder.
 2. **Export my multiworld YAML** with your options and send it to the host.
 3. The host generates; your `.aprmk` patch is in the zip produced by Archipelago.
 4. **Generate from a patch (.aprmk)** (or `python -m oot_rando ap-install PATCH GAME.nup MODS`)
