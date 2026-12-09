@@ -778,6 +778,9 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
         a_avail, a_now, a_done, a_total = 0, 0, 0, 0
         if area_name and checks:
             low_area = area_name.casefold()
+            grp_caps: dict[str, int] = {}
+            grp_avail: dict[str, int] = {}
+            grp_now: dict[str, int] = {}
             for chk in checks:
                 if isinstance(chk, dict) and chk.get("randomized") is False:
                     continue
@@ -787,10 +790,28 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
                 st = (states or {}).get(chk.get("id")) or {}
                 if st.get("completed"):
                     a_done += 1
-                elif st.get("access") in ("available", "partial"):
+                    continue
+                acc = st.get("access")
+                if acc == "available":
                     a_avail += 1
                     if not age_clean or required_other_age(chk, st, age_clean) is None:
                         a_now += 1
+                elif acc == "partial":
+                    gkey = st.get("group_key")
+                    gcap = st.get("group_cap")
+                    is_now = not age_clean or required_other_age(chk, st, age_clean) is None
+                    if gkey and isinstance(gcap, int):
+                        grp_caps[str(gkey)] = gcap
+                        grp_avail[str(gkey)] = grp_avail.get(str(gkey), 0) + 1
+                        if is_now:
+                            grp_now[str(gkey)] = grp_now.get(str(gkey), 0) + 1
+                    else:
+                        a_avail += 1
+                        if is_now:
+                            a_now += 1
+            for gkey, cap in grp_caps.items():
+                a_avail += min(grp_avail.get(gkey, 0), cap)
+                a_now += min(grp_now.get(gkey, 0), cap)
         ac_payload = {
             "area": area_name,
             "available": a_avail,

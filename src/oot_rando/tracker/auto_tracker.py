@@ -1349,6 +1349,45 @@ def _is_minor_repeatable_row(gid, row):
     return item in _MINOR_REPEATABLE_EXACT or item.startswith(_MINOR_REPEATABLE_PREFIXES) or actor == "Obj_Heart"
 
 
+_BANC_ADULT_ZONES = frozenset({'GerudoTrainingGround', 'InsideGanonCastle'})
+_BANC_CHILD_ZONES = frozenset({'InsideTheDekuTree', 'DekuTree', 'InsideJabuJabuBelly', 'JabuJabu', 'BottomOfTheWell'})
+
+
+def infer_banc_age_only(chk=None, meta_row=None, cid=''):
+    """Infer strict single-age physical Banc placement ('child' or 'adult'), else None."""
+    chk_d = chk if isinstance(chk, dict) else {}
+    row_d = meta_row if isinstance(meta_row, dict) else {}
+    ident = str(cid or chk_d.get('id') or '').strip()
+    nm = str(chk_d.get('name') or chk_d.get('label') or row_d.get('name') or '').strip().lower()
+    if nm.endswith('(child)'):
+        return 'child'
+    if nm.endswith('(adult)'):
+        return 'adult'
+    for places in (chk_d.get('places'), row_d.get('places')):
+        if isinstance(places, list) and places:
+            ages = set()
+            all_aged = True
+            for p in places:
+                if not isinstance(p, dict):
+                    all_aged = False
+                    break
+                age = str(p.get('age') or '').strip().lower()
+                if age in ('child', 'adult'):
+                    ages.add(age)
+                else:
+                    all_aged = False
+                    break
+            if all_aged and len(ages) == 1:
+                return next(iter(ages))
+    folder = ident.split('#', 1)[0] if '#' in ident else ''
+    for zone in (folder, str(chk_d.get('zone') or ''), str(row_d.get('zone') or '')):
+        if zone in _BANC_ADULT_ZONES:
+            return 'adult'
+        if zone in _BANC_CHILD_ZONES:
+            return 'child'
+    return None
+
+
 class TrackerSession:
     """A session observes one selected save; rollbacks replace its automatic state."""
     def __init__(self, directory, slot, save_path='', live=None, manual_directory=None):
@@ -1462,11 +1501,16 @@ class TrackerSession:
             banc_only = (getattr(self, '_banc_age_only', None) or {}).get(ident)
             if banc_only and avail_ages:
                 avail_ages = tuple(a for a in avail_ages if a == banc_only)
-            return {'completed': completed, 'access': access,
-                    'available_ages': avail_ages,
-                    'reward': reward, 'source': 'save' if automatic else (
-                        'manual' if completed else ''), 'observed': automatic,
-                    'untracked': untracked, 'missing_souls': tuple(self._soul_reasons.get(ident, ()))}
+            out = {'completed': completed, 'access': access,
+                   'available_ages': avail_ages,
+                   'reward': reward, 'source': 'save' if automatic else (
+                       'manual' if completed else ''), 'observed': automatic,
+                   'untracked': untracked, 'missing_souls': tuple(self._soul_reasons.get(ident, ()))}
+            gcap = (getattr(self, '_group_caps', None) or {}).get(target_ident)
+            if gcap is not None:
+                out['group_key'] = gcap[0]
+                out['group_cap'] = gcap[1]
+            return out
 
     def add_collections(self, refs):
         """Save flags found after the seed was made ({check id: {'type', 'hash'}}), for checks
@@ -1509,6 +1553,8 @@ class TrackerSession:
             built = Logic(data, graph.get('settings'), exits, clean_locs)
             built.virtual = clean_virtual
             built.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
+            from oot_rando.tracker.logic_upgrader import upgrade_tracker_logic
+            upgrade_tracker_logic(getattr(self, 'checks', None), self.metadata, built)
             self._logic = built
             self._fixed = self.fixed_items(
                 data,
@@ -1911,6 +1957,15 @@ class TrackerSession:
                 result[gid] = 'blocked'
             else:
                 result[gid] = 'unknown'
+        from oot_rando.tracker.logic_upgrader import compute_group_cardinality_caps
+        auto_done_ids = {
+            gid for gid, row in metadata['checks'].items()
+            if row.get('collection') and self._collected(row['collection'], snapshot, metadata) is True
+        }
+        manual_done_ids = set(getattr(getattr(self, 'manual', None), 'completed', ()) or ())
+        group_caps = compute_group_cardinality_caps(
+            logic, state, best, metadata, auto_done_ids | manual_done_ids, result
+        )
         soul_reasons = self._missing_souls(logic, placements, counts, known, metadata, result)
         bools = (snapshot.get('bool') or {}) if isinstance(snapshot, dict) else {}
         enums = (snapshot.get('enum') or {}) if isinstance(snapshot, dict) else {}
@@ -1933,10 +1988,12 @@ class TrackerSession:
         latest_avail_ages = {gid: tuple(sorted(ages)) for gid, ages in ages_by_gid.items()}
         if lock is not None:
             with lock:
+                self._group_caps = group_caps
                 self._soul_reasons = soul_reasons
                 self._latest_avail_ages = latest_avail_ages
                 self._available_ages = dict(latest_avail_ages)
         else:
+            self._group_caps = group_caps
             self._soul_reasons = soul_reasons
             self._latest_avail_ages = latest_avail_ages
             self._available_ages = dict(latest_avail_ages)
