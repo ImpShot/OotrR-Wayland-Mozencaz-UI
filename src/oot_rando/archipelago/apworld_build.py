@@ -15,6 +15,7 @@ from oot_rando.formats.inspect_resources import dictionaries
 from oot_rando.game.extra_sources import scan_world
 from oot_rando.game.world_maps import effective_members
 from oot_rando.logic.world import World
+from oot_rando.patching.qol_patches import scan_seed_npcs
 from oot_rando.patching.randomize_kokiri import BUILD
 from oot_rando.patching.randomize_kokiri import check_supported_game
 
@@ -51,8 +52,6 @@ def scan_game(nup_path, progress=None):
 
 def _scan(nup, progress):
     check_supported_game(nup)
-    from oot_rando.randomizer.randomizer_core import scan_seed_npcs
-
     dictionaries_ = dictionaries(nup)
     members = effective_members(nup)
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, progress)

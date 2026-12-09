@@ -37,7 +37,7 @@ from oot_rando.game.world_maps import effective_members
 from oot_rando.randomizer.artifact import read_artifact
 from oot_rando.patching.randomize_kokiri import RESTBL, MAP
 from oot_rando.patching.qol_patches import (STATIC, KOKIRI_SHOP_MAPS, KOKIRI_SHOP_FLAG, shop_actor,
-                                            NOCTURNAL_FIELD, is_nocturnal_skulltula)
+                                            NOCTURNAL_FIELD, is_nocturnal_skulltula, scan_seed_npcs)
 from oot_rando.formats import byml_codec
 from oot_rando.game.resource_allocations import allocation
 from oot_rando.patching.soul_adapter import murmur3, RSDB_FILES, GAMEDATA, FLAG_PREFIX
@@ -226,7 +226,6 @@ def verify(nup_path, seed_dir):
         raise ValueError('Alternate NPC gifts differ from their shuffled rewards.')
     maps, groups, enemies, extra = scan_world(nup, d, members)
     opts = manifest['settings']['full']
-    from oot_rando.randomizer.randomizer_core import scan_seed_npcs
     npcs = scan_seed_npcs(maps, opts, {}, lambda path: nup.read(members[path]), d)
     # Fresh logic sweep from the spoiler; it also names the progressive tokens.
     from oot_rando.randomizer import full_randomizer
