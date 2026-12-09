@@ -356,7 +356,6 @@ class Integration(unittest.TestCase):
         self.assertTrue(rep['beatable'])
 
     def test_self_locked_lullaby_and_water_soundness_with_game(self):
-        import time
         from oot_rando.randomizer import full_randomizer
         # Soundness check on real game groups: Bow on Morpha with unshuffled chests must NOT pass.
         opts_no_chest = dict(rando_options.defaults(), shuffle_chests=False, shuffle_mapcompass='vanilla')
@@ -372,17 +371,33 @@ class Integration(unittest.TestCase):
         self.assertFalse(st_lock.has('Boss Key (Water Temple)'))
         self.assertFalse(st_lock.has('Bow'))
 
-        # Fast witness self-lock rejection: Lullaby behind Great Fairies with skip_child_zelda=True.
-        groups_copy = copy.deepcopy(self.groups)
-        enemies_copy = copy.deepcopy(self.enemies)
-        extra_copy = copy.deepcopy(self.extra)
-        t0 = time.perf_counter()
+        # Build a valid native seed, then create the actual Lullaby self-lock:
+        # swap it with a fairy reward whose access rule requires that same song.
         opts_lock = dict(rando_options.defaults(), shuffle_chests=False, skip_child_zelda=True,
                          shuffle_great_fairies=True, open_kakariko='open')
-        with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
-            full_randomizer.plan(self.data, opts_lock, groups_copy,
-                                 enemies_copy, 'self-lock', extra=extra_copy)
-        self.assertLess(time.perf_counter() - t0, 5.0)
+        seed_key = 'self-lock'
+        result = self.plan(opts_lock, seed=seed_key, with_extra=True)
+        placements = {p['id']: p['item'] for p in result['placements']}
+
+        def replay():
+            return full_randomizer.replay(
+                self.data, opts_lock, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+                placements, extra=copy.deepcopy(self.extra), seed_key=seed_key,
+            )
+
+        lullaby = 'Zeldas Lullaby'
+        source, = [gid for gid, item in placements.items() if item == lullaby]
+        fairy = 'fairy#DMT Great Fairy Reward'
+        control = replay()
+        self.assertTrue(control['beatable'])
+        self.assertLess(control['spheres'][source], control['spheres'][fairy])
+
+        placements[source], placements[fairy] = placements[fairy], placements[source]
+        self.assertEqual(placements[fairy], lullaby)
+        locked = replay()
+        self.assertFalse(locked['beatable'])
+        self.assertIn(fairy, locked['unreachable'])
+        self.assertNotIn(fairy, locked['spheres'])
 
 
 class KeyRingChoiceTests(unittest.TestCase):
