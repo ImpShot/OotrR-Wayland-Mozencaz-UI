@@ -1180,6 +1180,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
     craftable_ap_items = {r.ap_item for r in active_forging}
     never_extra = (set(ring_keys.values()) | set(souls['items']) | craftable_ap_items
+                   | set(REWARD_DUNGEON) | set(trade_items)
                    | {i for i in pool if is_key(i)} | {'Gold Skulltula Token', 'Ocarina'})
     if options.get('shuffle_song_items', 'song') != 'everywhere':
         never_extra |= set(SONG_ACTOR_ITEMS.values())

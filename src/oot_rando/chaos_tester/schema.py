@@ -40,6 +40,14 @@ PROFILES: dict[str, dict[str, str]] = {
             "beehives, cows, scrubs, shops, tokens, gifts) while fuzzing gates, souls, keys, and forging."
         ),
     },
+    "goals_and_trades": {
+        "label": "0.12.35 Goals, Trades & Boss Rewards",
+        "description": (
+            "Stresses Rainbow Bridge & Ganon's Boss Key goal modes (stones/medallions/dungeons/tokens/hearts), "
+            "Adult & Child Trading, Biggoron Sword, choice-mode Boss Rewards, Boss/Freestanding Hearts, "
+            "Free Scarecrows, Progression Depth, and Seed Pacing."
+        ),
+    },
     "signs_focus": {
         "label": "Wooden Signs Stress (Child & Adult Cuttable Signs)",
         "description": (
@@ -91,7 +99,7 @@ def discover_option_descriptors() -> list[OptionDescriptor]:
             sup = tuple(b for b in (False, True) if opt.supported(b))
         elif opt.kind == "int":
             ints = list(opt.supported_ints)
-            if opt.random and opt.supported("random"):
+            if opt.random and opt.supported("random") and "random" not in ints:
                 ints.append("random")
             sup = tuple(ints)
         else:
@@ -163,6 +171,14 @@ def _reconcile_constraints(
         else:
             opts["big_poe_first_count"] = 1
             opts["big_poe_count"] = 10
+
+    # 3b. Keep unpinned heart-count goals achievable on minimal/scarce pools
+    pool_val = opts.get("item_pool_value", "balanced")
+    if pool_val in ("minimal", "scarce"):
+        max_h = 3 if pool_val == "minimal" else 10
+        for h_key in ("bridge_hearts", "ganon_bosskey_hearts"):
+            if h_key not in pinned and isinstance(opts.get(h_key), int) and opts[h_key] > max_h:
+                opts[h_key] = rng.randint(1, max_h)
 
     # 4. Unshuffled chests capacity safety (unless user explicitly pins shuffle_chests=False)
     if not opts.get("shuffle_chests", True):
@@ -282,11 +298,16 @@ def generate_chaos_options(
     elif profile == "max_chaos":
         opts.update(
             shuffle_chests=True,
+            shuffle_boss_hearts=True,
+            shuffle_freestanding_hearts=True,
             shuffle_remake_items=True,
             tokensanity="all",
             shuffle_cows=True,
             shuffle_npc_gifts=True,
-            shuffle_boss_rewards=True,
+            shuffle_child_trade=rng.choice(["shuffle", "vanilla"]),
+            adult_trade=rng.choice(["shuffle", "reduced", "cucco_claim"]),
+            shuffle_biggoron_sword=True,
+            shuffle_boss_rewards=rng.choice(["anywhere", "any_dungeon", "overworld", "dungeon", "reward"]),
             shuffle_great_fairies=True,
             shuffle_quest_rewards=True,
             shuffle_freestanding_items="all",
@@ -297,9 +318,32 @@ def generate_chaos_options(
             shuffle_rocks=True,
             shuffle_trees=True,
             shuffle_signs=True,
+            keep_minor_when_full=rng.choice([True, False]),
+            free_scarecrow=rng.choice([True, False]),
+            fill_hardness=rng.choice(["easy", "medium", "hard"]),
+            seed_pacing=rng.choice(["breezy", "balanced", "deep"]),
             multi_piece_forging=(seed_idx % 2 == 1),
         )
         subtag = "max_chaos:forging" if opts["multi_piece_forging"] else "max_chaos:non_forging"
+
+    elif profile == "goals_and_trades":
+        opts["shuffle_chests"] = True
+        opts["bridge"] = rng.choice(["stones", "medallions", "dungeons", "tokens", "hearts", "random", "vanilla"])
+        opts["shuffle_ganon_bosskey"] = rng.choice(
+            ["dungeon", "overworld", "any_dungeon", "keysanity", "stones", "medallions", "dungeons", "tokens", "hearts"]
+        )
+        opts["adult_trade"] = rng.choice(["shuffle", "reduced", "cucco_claim"])
+        opts["shuffle_child_trade"] = rng.choice(["shuffle", "vanilla"])
+        opts["shuffle_biggoron_sword"] = rng.choice([True, False])
+        opts["shuffle_boss_rewards"] = rng.choice(["anywhere", "any_dungeon", "overworld", "dungeon", "reward"])
+        opts["shuffle_boss_hearts"] = rng.choice([True, False])
+        opts["shuffle_freestanding_hearts"] = rng.choice([True, False])
+        opts["free_scarecrow"] = rng.choice([True, False])
+        opts["keep_minor_when_full"] = rng.choice([True, False])
+        opts["fill_hardness"] = rng.choice(["easy", "medium", "hard"])
+        opts["seed_pacing"] = rng.choice(["breezy", "balanced", "deep"])
+        opts["tokensanity"] = "all" if (opts["bridge"] == "tokens" or opts["shuffle_ganon_bosskey"] == "tokens") else rng.choice(["all", "dungeons", "overworld", "off"])
+        subtag = f"goals_trades:{opts['bridge']}+{opts['adult_trade']}"
 
     elif profile == "signs_focus":
         opts["shuffle_signs"] = True
@@ -324,8 +368,10 @@ def generate_chaos_options(
             opts["shuffle_freestanding_items"] = "all"
             opts["shuffle_npc_gifts"] = True
             opts["shuffle_quest_rewards"] = True
-            opts["shuffle_boss_rewards"] = True
+            opts["shuffle_boss_rewards"] = rng.choice(["anywhere", "any_dungeon", "overworld", "dungeon", "reward"])
             opts["shuffle_great_fairies"] = True
+            opts["adult_trade"] = rng.choice(["shuffle", "reduced", "cucco_claim", "vanilla"])
+            opts["fill_hardness"] = rng.choice(["medium", "hard", "hard"])
         if rng.random() < 0.60:
             opts["shuffle_pots"] = "all"
             opts["shuffle_crates"] = "all"

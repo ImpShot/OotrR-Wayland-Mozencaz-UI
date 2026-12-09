@@ -600,6 +600,25 @@ class WorldDebugIndex:
                     for dm_id in auto_skip_meta.get("bypassed_timelines") or ():
                         hpe = f"HavePlayedEvent.{dm_id}"
                         self.flag_names.setdefault(murmur3(hpe), hpe)
+                    for pre_flag in auto_skip_meta.get("premarked_flags") or ():
+                        pf = str(pre_flag)
+                        self.flag_names.setdefault(murmur3(pf), pf)
+                # Register 0.12.35 Bow-gated arrows, auto-skip premarks, and AP mailbox flags
+                for known_flag in (
+                    "RandoHeldArrow.Fire",
+                    "RandoHeldArrow.Ice",
+                    "RandoHeldArrow.Light",
+                    "RandoAP.Pending",
+                    "HavePlayedEvent.Dm_TimeTemple_0000",
+                    "HavePlayedEvent.Dm_TimeTemple_0020",
+                    "HavePlayedEvent.Dm_TimeTemple_0065",
+                    "HavePlayedEvent.Dm_DodongoCave_0000",
+                    "HavePlayedEvent.Dm_GerudoValley_0000",
+                    "Goto_WaterTemple",
+                    "Market_Child_FoundMasterSword",
+                    "Market_Child_TimeTemple_DeleteLightShaft_FirstTime_00",
+                ):
+                    self.flag_names.setdefault(murmur3(known_flag), known_flag)
             except Exception:
                 self.manifest = {}
         if ch_p.is_file():
@@ -929,8 +948,9 @@ class WorldDebugIndex:
                             region="Global",
                             detail=(
                                 f"Seed was generated with patch_revision={seed_rev} (current is {_CUR_PATCH_REV}). "
-                                "Generate a fresh seed to enable newer RomFS patches such as Bow-gated Elemental Arrows, "
-                                "Dynamic Gossip Stone Stall Hints, and expanded Cutscene Skip / Auto-Skip patches."
+                                "Generate a fresh seed to enable newer 0.12.35 RomFS patches (Goal & Ganon Boss Key modes, "
+                                "Adult/Child Trade, Rupee Mania, Custom HUD Toasts, Auto-Skip Pre-marks, Bow-gated Elemental Arrows, "
+                                "and Gossip Stone Stall Hints)."
                             ),
                         )
                     )
@@ -1079,6 +1099,39 @@ class WorldDebugIndex:
                             ),
                         )
                     )
+            settings_doc = self.manifest.get("settings") if isinstance(self.manifest.get("settings"), dict) else {}
+            skips_doc = self.manifest.get("skips") if isinstance(self.manifest.get("skips"), dict) else {}
+            toasts_wanted = settings_doc.get("in_game_toasts", True) is not False
+            if toasts_wanted and prof_p.is_file():
+                if not skips_doc.get("item_toasts"):
+                    issues.append(
+                        StaticAuditIssue(
+                            severity="LOW",
+                            code="TOASTS_PATCH_MISSING",
+                            check_id="",
+                            check_name="(In-Game Item Toasts)",
+                            region="Global",
+                            detail=(
+                                "Seed manifest has in_game_toasts enabled but skips.item_toasts is missing; "
+                                "regenerate seed to restore non-blocking HUD toast patches."
+                            ),
+                        )
+                    )
+                comp_dir = profile_dir / "mods" / "impshot-companion"
+                if not comp_dir.is_dir():
+                    issues.append(
+                        StaticAuditIssue(
+                            severity="MEDIUM",
+                            code="TOASTS_COMPANION_MISSING",
+                            check_id="",
+                            check_name="(Longshot 4.0.0 Companion Mod)",
+                            region="Global",
+                            detail=(
+                                f"Longshot 4.0.0 profile {profile_dir.name!r} is missing mods/impshot-companion; "
+                                "custom HUD toasts require the companion mod to be staged and enabled."
+                            ),
+                        )
+                    )
         return issues
 
     def sync_upgraded_tracking(self, tracker: TrackerSession | None) -> None:
@@ -1106,6 +1159,7 @@ def candidate_seed_directories() -> list[Path]:
             home / ".local" / "share" / "impshot" / "profiles",
             home / ".local" / "share" / "impshot" / "randomizer",
             home / ".local" / "share" / "impshot" / "midna",
+            home / ".local" / "share" / "longshot" / "profiles",
             home / ".local" / "share" / "longshot",
             home / ".local" / "share" / "Longshot",
             home / ".local" / "share" / "hookshot",
@@ -2519,10 +2573,20 @@ class LogicDebuggerEngine:
 
     def build_discord_summary(self) -> str:
         """Compact Discord-ready codeblock (<1900 chars) summarizing caught logic anomalies & session stats."""
+        mf = self.index.manifest
+        sdoc = mf.get("settings") if isinstance(mf.get("settings"), dict) else {}
+        fopts = sdoc.get("full") if isinstance(sdoc.get("full"), dict) else {}
+        rev_str = f" (rev {mf['patch_revision']})" if "patch_revision" in mf else ""
         lines = [
             "```yaml",
             "OoTR Live Logic Debugger — Session Summary",
-            f"Seed ID: {self.index.seed_id[:16] or 'N/A'} | Gen: {self.index.manifest.get('generator_version', 'N/A')}",
+            f"Seed ID: {self.index.seed_id[:16] or 'N/A'} | Gen: {mf.get('generator_version', 'N/A')}{rev_str}",
+            (
+                f"Modes: bridge={fopts.get('bridge', 'vanilla')} | gbk={fopts.get('shuffle_ganon_bosskey', 'vanilla')} "
+                f"| trade={fopts.get('adult_trade', 'vanilla')} | economy={sdoc.get('economy_preset', 'vanilla')} "
+                f"| auto_skip={bool(sdoc.get('auto_skip_cutscenes') or fopts.get('auto_skip_cutscenes'))} "
+                f"| toasts={sdoc.get('in_game_toasts', True) is not False}"
+            ),
             f"Area: {self.current_area or self.current_banc or 'N/A'} ({self.current_age or '?'}) | Checks: {self.checks_collected_count} | Pots: {self.pots_broken_count} | Crates/Env: {self.crates_env_broken_count} | Shops: {self.shop_purchases_count}",
             f"Runtime Logic Anomalies: {len(self.anomalies)} | Static Seed Warnings: {len(self.index.static_issues)}",
         ]
@@ -2559,13 +2623,21 @@ class LogicDebuggerEngine:
             stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             out_path = self.log_dir / f"logic_debug_report_{stamp}.md"
         mf = self.index.manifest
+        sdoc = mf.get("settings") if isinstance(mf.get("settings"), dict) else {}
+        fopts = sdoc.get("full") if isinstance(sdoc.get("full"), dict) else {}
         lines = [
             "# OoTR Live Logic Debugger Report",
             "",
             f"- **Generated:** `{_utc_iso()}`",
             f"- **Seed Folder:** `{self.index.seed_dir or 'None'}`",
             f"- **Seed ID:** `{self.index.seed_id or 'N/A'}`",
-            f"- **Generator / App Version:** `{mf.get('generator_version', 'N/A')}` / `{mf.get('app_version', 'N/A')}`",
+            f"- **Generator / Patch Rev / App Version:** `{mf.get('generator_version', 'N/A')}` / `{mf.get('patch_revision', 'N/A')}` / `{mf.get('app_version', 'N/A')}`",
+            (
+                f"- **Seed Modes:** bridge=`{fopts.get('bridge', 'vanilla')}`, gbk=`{fopts.get('shuffle_ganon_bosskey', 'vanilla')}`, "
+                f"adult_trade=`{fopts.get('adult_trade', 'vanilla')}`, boss_rewards=`{fopts.get('shuffle_boss_rewards', 'vanilla')}`, "
+                f"economy=`{sdoc.get('economy_preset', 'vanilla')}`, auto_skip=`{bool(sdoc.get('auto_skip_cutscenes') or fopts.get('auto_skip_cutscenes'))}`, "
+                f"toasts=`{sdoc.get('in_game_toasts', True) is not False}`"
+            ),
             f"- **Session JSONL Trace:** `{self.session_jsonl_path}`",
             f"- **Current State:** Area `{self.current_area}` (`{self.current_banc}`), Age `{self.current_age}`, Rupees `{self.current_rupees}/{self.wallet_cap}`",
             f"- **Totals Observed:** `{self.checks_collected_count}` checks, `{self.pots_broken_count}` pots, `{self.crates_env_broken_count}` crates/env, `{self.shop_purchases_count}` shop/scrub purchases",
