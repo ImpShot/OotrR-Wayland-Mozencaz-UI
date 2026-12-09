@@ -872,20 +872,23 @@ KAKARIKO_SAGES = 1813060025       # BoolExp: SageOfForest/Fire/Water_IsCompleted
 KAKARIKO_MEDALS = ('IsGet.Item_Medal_Forest', 'IsGet.Item_Medal_Fire', 'IsGet.Item_Medal_Water')
 
 
-def _kakariko_programs():
+def _kakariko_programs(soul_flag=None):
     """{BoolExp name: (vanilla program, patched program)}; push Bool 0 / BoolExp 10, NOT 5, AND 3."""
     from oot_rando.patching.soul_adapter import murmur3
     adult = [[0, murmur3('Sequence_IsChildhood')], [5]]
     sages = [[10, KAKARIKO_SAGES]]
     medals = [[0, murmur3(name)] for name in KAKARIKO_MEDALS] + [[3], [3]]
     not_played = [[0, murmur3('HavePlayedEvent.Dm_Kakariko_0030')], [5], [3]]
+    # Gate the one-shot scene, not the bank/arrival variant: the village
+    # stays accessible while the player has not found the soul.
+    soul = [[0, murmur3(soul_flag)], [3]] if soul_flag else []
     return {
-        KAKARIKO_BURNING: (adult + sages + not_played + [[3]], adult + medals + not_played + [[3]]),
+        KAKARIKO_BURNING: (adult + sages + not_played + [[3]], adult + medals + not_played + [[3]] + soul),
         KAKARIKO_ALTERNATIVE: (adult + sages + [[3]], adult + medals + [[3]]),
     }
 
 
-def kakariko_burning_on_medallions(gamedata_raw):
+def kakariko_burning_on_medallions(gamedata_raw, soul_flag=None):
     """GameData where Kakariko's burning scene and burnt banc follow the three medallions.
 
     Returns (bytes, report)."""
@@ -893,29 +896,30 @@ def kakariko_burning_on_medallions(gamedata_raw):
     document = byml_codec.load(gamedata_raw)
     data = document['root']['Data']
     bools = {int(e['Hash']) for e in data['Bool']}
-    if any(murmur3(name) not in bools for name in KAKARIKO_MEDALS):
-        raise ValueError('Medallion flag missing from the game data.')
+    flags = KAKARIKO_MEDALS + ((soul_flag,) if soul_flag else ())
+    if any(murmur3(name) not in bools for name in flags):
+        raise ValueError('Medallion or NPC soul flag missing from the game data.')
     entries = {int(e['Hash']): e for e in data['BoolExp']}
-    for name, (vanilla, patched) in _kakariko_programs().items():
+    for name, (vanilla, patched) in _kakariko_programs(soul_flag).items():
         entry = entries.get(murmur3(name))
         if entry is None or [[int(v) for v in step] for step in entry['Values']] != vanilla:
             raise ValueError('Unexpected Kakariko burning condition (already patched?): ' + name)
         entry['Values'] = [[byml_codec.U64(v) for v in step] for step in patched]
     result = byml_codec.dump(document)
     check = {int(e['Hash']): e for e in byml_codec.load(result)['root']['Data']['BoolExp']}
-    for name, (_, patched) in _kakariko_programs().items():
+    for name, (_, patched) in _kakariko_programs(soul_flag).items():
         if [[int(v) for v in step] for step in check[murmur3(name)]['Values']] != patched:
             raise ValueError('Kakariko burning condition wrongly rewritten: ' + name)
     return result, {'expressions': [KAKARIKO_BURNING, KAKARIKO_ALTERNATIVE], 'medallions': list(KAKARIKO_MEDALS)}
 
 
-def kakariko_burning_applied(gamedata_raw):
+def kakariko_burning_applied(gamedata_raw, soul_flag=None):
     """True when ``gamedata_raw`` holds the patched programs of :func:`kakariko_burning_on_medallions`."""
     from oot_rando.patching.soul_adapter import murmur3
     entries = {int(e['Hash']): e for e in byml_codec.load(gamedata_raw)['root']['Data']['BoolExp']}
     return all(murmur3(name) in entries
                and [[int(v) for v in step] for step in entries[murmur3(name)]['Values']] == patched
-               for name, (_, patched) in _kakariko_programs().items())
+               for name, (_, patched) in _kakariko_programs(soul_flag).items())
 
 
 def light_arrows_on_medallions(raw):

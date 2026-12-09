@@ -21,6 +21,7 @@ from oot_rando.patching.item_replacements import (DEFAULT_ECONOMY_PRESET, ECONOM
                                                    economy_preset_tooltip)
 from oot_rando.randomizer.artifact import read_artifact, regeneration_settings
 from oot_rando.randomizer.mods_folder import validate_mod_directory
+from oot_rando.randomizer.seed_loadouts import SeedLoadoutStore
 from oot_rando.randomizer.qol_install import install_qol
 from oot_rando.tracker.auto_tracker import TrackerSession, find_save_slots, newest_save
 from oot_rando.tracker import game_overlay
@@ -680,7 +681,7 @@ class Application(PartiesPage):
         ttk.Label(parent, text='MORE DETAILS', style='PageField.TLabel').pack(anchor='w', pady=(10, 8))
         sections = [
             ('Prepare a game', 'In Setup, choose your .nup file and the mods folder. In New seed, pick an adventure, then click Generate and install: the seed is written straight into the mods folder. Close the game during installation.'),
-            ('Play on a PC port (Hookshot, Longshot...)', 'Choose the mods folder next to the game exe (hookshot.exe, longshot.exe...). Each seed is installed in its own sub-folder. Only one seed of this application stays active at a time; the previous one is archived.'),
+            ('Play on a PC port (Hookshot, Longshot...)', 'For Longshot 4, use Open mods folder in the Launcher and choose that folder here. On older PC ports, choose mods next to the game exe. Each seed is installed in its own sub-folder. Only one seed of this application stays active at a time; the previous one is archived.'),
             ('Track the exploration', 'The tracker follows the most recent save by itself. Locations are updated after the game saves. Rewards of completed checks appear next to their name.'),
             ('Understand the states', 'Available: the logic estimates you can get the reward with your inventory. Blocked: a known condition is missing. Unknown: the data does not allow a conclusion. These locations stay visible by default.'),
             ('Keep the right save', 'Generate a new seed, start a new game, then save after the intro. The tracker picks the newest save; choose another in Setup. An old save cannot be linked automatically. The tracker never changes its files.'),
@@ -705,7 +706,7 @@ class Application(PartiesPage):
     TUTORIAL = [
         ('setup', 'Tell the app where your game is',
          'Open Setup and choose two things: your game file (.nup) and the mods folder. On a PC port '
-         '(Hookshot, Longshot…), the mods folder sits next to the game exe. On an emulator, it is the title '
+         '(Hookshot, older Longshot), the mods folder sits next to the game exe. On Longshot 4, use Open mods folder in the Launcher. On an emulator, it is the title '
          f'folder {TITLE} in the emulator\'s load folder. A green tick under each field means it was recognised. '
          'You only do this once.', 'Open Setup ›', 'setup'),
         ('seed', 'Create your first seed',
@@ -969,7 +970,7 @@ class Application(PartiesPage):
             ok, text = True, f'Game file found ({size:.1f} GB).'
         self.nup_check.configure(text=('\u2713 ' if ok else '\u2715 ') + text, style='Ok.TLabel' if ok else 'Bad.TLabel')
         mods = self.mods.get().strip()
-        where = ('PC port: the mods folder next to the game exe (Hookshot, Longshot…). Emulator: the title '
+        where = ('Longshot 4: open the profile mods folder in the Launcher. Older PC ports: mods next to the game exe. Emulator: the title '
                  f'folder {TITLE} in its load folder.')
         if not mods:
             ok, text = False, 'Choose where seeds go. ' + where
@@ -1361,6 +1362,7 @@ class Application(PartiesPage):
             for sequence, step in (('<Left>', -1), ('<Right>', 1), ('<Up>', -1), ('<Down>', 1)):
                 ring.bind(sequence, lambda event, i=column, s=step: self.preset_cards[keys[(i + s) % len(keys)]][2].focus_set())
             self.preset_cards[key] = (box, art, ring)
+        self.build_saved_presets(parent)
         self.build_seed_row(parent)
         visible = {}
         for option in rando_options.OPTIONS:
@@ -1475,6 +1477,85 @@ class Application(PartiesPage):
         self.keep_trade_count_relevant()
         self.show_setting_group(groups[0][0])
         self.apply_full(rando_options.preset('ap_defaults'), enable=True)
+        try:
+            doc = self.saved_presets.read()
+            self.refresh_saved_presets(doc['active'], doc)
+            if doc['active']:
+                self.load_saved_preset(silent=True)
+        except (OSError, ValueError, KeyError) as exc:
+            self.show_notice('warn', 'Could not restore a saved preset', str(exc))
+
+    def build_saved_presets(self, parent):
+        self.saved_presets = SeedLoadoutStore()
+        self.saved_preset_choice = tk.StringVar()
+        row = ttk.Frame(parent, style='Page.TFrame')
+        row.pack(fill='x', pady=(0, 12))
+        ttk.Label(row, text='Saved presets', style='Value.TLabel').pack(side='left', padx=(0, 8))
+        self.saved_preset_picker = ttk.Combobox(row, state='readonly', textvariable=self.saved_preset_choice)
+        self.saved_preset_picker.pack(side='left', fill='x', expand=True)
+        self.saved_preset_picker.bind('<<ComboboxSelected>>', lambda _event: self.load_saved_preset())
+        self.saved_preset_load = ttk.Button(row, text='Load', command=self.load_saved_preset)
+        self.saved_preset_load.pack(side='left', padx=(8, 0))
+        ttk.Button(row, text='Save as…', command=self.save_current_preset).pack(side='left', padx=(8, 0))
+        self.saved_preset_update = ttk.Button(row, text='Update',
+                                              command=lambda: self.save_current_preset(overwrite=True))
+        self.saved_preset_update.pack(side='left', padx=(8, 0))
+        self.saved_preset_delete = ttk.Button(row, text='Delete', command=self.delete_saved_preset)
+        self.saved_preset_delete.pack(side='left', padx=(8, 0))
+        self.saved_preset_choice.trace_add('write', lambda *_: self.update_saved_preset_buttons())
+        self.update_saved_preset_buttons()
+
+    def update_saved_preset_buttons(self):
+        state = 'normal' if self.saved_preset_choice.get() else 'disabled'
+        for button in (self.saved_preset_load, self.saved_preset_update, self.saved_preset_delete):
+            button.configure(state=state)
+
+    def refresh_saved_presets(self, selected='', doc=None):
+        doc = self.saved_presets.read() if doc is None else doc
+        names = sorted(doc['loadouts'], key=str.casefold)
+        self.saved_preset_picker.configure(values=names)
+        self.saved_preset_choice.set(selected if selected in names else '')
+
+    def save_current_preset(self, *, overwrite=False):
+        name = self.saved_preset_choice.get() if overwrite else simpledialog.askstring(
+            'Save preset', 'Give the current settings a name:', parent=self.root)
+        if not name or not name.strip():
+            return
+        try:
+            stored = self.saved_presets.save(name, self.get_settings(for_preset=True), overwrite=overwrite)
+            self.refresh_saved_presets(stored)
+        except (OSError, ValueError, tk.TclError) as exc:
+            self.show_notice('warn', 'Could not save preset', str(exc))
+        else:
+            self.notify(('Updated preset: ' if overwrite else 'Saved preset: ') + stored)
+
+    def load_saved_preset(self, *, silent=False):
+        name = self.saved_preset_choice.get()
+        if not name:
+            return
+        try:
+            settings, notes = self.saved_presets.load(name, self.seed.get())
+            self.apply_settings(settings)
+            self.saved_presets.select(name)
+        except (OSError, ValueError, KeyError, tk.TclError) as exc:
+            self.show_notice('warn', 'Could not load preset', str(exc))
+        else:
+            if notes:
+                self.show_notice('info', 'Preset loaded with compatible settings', '\n'.join(notes))
+            elif not silent:
+                self.notify('Loaded preset: ' + name)
+
+    def delete_saved_preset(self):
+        name = self.saved_preset_choice.get()
+        if not name or not messagebox.askyesno('Delete preset', f'Delete “{name}”?', parent=self.root):
+            return
+        try:
+            self.saved_presets.delete(name)
+            self.refresh_saved_presets()
+        except (OSError, ValueError, KeyError) as exc:
+            self.show_notice('warn', 'Could not delete preset', str(exc))
+        else:
+            self.notify('Deleted preset: ' + name)
 
     def build_forging(self):
         parent = self.forging_body
@@ -1758,6 +1839,12 @@ class Application(PartiesPage):
         self.update_rupee_custom_panel()
 
     def choose_preset(self, key):
+        if hasattr(self, 'saved_preset_choice') and self.saved_preset_choice.get():
+            self.saved_preset_choice.set('')
+            try:
+                self.saved_presets.select('')
+            except (OSError, ValueError) as exc:
+                self.show_notice('warn', 'Could not update the active preset', str(exc))
         self.base_preset = key
         self.apply_full(rando_options.preset(key), enable=True)
 
@@ -2905,7 +2992,7 @@ class Application(PartiesPage):
         locked.trace_add('write', from_fields)
         auto.trace_add('write', from_fields)
 
-    def get_settings(self):
+    def get_settings(self, *, for_preset=False):
         full = self.full_values() if self.full_enabled.get() else None
         options = {n: v.get() for n, v in self.options.items()}
         categories = {n: v.get() for n, v in self.categories.items()}
@@ -2914,7 +3001,8 @@ class Application(PartiesPage):
             categories = dict.fromkeys(categories, False)  # carried by the complete-mode options
         # Rupee Mania belongs to the complete mode (its controls are on those pages).
         economy = self.economy_preset.get() if full is not None else DEFAULT_ECONOMY_PRESET
-        return Settings(seed=self.seed.get(), pool=[n for n, v in self.pool.items() if v.get()],
+        return Settings(seed='Settings preset' if for_preset else self.seed.get(),
+                        pool=[n for n, v in self.pool.items() if v.get()],
                         excluded_checks=[n for n, v in self.excluded.items() if v.get()],
                         categories=categories, full=full, economy_preset=economy,
                         custom_rupee_replacements=(

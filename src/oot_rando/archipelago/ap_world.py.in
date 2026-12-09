@@ -31,6 +31,7 @@ from worlds.AutoWorld import World, WebWorld  # noqa: E402
 from worlds.Files import APPlayerContainer, AutoPatchRegister  # noqa: E402
 
 from oot_rando.archipelago import bridge  # noqa: E402
+from oot_rando.randomizer.full_randomizer import CASTLE_JUNK  # noqa: E402
 
 CATALOG = json.loads(pkgutil.get_data(__name__, 'catalog.json').decode('utf-8'))
 GAME = bridge.GAME
@@ -81,7 +82,9 @@ class OoTRemakeWorld(World):
         values = {}
         for spec in SPECS:
             option = getattr(self.options, spec['name'])
-            if spec['kind'] == 'list':
+            if hasattr(option, 'legacy_token_count'):
+                values[spec['name']] = option.legacy_token_count
+            elif spec['kind'] == 'list':
                 values[spec['name']] = tuple(v for v in spec['values'] if v in option.value)
             else:
                 values[spec['name']] = bool(option.value) if spec['kind'] == 'bool' else spec['values'][option.value]
@@ -119,8 +122,15 @@ class OoTRemakeWorld(World):
         return RemakeItem(name, CLASSIFICATION[kind], self.item_name_to_id[name], self.player)
 
     def create_items(self):
-        for name in self.remake.pool:
-            self.multiworld.itempool.append(self.create_item(name))
+        pool = list(self.remake.pool)
+        # Native story checks skipped at the castle or on adult start can
+        # only contain a green rupee. Lock these copies before AP's starting
+        # inventory, plando and fill take items from the shared pool.
+        for gid in self.remake.c.castle_junk:
+            loc = self.multiworld.get_location(self.remake.names[gid], self.player)
+            loc.place_locked_item(self.create_item(CASTLE_JUNK))
+            pool.remove(CASTLE_JUNK)
+        self.multiworld.itempool.extend(self.create_item(name) for name in pool)
 
     def get_filler_item_name(self):
         return 'Rupee (1)'   # green rupee, like the pool balance (full_randomizer.balance_pool)
@@ -185,7 +195,7 @@ class OoTRemakeWorld(World):
         RemakePatch(path, self.player, self.player_name, data=patch).write()
 
     def fill_slot_data(self):
-        return {'patch_version': bridge.PATCH_VERSION, 'scan': CATALOG['scan'], 'seed_key': self.remake.seed_key}
+        return {'patch_version': bridge.PATCH_VERSION, 'scan': self.remake.scan, 'seed_key': self.remake.seed_key}
 
 class OoTRemakeWeb(WebWorld):
     rich_text_options_doc = True

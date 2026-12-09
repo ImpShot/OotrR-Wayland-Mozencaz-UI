@@ -258,8 +258,14 @@ class PartiesPage:
         active = self.party_library.get(self.party_library.active_id) if self.party_library.active_id else None
         if active and Path(active['mods']) == mods:
             return Path(active['saves'])
+        from oot_rando.longshot_v4 import profile_dir_for_mods
+        profile = profile_dir_for_mods(mods)
         initial = Path(self.save_path.get()).parent.parent if self.save_path.get() else None
-        if not initial or not initial.is_dir():
+        if profile is not None:
+            saves = profile / 'saves' / 'save'
+            if initial is None or not initial.resolve().is_relative_to(saves.resolve()):
+                initial = saves if saves.is_dir() else profile / 'saves'
+        elif not initial or not initial.is_dir():
             from oot_rando.tracker.auto_tracker import default_port_save_roots, save_roots
             hookshot_root = mods.parent if mods.name.lower() == "mods" else None
             for cand in list(save_roots(hookshot_root, mods)) + list(default_port_save_roots()):

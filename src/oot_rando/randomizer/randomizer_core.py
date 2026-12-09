@@ -19,7 +19,7 @@ from oot_rando.formats.inspect_resources import Byml, decompress, dictionaries, 
 from oot_rando.patching.randomize_kokiri import BUILD, TITLE, MAP, RESTBL, CHESTS, POOL, check_supported_game, patch_map
 from oot_rando.patching.qol_patches import (STATIC, STATIC_SOURCE_SHA256, DYNAMIC_SOURCE_SHA256, PHYSICS, EVENT_SETTINGS,
                          patch_forest, patch_baked_wall, sha256, cutscene_files, patch_dialogues,
-                         KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop,
+                         KOKIRI_SHOP_PACKS, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop_maps, scan_seed_npcs,
                          release_kokiri_shop_goods, BOMB_LIFT_PACKS, free_bomb_lift,
                          DC_BOULDER_MODULE, let_bombs_break_dc_boulder, SCRUB_FLOW, keep_one_scrub_good,
                          ACTION_GUIDE_FLOW, ocarina_guide_on_get,
@@ -74,7 +74,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.35'  # Dedicated soul, key, harp models + goal/trade/economy/cutscene updates
+GENERATOR_VERSION = '0.12.40'  # Integrate stable NPC, cutscene and AP rules into dev.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
 PATCH_REVISION = 32
@@ -661,16 +661,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         marker_name = SEED_MARKER_PREFIX + (save_seed_id or settings_identity(settings))
         if settings.full is not None:
             report('Opening the full Kokiri shop…')
-            opened = 0
-            for path in KOKIRI_SHOP_MAPS:
-                current = raw_maps.get(path)
-                if current is None:
-                    current = decompress(read(path), d)
-                patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
-                if count:
-                    raw_maps[path], opened = patched, opened + count
-            if not opened:
-                raise ValueError('Kokiri shop not found in the maps.')
+            if settings.full.get('shuffle_npc_souls', 'off') == 'off':
+                open_kokiri_shop_maps(raw_maps, read, d)
             released = 0
             for path in KOKIRI_SHOP_PACKS:
                 current = extra_raw.get(path)
@@ -752,15 +744,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
-            # Never re-add a duplicate/lower-tier Ocarina to PouchMgr in RAM when Link already holds one.
+            # Preserve the cutscene and its tracking, without re-adding a held Ocarina.
             ocarina_guards = {}
             for path, event_name, _ in story_fixes.OCARINA_CUTSCENE_ADDS:
-                current_oca = extra_raw.get(path) or decompress(read(path), d)
-                oca_actor = story_fixes.ocarina_add_actor(current_oca, event_name)
-                if oca_actor is not None:
+                current = extra_raw.get(path) or decompress(read(path), d)
+                actor = story_fixes.ocarina_add_actor(current, event_name)
+                if actor is not None:
                     extra_raw[path], ocarina_guards[path] = story_fixes.guard_duplicate_ocarina(
-                        current_oca, event_name, oca_actor
-                    )
+                        current, event_name, actor)
             if ocarina_guards:
                 story['ocarina_guards'] = ocarina_guards
             forging_skips = None
@@ -780,18 +771,6 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     'parts': list(full['forging']['parts']),
                     'adult_bunny_hood': full['forging']['adult_bunny_hood'],
                 })
-            if full.get('souls', {}).get('languages'):
-                from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
-                active_lang_set = set(full['souls']['languages'])
-                report(f"Patching NPC talk flows for {len(active_lang_set)} languages…")
-                for m_path in sorted(members):
-                    tribe = flow_tribe_of(m_path)
-                    if tribe not in active_lang_set:
-                        continue
-                    raw_flow = extra_raw.get(m_path) or decompress(read(m_path), d)
-                    patched_flow, wrapped_count = patch_npc_talk_flow(raw_flow, tribe)
-                    if wrapped_count > 0:
-                        extra_raw[m_path] = patched_flow
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -876,9 +855,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw.get(story_fixes.LIGHT_ARROWS_MODULE) or read(story_fixes.LIGHT_ARROWS_MODULE))
             extra_raw[story_fixes.PRELUDE_MODULE], story['prelude_medallion'] = story_fixes.prelude_on_forest_medallion(
                 extra_raw.get(story_fixes.PRELUDE_MODULE) or read(story_fixes.PRELUDE_MODULE))
-            # Sheik in Kakariko: the burning scene on the three medallions, not the three sages.
+            # Sheik in Kakariko: keep ordinary arrivals without the NPC soul.
+            from oot_rando.patching import npc_soul_triggers
+            nocturne_soul = npc_soul_triggers.nocturne_flag(settings.full, full['souls']['items'])
             extra_raw[GAMEDATA], story['kakariko_burning_medallions'] = story_fixes.kakariko_burning_on_medallions(
-                extra_raw.get(GAMEDATA) or decompress(read(GAMEDATA), d))
+                extra_raw.get(GAMEDATA) or decompress(read(GAMEDATA), d), nocturne_soul)
             # The temple Sheik no longer stands in front of the pedestal between his scenes.
             extra_raw[GAMEDATA], story['sheik_temple'] = story_fixes.sheik_temple_expression(extra_raw[GAMEDATA])
             extra_raw[story_fixes.SHEIK_TEMPLE_MODULE], _ = story_fixes.sheik_leaves_the_pedestal(
@@ -896,6 +877,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw[GAMEDATA], rando_options.stored_value(settings.full, 'door_of_time_requirement'))
             for path, key, fix in story_fixes.scene_module_fixes():
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or read(path))
+            # World sensors can request NPC scenes even when their NPC is absent.
+            npc_triggers = npc_soul_triggers.trigger_plan(settings.full, full['souls']['items'])
+            if npc_triggers:
+                for path, flag in npc_triggers.items():
+                    extra_raw[path] = npc_soul_triggers.patch_trigger(extra_raw.get(path) or read(path), path, flag)
+                story['npc_soul_triggers'] = npc_triggers
             # Zelda's escape on the stones held, checked at every item get.
             extra_raw[ACTION_GUIDE_FLOW], story['zelda_escape_item_get'] = story_fixes.zelda_escape_on_item_get(
                 extra_raw[ACTION_GUIDE_FLOW], stones)
@@ -946,6 +933,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[GOAL_FLOW], goal_markers = add_collection_markers(
                 extra_raw.get(GOAL_FLOW) or decompress(read(GOAL_FLOW), d), {GOAL_EVENT: goal_name})
         start_values = {}   # GameData written at the end of the opening (manifest: save migration)
+        opening_auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        from oot_rando.patching.event_patch import add_start_values
+        from oot_rando.patching.key_adapter import check_start_values
+        if opening_auto_skip:
+            from oot_rando.patching.auto_skip_cutscenes import LINK_HOUSE_START_VALUES
+            start_values.update(LINK_HOUSE_START_VALUES)
         if settings.full is not None:
             # Seed bag and quiver (level 1) from the start: the slingshot and the
             # bow can come from any source (a shop slot never grants the bag).
@@ -953,16 +946,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[opening] = add_pouch_items(extra_raw[opening], 'RandoCollected_Event3',
                                                  starting_pouch_items(full))
             # Maps/compasses "start with", keys "removed": dungeon data written at the start.
-            from oot_rando.patching.event_patch import add_start_values
-            from oot_rando.patching.key_adapter import start_dungeon_values, check_start_values
+            from oot_rando.patching.key_adapter import start_dungeon_values
             from oot_rando.patching import area_presentations, child_castle_skip
             castle_skip = child_castle_skip.enabled(settings.full)
             from oot_rando.patching import adult_start
             if adult_start.enabled(settings.full):
                 # Before the castle requests: they are chained after the same anchor, ahead of it.
                 extra_raw[opening], story['adult_start'] = adult_start.patch_opening(extra_raw[opening])
-            start_values = dict(start_dungeon_values(settings.full), **story_fixes.story_start_values())
-            opening_auto_skip = bool(settings.auto_skip_cutscenes or settings.full.get('auto_skip_cutscenes'))
+            start_values.update(start_dungeon_values(settings.full))
+            start_values.update(story_fixes.story_start_values())
             start_values.update(area_presentations.start_values(opening_auto_skip))
             if opening_auto_skip:
                 # One-time map scenes that never arm once their flags are set (auto_skip_cutscenes).
@@ -1033,7 +1025,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             grave_map = raw_maps[dampe_exit.MAP] if dampe_exit.MAP in raw_maps else decompress(read(dampe_exit.MAP), d)
             raw_maps[dampe_exit.MAP], story['dampe_exit'] = dampe_exit.add_block(
                 grave_map, decompress(read(dampe_exit.TEMPLATE_MAP), d))
+        elif start_values:
+            check_start_values(extra_raw[GAMEDATA], start_values)
+            extra_raw[opening] = add_start_values(extra_raw[opening], 'RandoCollected_Event3', start_values)
         skips = {'title_badge': title_badge}
+        if opening_auto_skip:
+            skips['link_house_open'] = True
         if settings.full is not None:
             skips['ocarina_guide'] = ocarina_guide
             skips['dc_boulder_bombs'] = dc_boulder
@@ -1145,6 +1142,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     candidates.append(n + '.110')
             flows, skips['cutscene_windows'] = cutscene_window_files(original_flow, flow_names, candidates)
             extra_raw.update(flows)
+        if full is not None and full['souls'].get('languages'):
+            from oot_rando.patching.npc_soul_adapter import language_flow_files
+            tribes = set(full['souls']['languages'])
+            report(f'Patching NPC talk flows for {len(tribes)} languages.')
+            extra_raw.update(language_flow_files(
+                current_flow, members, Byml(current_flow(EVENT_SETTINGS)).root, tribes))
         report('Analyzing event flow dependencies…')
         skips.update(complete_event_info(extra_raw, nup, members, d, read))
         # In place on the vanilla table (same size); chest rows are added after. The
@@ -1561,37 +1564,6 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         publish_mod(output, files, {'manifest.json': json_document(manifest), 'checks.json': json_document(checks),
                                     'spoiler.json': json_document(spoiler), 'tracking.json': tracking_bytes},
                     write_spoiler_text)
-        try:
-            from oot_rando.longshot_v4 import (
-                ensure_companion_mod_staged,
-                make_mod_id,
-                profile_dir_for_mods,
-                register_single_mod_in_profile,
-            )
-            pdir = profile_dir_for_mods(output.parent)
-            if pdir is not None:
-                seed_mod_id = (
-                    'impshot/seed'
-                    if output.name.lower() == 'impshot_seed'
-                    else make_mod_id(output.name, owner='local')
-                )
-                register_single_mod_in_profile(
-                    output.parent,
-                    output.name,
-                    mod_id=seed_mod_id,
-                    name=f"OoT Randomizer ({manifest['seed_id'][:8]})",
-                    order='last',
-                    enabled=True,
-                    disable_other_seeds=True,
-                    nup_path=str(nup_path),
-                )
-                ensure_companion_mod_staged(
-                    pdir,
-                    seed_dir=output,
-                    toasts_enabled=bool(settings.in_game_toasts),
-                )
-        except Exception:
-            pass
         report('Generation done.')
         return manifest
     finally:
@@ -1606,13 +1578,16 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     report('Reading the remake logic…')
     data = World()
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
-    from oot_rando.patching.npc_soul_adapter import scan_npcs
-    npcs = scan_npcs(maps)
+    npcs = scan_seed_npcs(maps, settings.full, raw_maps, read, dictionaries_)
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
-        if (patch['game_build'] != BUILD or patch['world'] != data.fingerprint()
-                or patch['scan'] != bridge.scan_fingerprint(groups, enemies, extra)):
+        needs_npcs = settings.full.get('shuffle_npc_souls', 'off') != 'off'
+        scan = bridge.scan_fingerprint(groups, enemies, extra, npcs if needs_npcs else None)
+        if needs_npcs and patch['scan'] == bridge.scan_fingerprint(groups, enemies, extra):
+            raise ValueError('This Archipelago patch predates the native NPC soul catalog: '
+                             'rebuild the apworld and generate again.')
+        if patch['game_build'] != BUILD or patch['world'] != data.fingerprint() or patch['scan'] != scan:
             raise ValueError('This Archipelago patch was generated with an apworld built from another game '
                              'or another version of the application: rebuild the apworld and generate again.')
         report('Applying the Archipelago placements…')

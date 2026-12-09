@@ -7,6 +7,8 @@ once it is got. ``some``: one copy of each major progression item of the pool;
 its own actor (``Item_Trap_<code>``, ``<code>2`` for a second copy), so each freezes
 once. The actors, texts and freeze are built by ``patching/fake_traps.py``.
 """
+from oot_rando.catalog.souls import MAX_ACTOR_NAME
+
 PREFIX = 'Trap: '
 ACTOR_PREFIX = 'Item_Trap_'
 # Saved Bool set once a trap has frozen Link (each trap freezes once).
@@ -87,7 +89,8 @@ EXTRA_SHORT_CODES = {
     'SpiritMedallion': 'SpiritMed',
     'LightMedallion': 'LightMed',
 }
-SHORT_TO_CODE = {short: code for code, short in EXTRA_SHORT_CODES.items()}
+# Compact spelling emitted by stable when the ordinary code exceeds its native cap.
+STABLE_EXTRA_ALIASES = {'MirrorShield': 'MirrorSh', 'KokiriEmerald': 'KEmerald', 'ZoraSapphire': 'ZSapphire'}
 
 
 def trap_item(item, copy=1):
@@ -146,20 +149,30 @@ def trap_actor(trap):
 CODE_TRAP = {trap_actor(trap)[len(ACTOR_PREFIX):]: trap
              for trap in [trap_item(i) for i in ALL_TRAPPED] + [trap_item(i, 2) for i in TRAPPED]}
 ACTOR_CODE_ITEM = {code: item for item, (code, _) in ALL_TRAPPED.items()}
+EXTRA_CODE_ITEM = ACTOR_CODE_ITEM | {
+    alias: ACTOR_CODE_ITEM[code]
+    for aliases in (EXTRA_SHORT_CODES, STABLE_EXTRA_ALIASES)
+    for code, alias in aliases.items()
+}
 
 
 def _extra_actor_trap(actor):
     if not isinstance(actor, str) or not actor.startswith(EXTRA_ACTOR_PREFIX):
         return None
     rest = actor[len(EXTRA_ACTOR_PREFIX):]
-    idx_str, sep, raw_code = rest.partition('_')
-    code = SHORT_TO_CODE.get(raw_code, raw_code)
-    if not sep or not idx_str.isdigit() or code not in ACTOR_CODE_ITEM:
+    idx_str, sep, code = rest.partition('_')
+    if not sep or not idx_str.isascii() or not idx_str.isdigit() or code not in EXTRA_CODE_ITEM:
         return None
     idx = int(idx_str)
     if not (1 <= idx <= MAX_EXTRA_COPIES) or idx_str != str(idx):
         return None
-    return extra_trap_item(ACTOR_CODE_ITEM[code], idx)
+    trap = extra_trap_item(EXTRA_CODE_ITEM[code], idx)
+    # Also recognize the stable spelling, without accepting overlength native names.
+    full_code = ALL_TRAPPED[EXTRA_CODE_ITEM[code]][0]
+    prefix = f'{EXTRA_ACTOR_PREFIX}{idx}_'
+    stable_code = full_code if len(prefix) + len(full_code) <= MAX_ACTOR_NAME else (
+        STABLE_EXTRA_ALIASES.get(full_code, EXTRA_SHORT_CODES.get(full_code)))
+    return trap if actor in (trap_actor(trap), prefix + (stable_code or '')) else None
 
 
 def is_trap_actor(actor):

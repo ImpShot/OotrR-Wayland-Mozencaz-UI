@@ -47,6 +47,21 @@ class Longshot4Tests(unittest.TestCase):
             with patch.dict(os.environ, {'LOCALAPPDATA': str(Path(tmp, 'missing'))}):
                 self.assertEqual(longshot4_save_roots(), [])
 
+    def test_selected_profile_never_follows_the_other_profiles_saves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles = Path(tmp, 'Longshot', 'data', 'profiles')
+            chosen, other = profiles / 'p-a123', profiles / 'p-b456'
+            chosen.mkdir(parents=True)
+            (chosen / 'profile.json').write_text('{"v":1}', encoding='utf-8')
+            own = write_save(chosen / 'saves' / 'save' / 'player', stamp=1_000_000)
+            newer = write_save(other / 'saves' / 'save' / 'player', stamp=2_000_000)
+            with patch.dict(os.environ, {'LOCALAPPDATA': tmp, 'APPDATA': str(Path(tmp) / 'Roaming')}):
+                self.assertEqual(save_roots(mods=chosen / 'mods'), [chosen / 'saves'])
+                self.assertEqual(newest_save(mods=chosen / 'mods'), own)
+                self.assertEqual(newest_save(), newer)
+                self.assertEqual(auto_tracker.resolve_party_save_root('', chosen / 'mods', newer.parent.parent),
+                                 own.parent.parent)
+
     def test_newest_save_across_3_2_and_4_x(self):
         with tempfile.TemporaryDirectory() as tmp:
             local, roaming = Path(tmp, 'Local'), Path(tmp, 'Roaming')

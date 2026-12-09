@@ -275,6 +275,41 @@ class RealPackNameTests(unittest.TestCase):
         ref = resolve_components(derived, 'Obj_Rando_' + actor, byml_codec)['ActorNameRef']
         self.assertEqual(ref.split('/')[-1].split('.')[0], actor)
 
+    def test_soul_get_pose_only_lowers_the_y_offset(self):
+        from oot_rando.patching import soul_adapter
+
+        template = soul_adapter.TEMPLATE
+        native = self.read_pack(template)
+        native_ref = resolve_components(native, template, byml_codec)['PouchContentRef']
+        original = byml_codec.load(native[native_ref[1:]])['root']
+        items = ('Soul (Gohma)', 'Soul (Region:DekuTree)', 'Soul (NPC:Saria)', 'Soul (Lang:Kokiri)')
+        _, new = soul_adapter.build_soul_files(self.read_raw, items)
+        for item in items:
+            with self.subTest(item=item):
+                actor = soul_adapter.soul_actor(item)
+                files = sarc(new[f'Pack/Actor/{actor}.pack.zs'][0])
+                components = resolve_components(files, actor, byml_codec)
+                pouch_ref = components['PouchContentRef']
+                pouch = byml_codec.load(files[pouch_ref[1:]])['root']
+                if item.startswith('Soul (Lang:'):
+                    self.assertEqual(pouch_ref, native_ref)
+                    self.assertEqual(pouch, original)
+                    continue
+                self.assertNotEqual(pouch_ref, native_ref)
+                self.assertEqual(files[native_ref[1:]], native[native_ref[1:]])
+                self.assertAlmostEqual(pouch['GetDemoOffsetPos']['Y'], original['GetDemoOffsetPos']['Y'] - 0.1)
+                self.assertEqual(
+                    {**pouch, 'GetDemoOffsetPos': {**pouch['GetDemoOffsetPos'], 'Y': original['GetDemoOffsetPos']['Y']}},
+                    original,
+                )
+                derived = 'Obj_Rando_' + actor
+                world = sarc(build_pack(derived, lambda n: files if n == actor else self.read_pack(n), byml_codec)[0])
+                world_components = resolve_components(world, derived, byml_codec)
+                world_pouch = byml_codec.load(world[world_components['PouchContentRef'][1:]])['root']
+                self.assertNotIn('GetDemoOffsetPos', world_pouch)
+                self.assertEqual(world[pouch_ref[1:]], files[pouch_ref[1:]])
+                self.assertEqual(world[components['ModelInfoRef'][1:]], files[components['ModelInfoRef'][1:]])
+
     def _setters_after_push(self, raw):
         import ainb
         nodes = ainb.AINB.from_binary(raw).as_dict()['Nodes']

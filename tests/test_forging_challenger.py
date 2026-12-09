@@ -9,12 +9,14 @@ import ainb
 
 from oot_rando.catalog import forging
 from oot_rando.catalog.hashing import murmur3
-from oot_rando.formats.evfl_tools import parse_flow
+from oot_rando.formats.evfl_tools import case_target, parse_flow
+from oot_rando.formats.inspect_resources import Byml
 from oot_rando.game.extra_sources import event_paths
 from oot_rando.game.remake_world import STATIC_TIER_SOURCES
 from oot_rando.logic import rando_options
 from oot_rando.logic.world import World
 from oot_rando.patching import ap_mailbox, fake_traps, forging_adapter, golden_scale_speed, npc_soul_adapter
+from oot_rando.patching.qol_patches import EVENT_SETTINGS
 from oot_rando.randomizer import full_randomizer
 from oot_rando.tracker import auto_tracker, game_overlay
 
@@ -238,13 +240,19 @@ class ForgingChallengerWorldTests(unittest.TestCase):
                     self.assertEqual(rep['unreachable'], [])
 
     def test_biggoron_evfl_graph_claim_check_persistence_and_lang_wrap(self):
-        for path in event_paths(self.members, 'Npc_Goron_Biggoron_Adult'):
+        rows = Byml(self.read_raw(EVENT_SETTINGS)).root
+        targets = npc_soul_adapter.language_flow_targets(self.members, rows, {'Goron'})
+        starter = npc_soul_adapter.language_starter_params(self.read_raw(npc_soul_adapter.LANGUAGE_STARTER_FLOW))
+        paths = event_paths(self.members, 'Npc_Goron_Biggoron_Adult')
+        self.assertTrue(paths)
+        for path in paths:
             stem = path[len('Event/EventFlow/'):-len('.bfevfl.zs')]
             patched = forging_adapter.patch_smithy_flow(
                 stem, self.read_raw(path), forging.RECIPES, cost_tier='high', membership_card=True,
             )
-            wrapped, cnt = npc_soul_adapter.patch_npc_talk_flow(patched, 'Goron')
-            self.assertGreater(cnt, 0)
+            tribe, entries = targets[path]
+            self.assertEqual((tribe, entries), ('Goron', {'Talk'}))
+            wrapped = npc_soul_adapter.patch_npc_talk_flow(patched, tribe, entries, starter)
             chart = parse_flow(wrapped).flowchart
             eps = {ep.name: ep for ep in chart.entry_points}
             evs = {ev.name: ev for ev in chart.events}
@@ -257,7 +265,10 @@ class ForgingChallengerWorldTests(unittest.TestCase):
             talk_start = eps['Talk'].main_event.v
             self.assertTrue(talk_start.name.startswith('RandoLangCheck_'))
             self.assertEqual(talk_start.data.params.data.get('GameDataName'), 'IsGet.Item_Soul_Lang_Goron')
-            reach = _trace_reachable(chart, talk_start.data.cases[0].v, eps)
+            denied = case_target(talk_start, 1)
+            self.assertEqual(_trace_reachable(chart, denied, eps), {denied.name})
+            self.assertEqual(str(denied.data.actor.v.identifier), 'Npc_EventStarter')
+            reach = _trace_reachable(chart, case_target(talk_start, 0), eps)
             queries = {
                 evs[n].data.actor_query.v.v
                 for n in reach
@@ -266,7 +277,9 @@ class ForgingChallengerWorldTests(unittest.TestCase):
             self.assertIn('EventQueryHaveTalked', queries)
             self.assertIn('EventQueryIsOnRecentTalkFlag', queries)
             self.assertTrue(any(n.startswith('RF_OpenForge_') for n in reach))
+            self.assertIn(eps[forging_adapter.FORGE_ENTRY].main_event.v.name, reach)
 
+            # The quest-specific trade entry isn't registered as a native Talk.
             s11_reach = _trace_reachable(chart, eps['SubEvent_GetSwordBigGoron_Step11'].main_event.v, eps)
             self.assertIn('Event123', s11_reach)
 

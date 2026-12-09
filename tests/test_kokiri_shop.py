@@ -2,8 +2,8 @@ import _src_path  # noqa: F401  (src on sys.path)
 import unittest
 
 from oot_rando.formats import byml_codec
-from oot_rando.patching.qol_patches import (KOKIRI_SHOP_FLAG, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop,
-                                           release_kokiri_shop_goods)
+from oot_rando.patching.qol_patches import (KOKIRI_SHOP_FLAG, KOKIRI_SHOP_MAPS, KOKIRI_SHORT_STOCK_HIDDEN,
+                                           open_kokiri_shop, open_kokiri_shop_maps, release_kokiri_shop_goods)
 from oot_rando.formats.inspect_resources import sarc
 
 
@@ -38,7 +38,13 @@ class KokiriShopTests(unittest.TestCase):
         self.assertFalse(KOKIRI_SHORT_STOCK_HIDDEN.startswith(SEED_MARKER_PREFIX))
         from pathlib import Path
         source = (Path(__file__).resolve().parents[1] / 'src/oot_rando/randomizer/randomizer_core.py').read_text(encoding='utf-8')
-        self.assertIn('open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)', source)
+        actor = {'Gyaml': 'Npc_Kokiri_001_Shop_Child_ShortStock', 'Presence': presence(True)}
+        raw = byml_codec.dump({'endian': '<', 'version': 7, 'root': {'Actors': [actor]}})
+        raw_maps = dict.fromkeys(KOKIRI_SHOP_MAPS, raw)
+        open_kokiri_shop_maps(raw_maps, self.fail, None)  # all maps are already loaded
+        for patched in raw_maps.values():
+            actors = byml_codec.load(patched)['root']['Actors']
+            self.assertEqual(actors[0]['Presence']['FlagName'], KOKIRI_SHORT_STOCK_HIDDEN)
         self.assertIn('{KOKIRI_SHORT_STOCK_HIDDEN: True}', source)
 
     def test_map_without_shop_is_untouched(self):

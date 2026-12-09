@@ -32,7 +32,7 @@ import hashlib
 import io
 import struct
 
-from oot_rando.formats.inspect_resources import Byml
+from oot_rando.formats.inspect_resources import Byml, decompress
 from oot_rando.patching.randomize_kokiri import slot
 from oot_rando.formats.evfl_tools import links_to, next_events, params_by_event, parse_flow
 from oot_rando.formats import byml_codec
@@ -1036,6 +1036,9 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=(), allow
 
 
 # System flows (item get, chests, guides, boot/title, mini-games) keep their timing.
+# This is the door actor's opening event, not a cosmetic area presentation.
+# Its parallel branches synchronize on a saved door flag and animate the exit.
+LINK_HOUSE_EXIT = 'Dm_Kokiri_0045'
 SKIP_WINDOW_EXCLUDED_PREFIXES = ('Dm_SY_', 'DmF_', 'ActionGuide', 'GetPouchContent', 'Default', 'OpeningEvent',
                                  'TitleEvent', 'ShieldHylianNaviHintBootEvent', 'MiniGame', 'Minigame')
 
@@ -1048,7 +1051,7 @@ def skip_window_candidates(event_settings_raw):
         if not flow.startswith('Work/' + FLOWS) or not flow.endswith('.evfc'):
             continue
         name = flow[len('Work/' + FLOWS):-len('.evfc')]
-        if name in AREA_PRESENTATIONS or name.startswith(SKIP_WINDOW_EXCLUDED_PREFIXES):
+        if name == LINK_HOUSE_EXIT or name in AREA_PRESENTATIONS or name.startswith(SKIP_WINDOW_EXCLUDED_PREFIXES):
             continue
         if not name.startswith('Npc_'):
             names.add(name)
@@ -1781,6 +1784,34 @@ def open_kokiri_shop(raw, hidden_flag):
     if not changed:
         return raw, 0
     return byml_codec.dump(document), changed
+
+
+def open_kokiri_shop_maps(raw_maps, read, dictionaries_):
+    opened = 0
+    for path in KOKIRI_SHOP_MAPS:
+        current = raw_maps.get(path)
+        if current is None:
+            current = decompress(read(path), dictionaries_)
+        patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
+        if count:
+            raw_maps[path], opened = patched, opened + count
+    if not opened:
+        raise ValueError('Kokiri shop not found in the maps.')
+
+
+def scan_seed_npcs(maps, options, raw_maps, read, dictionaries_):
+    """Live NPC soul carriers, after opening the full Kokiri stock."""
+    if options.get('shuffle_npc_souls', 'off') == 'off':
+        return []
+    from oot_rando.patching.npc_soul_adapter import scan_npcs
+    # Open the shop before layering NPC souls; the short-stock keeper is
+    # permanently hidden, but the normal keeper still requires its soul.
+    open_kokiri_shop_maps(raw_maps, read, dictionaries_)
+    for path in KOKIRI_SHOP_MAPS:
+        if path in maps and path in raw_maps:
+            maps[path]['root'] = Byml(raw_maps[path]).root
+    return [npc for npc in scan_npcs(maps)
+            if (npc['presence'] or {}).get('FlagName') != KOKIRI_SHORT_STOCK_HIDDEN]
 
 
 KOKIRI_SHOP_PACKS = tuple(f'Pack/Actor/{name}.pack.zs' for name in (

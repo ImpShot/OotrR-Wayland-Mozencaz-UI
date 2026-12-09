@@ -2,7 +2,7 @@
 
 The ``.apworld`` (see :mod:`oot_rando.archipelago.apworld_build`) ships the pure
 Python part of this package plus a **catalog** built once from the local game:
-the scanned chest groups, enemies and other reward sources, and the stable
+the scanned chest groups, enemies, NPCs and other reward sources, and the stable
 names of every location and item. With it, Archipelago runs the same
 preparation as the built-in randomizer (:func:`full_randomizer.prepare`):
 same locations, same item pool, same rules. Only the fill changes hands.
@@ -38,7 +38,7 @@ from oot_rando.randomizer.full_randomizer import starting_unsupported
 from oot_rando.randomizer.full_randomizer import vname
 
 GAME = 'OoT Remake'
-CATALOG_VERSION = 5   # 5: 3-ingredient forging recipes & 4-version Bow gemstone sockets
+CATALOG_VERSION = 6   # 6: dev forging/Bow sockets plus native NPC soul catalog
 PATCH_FORMAT = 'oot-remake-archipelago'
 PATCH_VERSION = 1
 PATCH_SUFFIX = '.aprmk'
@@ -58,7 +58,7 @@ def _canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
 
 
-def scan_fingerprint(groups, enemies, extra):
+def scan_fingerprint(groups, enemies, extra, npcs=None):
     """SHA-256 of the scanned game data the preparation depends on.
 
     Room locks of an enemy linked straight to its shutters (``'direct'``) only add a
@@ -73,7 +73,12 @@ def scan_fingerprint(groups, enemies, extra):
     # ``mechanics`` only loosens the dungeon entry souls (older catalogs, without
     # it, keep every soul of the dungeon): earlier patches remain valid.
     enemies = [{k: v for k, v in enemy.items() if k != 'mechanics'} for enemy in enemies]
-    return hashlib.sha256(_canonical({'groups': groups, 'enemies': enemies, 'extra': extra})).hexdigest()
+    contents = {'groups': groups, 'enemies': enemies, 'extra': extra}
+    if npcs is not None:
+        # Only NPC-soul patches depend on these records, including the native
+        # Kokiri shop keeper variant. Keep legacy non-NPC patch hashes intact.
+        contents['npcs'] = npcs
+    return hashlib.sha256(_canonical(contents)).hexdigest()
 
 
 def stable_id(kind, name):
@@ -201,16 +206,23 @@ def _catalog_variants():
             # Remake small keys are generic: out of their dungeon only as key rings.
             yield dict(everything, shuffle_enemy_spawns=spawns, key_rings=rings,
                        shuffle_smallkeys='keysanity' if rings == 'all' else 'vanilla')
+    # Add sources/items not covered by the original broad scan, retaining prior location labels.
+    broad = dict(everything, shuffle_smallkeys='vanilla')
+    yield dict(broad, shuffle_cows=True, big_poe_count=10)
+    yield dict(broad, shuffle_languages='all')  # includes the four-language subset
+    for npc_mode in ('regional', 'named', 'all'):
+        yield dict(broad, shuffle_npc_souls=npc_mode)
 
 
-def build_catalog(data, groups, enemies, extra, game_build, progress=None):
+def build_catalog(data, groups, enemies, extra, game_build, progress=None, *, npcs):
     """Catalog shipped in the apworld. ``data`` is a :class:`World`."""
     report = progress or (lambda message: None)
     names, items = {}, set(data.item_table) | set(SYNTHETIC_CATALOG_ITEMS)
-    for index, options in enumerate(_catalog_variants()):
-        report(f'Catalog: option set {index + 1}/8')
+    variants = tuple(_catalog_variants())
+    for index, options in enumerate(variants, start=1):
+        report(f'Catalog: option set {index}/{len(variants)}')
         c = prepare(data, options, copy.deepcopy(groups), copy.deepcopy(enemies), 'catalog', True,
-                    extra=copy.deepcopy(extra))
+                    extra=copy.deepcopy(extra), npcs=npcs)
         for gid in sorted(c.matches):
             names.setdefault(gid, location_name(data, c.matches[gid], gid))
         items.update(c.pool)
@@ -224,8 +236,9 @@ def build_catalog(data, groups, enemies, extra, game_build, progress=None):
     _check_unique('item', items)
     return {'version': CATALOG_VERSION, 'game_build': game_build, 'world': data.fingerprint(),
             'scan': scan_fingerprint(groups, enemies, extra),
+            'npc_scan': scan_fingerprint(groups, enemies, extra, npcs),
             'locations': locations, 'items': sorted(items),
-            'groups': groups, 'enemies': enemies, 'extra': extra}
+            'groups': groups, 'enemies': enemies, 'extra': extra, 'npcs': npcs}
 
 
 def _check_unique(kind, names):
@@ -262,8 +275,13 @@ class PlayerWorld:
         # Random Big Poe counts drawn once here: the patch carries the counts themselves.
         from oot_rando.logic.rando_options import with_big_poe_counts
         self.options = with_big_poe_counts(self.options, seed_key)
+        use_npc_souls = self.options['shuffle_npc_souls'] != 'off'
+        if use_npc_souls and (not catalog.get('npcs') or not catalog.get('npc_scan')):
+            raise ValueError('This apworld lacks the native NPC catalog for NPC souls: rebuild the apworld.')
+        self.scan = catalog['npc_scan'] if use_npc_souls else catalog['scan']
         self.c = prepare(data, self.options, copy.deepcopy(catalog['groups']), copy.deepcopy(catalog['enemies']),
-                         seed_key, self.open_forest, extra=copy.deepcopy(catalog['extra']))
+                         seed_key, self.open_forest, extra=copy.deepcopy(catalog['extra']),
+                         npcs=catalog['npcs'] if use_npc_souls else ())
         missing = sorted(g for g in self.c.shuffled if g not in catalog['locations'])
         if missing:
             raise ValueError(f'{len(missing)} locations missing from the catalog: rebuild the apworld.')
@@ -403,7 +421,7 @@ class PlayerWorld:
         # (patching.ap_mailbox): fail at generation, not with a softlock in game.
         records(remote)
         return {'format': PATCH_FORMAT, 'version': PATCH_VERSION, 'game': GAME, 'game_build': game_build,
-                'world': self.catalog['world'], 'scan': self.catalog['scan'],
+                'world': self.catalog['world'], 'scan': self.scan,
                 'seed_name': seed_name, 'slot_name': slot_name, 'player': player, 'seed_key': self.seed_key,
                 'options': self.options, 'open_forest': self.open_forest,
                 'placements': {gid: placements[gid] for gid in sorted(placements)},
