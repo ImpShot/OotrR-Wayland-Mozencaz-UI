@@ -118,6 +118,33 @@ class WithGame(unittest.TestCase):
         self.assertEqual(self.plan('hardness-c', fill_hardness='hard')['placements'],
                          self.plan('hardness-c', fill_hardness='hard')['placements'])
 
+    def test_tightly_restricted_pools_do_not_starve_under_medium_or_hard(self):
+        """Regression: shuffled songs + dungeon boss rewards + plentiful traps on medium/hard."""
+        from oot_rando.logic.world import World
+        base = dict(
+            rando_options.defaults(),
+            item_pool_value='minimal',
+            fake_item_traps='plentiful',
+            accessibility='minimal',
+            shuffle_smallkeys='keysanity',
+            key_rings='random',
+            multi_piece_forging=True,
+            forging_cost_tier='high',
+            shuffle_song_items='shuffled',
+            shuffle_boss_rewards='dungeon',
+            shuffle_cows=True,
+            skip_child_zelda=True,
+        )
+        for level in ('medium', 'hard'):
+            with self.subTest(level=level):
+                _, groups, enemies, extra = copy.deepcopy(self.scan)
+                result = full_randomizer.plan(
+                    World(), dict(base, fill_hardness=level), groups, enemies,
+                    'chaos-2026-arch-00125-gpu-170482', extra=extra,
+                )
+                self.assertTrue(result['placements'])
+                self.assertLessEqual(result['attempts'], 5)
+
 
 if __name__ == '__main__':
     unittest.main()
