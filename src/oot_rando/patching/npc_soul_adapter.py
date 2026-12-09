@@ -202,14 +202,21 @@ def scan_npcs(maps):
     return npcs
 
 
-def plan_npc_souls(mode, npcs):
+def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
     """Plan NPC Soul items, Banc Presence edits, and location requirements."""
+    from oot_rando.patching import child_castle_skip
+
     empty = {'mode': mode, 'items': [], 'edits': [], 'location_requirements': {}, 'exit_requirements': {}}
     if mode not in ('regional', 'named', 'all') or not npcs:
         return empty
     edits = []
     keys = set()
     for npc in npcs:
+        # The castle skip already hides the sleeping Talon copy. Leave its
+        # Presence to that story patch; the separate ranch Talon stays gated.
+        if (skip_child_zelda and npc['resource'] == child_castle_skip.CASTLE_TALON_MAP
+                and npc['hash'] == str(child_castle_skip.CASTLE_TALON_HASH)):
+            continue
         if mode == 'regional':
             key = 'NPC:Region:' + npc['folder']
         else:
