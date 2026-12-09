@@ -903,6 +903,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 skips['songs'] = full['song_flows']
             if full.get('master_sword_flows'):
                 skips['master_sword_flows'] = full['master_sword_flows']
+            if full.get('item_effects'):
+                skips['item_effects'] = full['item_effects']
             poe_first, poe_count = rando_options.big_poe_counts(settings.full, settings_identity(settings))
             if (poe_count, poe_first) != (10, 5):
                 skips['big_poes'] = [poe_count, poe_first]
@@ -1583,6 +1585,20 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
         modified.update(harp_modified)
         new.update(harp_new)
+    from oot_rando.patching import item_effects
+    from oot_rando.catalog.souls import soul_actor as _soul_actor
+    from oot_rando.catalog.ap_items import ap_actor as _ap_actor
+    pouch_effect_actors = (
+        [_soul_actor(i) for i in plan['souls']['items']]
+        + [r['actor'] for r in plan['key_items']]
+        + ([_ap_actor(i) for i in ap_items] if settings.archipelago is not None and ap_items else [])
+        + list(tokens)
+        + [s for s in harp_songs if any(_reward(p) == s and p['form'] in ('chest', 'world') for p in plan['placements'])]
+        + ([MASTER_SWORD_ACTOR] if settings.full.get('shuffle_master_sword') else [])
+    )
+    effect_users = item_effects.apply_pouch_effects(
+        lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+        modified, new, pouch_effect_actors)
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
     if derived or repeatables:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
@@ -1612,10 +1628,23 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
         from oot_rando.patching.source_textures import build_files as build_source_texture_files
+        effect_users |= item_effects.apply_world_major_effects(
+            new, tables['ActorInfo'], derived, repeatables)
         report('Building unchecked source textures…')
         new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
+    if effect_users:
+        def _effect_read_raw(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(
+            _effect_read_raw(item_effects.ELINK_PATH), effect_users)
+        new.update(item_effects.build_effect_banks(_effect_read_raw, effect_users))
+        if item_effects.EFFECT_FILE_INFO_PATH in members:
+            modified[item_effects.EFFECT_FILE_INFO_PATH] = item_effects.patch_effect_file_info(
+                _effect_read_raw(item_effects.EFFECT_FILE_INFO_PATH), effect_users)
+        plan['item_effects'] = sorted(effect_users)
     if repeatables:
         raw = modified.get(GAMEDATA)
         if raw is None:
