@@ -32,11 +32,11 @@ name from another module: make it public where it belongs (evfl helpers live in
 
 ## Archipelago world
 
-`apworld/oot_remake.apworld` is committed. Rebuild it after any change to a module in
-`apworld_build.VENDORED` (or to `logic/world/`):
-`python -m oot_rando apworld GAME.nup apworld/oot_remake.apworld`.
-`tests/test_apworld_drift.py` fails while it is stale. Vendored modules must import
-without `zstandard`, `evfl` and `ainb`, and only other vendored modules.
+The `.apworld` is generated locally, not committed. Build it from a supported
+game with `python -m oot_rando apworld GAME.nup` or from the Settings tab.
+`tests/test_apworld_build.py` checks a generated archive without needing the game.
+Vendored modules must import without `zstandard`, `evfl`, `ainb`, or any modules
+outside the archive and the standard library.
 
 ## Tests and checks
 
