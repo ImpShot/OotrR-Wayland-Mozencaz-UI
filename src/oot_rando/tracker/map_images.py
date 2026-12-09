@@ -32,6 +32,7 @@ WORLD_TEXTURE = 'MapTexWorldAll_00'      # the pause screen's world map (4608 x 
 WORLD_CALIBRATION = {'x': 2304.0, 'z': 1680.0, 'height': 3360.0}
 UI_TEXTURES = ('LocalMapFloorBg', 'LocalMapFloorBg_Mask', 'FloorTabBtnCursorLine_00', 'FloorTabBtnCursorGlow_00',
                'MapIconArrow_00', 'MapIconArrowSh_00',
+               'MapIconPlayer_01', 'MapIconPlayerSh_00',     # Link, live (map_view.draw_link)
                # check icons (map_model.ICONS)
                'MapIconTreasure_00', 'MapIconShopTreasure_00', 'MapIconCollectHeartPiece_00',
                'MapIconCollectSkullSign_00', 'MapIconBoss_01', 'MapIconMagicBean_00',

@@ -18,9 +18,9 @@ Implements the official Longshot 4.0.0 control bridge contract (`host/control.c`
   - Automatically chunks reads (`<= 512 KiB`) and writes (`<= 32 KiB`) under `CTL_MEM_CAP`
     (`1 MiB`) and `CTL_LINE_MAX` (`64 KiB`).
   - Normalizes `mem_read_many`'s 1-range flat reply quirk (`control.c:1941`).
-- OoTR Toast Companion Mod (`ootr/toasts`) helpers:
-  - Atomic `src/bridge_state.json` writer + `option_set("ootr_bridge_seq", int(seq))`.
-  - `[OOTR_EVENT]` JSON log parser.
+- ImpShot Companion Mod (`impshot/companion`) helpers:
+  - Atomic `src/bridge_state.json` writer + `option_set("impshot_bridge_seq", int(seq))`.
+  - `[IMPSHOT_EVENT]` JSON log parser.
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ CTL_MEM_RANGES = 64                # max ranges per mem_read_many in host/contro
 MAX_SINGLE_MEM_READ = 512 * 1024   # 512 KiB per chunk (comfortably below 1 MiB & output buffer)
 MAX_SINGLE_MEM_WRITE = 32 * 1024   # 32 KiB raw (~44 KiB base64, comfortably below 64 KiB CTL_LINE_MAX)
 UNIX_SUN_PATH_LIMIT = 104          # safe margin below 108-byte sockaddr_un.sun_path
-OOTR_EVENT_PREFIX = "[OOTR_EVENT]"
+IMPSHOT_EVENT_PREFIX = "[IMPSHOT_EVENT]"
 
 
 class HosControlError(RuntimeError):
@@ -61,12 +61,12 @@ def resolve_hos_control_endpoint(explicit: Optional[str | Path] = None) -> str:
     if explicit is not None and str(explicit).strip():
         raw = str(explicit).strip()
     else:
-        raw = (os.environ.get("OOTR_HOS_CONTROL") or os.environ.get("HOS_CONTROL") or "").strip()
+        raw = (os.environ.get("IMPSHOT_HOS_CONTROL") or os.environ.get("HOS_CONTROL") or "").strip()
         if not raw:
-            for env_prof in ("OOTR_PROFILE_DIR", "LONGSHOT_PROFILE"):
+            for env_prof in ("IMPSHOT_PROFILE_DIR", "LONGSHOT_PROFILE"):
                 pdir = (os.environ.get(env_prof) or "").strip()
                 if pdir:
-                    marker = Path(pdir) / ".ootr_hos_control"
+                    marker = Path(pdir) / ".impshot_hos_control"
                     try:
                         if marker.is_file():
                             cand = marker.read_text(encoding="utf-8", errors="replace").strip()
@@ -82,7 +82,7 @@ def resolve_hos_control_endpoint(explicit: Optional[str | Path] = None) -> str:
     return raw
 
 
-def ensure_private_control_dir(subname: str = "ootr") -> Path:
+def ensure_private_control_dir(subname: str = "impshot") -> Path:
     """Create and return a mode-`0700` private runtime directory suitable for `AF_UNIX` control sockets."""
     candidates: List[Path] = []
     xdg_rt = (os.environ.get("XDG_RUNTIME_DIR") or "").strip()
@@ -169,11 +169,11 @@ def _normalize_reply_paths(obj: Any) -> Any:
 
 
 def parse_companion_log_event(line: str) -> Optional[Dict[str, Any]]:
-    """Extract the JSON payload from an `[OOTR_EVENT] {...}` companion mod log line."""
-    if not line or OOTR_EVENT_PREFIX not in line:
+    """Extract the JSON payload from an `[IMPSHOT_EVENT] {...}` companion mod log line."""
+    if not line or IMPSHOT_EVENT_PREFIX not in line:
         return None
-    idx = line.find(OOTR_EVENT_PREFIX)
-    payload_txt = line[idx + len(OOTR_EVENT_PREFIX) :].strip()
+    idx = line.find(IMPSHOT_EVENT_PREFIX)
+    payload_txt = line[idx + len(IMPSHOT_EVENT_PREFIX) :].strip()
     if not payload_txt.startswith("{"):
         return None
     try:
@@ -473,7 +473,7 @@ class HosControlClient:
                 log_txt = str(msg.get("line") or msg.get("text") or msg.get("message") or "")
                 imp_ev = parse_companion_log_event(log_txt)
                 if imp_ev is not None:
-                    msg["ootr_event"] = imp_ev
+                    msg["impshot_event"] = imp_ev
                     self._companion_events.append(imp_ev)
             self._events.append(msg)
             if dispatched is not None:
@@ -578,7 +578,7 @@ class HosControlClient:
         return out
 
     def pop_companion_events(self) -> List[Dict[str, Any]]:
-        """Drain parsed `[OOTR_EVENT]` dicts emitted by the `ootr/toasts` mod."""
+        """Drain parsed `[IMPSHOT_EVENT]` dicts emitted by the `impshot/companion` mod."""
         dispatched: List[Dict[str, Any]] = []
         with self._lock:
             if self.is_connected:
@@ -760,44 +760,14 @@ def write_companion_bridge_state(
     state_payload: Mapping[str, Any],
     *,
     client: Optional[HosControlClient] = None,
-    mod_folder: str = "ootr-toasts",
+    mod_folder: str = "impshot-companion",
 ) -> Tuple[Path, int]:
-    """Atomically write `<profile>/mods/<mod_folder>/src/bridge_state.json` and notify `ootr_bridge_seq`."""
-    pdir = Path(profile_dir)
-    src_dir = pdir / "mods" / mod_folder / "src"
-    src_dir.mkdir(parents=True, exist_ok=True)
-    target = src_dir / "bridge_state.json"
+    """Atomically write `<profile>/mods/<mod_folder>/src/bridge_state.json` and notify `impshot_bridge_seq`."""
+    from oot_rando.longshot_v4 import write_companion_bridge_state_file
 
-    existing: Dict[str, Any] = {}
-    if target.is_file():
-        with contextlib.suppress(Exception):
-            old = json.loads(target.read_text(encoding="utf-8"))
-            if isinstance(old, dict):
-                existing = old
-
-    doc = dict(existing)
-    doc.update(state_payload)
-    if "seq" not in state_payload:
-        prev_seq = int(existing.get("seq") or 0)
-        doc["seq"] = prev_seq + 1
-    seq = int(doc["seq"])
-    pad = " " if (seq % 2) else ""
-
-    fd, tmp_name = tempfile.mkstemp(prefix=".bridge_state_", suffix=".tmp", dir=str(src_dir))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump(doc, fh, indent=2, ensure_ascii=False)
-            fh.write(pad + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, str(target))
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp_name)
-        raise
-
+    target, seq = write_companion_bridge_state_file(profile_dir, state_payload, mod_folder=mod_folder)
     if client is not None:
         with contextlib.suppress(HosControlError):
-            client.option_set("ootr_bridge_seq", seq)
+            client.option_set("impshot_bridge_seq", seq)
     return target, seq
 

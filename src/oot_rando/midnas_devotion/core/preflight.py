@@ -10,10 +10,12 @@ import json
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 import zlib
 
@@ -90,12 +92,77 @@ def strip_archive_ext(archive_path: str) -> str:
     return os.path.splitext(base)[0]
 
 
+def _rmtree_safe(path: str, *, ignore_errors: bool = False) -> None:
+    """Remove a file, symlink, or directory safely, clearing Windows read-only flags and retrying brief locks."""
+    from oot_rando.path_safety import fs_path
+
+    fp = fs_path(path)
+    if not (os.path.islink(path) or os.path.islink(fp) or os.path.exists(fp)):
+        return
+
+    def _clear_readonly(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+        except OSError:
+            pass
+        func(p)
+
+    for attempt in range(5):
+        try:
+            if os.path.islink(path) or os.path.islink(fp) or os.path.isfile(fp):
+                try:
+                    os.unlink(fp)
+                except PermissionError:
+                    try:
+                        os.chmod(fp, stat.S_IWRITE | stat.S_IREAD)
+                    except OSError:
+                        pass
+                    os.unlink(fp)
+            elif os.path.isdir(fp):
+                if sys.version_info >= (3, 12):
+                    shutil.rmtree(fp, onexc=_clear_readonly)
+                else:
+                    shutil.rmtree(fp, onerror=_clear_readonly)
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            if attempt < 4:
+                time.sleep(0.04)
+                continue
+            if ignore_errors:
+                return
+            raise
+        except OSError:
+            if ignore_errors:
+                return
+            raise
+
+
+def _atomic_replace(src: str, dst: str) -> None:
+    """Replace ``dst`` with ``src``, retrying transient Windows sharing violations."""
+    from oot_rando.path_safety import fs_path
+
+    src_fp = fs_path(src)
+    dst_fp = fs_path(dst)
+    for attempt in range(6):
+        try:
+            os.replace(src_fp, dst_fp)
+            return
+        except PermissionError:
+            if os.path.isfile(dst_fp):
+                try:
+                    os.chmod(dst_fp, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+            if attempt >= 5:
+                raise
+            time.sleep(0.04)
+
+
 def _remove_path(path: str) -> None:
     """Remove a file, symlink, or directory safely."""
-    if os.path.islink(path) or os.path.isfile(path):
-        os.unlink(path)
-    elif os.path.isdir(path):
-        shutil.rmtree(path)
+    _rmtree_safe(path)
 
 
 def _find_bundled_7zip() -> Optional[str]:
@@ -398,7 +465,7 @@ class ArchiveHandle:
             finally:
                 self._zf = None
         if self._tmpdir and os.path.isdir(self._tmpdir):
-            shutil.rmtree(self._tmpdir, ignore_errors=True)
+            _rmtree_safe(self._tmpdir, ignore_errors=True)
             self._tmpdir = None
 
     def __enter__(self) -> "ArchiveHandle":
@@ -1212,18 +1279,18 @@ def install_archive_to_dir(
                 f_out.write(archive.read_bytes(norm))
         if os.path.exists(fs_path(dst_root)):
             backup_root = os.path.join(parent_dir, f".{safe_name}.bak-{os.getpid()}-{id(stage_root)}")
-            _remove_path(backup_root)
-            os.replace(fs_path(dst_root), fs_path(backup_root))
-        os.replace(fs_path(stage_root), fs_path(dst_root))
+            _rmtree_safe(backup_root, ignore_errors=True)
+            _atomic_replace(dst_root, backup_root)
+        _atomic_replace(stage_root, dst_root)
         if backup_root is not None:
-            _remove_path(backup_root)
+            _rmtree_safe(backup_root, ignore_errors=True)
     except Exception:
         if backup_root is not None and os.path.exists(fs_path(backup_root)) and not os.path.exists(fs_path(dst_root)):
             try:
-                os.replace(fs_path(backup_root), fs_path(dst_root))
+                _atomic_replace(backup_root, dst_root)
             except OSError:
                 pass
-        _remove_path(stage_root)
+        _rmtree_safe(stage_root, ignore_errors=True)
         raise
     return dst_root
 

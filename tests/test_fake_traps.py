@@ -212,18 +212,51 @@ class Game(unittest.TestCase):
         self.assertEqual([k for k in native_child if child[k] != native_child[k]], [f.CHILD_CONDITION])
         self.assertTrue(byml_codec.load(child[f.CHILD_CONDITION])['root']['IsEnableFrozen'])
         self.assertFalse(byml_codec.load(native_child[f.CHILD_CONDITION])['root']['IsEnableFrozen'])
-        # ... with adult Link's ice shell; the other users and shared tables do not change.
+        # ... with a 0.75x child-scaled copy of adult Link's ice shell; adult Link and other users stay untouched.
         from oot_rando.formats import xlink
         native, shell = self.read(f.ELINK), modified[f.ELINK]
         for key, source in f.FROZEN_CALLS.items():
-            adult = xlink.call_tree(native, f.ADULT_EFFECTS, source)
-            self.assertNotEqual(xlink.call_tree(native, f.CHILD_EFFECTS, (key,)), adult)
-            self.assertEqual(xlink.call_tree(shell, f.CHILD_EFFECTS, (key,)), adult)
+            adult_struct = xlink.call_structure(native, f.ADULT_EFFECTS, source)
+            self.assertNotEqual(xlink.call_structure(native, f.CHILD_EFFECTS, (key,)), adult_struct)
+            self.assertEqual(xlink.call_structure(shell, f.CHILD_EFFECTS, (key,)), adult_struct)
+            for _leaf_key, sc in xlink.leaf_scales(shell, f.CHILD_EFFECTS, (key,)):
+                self.assertAlmostEqual(sc, f.CHILD_FROZEN_SCALE, places=5)
+        self.assertEqual(
+            xlink.leaf_scales(shell, f.ADULT_EFFECTS, ('Condition_Frozen',)),
+            xlink.leaf_scales(native, f.ADULT_EFFECTS, ('Condition_Frozen',)),
+        )
+        self.assertEqual(
+            xlink.leaf_scales(shell, f.ADULT_EFFECTS, ('Condition_Frozen_End',)),
+            xlink.leaf_scales(native, f.ADULT_EFFECTS, ('Condition_Frozen_End',)),
+        )
         # Whole-body shell: 16 poses and the two cap pieces, under no grid.
         tree = xlink.call_tree(shell, f.CHILD_EFFECTS, ('Condition_Frozen',))
         self.assertEqual((len(tree), tree[0][5]), (20, xlink.BLEND))
         self.assertNotIn(xlink.GRID, [row[5] for row in tree])
         self.assertEqual(f.child_ice_shell(shell), shell)
+        # Adult Nabooru 1.08x modifier composes cleanly with Child 0.75x in either order and is idempotent.
+        nabooru_shell = f.adult_nabooru_ice_shell(shell)
+        self.assertEqual(f.adult_nabooru_ice_shell(nabooru_shell), nabooru_shell)
+        for _leaf_key, sc in xlink.leaf_scales(nabooru_shell, f.CHILD_EFFECTS, ('Condition_Frozen',)):
+            self.assertAlmostEqual(sc, f.CHILD_FROZEN_SCALE, places=5)
+        self.assertAlmostEqual(
+            xlink.leaf_scales(nabooru_shell, f.ADULT_EFFECTS, ('Condition_Frozen_End',))[0][1],
+            f.NABOORU_ADULT_FROZEN_SCALE,
+            places=5,
+        )
+        base_adult_scales = [sc if sc is not None else 1.0 for _k, sc in xlink.leaf_scales(native, f.ADULT_EFFECTS, ('Condition_Frozen',))]
+        nab_adult_scales = [sc for _k, sc in xlink.leaf_scales(nabooru_shell, f.ADULT_EFFECTS, ('Condition_Frozen',))]
+        self.assertEqual(len(nab_adult_scales), 40)
+        for base_s, nab_s in zip(base_adult_scales, nab_adult_scales):
+            self.assertAlmostEqual(nab_s, base_s * f.NABOORU_ADULT_FROZEN_SCALE, places=5)
+        reverse_shell = f.child_ice_shell(f.adult_nabooru_ice_shell(native))
+        for _leaf_key, sc in xlink.leaf_scales(reverse_shell, f.CHILD_EFFECTS, ('Condition_Frozen',)):
+            self.assertAlmostEqual(sc, f.CHILD_FROZEN_SCALE, places=5)
+        self.assertAlmostEqual(
+            xlink.leaf_scales(reverse_shell, f.ADULT_EFFECTS, ('Condition_Frozen_End',))[0][1],
+            f.NABOORU_ADULT_FROZEN_SCALE,
+            places=5,
+        )
         before, after = xlink.Xlink(native), xlink.Xlink(shell)
         self.assertEqual(native[before.condition_pos:], shell[after.condition_pos:])
         child = before.user(f.CHILD_EFFECTS)

@@ -8,6 +8,8 @@ installs (``qol_install.py``) apply identical non-blocking HUD toasts and
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Mapping
 
 from oot_rando.patching.toast_chests import (
@@ -58,25 +60,15 @@ BIG_CHEST_EVENT_COMPONENT_LIST = (
     'FellingInGameFlowchartEvent.engine__event__EventSettingComponentList.gyml'
 )
 
-TOAST_PLACEMENTS = (
-    'top_right',
-    'top_center',
-    'top_left',
-    'bottom_right',
-    'bottom_center',
-    'bottom_left',
+from oot_rando.longshot_v4 import (  # noqa: F401
+    DEFAULT_TOAST_DURATION,
+    TOAST_DURATION_LABELS,
+    TOAST_DURATIONS,
+    TOAST_PLACEMENT_LABELS,
+    TOAST_PLACEMENTS,
+    normalize_toast_duration,
+    normalize_toast_placement,
 )
-TOAST_PLACEMENT_LABELS = (
-    ('top_right', 'Top Right'),
-    ('top_center', 'Top Center'),
-    ('top_left', 'Top Left'),
-    ('bottom_right', 'Bottom Right'),
-    ('bottom_center', 'Bottom Center'),
-    ('bottom_left', 'Bottom Left'),
-)
-TOAST_DURATIONS = (2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0)
-TOAST_DURATION_LABELS = tuple((val, f'{int(val)}s') for val in TOAST_DURATIONS)
-DEFAULT_TOAST_DURATION = 4.0
 
 _TOAST_TEMPLATES = {
     'EUde': ('Du hast ', ' erhalten!'),
@@ -96,28 +88,6 @@ _TOAST_TEMPLATES = {
     'USfr': ('Vous avez obtenu : ', ' !'),
     'USpt': ('Você obteve: ', '!'),
 }
-
-
-def normalize_toast_placement(value: object) -> str:
-    raw = str(value or '').strip().lower().replace('-', '_').replace(' ', '_')
-    return raw if raw in TOAST_PLACEMENTS else 'top_right'
-
-
-def normalize_toast_duration(value: object) -> float:
-    if value is None or isinstance(value, bool):
-        return DEFAULT_TOAST_DURATION
-    raw = value
-    if isinstance(raw, str):
-        raw = raw.strip().lower()
-        if raw.endswith('s'):
-            raw = raw[:-1].strip()
-    try:
-        parsed = float(raw)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return DEFAULT_TOAST_DURATION
-    if parsed != parsed or parsed in (float('inf'), float('-inf')):
-        return DEFAULT_TOAST_DURATION
-    return min(TOAST_DURATIONS, key=lambda preset: (abs(preset - parsed), preset))
 
 
 def toast_message_bytes(lang: str) -> bytes:
@@ -267,18 +237,20 @@ def apply_item_toasts(extra_raw: dict, current_flow, extra_shop_actors=(), prepa
 
 def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True) -> bool:
     """Return True when ``manifest`` already matches ``enabled`` with Longshot 4.0.0 toast schema."""
+    from oot_rando.randomizer.artifact import QOL_KIND
+
     want = bool(enabled)
     skips = manifest.get('skips') if isinstance(manifest.get('skips'), Mapping) else {}
     toast_cfg = skips.get('item_toasts') if isinstance(skips, Mapping) else None
 
-    if manifest.get('kind') == 'qol':
+    if manifest.get('kind') == QOL_KIND:
         if not want:
             return toast_cfg is None
         return (
             isinstance(toast_cfg, Mapping)
             and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
             and toast_cfg.get('big_chest_event_setting') is True
-            and (toast_cfg.get('dm_sy_get') or {}).get('version') == 3
+            and (toast_cfg.get('dm_sy_get') or {}).get('version') == 4
         )
 
     settings_doc = manifest.get('settings') if isinstance(manifest.get('settings'), Mapping) else {}
@@ -294,5 +266,170 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
         isinstance(toast_cfg, Mapping)
         and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
         and toast_cfg.get('big_chest_event_setting') is True
-        and (toast_cfg.get('dm_sy_get') or {}).get('version') == 3
+        and (toast_cfg.get('dm_sy_get') or {}).get('version') == 4
     )
+
+
+def reconcile_seed_toasts(seed_dir: str | Path, nup_path: str | Path, enabled: bool = True, progress=None) -> dict:
+    """Ensure a staged/installed seed or ``OoT_QoL`` folder matches ``enabled`` (``in_game_toasts``).
+
+    * No-op (``changed=False``) when ``seed_dir`` already matches ``enabled`` at the v4.0.0 schema.
+    * Preserves ``seed_id``, ``save_seed_id``, ``saves_from``, placements, ``mod.toml`` id, and any
+      auxiliary metadata files in ``seed_dir`` when toggling ``On <-> Off`` or upgrading an older seed.
+    """
+    from oot_rando import __version__ as app_version
+    from oot_rando.longshot_v4 import format_mod_toml
+    from oot_rando.randomizer.artifact import QOL_KIND
+    from oot_rando.randomizer.randomizer_core import (
+        Settings,
+        generate,
+        json_document,
+        publish_mod,
+        settings_identity,
+    )
+    from oot_rando.versions import is_newer
+
+    target_dir = Path(seed_dir).resolve()
+    manifest_path = target_dir / 'manifest.json'
+    if not manifest_path.is_file():
+        raise ValueError(f'Missing manifest.json in {target_dir}')
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    if not isinstance(manifest, dict):
+        raise ValueError(f'Invalid manifest.json in {target_dir}')
+
+    want = bool(enabled)
+    if seed_toasts_reconciled(manifest, want):
+        return {
+            'changed': False,
+            'enabled': want,
+            'kind': 'qol' if manifest.get('kind') == QOL_KIND else 'seed',
+            'seed_dir': str(target_dir),
+            'seed_id': manifest.get('seed_id'),
+        }
+
+    # Preserve custom mod.toml (e.g. id = "impshot/seed") and extra launcher/test metadata files.
+    standard_names = {'manifest.json', 'checks.json', 'spoiler.json', 'tracking.json', 'spoiler.txt', 'mod.toml'}
+    preserved_files: dict[str, bytes] = {}
+    existing_mod_toml: bytes | None = None
+    for child in target_dir.iterdir():
+        if not child.is_file():
+            continue
+        if child.name == 'mod.toml':
+            existing_mod_toml = child.read_bytes()
+        elif child.name not in standard_names:
+            preserved_files[child.name] = child.read_bytes()
+
+    if manifest.get('kind') == QOL_KIND:
+        import os
+        import shutil
+        import tempfile
+        from oot_rando.randomizer.qol_install import generate_qol_files
+
+        opts = manifest.get('options') if isinstance(manifest.get('options'), dict) else {}
+        intro_skip = bool(opts.get('intro_skip', True))
+        fast_chests = bool(opts.get('fast_chests', True))
+        if not (intro_skip or fast_chests or want):
+            new_files: dict[str, bytes] = {}
+            new_manifest = dict(manifest)
+            new_manifest['options'] = {'intro_skip': False, 'fast_chests': False, 'in_game_toasts': False}
+            new_manifest['files'] = {}
+            new_manifest['resource_allocations'] = []
+            new_manifest['skips'] = {}
+        else:
+            new_files, new_manifest = generate_qol_files(
+                nup_path,
+                intro_skip=intro_skip,
+                fast_chests=fast_chests,
+                progress=progress,
+                in_game_toasts=want,
+            )
+        qol_toml = existing_mod_toml or format_mod_toml(
+            mod_id='local/oot_qol',
+            name='OoT Quality of Life',
+            version='1.0.0',
+            order='last',
+            description='Standalone intro skip and fast chest patches for Ocarina of Time Remake.',
+        ).encode('utf-8')
+        parent_dir = target_dir.parent
+        stage_parent = Path(tempfile.mkdtemp(prefix=f'.qol-reconcile-{target_dir.name}-', dir=str(parent_dir)))
+        backup_dir: Path | None = None
+        try:
+            stage_out = stage_parent / target_dir.name
+            publish_mod(
+                stage_out,
+                new_files,
+                {'manifest.json': json_document(new_manifest), 'mod.toml': qol_toml, **preserved_files},
+            )
+            backup_dir = stage_parent / '.prev_target'
+            os.replace(target_dir, backup_dir)
+            try:
+                os.replace(stage_out, target_dir)
+            except Exception:
+                if backup_dir.exists() and not target_dir.exists():
+                    os.replace(backup_dir, target_dir)
+                raise
+        finally:
+            shutil.rmtree(stage_parent, ignore_errors=True)
+        return {
+            'changed': True,
+            'enabled': want,
+            'kind': 'qol',
+            'seed_dir': str(target_dir),
+            'seed_id': None,
+        }
+
+    if not isinstance(manifest.get('settings'), dict):
+        raise ValueError(f'Manifest in {target_dir} has no settings dictionary.')
+    raw_settings = dict(manifest['settings'])
+    raw_settings['in_game_toasts'] = want
+    settings = Settings.from_dict(raw_settings)
+
+    prev_seed_id = str(manifest.get('seed_id') or '')
+    new_seed_id = settings_identity(settings)
+    save_seed_id = manifest.get('save_seed_id')
+    if not save_seed_id and prev_seed_id and prev_seed_id != new_seed_id:
+        save_seed_id = prev_seed_id
+
+    origin = manifest.get('saves_from')
+    if not origin:
+        made_by = manifest.get('app_version')
+        if made_by and is_newer(app_version, str(made_by)):
+            origin = str(made_by)
+
+    gen_kwargs = {}
+    if save_seed_id:
+        gen_kwargs['save_seed_id'] = save_seed_id
+    if origin:
+        gen_kwargs['saves_from'] = origin
+
+    import os
+    import shutil
+    import tempfile
+
+    parent_dir = target_dir.parent
+    stage_parent = Path(tempfile.mkdtemp(prefix=f'.toast-reconcile-{target_dir.name}-', dir=str(parent_dir)))
+    backup_dir: Path | None = None
+    try:
+        stage_out = stage_parent / target_dir.name
+        new_manifest = generate(nup_path, stage_out, settings, progress=progress, **gen_kwargs)
+        if existing_mod_toml is not None:
+            (stage_out / 'mod.toml').write_bytes(existing_mod_toml)
+        for extra_name, extra_bytes in preserved_files.items():
+            (stage_out / extra_name).write_bytes(extra_bytes)
+        backup_dir = stage_parent / '.prev_target'
+        os.replace(target_dir, backup_dir)
+        try:
+            os.replace(stage_out, target_dir)
+        except Exception:
+            if backup_dir.exists() and not target_dir.exists():
+                os.replace(backup_dir, target_dir)
+            raise
+    finally:
+        shutil.rmtree(stage_parent, ignore_errors=True)
+    return {
+        'changed': True,
+        'enabled': want,
+        'kind': 'seed',
+        'seed_dir': str(target_dir),
+        'seed_id': new_manifest['seed_id'],
+    }

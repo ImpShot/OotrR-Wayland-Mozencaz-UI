@@ -5,6 +5,7 @@
   (``data/`` next to it), so the application never writes elsewhere and needs
   no installation.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -20,7 +21,10 @@ def app_dir():
 
 
 def data_dir():
-    """Writable data root: ``<exe>/data`` when frozen, ``<project>/build`` otherwise."""
+    """Writable data root: ``OOTR_DATA_DIR`` / ``IMPSHOT_DATA_DIR`` when set, else ``<exe>/data`` (frozen) or ``<project>/build``."""
+    env_dir = (os.environ.get('OOTR_DATA_DIR') or os.environ.get('IMPSHOT_DATA_DIR') or '').strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
     return app_dir() / ('data' if FROZEN else 'build')
 
 

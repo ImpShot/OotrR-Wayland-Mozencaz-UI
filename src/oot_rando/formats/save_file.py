@@ -73,6 +73,8 @@ def decode_progress(data):
         bools[key] = bool(value)
     integers = {key: struct.unpack('<i', struct.pack('<I', value))[0]
                 for key, value in sections[2].items()}
+    floats = {key: struct.unpack('<f', struct.pack('<I', value))[0]
+              for key, value in sections[4].items()}
     if integers.keys() & sections[20].keys():
         raise SaveFormatError('Ambiguous integer key in the save.')
     integers.update(sections[20])
@@ -127,7 +129,7 @@ def decode_progress(data):
             span(pointer, 1)
 
     return {'bool': bools, 'bool64': flags64, 'bool64_complete': True,
-            'int': integers, 'uint': dict(sections[20]), 'int64': int64,
+            'int': integers, 'float': floats, 'uint': dict(sections[20]), 'int64': int64,
             'uint64': uint64, 'enum': dict(sections[6]), 'strings': strings,
             'vectors': vectors, 'format_version': version,
             'sha256': hashlib.sha256(data).hexdigest()}
@@ -168,8 +170,8 @@ def load_snapshot(path, attempts=3):
             snapshot.update(path=str(path), mtime_ns=second_stat.st_mtime_ns,
                             size=second_stat.st_size, source='save')
             return snapshot
-        except SaveChangedError:
+        except (SaveChangedError, PermissionError):
             if attempt == attempts - 1:
                 raise
-            time.sleep(0.02)
+            time.sleep(0.03 * (attempt + 1))
     raise AssertionError('unreachable')

@@ -22,7 +22,7 @@ import byml
 import oead
 import restbl
 
-from oot_rando import longshot_v4, parties, party_health, pc_port
+from oot_rando import longshot_v4, parties, party_health, pc_port, updater
 from oot_rando.formats import byml_codec, msbt
 from oot_rando.gui_qt import state as qt_state
 from oot_rando.midnas_devotion.core import config as midna_config, formats as midna_formats, merger as midna_merger, preflight as midna_preflight
@@ -139,7 +139,7 @@ def _setup_v4_launcher_tree(root: Path) -> tuple[Path, Path, Path]:
                 "v": 1,
                 "name": "Default",
                 "version": "4.0.0",
-                "launcher_meta": {"party_id": "keep-me", "companion": True},
+                "impshot": {"party_id": "keep-me", "companion": True},
                 "upscalers": ["dlss"],
                 "mods": [
                     {"id": "source/hd_pack", "version": "1.2.0", "hash": "deadbeef", "on": True},
@@ -154,7 +154,24 @@ def _setup_v4_launcher_tree(root: Path) -> tuple[Path, Path, Path]:
 
 
 # ---------------------------------------------------------------------------
-# 1. Longshot 4.0.0 Manifests, Locks, In-Place Profile, Launch & 50-Slot Saves
+# 1. Updater Fork Self-Overwrite Protection
+# ---------------------------------------------------------------------------
+
+class UpdaterGuardTests(unittest.TestCase):
+    def test_upstream_self_update_blocked_by_default_even_when_frozen(self):
+        self.assertTrue(updater.is_upstream_self_update_blocked("Mozencaz/OotrR"))
+        self.assertFalse(updater.is_upstream_self_update_blocked("Araragi/ImpShot-OotrR"))
+        with mock.patch.object(updater, "FROZEN", True):
+            self.assertFalse(updater.can_self_update("Mozencaz/OotrR"))
+            self.assertTrue(updater.can_self_update("Araragi/ImpShot-OotrR"))
+            rel = updater.Release("v9.9.9", "https://example.invalid", "", "a.tar.gz", "u", "s", "sig")
+            with self.assertRaises(updater.UpdateError) as ctx:
+                updater.install(rel, repository="Mozencaz/OotrR")
+            self.assertIn("Mozencaz/OotrR", str(ctx.exception))
+
+
+# ---------------------------------------------------------------------------
+# 2. Longshot 4.0.0 Manifests, Locks, In-Place Profile, Launch & 50-Slot Saves
 # ---------------------------------------------------------------------------
 
 class LongshotV4PrimitivesTests(unittest.TestCase):
@@ -174,7 +191,7 @@ class LongshotV4PrimitivesTests(unittest.TestCase):
         )
         self.assertTrue(toml_txt.startswith(f"#:schema {longshot_v4.MOD_SCHEMA_URL}\n"))
         parsed = tomllib.loads(toml_txt)
-        self.assertEqual(parsed["id"], "ootr/zz_midna_compat_overlay")
+        self.assertEqual(parsed["id"], "impshot/zz_midna_compat_overlay")
         self.assertEqual(parsed["version"], "4.0.1")
         self.assertEqual(parsed["order"], "last")
         self.assertNotIn("api", parsed)
@@ -196,18 +213,18 @@ class LongshotV4PrimitivesTests(unittest.TestCase):
             doc = longshot_v4.sync_profile_mods(
                 prof_dir,
                 [
-                    longshot_v4.ProfileModSpec("ootr/zz_midna_compat_overlay", "mods/zz_Midna_Compat_Overlay", True, "last"),
+                    longshot_v4.ProfileModSpec("impshot/zz_midna_compat_overlay", "mods/zz_Midna_Compat_Overlay", True, "last"),
                     longshot_v4.ProfileModSpec("author/legacy_audio", "mods/Legacy_Audio", True, "normal"),
                 ],
             )
             self.assertEqual(pfile.stat().st_ino, inode_before, "profile.json inode must stay identical for Landlock!")
             self.assertFalse((prof_dir / "profile.json.bak").exists())
             self.assertTrue((legacy_mod / "mod.toml").is_file())
-            self.assertEqual(doc["launcher_meta"], {"party_id": "keep-me", "companion": True})
+            self.assertEqual(doc["impshot"], {"party_id": "keep-me", "companion": True})
             self.assertEqual(doc["upscalers"], ["dlss"])
             # Source mod + normal manual mod come BEFORE `order = "last"` overlay!
             mod_ids = [m["id"] for m in doc["mods"]]
-            self.assertEqual(mod_ids, ["source/hd_pack", "author/legacy_audio", "ootr/zz_midna_compat_overlay"])
+            self.assertEqual(mod_ids, ["source/hd_pack", "author/legacy_audio", "impshot/zz_midna_compat_overlay"])
 
             # Verify `<pid> <epoch>` old-style token blocks concurrent writers
             lock_p = prof_dir / longshot_v4.EDIT_LOCK_FILENAME
@@ -340,21 +357,21 @@ class PartiesModstoreAndLockTests(unittest.TestCase):
                 (saves_acc / "slot_12").mkdir(parents=True, exist_ok=True)
                 (saves_acc / "slot_12" / "progress.sav").write_bytes(b"SAVE-A-SLOT-12")
                 (modstore_acc / "slot_12").mkdir(parents=True, exist_ok=True)
-                (modstore_acc / "slot_12" / "ootr~toasts.json").write_text('{"chest_notes": 7}', encoding="utf-8")
+                (modstore_acc / "slot_12" / "impshot~companion.json").write_text('{"chest_notes": 7}', encoding="utf-8")
 
                 # Switch to B -> A's modstore must be archived and removed from live saves/modstore!
                 lib.activate(pb["id"])
-                self.assertFalse((modstore_acc / "slot_12" / "ootr~toasts.json").exists())
+                self.assertFalse((modstore_acc / "slot_12" / "impshot~companion.json").exists())
                 (saves_acc / "slot_13").mkdir(parents=True, exist_ok=True)
                 (saves_acc / "slot_13" / "progress.sav").write_bytes(b"SAVE-B-MQ-7")
                 (modstore_acc / "slot_13").mkdir(parents=True, exist_ok=True)
-                (modstore_acc / "slot_13" / "ootr~toasts.json").write_text('{"mq": true}', encoding="utf-8")
+                (modstore_acc / "slot_13" / "impshot~companion.json").write_text('{"mq": true}', encoding="utf-8")
 
                 # Switch back to A -> A's slot_12 progress.sav AND modstore JSON must be restored!
                 lib.activate(pa["id"])
                 self.assertEqual((saves_acc / "slot_12" / "progress.sav").read_bytes(), b"SAVE-A-SLOT-12")
                 self.assertEqual(
-                    json.loads((modstore_acc / "slot_12" / "ootr~toasts.json").read_text(encoding="utf-8")),
+                    json.loads((modstore_acc / "slot_12" / "impshot~companion.json").read_text(encoding="utf-8")),
                     {"chest_notes": 7},
                 )
                 self.assertFalse((modstore_acc / "slot_13").exists())
@@ -531,8 +548,8 @@ class MidnaThinOverlayAndPreflightV4Tests(unittest.TestCase):
                 {
                     "Obj_Rupee_Green_Name": b"Green Rupee\x00",
                     "Obj_Rupee_Green_GetCaption": b"Worth one rupee.\x00",
-                    "Item_Custom_Relic_Name": b"Custom Relic\x00",
-                    "Item_Custom_Relic_Caption": b"A custom randomizer relic.\x00",
+                    "Item_Forge_Blade_Name": b"Master Sword Blade\x00",
+                    "Item_Forge_Blade_Caption": b"One of three forged pieces.\x00",
                 }
             )
             rando_talk = _make_msbt({"Talk_01": b"Hello, young man!\x00"})
@@ -622,7 +639,7 @@ class MidnaThinOverlayAndPreflightV4Tests(unittest.TestCase):
             talk_merged = msbt.load(bytes(ov_mal_sarc.get_file("EventFlowMsg/Npc.msbt").data))
             pouch_merged = msbt.load(bytes(ov_mal_sarc.get_file("ActorMsg/PouchContent.msbt").data))
             self.assertEqual(talk_merged.get("Talk_01"), b"Hello, young Gerudo!\x00")
-            self.assertEqual(pouch_merged.get("Item_Custom_Relic_ShopCaption"), b"A custom randomizer relic.\x00")
+            self.assertEqual(pouch_merged.get("Item_Forge_Blade_ShopCaption"), b"One of three forged pieces.\x00")
             self.assertEqual(pouch_merged.get("TBox_Rupee_Green_ShopCaption"), b"Worth one rupee.\x00")
 
             # Verify 3-way merged Player_Child.pack.zs + Havok cloth-stripped Npc_Nabooru.pack.zs!
@@ -768,7 +785,7 @@ class _MockHosControlServer:
     def __init__(self, sock_path: Path) -> None:
         self.sock_path = sock_path
         self.mem: dict[int, int] = {}
-        self.options: dict[str, int] = {"ootr_bridge_seq": 0}
+        self.options: dict[str, int] = {"impshot_bridge_seq": 0}
         self.game_state = {
             "map": "KokiriForest_Child",
             "pos": [12.5, 0.0, -44.0],
@@ -854,7 +871,7 @@ class _MockHosControlServer:
                 {
                     "event": "log",
                     "frame": 101,
-                    "line": '[script] [OOTR_EVENT] {"kind":"chest_opened","flag":42}',
+                    "line": '[script] [IMPSHOT_EVENT] {"kind":"chest_opened","flag":42}',
                 },
             )
             self._send_json(conn, {"id": req_id, "ok": True, "frame": 101})
@@ -928,7 +945,7 @@ class _MockHosControlServer:
 @unittest.skipIf(os.name == "nt", "AF_UNIX mock server test runs on POSIX")
 class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
     def test_hos_control_protocol_quirks_live_gamedata_set_bool_and_fallback(self):
-        priv_dir = hos_control.ensure_private_control_dir("ootr-test")
+        priv_dir = hos_control.ensure_private_control_dir("impshot-test")
         self.assertEqual(priv_dir.stat().st_mode & 0o777, 0o700)
         sock_path = priv_dir / f"ctl-{os.getpid()}.sock"
         srv = _MockHosControlServer(sock_path)
@@ -969,7 +986,7 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
         struct.pack_into("<II", tbl, s1 * 8, ap_flag_hash, 1)
         srv.write_bytes(table_addr, bytes(tbl))
 
-        # 1. Direct client checks: subscribe, async [OOTR_EVENT], 1-range flat quirk, >512 KiB chunked read, HOST_BASE strip
+        # 1. Direct client checks: subscribe, async [IMPSHOT_EVENT], 1-range flat quirk, >512 KiB chunked read, HOST_BASE strip
         with hos_control.HosControlClient(sock_path) as cli:
             cli.subscribe(events=("game", "log"), every=10, changes=True)
             evs = cli.poll_events()
@@ -993,9 +1010,9 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
                 )
                 self.assertTrue(bpath.is_file())
                 self.assertEqual(seq, 1)
-                self.assertEqual(srv.options["ootr_bridge_seq"], 1)
+                self.assertEqual(srv.options["impshot_bridge_seq"], 1)
 
-        # 2. LiveGameData + set_bool_in + LiveEventState over OOTR_HOS_CONTROL env var!
+        # 2. LiveGameData + set_bool_in + LiveEventState over IMPSHOT_HOS_CONTROL env var!
         class _OfflineLocalMemory:
             slot = live_memory.GAMEDATA_SLOT
 
@@ -1005,7 +1022,7 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
             def close(self):
                 pass
 
-        with mock.patch.dict(os.environ, {"OOTR_HOS_CONTROL": str(sock_path)}):
+        with mock.patch.dict(os.environ, {"IMPSHOT_HOS_CONTROL": str(sock_path)}):
             with mock.patch.object(live_memory, "process_memory", return_value=_OfflineLocalMemory()):
                 lgd = live_memory.LiveGameData()
                 self.addCleanup(lgd.close)
@@ -1026,8 +1043,8 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
                 srv.game_state["event"] = False
                 self.assertFalse(ev_reader.playing())
 
-        # 3. Automatic fallback when OOTR_HOS_CONTROL points to an offline socket
-        with mock.patch.dict(os.environ, {"OOTR_HOS_CONTROL": str(priv_dir / "nonexistent.sock")}):
+        # 3. Automatic fallback when IMPSHOT_HOS_CONTROL points to an offline socket
+        with mock.patch.dict(os.environ, {"IMPSHOT_HOS_CONTROL": str(priv_dir / "nonexistent.sock")}):
             fallback_called = []
 
             class _StubFallbackMemory:
@@ -1047,7 +1064,7 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
             self.assertIn("fallback reached", str(ctx.exception))
             self.assertEqual(fallback_called, [True])
 
-    def test_mount_mod_dir_uses_real_dirs_and_hardlinks_for_osdisk_and_toast_companion_staging(self):
+    def test_mount_mod_dir_uses_real_dirs_and_hardlinks_for_osdisk_and_impshot_seed_id(self):
         with tempfile.TemporaryDirectory() as td:
             base = Path(td).resolve()
             _root, _builder, prof_dir = _setup_v4_launcher_tree(base / "ls4_hardlink")
@@ -1066,22 +1083,8 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
             self.assertEqual(dst_payload.stat().st_ino, payload.stat().st_ino)
             self.assertNotEqual((dst_mod / "mod.toml").stat().st_ino, (src_mod / "mod.toml").stat().st_ino)
 
-            # Auto-staging vanilla ootr/toasts companion mod onto a Longshot 4.0.0 profile
-            staged = longshot_v4.ensure_toast_companion_installed(prof_dir, enable=True)
-            self.assertIsNotNone(staged)
-            assert staged is not None
-            self.assertTrue((staged / "mod.toml").is_file())
-            mt = tomllib.loads((staged / "mod.toml").read_text(encoding="utf-8"))
-            self.assertEqual(mt["id"], longshot_v4.TOAST_COMPANION_MOD_ID)
-            self.assertEqual(len(list((staged / "images").glob("*.png"))), 31)
-            self.assertFalse((staged / "test").exists())
-            pdoc = longshot_v4.read_profile_json(prof_dir)
-            self.assertTrue(
-                any(m.get("id") == longshot_v4.TOAST_COMPANION_MOD_ID and m.get("on") is True for m in pdoc["mods"])
-            )
-
     def test_live_gamedata_prefers_local_process_memory_and_hardens_hos_fallback(self):
-        priv_dir = hos_control.ensure_private_control_dir("ootr-prio")
+        priv_dir = hos_control.ensure_private_control_dir("impshot-prio")
         sock_path = priv_dir / f"ctl-prio-{os.getpid()}.sock"
         srv = _MockHosControlServer(sock_path)
         self.addCleanup(srv.close)
@@ -1132,7 +1135,7 @@ class HosControlAndLiveMemoryIntegrationTests(unittest.TestCase):
             def close(self):
                 pass
 
-        with mock.patch.dict(os.environ, {"OOTR_HOS_CONTROL": str(sock_path)}):
+        with mock.patch.dict(os.environ, {"IMPSHOT_HOS_CONTROL": str(sock_path)}):
             lgd = live_memory.LiveGameData()
             self.addCleanup(lgd.close)
             lgd._fallback_memory = _FastLocalMemory()

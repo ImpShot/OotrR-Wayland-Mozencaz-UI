@@ -15,7 +15,7 @@ from oot_rando.formats.inspect_nup import Nup
 from oot_rando.formats.inspect_resources import decompress, dictionaries
 from oot_rando.game.tracking_metadata import GAMEDATA
 from oot_rando.game.world_maps import effective_members
-from oot_rando.patching.item_toasts import seed_toasts_reconciled
+from oot_rando.patching.item_toasts import reconcile_seed_toasts  # noqa: F401  (re-exported for callers)
 from oot_rando.patching.qol_patches import (
     CHEST_FLOW,
     EVENT_SETTINGS,
@@ -138,7 +138,12 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     report('Writing the mod…')
     if destination.exists():
         shutil.rmtree(destination)
-    from oot_rando.longshot_v4 import format_mod_toml, profile_dir_for_mods, register_single_mod_in_profile
+    from oot_rando.longshot_v4 import (
+        ensure_companion_mod_staged,
+        format_mod_toml,
+        profile_dir_for_mods,
+        register_single_mod_in_profile,
+    )
     qol_toml = format_mod_toml(
         mod_id='local/oot_qol',
         name='OoT Quality of Life',
@@ -148,7 +153,8 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     ).encode('utf-8')
     publish_mod(destination, files, {'manifest.json': json_document(manifest), 'mod.toml': qol_toml})
     try:
-        if profile_dir_for_mods(title_directory) is not None:
+        pdir = profile_dir_for_mods(title_directory)
+        if pdir is not None:
             register_single_mod_in_profile(
                 title_directory,
                 QOL_FOLDER,
@@ -158,161 +164,11 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
                 enabled=True,
                 nup_path=str(nup_path),
             )
+            ensure_companion_mod_staged(pdir, toasts_enabled=bool(in_game_toasts))
     except Exception:
         pass
     report('Installed: ' + str(destination))
     return QolInstall(destination, warnings)
-
-
-def reconcile_seed_toasts(seed_dir: str | Path, nup_path: str | Path, enabled: bool = True, progress=None) -> dict:
-    """Ensure a staged/installed seed or ``OoT_QoL`` folder matches ``enabled`` (``in_game_toasts``).
-
-    * No-op (``changed=False``) when ``seed_dir`` already matches ``enabled`` at the v4.0.0 schema.
-    * Preserves ``seed_id``, ``save_seed_id``, ``saves_from``, placements, ``mod.toml`` id, and any
-      auxiliary metadata files in ``seed_dir`` when toggling ``On <-> Off`` or upgrading an older seed.
-    """
-    import os
-    import tempfile
-    from oot_rando import __version__ as app_version
-    from oot_rando.longshot_v4 import format_mod_toml
-    from oot_rando.randomizer.randomizer_core import Settings, generate, settings_identity
-    from oot_rando.versions import is_newer
-
-    target_dir = Path(seed_dir).resolve()
-    manifest_path = target_dir / 'manifest.json'
-    if not manifest_path.is_file():
-        raise ValueError(f'Missing manifest.json in {target_dir}')
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if not isinstance(manifest, dict):
-        raise ValueError(f'Invalid manifest.json in {target_dir}')
-
-    want = bool(enabled)
-    if seed_toasts_reconciled(manifest, want):
-        return {
-            'changed': False,
-            'enabled': want,
-            'kind': 'qol' if manifest.get('kind') == QOL_KIND else 'seed',
-            'seed_dir': str(target_dir),
-            'seed_id': manifest.get('seed_id'),
-        }
-
-    # Preserve custom mod.toml (e.g. id = "ootr/seed") and extra launcher/test metadata files.
-    standard_names = {'manifest.json', 'checks.json', 'spoiler.json', 'tracking.json', 'spoiler.txt', 'mod.toml'}
-    preserved_files: dict[str, bytes] = {}
-    existing_mod_toml: bytes | None = None
-    for child in target_dir.iterdir():
-        if not child.is_file():
-            continue
-        if child.name == 'mod.toml':
-            existing_mod_toml = child.read_bytes()
-        elif child.name not in standard_names:
-            preserved_files[child.name] = child.read_bytes()
-
-    if manifest.get('kind') == QOL_KIND:
-        opts = manifest.get('options') if isinstance(manifest.get('options'), dict) else {}
-        intro_skip = bool(opts.get('intro_skip', True))
-        fast_chests = bool(opts.get('fast_chests', True))
-        if not (intro_skip or fast_chests or want):
-            new_files: dict[str, bytes] = {}
-            new_manifest = dict(manifest)
-            new_manifest['options'] = {'intro_skip': False, 'fast_chests': False, 'in_game_toasts': False}
-            new_manifest['files'] = {}
-            new_manifest['resource_allocations'] = []
-            new_manifest['skips'] = {}
-        else:
-            new_files, new_manifest = generate_qol_files(
-                nup_path,
-                intro_skip=intro_skip,
-                fast_chests=fast_chests,
-                progress=progress,
-                in_game_toasts=want,
-            )
-        qol_toml = existing_mod_toml or format_mod_toml(
-            mod_id='local/oot_qol',
-            name='OoT Quality of Life',
-            version='1.0.0',
-            order='last',
-            description='Standalone intro skip and fast chest patches for Ocarina of Time Remake.',
-        ).encode('utf-8')
-        parent_dir = target_dir.parent
-        stage_parent = Path(tempfile.mkdtemp(prefix=f'.qol-reconcile-{target_dir.name}-', dir=str(parent_dir)))
-        backup_dir: Path | None = None
-        try:
-            stage_out = stage_parent / target_dir.name
-            publish_mod(
-                stage_out,
-                new_files,
-                {'manifest.json': json_document(new_manifest), 'mod.toml': qol_toml, **preserved_files},
-            )
-            backup_dir = stage_parent / '.prev_target'
-            os.replace(target_dir, backup_dir)
-            try:
-                os.replace(stage_out, target_dir)
-            except Exception:
-                if backup_dir.exists() and not target_dir.exists():
-                    os.replace(backup_dir, target_dir)
-                raise
-        finally:
-            shutil.rmtree(stage_parent, ignore_errors=True)
-        return {
-            'changed': True,
-            'enabled': want,
-            'kind': 'qol',
-            'seed_dir': str(target_dir),
-            'seed_id': None,
-        }
-
-    if not isinstance(manifest.get('settings'), dict):
-        raise ValueError(f'Manifest in {target_dir} has no settings dictionary.')
-    raw_settings = dict(manifest['settings'])
-    raw_settings['in_game_toasts'] = want
-    settings = Settings.from_dict(raw_settings)
-
-    prev_seed_id = str(manifest.get('seed_id') or '')
-    new_seed_id = settings_identity(settings)
-    save_seed_id = manifest.get('save_seed_id')
-    if not save_seed_id and prev_seed_id and prev_seed_id != new_seed_id:
-        save_seed_id = prev_seed_id
-
-    origin = manifest.get('saves_from')
-    if not origin:
-        made_by = manifest.get('app_version')
-        if made_by and is_newer(app_version, str(made_by)):
-            origin = str(made_by)
-
-    gen_kwargs = {}
-    if save_seed_id:
-        gen_kwargs['save_seed_id'] = save_seed_id
-    if origin:
-        gen_kwargs['saves_from'] = origin
-
-    parent_dir = target_dir.parent
-    stage_parent = Path(tempfile.mkdtemp(prefix=f'.toast-reconcile-{target_dir.name}-', dir=str(parent_dir)))
-    backup_dir = None
-    try:
-        stage_out = stage_parent / target_dir.name
-        new_manifest = generate(nup_path, stage_out, settings, progress=progress, **gen_kwargs)
-        if existing_mod_toml is not None:
-            (stage_out / 'mod.toml').write_bytes(existing_mod_toml)
-        for extra_name, extra_bytes in preserved_files.items():
-            (stage_out / extra_name).write_bytes(extra_bytes)
-        backup_dir = stage_parent / '.prev_target'
-        os.replace(target_dir, backup_dir)
-        try:
-            os.replace(stage_out, target_dir)
-        except Exception:
-            if backup_dir.exists() and not target_dir.exists():
-                os.replace(backup_dir, target_dir)
-            raise
-    finally:
-        shutil.rmtree(stage_parent, ignore_errors=True)
-    return {
-        'changed': True,
-        'enabled': want,
-        'kind': 'seed',
-        'seed_dir': str(target_dir),
-        'seed_id': new_manifest['seed_id'],
-    }
 
 
 def main(argv):

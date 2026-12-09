@@ -51,6 +51,26 @@ class SpoilerReportTests(unittest.TestCase):
             report = spoiler_report.load_report(installed, [Path(directory) / 'seeds'])
             self.assertEqual(len(report['rows']), 2)
 
+    def test_preserved_rupee_is_not_an_invalid_playthrough_sphere(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            spoiler = {'seed_id': 'a' * 64, 'placements': [], 'playthrough': [],
+                       'greg_exception': [['Banc/KokiriForest/Map.bcett.byml.zs'], '123']}
+            (path / 'spoiler.json').write_text(json.dumps(spoiler), encoding='utf-8')
+            report = spoiler_report.load_report(path)
+            self.assertEqual(report['playthrough'], [])
+            text = spoiler_report.render_text(report)
+            self.assertIn('Map.bcett.byml.zs', text)
+            self.assertIn('123', text)
+
+    def test_cosmetic_pot_replacement_keeps_its_source_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            spoiler = {'placements': [{'id': 'KokiriForest#1#Drop', 'category': 'pots',
+                                       'item': 'Bombs (5)', 'after': 'Obj_RandoDrop_Bomb5'}]}
+            (path / 'spoiler.json').write_text(json.dumps(spoiler), encoding='utf-8')
+            row = spoiler_report.load_report(path)['rows'][0]
+            self.assertEqual((row['kind'], row['item']), ('Pot', 'Bombs (5)'))
 
 if __name__ == '__main__':
     unittest.main()

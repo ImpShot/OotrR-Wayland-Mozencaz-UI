@@ -21,8 +21,10 @@ datas = [
     # Title screen badge image (patching/title_badge.py).
     (str(PKG / 'patching' / 'title_badge.rgba.zlib'), 'oot_rando/patching'),
     (str(PKG / 'patching' / 'source_textures'), 'oot_rando/patching/source_textures'),
-    # Bundled Longshot 4.0.0 headless toast companion mod (ootr/toasts).
-    (str(PKG / 'assets' / 'longshot_toasts'), 'oot_rando/assets/longshot_toasts'),
+    (str(PKG / 'patching' / 'song_textures'), 'oot_rando/patching/song_textures'),
+    (str(PKG / 'patching' / 'key_assets'), 'oot_rando/patching/key_assets'),
+    (str(PKG / 'patching' / 'soul_assets'), 'oot_rando/patching/soul_assets'),
+    (str(PKG / 'companion_mod'), 'oot_rando/companion_mod'),
     # Icon extraction: in process (Pillow and texture2ddecoder are bundled), or by path with
     # HookshotBuilder's Python.
     (str(PKG / 'tracker' / 'icon_extract.py'), 'oot_rando/tracker'),
@@ -51,14 +53,18 @@ if sys.platform == 'win32':
             break
 # Sources copied into the Archipelago .apworld (``python -m oot_rando apworld``).
 sys.path.insert(0, str(SRC))
-from oot_rando.archipelago.apworld_build import TEMPLATE, VENDORED  # noqa: E402
-for _name in VENDORED + (TEMPLATE,):
+from oot_rando.archipelago.apworld_build import DOCS, OPTIONS, TEMPLATE, VENDORED  # noqa: E402
+for _name in VENDORED + DOCS + (TEMPLATE, OPTIONS):
     _parent = Path(_name).parent.as_posix()
     datas.append((str(PKG / _name), 'oot_rando' + ('' if _parent == '.' else '/' + _parent)))
 datas += collect_data_files('ainb')
 datas += collect_data_files('certifi')
-hiddenimports = (collect_submodules('oot_rando') + collect_submodules('ainb') + collect_submodules('evfl')
-                 + collect_submodules('websockets') + collect_submodules('oead') + collect_submodules('restbl') + collect_submodules('byml'))
+hiddenimports = (
+    [m for m in collect_submodules('oot_rando') if not m.rsplit('.', 1)[-1].startswith('libchaos_cuda')]
+    + collect_submodules('ainb') + collect_submodules('evfl')
+    + collect_submodules('websockets') + collect_submodules('oead')
+    + collect_submodules('restbl') + collect_submodules('byml')
+)
 
 a = Analysis(
     [str(ROOT / 'packaging' / 'launcher.py')],

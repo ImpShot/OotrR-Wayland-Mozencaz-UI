@@ -22,6 +22,7 @@ from oot_rando.formats import byml_codec, msbt, xlink
 
 BARS_EXTS = (".bars.zs", ".bars")
 RSDB_EXTS = (".rstbl.byml.zs", ".rstbl.byml", ".byml.zs", ".byml")
+EFFECT_FILE_INFO_REL = "Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs"
 
 
 import threading
@@ -578,213 +579,6 @@ def merge_bntx(
     return len(out_bytes), patched
 
 
-def ensure_mod_restbl_headroom(mod_romfs: str, van_romfs: str, t_dst, codecs: CodecBundle) -> int:
-    """Ensure every loose asset and SARC subfile in ``mod_romfs`` has safe RESTBL allocation in ``t_dst``."""
-    bumped = 0
-    if not mod_romfs or not os.path.isdir(mod_romfs):
-        return 0
-    pool_exts = (".bgyml", ".byml", ".baev", ".bphcl", ".asb", ".ainb", ".belnk", ".bslnk")
-    for root, _, files in os.walk(mod_romfs):
-        for filename in files:
-            full_p = os.path.join(root, filename)
-            rel_norm = os.path.relpath(full_p, mod_romfs).replace("\\", "/")
-            low_norm = rel_norm.lower()
-            if "resourcesizetable" in low_norm or rel_norm.startswith("Mals/") or low_norm.endswith(".bwav"):
-                continue
-            canon = rel_norm[:-3] if low_norm.endswith(".zs") else rel_norm
-            canon_low = canon.lower()
-            try:
-                raw_b, _ = read_maybe_zstd(full_p, codecs)
-            except Exception:
-                continue
-            if canon_low.endswith(".bfres"):
-                van_p = os.path.join(van_romfs, *rel_norm.split("/")) if van_romfs else ""
-                van_sz = 0
-                if van_p and os.path.isfile(van_p):
-                    try:
-                        van_sz = len(read_maybe_zstd(van_p, codecs)[0])
-                    except Exception:
-                        van_sz = 0
-                if van_sz == 0 or len(raw_b) > van_sz or t_dst.get_size(canon) is None:
-                    cur = t_dst.get_size(canon) or 0
-                    needed = len(raw_b) + 20 * 1024 * 1024
-                    if needed > cur:
-                        t_dst.set_size(canon, needed)
-                        bumped += 1
-                continue
-
-            cur_top = t_dst.get_size(canon)
-            if cur_top is None:
-                needed_top = (len(raw_b) * 8 + 65536) if canon_low.endswith(pool_exts) else (len(raw_b) + 16384)
-                t_dst.set_size(canon, needed_top)
-                bumped += 1
-            else:
-                needed_top = len(raw_b) + 16384
-                if needed_top > cur_top:
-                    t_dst.set_size(canon, needed_top)
-                    bumped += 1
-
-            if low_norm.endswith((".pack.zs", ".sarc.zs", ".blarc.zs", ".pack", ".sarc", ".blarc")):
-                try:
-                    sarc_obj = oead.Sarc(raw_b)
-                except Exception:
-                    continue
-                for sub in sarc_obj.get_files():
-                    sub_name = sub.name[:-3] if sub.name.lower().endswith(".zs") else sub.name
-                    sub_low = sub_name.lower()
-                    if sub_low.endswith(".bwav"):
-                        continue
-                    sub_data = bytes(sub.data)
-                    if sub.name.lower().endswith(".zs"):
-                        try:
-                            sub_data, _ = codecs.decompress_bytes(sub_data)
-                        except Exception:
-                            pass
-                    cur_sub = t_dst.get_size(sub_name)
-                    if sub_low.endswith(".bfres"):
-                        needed_sub = len(sub_data) + 20 * 1024 * 1024
-                        if cur_sub is None or needed_sub > cur_sub:
-                            t_dst.set_size(sub_name, needed_sub)
-                            bumped += 1
-                    elif cur_sub is None:
-                        needed_sub = (len(sub_data) * 8 + 65536) if sub_low.endswith(pool_exts) else (len(sub_data) + 8192)
-                        t_dst.set_size(sub_name, needed_sub)
-                        bumped += 1
-                    else:
-                        needed_sub = len(sub_data) + 8192
-                        if needed_sub > cur_sub:
-                            t_dst.set_size(sub_name, needed_sub)
-                            bumped += 1
-    return bumped
-
-
-def merge_mals_layers(
-    base_p: Optional[str],
-    layer_entries: Sequence[Tuple[str, Optional[str]]],
-    out_p: str,
-    codecs: CodecBundle,
-    *,
-    synthesize_shop_captions: bool = False,
-    actor_aliases: Optional[Mapping[str, str]] = None,
-    conflicts: Optional[List[str]] = None,
-) -> Tuple[int, int, int]:
-    """N-way label-level merge of ``Mals/*.sarc*`` archives with 8-byte SARC alignment.
-
-    Each element of ``layer_entries`` is ``(layer_sarc_path, layer_own_base_sarc_path)``.
-    Dialogue labels both layers rewrote in the same words (higher-priority layer kept for those words)
-    are appended to ``conflicts`` as ``"<msbt>:<label>"`` strings when a list is given.
-    Returns ``(uncompressed_sarc_size, multi_layer_msbt_count, synthesized_shop_caption_count)``.
-    """
-    valid_layers = [(lp, bp) for lp, bp in layer_entries if lp and os.path.isfile(lp)]
-    if not valid_layers:
-        raise ValueError("merge_mals_layers called without any existing layer archives")
-
-    sarc_map_cache: Dict[str, Tuple[bytes, Optional[zstd.ZstdCompressor], Dict[str, bytes]]] = {}
-
-    def _load_sarc_map(path: str) -> Tuple[bytes, Optional[zstd.ZstdCompressor], Dict[str, bytes]]:
-        norm = os.path.abspath(path)
-        cached = sarc_map_cache.get(norm)
-        if cached is None:
-            raw, comp = read_maybe_zstd(norm, codecs)
-            fmap = {f.name: bytes(f.data) for f in oead.Sarc(raw).get_files()}
-            cached = (raw, comp, fmap)
-            sarc_map_cache[norm] = cached
-        return cached
-
-    base_cctx: Optional[zstd.ZstdCompressor] = None
-    target_base_map: Optional[Dict[str, bytes]] = None
-    if base_p and os.path.isfile(base_p):
-        _, base_cctx, target_base_map = _load_sarc_map(base_p)
-
-    loaded_layers: List[Tuple[Dict[str, bytes], Optional[Dict[str, bytes]], Optional[zstd.ZstdCompressor]]] = []
-    for lp, own_bp in valid_layers:
-        _, l_cctx, l_map = _load_sarc_map(lp)
-        own_b_map: Optional[Dict[str, bytes]]
-        if own_bp and os.path.isfile(own_bp):
-            _, _, own_b_map = _load_sarc_map(own_bp)
-        else:
-            own_b_map = target_base_map
-        loaded_layers.append((l_map, own_b_map, l_cctx))
-
-    all_names: set[str] = set(target_base_map.keys()) if target_base_map is not None else set()
-    for l_map, _, _ in loaded_layers:
-        all_names.update(l_map.keys())
-
-    merged_files: Dict[str, bytes] = {}
-    multi_merged_msbts = 0
-
-    if target_base_map is not None:
-        for entry_name in sorted(all_names):
-            t_base_bytes = target_base_map.get(entry_name)
-            edits: List[Tuple[bytes, Optional[bytes]]] = []
-            for l_map, own_b_map, _ in loaded_layers:
-                if entry_name not in l_map:
-                    continue
-                l_bytes = l_map[entry_name]
-                ref_base_bytes = own_b_map.get(entry_name) if own_b_map is not None else t_base_bytes
-                if l_bytes != ref_base_bytes:
-                    edits.append((l_bytes, ref_base_bytes))
-
-            if not edits:
-                if t_base_bytes is not None:
-                    merged_files[entry_name] = t_base_bytes
-                continue
-
-            if len(edits) == 1 and edits[0][1] == t_base_bytes and not entry_name.lower().endswith(".msbt"):
-                merged_files[entry_name] = edits[0][0]
-                continue
-
-            if entry_name.lower().endswith(".msbt"):
-                label_conflicts: List[Tuple[str, int, int]] = []
-                try:
-                    merged_msbt, _ = msbt.merge_msbt_layers_with_bases(t_base_bytes, edits, conflicts=label_conflicts)
-                    merged_files[entry_name] = merged_msbt
-                    if len(edits) >= 2:
-                        multi_merged_msbts += 1
-                    if conflicts is not None:
-                        conflicts.extend(f"{entry_name}:{lbl}" for lbl, _, _ in label_conflicts)
-                    continue
-                except Exception:
-                    if conflicts is not None:
-                        conflicts.append(f"{entry_name}:<whole file, unreadable dialogue>")
-            merged_files[entry_name] = edits[-1][0]
-    else:
-        merged_files.update(loaded_layers[0][0])
-        for l_map, _, _ in loaded_layers[1:]:
-            for entry_name, l_bytes in l_map.items():
-                cur_bytes = merged_files.get(entry_name)
-                if cur_bytes is None:
-                    merged_files[entry_name] = l_bytes
-                elif cur_bytes != l_bytes:
-                    if entry_name.lower().endswith(".msbt"):
-                        try:
-                            merged_msbt, _ = msbt.merge_msbt_layers(None, [cur_bytes, l_bytes])
-                            merged_files[entry_name] = merged_msbt
-                            multi_merged_msbts += 1
-                            continue
-                        except Exception:
-                            pass
-                    merged_files[entry_name] = l_bytes
-
-    shop_captions_added = 0
-    if synthesize_shop_captions and "ActorMsg/PouchContent.msbt" in merged_files:
-        try:
-            patched_pouch, shop_captions_added = msbt.ensure_pouch_shop_captions(
-                merged_files["ActorMsg/PouchContent.msbt"],
-                actor_aliases=actor_aliases,
-            )
-            if shop_captions_added:
-                merged_files["ActorMsg/PouchContent.msbt"] = patched_pouch
-        except Exception:
-            shop_captions_added = 0
-
-    mal_bytes = byml_codec.build_sarc(merged_files, alignment=8)
-    first_cctx = next((c for _, _, c in loaded_layers if c is not None), None)
-    os.makedirs(os.path.dirname(out_p), exist_ok=True)
-    write_maybe_zstd(out_p, mal_bytes, base_cctx or first_cctx or codecs.cctx_zs, codecs)
-    return len(mal_bytes), multi_merged_msbts, shop_captions_added
-
-
 # --- BARS Audio Archive Parsing & 3-Way Merging ---
 
 @dataclass
@@ -987,6 +781,86 @@ def merge_bars_files(
     return len(merged_raw), len(base_raw), applied_tracks, conflicts
 
 
+def ensure_mod_restbl_headroom(mod_romfs: str, van_romfs: str, t_dst, codecs: CodecBundle) -> int:
+    """Ensure every loose asset and SARC subfile in ``mod_romfs`` has safe RESTBL allocation in ``t_dst``."""
+    bumped = 0
+    if not mod_romfs or not os.path.isdir(mod_romfs):
+        return 0
+    pool_exts = (".bgyml", ".byml", ".baev", ".bphcl", ".asb", ".ainb", ".belnk", ".bslnk")
+    for root, _, files in os.walk(mod_romfs):
+        for filename in files:
+            full_p = os.path.join(root, filename)
+            rel_norm = os.path.relpath(full_p, mod_romfs).replace("\\", "/")
+            low_norm = rel_norm.lower()
+            if "resourcesizetable" in low_norm or rel_norm.startswith("Mals/") or low_norm.endswith(".bwav"):
+                continue
+            canon = rel_norm[:-3] if low_norm.endswith(".zs") else rel_norm
+            canon_low = canon.lower()
+            try:
+                raw_b, _ = read_maybe_zstd(full_p, codecs)
+            except Exception:
+                continue
+            if canon_low.endswith(".bfres"):
+                van_p = os.path.join(van_romfs, *rel_norm.split("/")) if van_romfs else ""
+                van_sz = 0
+                if van_p and os.path.isfile(van_p):
+                    try:
+                        van_sz = len(read_maybe_zstd(van_p, codecs)[0])
+                    except Exception:
+                        van_sz = 0
+                if van_sz == 0 or len(raw_b) > van_sz or t_dst.get_size(canon) is None:
+                    cur = t_dst.get_size(canon) or 0
+                    needed = len(raw_b) + 20 * 1024 * 1024
+                    if needed > cur:
+                        t_dst.set_size(canon, needed)
+                        bumped += 1
+                continue
+
+            cur_top = t_dst.get_size(canon)
+            if cur_top is None:
+                needed_top = (len(raw_b) * 8 + 65536) if canon_low.endswith(pool_exts) else (len(raw_b) + 16384)
+                t_dst.set_size(canon, needed_top)
+                bumped += 1
+            else:
+                needed_top = len(raw_b) + 16384
+                if needed_top > cur_top:
+                    t_dst.set_size(canon, needed_top)
+                    bumped += 1
+
+            if low_norm.endswith((".pack.zs", ".sarc.zs", ".blarc.zs", ".pack", ".sarc", ".blarc")):
+                try:
+                    sarc_obj = oead.Sarc(raw_b)
+                except Exception:
+                    continue
+                for sub in sarc_obj.get_files():
+                    sub_name = sub.name[:-3] if sub.name.lower().endswith(".zs") else sub.name
+                    sub_low = sub_name.lower()
+                    if sub_low.endswith(".bwav"):
+                        continue
+                    sub_data = bytes(sub.data)
+                    if sub.name.lower().endswith(".zs"):
+                        try:
+                            sub_data, _ = codecs.decompress_bytes(sub_data)
+                        except Exception:
+                            pass
+                    cur_sub = t_dst.get_size(sub_name)
+                    if sub_low.endswith(".bfres"):
+                        needed_sub = len(sub_data) + 20 * 1024 * 1024
+                        if cur_sub is None or needed_sub > cur_sub:
+                            t_dst.set_size(sub_name, needed_sub)
+                            bumped += 1
+                    elif cur_sub is None:
+                        needed_sub = (len(sub_data) * 8 + 65536) if sub_low.endswith(pool_exts) else (len(sub_data) + 8192)
+                        t_dst.set_size(sub_name, needed_sub)
+                        bumped += 1
+                    else:
+                        needed_sub = len(sub_data) + 8192
+                        if needed_sub > cur_sub:
+                            t_dst.set_size(sub_name, needed_sub)
+                            bumped += 1
+    return bumped
+
+
 def merge_restbl_from_mod(mod_romfs: str, t_src, t_dst, codecs: CodecBundle) -> int:
     """Copy higher RESTBL allocation entries from ``t_src`` into ``t_dst`` for every asset shipped in ``mod_romfs``."""
     count = 0
@@ -1128,6 +1002,135 @@ def merge_bntx_layers(
     out_bytes = bytes(out)
     write_maybe_zstd(out_p, out_bytes, cctx, codecs)
     return len(out_bytes), patched
+
+
+def merge_mals_layers(
+    base_p: Optional[str],
+    layer_entries: Sequence[Tuple[str, Optional[str]]],
+    out_p: str,
+    codecs: CodecBundle,
+    *,
+    synthesize_shop_captions: bool = False,
+    actor_aliases: Optional[Mapping[str, str]] = None,
+    conflicts: Optional[List[str]] = None,
+) -> Tuple[int, int, int]:
+    """N-way label-level merge of ``Mals/*.sarc*`` archives with 8-byte SARC alignment.
+
+    Each element of ``layer_entries`` is ``(layer_sarc_path, layer_own_base_sarc_path)``.
+    Dialogue labels both layers rewrote in the same words (higher-priority layer kept for those words)
+    are appended to ``conflicts`` as ``"<msbt>:<label>"`` strings when a list is given.
+    Returns ``(uncompressed_sarc_size, multi_layer_msbt_count, synthesized_shop_caption_count)``.
+    """
+    valid_layers = [(lp, bp) for lp, bp in layer_entries if lp and os.path.isfile(lp)]
+    if not valid_layers:
+        raise ValueError("merge_mals_layers called without any existing layer archives")
+
+    sarc_map_cache: Dict[str, Tuple[bytes, Optional[zstd.ZstdCompressor], Dict[str, bytes]]] = {}
+
+    def _load_sarc_map(path: str) -> Tuple[bytes, Optional[zstd.ZstdCompressor], Dict[str, bytes]]:
+        norm = os.path.abspath(path)
+        cached = sarc_map_cache.get(norm)
+        if cached is None:
+            raw, comp = read_maybe_zstd(norm, codecs)
+            fmap = {f.name: bytes(f.data) for f in oead.Sarc(raw).get_files()}
+            cached = (raw, comp, fmap)
+            sarc_map_cache[norm] = cached
+        return cached
+
+    base_cctx: Optional[zstd.ZstdCompressor] = None
+    target_base_map: Optional[Dict[str, bytes]] = None
+    if base_p and os.path.isfile(base_p):
+        _, base_cctx, target_base_map = _load_sarc_map(base_p)
+
+    loaded_layers: List[Tuple[Dict[str, bytes], Optional[Dict[str, bytes]], Optional[zstd.ZstdCompressor]]] = []
+    for lp, own_bp in valid_layers:
+        _, l_cctx, l_map = _load_sarc_map(lp)
+        own_b_map: Optional[Dict[str, bytes]]
+        if own_bp and os.path.isfile(own_bp):
+            _, _, own_b_map = _load_sarc_map(own_bp)
+        else:
+            own_b_map = target_base_map
+        loaded_layers.append((l_map, own_b_map, l_cctx))
+
+    all_names: set[str] = set(target_base_map.keys()) if target_base_map is not None else set()
+    for l_map, _, _ in loaded_layers:
+        all_names.update(l_map.keys())
+
+    merged_files: Dict[str, bytes] = {}
+    multi_merged_msbts = 0
+
+    if target_base_map is not None:
+        for entry_name in sorted(all_names):
+            t_base_bytes = target_base_map.get(entry_name)
+            edits: List[Tuple[bytes, Optional[bytes]]] = []
+            for l_map, own_b_map, _ in loaded_layers:
+                if entry_name not in l_map:
+                    continue
+                l_bytes = l_map[entry_name]
+                ref_base_bytes = own_b_map.get(entry_name) if own_b_map is not None else t_base_bytes
+                if l_bytes != ref_base_bytes:
+                    edits.append((l_bytes, ref_base_bytes))
+
+            if not edits:
+                if t_base_bytes is not None:
+                    merged_files[entry_name] = t_base_bytes
+                continue
+
+            if len(edits) == 1 and edits[0][1] == t_base_bytes and not entry_name.lower().endswith(".msbt"):
+                merged_files[entry_name] = edits[0][0]
+                continue
+
+            if entry_name.lower().endswith(".msbt"):
+                label_conflicts: List[Tuple[str, int, int]] = []
+                try:
+                    merged_msbt, _ = msbt.merge_msbt_layers_with_bases(t_base_bytes, edits, conflicts=label_conflicts)
+                    merged_files[entry_name] = merged_msbt
+                    if len(edits) >= 2:
+                        multi_merged_msbts += 1
+                    if conflicts is not None:
+                        conflicts.extend(f"{entry_name}:{lbl}" for lbl, _, _ in label_conflicts)
+                    continue
+                except Exception:
+                    if conflicts is not None:
+                        conflicts.append(f"{entry_name}:<whole file, unreadable dialogue>")
+            merged_files[entry_name] = edits[-1][0]
+    else:
+        # Fallback when vanilla base archive is unavailable on disk: start from first layer
+        # and merge subsequent layers' differing/added MSBT labels cleanly.
+        merged_files.update(loaded_layers[0][0])
+        for l_map, _, _ in loaded_layers[1:]:
+            for entry_name, l_bytes in l_map.items():
+                cur_bytes = merged_files.get(entry_name)
+                if cur_bytes is None:
+                    merged_files[entry_name] = l_bytes
+                elif cur_bytes != l_bytes:
+                    if entry_name.lower().endswith(".msbt"):
+                        try:
+                            merged_msbt, _ = msbt.merge_msbt_layers(None, [cur_bytes, l_bytes])
+                            merged_files[entry_name] = merged_msbt
+                            multi_merged_msbts += 1
+                            continue
+                        except Exception:
+                            pass
+                    merged_files[entry_name] = l_bytes
+
+    shop_captions_added = 0
+    if synthesize_shop_captions and "ActorMsg/PouchContent.msbt" in merged_files:
+        try:
+            patched_pouch, shop_captions_added = msbt.ensure_pouch_shop_captions(
+                merged_files["ActorMsg/PouchContent.msbt"],
+                actor_aliases=actor_aliases,
+            )
+            if shop_captions_added:
+                merged_files["ActorMsg/PouchContent.msbt"] = patched_pouch
+        except Exception:
+            shop_captions_added = 0
+
+    mal_bytes = byml_codec.build_sarc(merged_files, alignment=8)
+    first_cctx = next((c for _, _, c in loaded_layers if c is not None), None)
+    os.makedirs(os.path.dirname(out_p), exist_ok=True)
+    write_maybe_zstd(out_p, mal_bytes, base_cctx or first_cctx or codecs.cctx_zs, codecs)
+    return len(mal_bytes), multi_merged_msbts, shop_captions_added
 
 
 def _is_rowid_rsdb_list(root: object) -> bool:
@@ -1302,8 +1305,46 @@ def merge_rsdb_layers(
 
 
 def repair_xlink_call_hashes(raw: bytes) -> bytes:
-    """Repair stale ``call[6]`` key CRC32s in hex-edited XLNK (``ELink2``/``SLink2``) buffers."""
-    return xlink.repair_call_hashes(raw)
+    """Repair stale ``call[6]`` key CRC32s in hex-edited XLNK (``ELink2``/``SLink2``) buffers.
+
+    Hex-edited character mods such as Playable Dark Link swap or edit call key offsets
+    (e.g. ``NayruLove`` and ``激化中のオーラ`` in ``Player``, plus ``DinFire_PG_*`` /
+    ``Farore*`` in ``Player_Adult``) without updating ``call[6]``.
+    """
+    if len(raw) < xlink.USER_HASHES or raw[:4] != b"XLNK" or struct.unpack_from("<I", raw, 8)[0] != 0x24:
+        return bytes(raw)
+    buf = bytearray(raw)
+    count = struct.unpack_from("<I", buf, xlink.USER_COUNT)[0]
+    offset_table = xlink._align(xlink.USER_HASHES + 4 * count, 8)
+    offsets = struct.unpack_from(f"<{count}Q", buf, offset_table)
+    _cond_pos, name_pos = struct.unpack_from("<QQ", buf, xlink.CONDITION_POS)
+    user_params = struct.unpack_from("<I", buf, offset_table + 8 * count + 4)[0]
+    changed = False
+    for start in offsets:
+        hdr = xlink.USER_HEADER.unpack_from(buf, start)
+        locals_count, calls = hdr[1], hdr[3]
+        sorted_pos = start + xlink.USER_HEADER.size + 8 * locals_count + 4 * user_params
+        call_pos = start + xlink._align(sorted_pos + 2 * calls - start, 4)
+        user_changed = False
+        names: List[bytes] = []
+        for i in range(calls):
+            c_off = call_pos + i * xlink.CALL.size
+            name_off = struct.unpack_from("<Q", buf, c_off)[0]
+            n_start = name_pos + name_off
+            n_end = buf.index(b"\0", n_start)
+            key_bytes = bytes(buf[n_start:n_end])
+            names.append(key_bytes)
+            actual_crc = zlib.crc32(key_bytes)
+            if struct.unpack_from("<I", buf, c_off + 24)[0] != actual_crc:
+                struct.pack_into("<I", buf, c_off + 24, actual_crc)
+                user_changed = True
+                changed = True
+        if user_changed and calls:
+            cur_sorted = list(struct.unpack_from(f"<{calls}H", buf, sorted_pos))
+            resorted = sorted(cur_sorted, key=lambda idx: names[idx])
+            if resorted != cur_sorted:
+                struct.pack_into(f"<{calls}H", buf, sorted_pos, *resorted)
+    return bytes(buf) if changed else bytes(raw)
 
 
 def _elink_has_child_ice_shell(raw_elink: bytes, base_raw: Optional[bytes] = None) -> bool:
@@ -1314,6 +1355,10 @@ def _elink_has_child_ice_shell(raw_elink: bytes, base_raw: Optional[bytes] = Non
         if len(player.tree(idx)) > 1:
             return True
         if base_raw is not None:
+            if hasattr(xlink, "call_structure"):
+                return xlink.call_structure(raw_elink, "Player", ("Condition_Frozen",)) != xlink.call_structure(
+                    base_raw, "Player", ("Condition_Frozen",)
+                )
             return xlink.call_tree(raw_elink, "Player", ("Condition_Frozen",)) != xlink.call_tree(
                 base_raw, "Player", ("Condition_Frozen",)
             )
@@ -1381,3 +1426,83 @@ def merge_elink_layers(
 
     write_maybe_zstd(out_p, cur_raw, base_cctx or cur_cctx or codecs.cctx_zs, codecs)
     return len(cur_raw)
+
+
+def merge_effect_file_info_layers(
+    base_p: Optional[str],
+    layer_paths: Sequence[str],
+    out_p: str,
+    codecs: CodecBundle,
+) -> Tuple[int, int, int]:
+    """3-way merge ``Effect/EffectFileInfo.Product.110.Nin_Ounce_NVN2.byml.zs`` across mod layers.
+
+    Preserves additions/overrides in ``BinaryDict`` and list additions in ``EsetbList``,
+    ``StaticEsetb``, and ``StaticTexture`` from every layer (e.g. Dark Link + Randomizer).
+    Returns ``(merged_raw_size, max_input_raw_size, applied_delta_count)``.
+    """
+    import copy
+
+    valid_layers = [p for p in layer_paths if p and os.path.isfile(p)]
+    if not valid_layers:
+        raise ValueError("merge_effect_file_info_layers called without any existing layer files")
+
+    base_doc = None
+    base_cctx: Optional[zstd.ZstdCompressor] = None
+    max_in_size = 0
+    if base_p and os.path.isfile(base_p):
+        base_raw, base_cctx = read_maybe_zstd(base_p, codecs)
+        max_in_size = max(max_in_size, len(base_raw))
+        base_doc = byml_codec.load(base_raw)
+
+    last_cctx: Optional[zstd.ZstdCompressor] = None
+    loaded_layers = []
+    for p in valid_layers:
+        raw, cctx = read_maybe_zstd(p, codecs)
+        max_in_size = max(max_in_size, len(raw))
+        last_cctx = cctx
+        loaded_layers.append(byml_codec.load(raw))
+
+    if base_doc is not None:
+        out_doc = copy.deepcopy(base_doc)
+        base_root = base_doc["root"]
+    else:
+        out_doc = copy.deepcopy(loaded_layers[0])
+        base_root = {}
+
+    merged_root = out_doc["root"]
+    base_bdict = base_root.get("BinaryDict", {}) if isinstance(base_root, dict) else {}
+    merged_bdict = merged_root.setdefault("BinaryDict", {})
+    list_keys = ("EsetbList", "StaticEsetb", "StaticTexture")
+    base_sets = {
+        k: set(base_root.get(k, ())) if isinstance(base_root, dict) else set()
+        for k in list_keys
+    }
+    merged_sets = {
+        k: set(merged_root.setdefault(k, []))
+        for k in list_keys
+    }
+
+    applied = 0
+    for layer_doc in loaded_layers:
+        layer_root = layer_doc["root"]
+        if not isinstance(layer_root, dict):
+            continue
+        layer_bdict = layer_root.get("BinaryDict", {})
+        for k, v in layer_bdict.items():
+            if k not in base_bdict or base_bdict[k] != v:
+                if merged_bdict.get(k) != v:
+                    applied += 1
+                merged_bdict[k] = v
+        for lk in list_keys:
+            base_s = base_sets[lk]
+            merged_s = merged_sets[lk]
+            merged_l = merged_root[lk]
+            for item in layer_root.get(lk, ()):
+                if item not in base_s and item not in merged_s:
+                    merged_l.append(item)
+                    merged_s.add(item)
+                    applied += 1
+
+    out_raw = byml_codec.dump(out_doc)
+    write_maybe_zstd(out_p, out_raw, base_cctx or last_cctx or codecs.cctx_zs, codecs)
+    return len(out_raw), max_in_size, applied

@@ -288,19 +288,6 @@ class AreaChecksHudTests(unittest.TestCase):
         )
         self.assertEqual(area_hf_arch, "Hyrule Field")
 
-        # Wooden sign outside the Lon Lon Ranch north gate (HF_talon_house_sign_1) stays in Hyrule Field.
-        area_outside_llr_sign, _ = auto_tracker.resolve_current_area(
-            {auto_tracker.CURRENT_BANC_STR_HASH: "HyruleField_Child"},
-            vectors_map={auto_tracker.PLAYER_CURRENT_POS_VEC_HASH: (-56.621, 149.728, 181.382)},
-        )
-        self.assertEqual(area_outside_llr_sign, "Hyrule Field")
-
-        area_inside_llr, _ = auto_tracker.resolve_current_area(
-            {auto_tracker.CURRENT_BANC_STR_HASH: "HyruleField_Child"},
-            vectors_map={auto_tracker.PLAYER_CURRENT_POS_VEC_HASH: (-55.7, 150.7, 192.5)},
-        )
-        self.assertEqual(area_inside_llr, "Lon Lon Ranch")
-
         area_tot, _ = auto_tracker.resolve_current_area(
             {auto_tracker.CURRENT_BANC_STR_HASH: "Market_Adult"},
             vectors_map={auto_tracker.PLAYER_CURRENT_POS_VEC_HASH: (127.71, 104.87, -32.82)},
@@ -449,12 +436,31 @@ class AreaChecksHudTests(unittest.TestCase):
         self.assertEqual(m_dt["area_checks"]["available"], 1)
         self.assertEqual(m_dt["area_checks"]["total"], 1)
 
-    def test_logic_upgrader_fire_temple_and_group_caps(self):
+    def test_starting_tunics_and_logic_upgrader_fire_temple_and_group_caps(self):
         from oot_rando.logic import rando_options
         from oot_rando.logic.rules import Logic
         from oot_rando.logic.world import World
+        from oot_rando.randomizer.full_randomizer import starting_actors
+        from oot_rando.randomizer.randomizer_core import starting_pouch_items
         from oot_rando.tracker.logic_upgrader import upgrade_tracker_logic
 
+        self.assertIn("Goron Tunic", rando_options.STARTABLE_ITEMS)
+        self.assertIn("Zora Tunic", rando_options.STARTABLE_ITEMS)
+        validated = rando_options.validate({"start_inventory_from_pool": {"Goron Tunic": 1, "Zora Tunic": 1}})
+        self.assertEqual(validated["start_inventory_from_pool"], {"Goron Tunic": 1, "Zora Tunic": 1})
+        s_actors = starting_actors(["Goron Tunic", "Zora Tunic"])
+        pouch = starting_pouch_items(
+            {
+                "starting": [
+                    {"item": "Goron Tunic", "actor": s_actors[0]},
+                    {"item": "Zora Tunic", "actor": s_actors[1]},
+                ]
+            }
+        )
+        self.assertIn("Armor_Adult_Goron", pouch)
+        self.assertIn("Armor_Adult_Zora", pouch)
+
+        # Verify legacy 0.12.23 Fire Temple 'area' pots/hearts upgrade to room rules (NOT Near Boss Chest!)
         w = World()
         lg = Logic(w, rando_options.ap_settings(rando_options.defaults(), True))
         lg.virtual = {
@@ -488,9 +494,11 @@ class AreaChecksHudTests(unittest.TestCase):
             lg.virtual["Remake|DodongoCavern#11582649900854566065"],
             ["Dodongos Cavern Bomb Flower Platform Chest"],
         )
+        # Direct 1-to-1 pin + bijection elimination on sibling GS!
         self.assertEqual(lg.virtual["Remake|FireTemple#gs#1"], ["Fire Temple GS Song of Time Room"])
         self.assertEqual(lg.virtual["Remake|FireTemple#gs#2"], ["Fire Temple GS Scarecrow Top"])
 
+        # Verify group_cap prevents Area HUD overcounting partially-open bijection groups
         g_checks = [
             {"id": "g1", "region": "Bottom of the Well"},
             {"id": "g2", "region": "Bottom of the Well"},

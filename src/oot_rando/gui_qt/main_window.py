@@ -27,6 +27,7 @@ from oot_rando.gui_qt.app_icon import (
     build_triforce_qicon,
     configure_qt_highdpi_before_app,
 )
+from oot_rando.gui_qt.forging_page_qt import ForgingPageQt
 from oot_rando.gui_qt.help_page_qt import HelpPageQt
 from oot_rando.gui_qt.home_page import HomePage
 from oot_rando.gui_qt.multiworld_page_qt import MultiworldPageQt
@@ -325,7 +326,7 @@ class RandomizerWindow(QMainWindow):
             plan = build_launch_plan(binary, mods_dir=mods_hint)
             subprocess.Popen(plan.argv, cwd=str(plan.cwd), env=env, close_fds=True)
             self._maybe_auto_launch_overlay()
-        except OSError as exc:
+        except (OSError, FileNotFoundError) as exc:
             QMessageBox.critical(
                 self,
                 "Launch Failed",
@@ -401,6 +402,19 @@ class RandomizerWindow(QMainWindow):
         self.new_seed_page.seed_generated.connect(self._on_seed_generated)
         self.new_seed_page.party_generated.connect(self._on_party_generated)
         self._add_page("newseed", "New seed", "New seed", "Pick an adventure, then generate it.", self.new_seed_page)
+
+        self.forging_page = ForgingPageQt(
+            self.state,
+            on_generate=self.new_seed_page._start_generate,
+            parent=self.stack,
+        )
+        self._add_page(
+            "forging",
+            "Forging",
+            "Forging",
+            "Multi-piece smithy crafting at Medigoron and Biggoron.",
+            self.forging_page,
+        )
 
         self.tracker_page = TrackerPageQt(
             self.state,

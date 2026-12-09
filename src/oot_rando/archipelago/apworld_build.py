@@ -27,15 +27,18 @@ VENDORED = ('__init__.py', 'paths.py',
             'randomizer/__init__.py', 'randomizer/full_randomizer.py',
             'game/__init__.py', 'game/remake_world.py', 'game/combat.py', 'game/item_forms.py', 'game/extra_sources.py',
             'game/randomizer_categories.py', 'game/check_names.py', 'game/label_overrides.json',
-            'patching/__init__.py', 'patching/soul_adapter.py', 'patching/key_adapter.py', 'patching/ap_item.py',
+            'patching/__init__.py', 'patching/soul_adapter.py', 'patching/npc_soul_adapter.py', 'patching/key_adapter.py', 'patching/ap_item.py',
             'patching/ap_mailbox.py', 'patching/song_adapter.py', 'patching/child_castle_skip.py',
             'archipelago/__init__.py', 'archipelago/bridge.py',
             'formats/__init__.py', 'formats/evfl_tools.py',
-            'catalog/__init__.py', 'catalog/ap_items.py', 'catalog/dungeons.py', 'catalog/hashing.py',
-            'catalog/keys.py', 'catalog/kokiri_chests.py', 'catalog/songs.py', 'catalog/souls.py', 'catalog/tokens.py',
-            'catalog/traps.py')
+            'catalog/__init__.py', 'catalog/ap_items.py', 'catalog/dungeons.py', 'catalog/filler_drops.py',
+            'catalog/forging.py',
+            'catalog/hashing.py', 'catalog/keys.py', 'catalog/kokiri_chests.py', 'catalog/songs.py',
+            'catalog/souls.py', 'catalog/tokens.py', 'catalog/traps.py')
 # Becomes ``oot_remake/__init__.py``. Not a ``.py`` here: it imports Archipelago.
 TEMPLATE = 'archipelago/ap_world.py.in'
+OPTIONS = 'archipelago/Options.py.in'
+DOCS = ('archipelago/docs/setup_en.md', 'archipelago/docs/en_OoT Remake.md')
 
 
 def scan_game(nup_path, progress=None):
@@ -66,6 +69,15 @@ def vendored_files():
     return files
 
 
+def doc_files():
+    """(filename inside the apworld docs folder, source file) for bundled docs."""
+    files = [(Path(name).name, resource(name)) for name in DOCS]
+    missing = [str(source) for _, source in files if not source.is_file()]
+    if missing:
+        raise ValueError('Application files missing for the apworld: ' + ', '.join(missing[:3]))
+    return files
+
+
 def manifest():
     return {'game': 'OoT Remake', 'world_version': WORLD_VERSION, 'minimum_ap_version': MINIMUM_AP_VERSION,
             'authors': ['OoT Randomizer'], 'version': 8, 'compatible_version': 8}
@@ -77,10 +89,13 @@ def write_apworld(catalog, output):
     temporary = output.with_suffix(output.suffix + '.tmp')
     with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.write(resource(TEMPLATE), f'{PACKAGE}/__init__.py')
+        archive.write(resource(OPTIONS), f'{PACKAGE}/Options.py')
         archive.writestr(f'{PACKAGE}/archipelago.json', json.dumps(manifest(), indent=1))
         archive.writestr(f'{PACKAGE}/catalog.json', json.dumps(catalog, ensure_ascii=False, separators=(',', ':')))
         for name, source in vendored_files():
             archive.write(source, f'{PACKAGE}/vendor/{name}')
+        for name, source in doc_files():
+            archive.write(source, f'{PACKAGE}/docs/{name}')
     temporary.replace(output)
     return output
 

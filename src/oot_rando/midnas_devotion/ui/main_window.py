@@ -13,7 +13,7 @@ import subprocess
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
-from PySide6.QtCore import QPoint, QSize, QThread, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QPoint, QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -59,18 +59,22 @@ from oot_rando.midnas_devotion.core.config import (
     CoreModEntry,
     SeedInfo,
     StandaloneMod,
+    _is_character_mod_dir,
     _norm_path_key,
     clean_subprocess_env,
     pretty_mod_name,
+    resolve_mod_folder_input,
 )
 from oot_rando.native_dialogs import open_in_file_manager
 from oot_rando.midnas_devotion.core.merger import BuildOptions, run_build
 from oot_rando.midnas_devotion.core.preflight import (
-    SUPPORTED_ARCHIVE_EXTS,
     ArchiveHandle,
     install_archive_to_dir,
+    is_character_archive_variant,
+    is_supported_archive_path,
     list_archive_variants,
     sanitize_mod_name,
+    strip_archive_ext,
 )
 from oot_rando.midnas_devotion.ui.midna_dance import MidnaDanceWidget
 from oot_rando.midnas_devotion.ui.mod_files_dialog import ModFilesDialog
@@ -153,7 +157,7 @@ def _extract_archive_paths(mime_data) -> List[str]:
     for url in mime_data.urls():
         if url.isLocalFile():
             p = url.toLocalFile()
-            if os.path.isfile(p) and os.path.splitext(p)[1].lower() in SUPPORTED_ARCHIVE_EXTS:
+            if is_supported_archive_path(p):
                 paths.append(p)
     return paths
 
@@ -416,6 +420,16 @@ class MainWindow(QMainWindow):
         self._migration_notice_shown: bool = False
         self._initial_setup_prompted: bool = False
         self._relocation_prompted: bool = False
+        self._last_fs_sig: Optional[Tuple] = None
+        self._fs_watcher = QFileSystemWatcher(self)
+        self._fs_watcher.directoryChanged.connect(self._on_watched_dir_changed)
+        self._fs_refresh_timer = QTimer(self)
+        self._fs_refresh_timer.setSingleShot(True)
+        self._fs_refresh_timer.setInterval(350)
+        self._fs_refresh_timer.timeout.connect(self._on_external_fs_timer)
+        self._fs_poll_timer = QTimer(self)
+        self._fs_poll_timer.setInterval(2000)
+        self._fs_poll_timer.timeout.connect(self._check_external_mod_changes)
         self.refresh_all()
 
         if not getattr(self.cfg, "embedded_in_randomizer", False):
@@ -440,6 +454,11 @@ class MainWindow(QMainWindow):
             "} "
         )
         self.setCentralWidget(central)
+        try:
+            from oot_rando.gui_qt.theme_qt import install_wheel_guard
+            install_wheel_guard(self)
+        except Exception:
+            pass
         outer_root = QVBoxLayout(central)
         outer_root.setContentsMargins(0, 0, 0, 0)
         outer_root.setSpacing(0)
@@ -1851,7 +1870,13 @@ class MainWindow(QMainWindow):
         if hasattr(self, "btn_add_seed"):
             self.btn_add_seed.setEnabled(not busy)
 
-    def _on_vanilla_playthrough_toggled(self, _checked: bool) -> None:
+    def _on_vanilla_playthrough_toggled(self, checked: bool) -> None:
+        val = bool(checked)
+        self.cfg.saved_state["vanilla_playthrough"] = val
+        try:
+            self.cfg.save_settings({"vanilla_playthrough": val})
+        except OSError:
+            pass
         self._sync_seed_controls_enabled()
         self._on_step1_changed()
 
@@ -1976,17 +2001,30 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         try:
+            resolved_folder = resolve_mod_folder_input(folder, kind_label="mod")
+            link_as_char = False
+            if _is_character_mod_dir(resolved_folder):
+                choice = QMessageBox.question(
+                    self,
+                    "Playable Character Mod Detected",
+                    f"'{pretty_mod_name(os.path.basename(resolved_folder))}' replaces Link's player model/actor files.\n\n"
+                    "Link it into Step 1 (Playable Character) instead of Step 3 (Extra Mods) "
+                    "so characters stay cleanly separated?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Yes,
+                )
+                if choice == QMessageBox.StandardButton.Cancel:
+                    return
+                link_as_char = choice == QMessageBox.StandardButton.Yes
+
             from oot_rando.midnas_devotion.core.dedupe import (
-                ExistingModTarget,
                 check_mod_duplicates,
+                collect_existing_mod_targets,
                 fingerprint_mod_dir,
             )
             from oot_rando.midnas_devotion.ui.dedupe_dialog import prompt_duplicate_resolution
-            active_targets = [
-                ExistingModTarget(name=m.name, path=m.source_path, origin=m.origin)
-                for m in self.standalone_mods
-            ]
-            cand_fp = fingerprint_mod_dir(folder)
+            active_targets = collect_existing_mod_targets(self.cfg, self.standalone_mods)
+            cand_fp = fingerprint_mod_dir(resolved_folder)
             matches = check_mod_duplicates(cand_fp, active_targets)
             if matches:
                 action, _ = prompt_duplicate_resolution(
@@ -1999,7 +2037,14 @@ class MainWindow(QMainWindow):
                 )
                 if action == "cancel":
                     return
-            name = self.cfg.add_mod_folder_to_list(folder)
+            if link_as_char:
+                entry = self.cfg.link_custom_core_mod("character", resolved_folder)
+                self.refresh_all()
+                self._select_combo_by_path(self.char_combo, entry.path)
+                self._set_status_style("ok")
+                self.status_lbl.setText(f"✓  Linked character mod '{pretty_mod_name(entry.name)}' into Step 1.")
+                return
+            name = self.cfg.add_mod_folder_to_list(resolved_folder)
         except Exception as exc:
             QMessageBox.warning(self, "Invalid Mod Folder", str(exc))
             return
@@ -2067,7 +2112,7 @@ class MainWindow(QMainWindow):
                 suggested = (
                     os.path.basename(chosen_variant)
                     if chosen_variant
-                    else os.path.splitext(os.path.basename(path))[0]
+                    else strip_archive_ext(path)
                 )
                 mod_name, ok = self._prompt_text_input(
                     "Name Mod",
@@ -2084,6 +2129,22 @@ class MainWindow(QMainWindow):
                         f"'{safe_name}' is a reserved system mod name. Please pick a different name.",
                     )
                     return
+
+                if not select_in_char and is_character_archive_variant(arc, chosen_variant):
+                    choice = QMessageBox.question(
+                        self,
+                        "Playable Character Mod Detected",
+                        f"'{safe_name}' replaces Link's player model/actor files.\n\n"
+                        "Install it into Step 1 (Playable Character) instead of Step 3 (Extra Mods) "
+                        "so characters stay cleanly separated?",
+                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Yes,
+                    )
+                    if choice == QMessageBox.StandardButton.Cancel:
+                        return
+                    if choice == QMessageBox.StandardButton.Yes:
+                        select_in_char = True
+                        target_parent_dir = self.cfg.core_slot_dir("character")
 
                 from oot_rando.midnas_devotion.core.dedupe import (
                     check_mod_duplicates,
@@ -2770,6 +2831,10 @@ class MainWindow(QMainWindow):
             self.cfg.sandbox_mode = False
         else:
             self.cfg.sandbox_mode = True
+        try:
+            self.cfg.save_settings()
+        except OSError:
+            pass
         self._update_mode_ui()
         self._update_overlap_panel()
 
@@ -2938,6 +3003,11 @@ class MainWindow(QMainWindow):
 
         self.standalone_mods = self.cfg.find_standalone_mods()
         saved_enabled = self.cfg.saved_state.get("enabled_standalone")
+        known_prev = (
+            set(self.cfg.saved_state.get("known_standalone") or [])
+            | set(saved_enabled or [])
+            | set(self.cfg.saved_state.get("mod_order") or [])
+        )
 
         self.mod_list.blockSignals(True)
         try:
@@ -2950,7 +3020,9 @@ class MainWindow(QMainWindow):
                 if mod.name in prev_checks:
                     checked = prev_checks[mod.name]
                 elif saved_enabled is not None:
-                    checked = mod.name in saved_enabled
+                    checked = (mod.name in saved_enabled) or (
+                        mod.origin in ("live", "staged") and mod.name not in known_prev
+                    )
                 else:
                     checked = mod.origin in ("live", "staged", "linked")
                 item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
@@ -2962,11 +3034,17 @@ class MainWindow(QMainWindow):
         finally:
             self.mod_list.blockSignals(False)
 
+        self.cfg.saved_state["known_standalone"] = sorted(
+            known_prev | {m.name for m in self.standalone_mods}
+        )
+
         self._refresh_visual_library_picker()
         # _on_step1_changed syncs the pinned character row, action buttons, overlap panel, and summary.
         self._on_step1_changed()
         self._update_mode_ui()
         self.launch_btn.setEnabled(bool(self.cfg.longshot_binary and os.path.isfile(self.cfg.longshot_binary)))
+        self._sync_fs_watcher()
+        self._last_fs_sig = self._compute_mod_dirs_signature()
         if hasattr(self, "midna_dancer") and getattr(self.midna_dancer, "state", "") == "scanning" and not (self.worker and self.worker.isRunning()):
             self.midna_dancer.set_state("idle")
 
@@ -2999,7 +3077,7 @@ class MainWindow(QMainWindow):
             parts.append("Vanilla Playthrough (No Randomizer)")
 
         enabled = self._enabled_standalone_mods()
-        active_mods = [m for m in enabled if not self.cfg.is_malon_skeleton_conflict(char_path, m.source_path)]
+        active_mods = [m for m in enabled if not self.cfg.detect_skeleton_conflict(char_path, m.source_path)]
         merged_cnt = sum(1 for m in active_mods if self.cfg.mod_merge_kind(m) != "standalone")
         dropin_cnt = len(active_mods) - merged_cnt
 
@@ -3010,7 +3088,19 @@ class MainWindow(QMainWindow):
         if not active_mods:
             parts.append("0 Extra Mods")
 
-        self.summary_label.setText("Loadout:   " + "  +  ".join(parts))
+        summary_txt = "Loadout:   " + "  +  ".join(parts)
+        active_meta = self.cfg.read_active_merge_meta()
+        active_sig = str(active_meta.get("merge_signature") or "") if isinstance(active_meta, dict) else ""
+        if active_sig:
+            cur_sig = self.cfg.compute_merge_signature(
+                char_path=char_path,
+                rando_path=seed_path,
+                enabled_standalone=enabled,
+                prefer_rando_logo=self.cb_prefer_rando_logo.isChecked(),
+            )
+            if cur_sig != active_sig:
+                summary_txt += "   ·   (Unapplied changes — click Apply & Build)"
+        self.summary_label.setText(summary_txt)
 
     def _update_overlap_panel(self) -> None:
         char_path = self.char_combo.currentData()
@@ -3059,14 +3149,15 @@ class MainWindow(QMainWindow):
                     it.setForeground(QBrush(QColor("#6c766d" if plain else "#9e9e9e")))
                     it.setBackground(QBrush(QColor("#f2eee3") if plain else QColor(22, 26, 33, 95)))
                     it.setToolTip("Turned off — will not be loaded in-game.")
-                elif self.cfg.is_malon_skeleton_conflict(char_path, mod.source_path):
+                elif skel_reason := self.cfg.detect_skeleton_conflict(char_path, mod.source_path):
                     malon_skipped.append(disp)
-                    it.setText(f"⚠   {disp}   —   Auto-Skipped on Playable Malon")
+                    char_disp = pretty_mod_name(os.path.basename(char_path)) if char_path else "Playable Character"
+                    it.setText(f"⚠   {disp}   —   Auto-Skipped on {char_disp}")
                     it.setFont(bold_font)
                     it.setForeground(QBrush(QColor("#8a540b" if plain else "#ffcc80")))
                     it.setBackground(QBrush(QColor("#f8eecf") if plain else QColor(68, 42, 12, 135)))
                     it.setToolTip(
-                        "Automatically skipped while Playable Malon is selected in Step 1 to prevent Adult Malon skeleton glitches."
+                        f"Automatically skipped while {char_disp} is selected in Step 1: {skel_reason}."
                     )
                 elif name in internal_dupes:
                     dup_others = ", ".join(pretty_mod_name(o) for o in internal_dupes[name])
@@ -3134,7 +3225,8 @@ class MainWindow(QMainWindow):
             )
             self.overlap_title.setStyleSheet("border: none; color: #1f5439;" if plain else "border: none; color: #a5d6a7;")
             self.overlap_detail.setStyleSheet("border: none; color: #2f5e46;" if plain else "border: none; color: #cfe8d1;")
-            extra_note = f" ({', '.join(malon_skipped)} auto-skipped for Playable Malon.)" if malon_skipped else ""
+            char_disp = pretty_mod_name(os.path.basename(char_path)) if char_path else "Playable Character"
+            extra_note = f" ({', '.join(malon_skipped)} auto-skipped for {char_disp}.)" if malon_skipped else ""
             if auto_merged:
                 self.overlap_title.setText(f"✓  All Good — Auto-Merging Compatible Layers ({len(enabled)} checked)")
                 self.overlap_detail.setText(
@@ -3168,7 +3260,13 @@ class MainWindow(QMainWindow):
         dlg = PreflightDialog(self.cfg, self._enabled_standalone_mods(), self, initial_archive=initial_archive)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             self.refresh_all()
-            if dlg.installed_mod_name:
+            if getattr(dlg, "installed_as_character_path", None):
+                self._select_combo_by_path(self.char_combo, dlg.installed_as_character_path)
+                self._set_status_style("ok")
+                self.status_lbl.setText(
+                    f"✓  Imported character mod '{os.path.basename(dlg.installed_as_character_path)}' into Step 1."
+                )
+            elif dlg.installed_mod_name:
                 self._check_and_select_mods_in_list([dlg.installed_mod_name])
 
     def _open_target_dir(self) -> None:
@@ -3241,6 +3339,14 @@ class MainWindow(QMainWindow):
                 profile_dir=target_prof,
                 nup_path=self.cfg.nup_path or None,
             )
+            if plan.profile_dir:
+                try:
+                    from oot_rando.longshot_v4 import ensure_companion_mod_staged
+
+                    seed_cand = getattr(self.cfg, "selected_seed_path", "") or None
+                    ensure_companion_mod_staged(plan.profile_dir, seed_dir=seed_cand)
+                except Exception:
+                    pass
             subprocess.Popen(plan.argv, cwd=str(plan.cwd), env=clean_subprocess_env(), close_fds=True)
         except (OSError, FileNotFoundError) as exc:
             QMessageBox.critical(
@@ -3265,6 +3371,8 @@ class MainWindow(QMainWindow):
     def _start_build(self) -> None:
         if self.worker and self.worker.isRunning():
             return
+        if hasattr(self.cfg, "ensure_base_romfs"):
+            self.cfg.ensure_base_romfs()
         ok, issues = self.cfg.validate_paths()
         if not ok:
             QMessageBox.warning(self, "Configure Folders First", "\n• ".join(issues))
@@ -3445,18 +3553,34 @@ class MainWindow(QMainWindow):
         return "Seed: " + sname
 
     def _activate_seed_mode(self) -> None:
-        if hasattr(self, "cb_vanilla_playthrough") and self.cb_vanilla_playthrough.isChecked():
+        was_vanilla = bool(self.cfg.saved_state.get("vanilla_playthrough", False))
+        cb_checked = bool(hasattr(self, "cb_vanilla_playthrough") and self.cb_vanilla_playthrough.isChecked())
+        if was_vanilla or cb_checked:
+            self.cfg.saved_state["vanilla_playthrough"] = False
+            try:
+                self.cfg.save_settings({"vanilla_playthrough": False})
+            except OSError:
+                pass
+        if cb_checked:
             self.cb_vanilla_playthrough.blockSignals(True)
             self.cb_vanilla_playthrough.setChecked(False)
             self.cb_vanilla_playthrough.blockSignals(False)
             self._sync_seed_controls_enabled()
             self._on_step1_changed()
 
-    def select_seed_for_artifact(self, artifact_path: Optional[str]) -> bool:
+    def select_seed_for_artifact(self, artifact_path: Optional[str], *, respect_vanilla: bool = False) -> bool:
         if not artifact_path or not hasattr(self, "seed_combo"):
             return False
+        keep_vanilla = bool(
+            respect_vanilla
+            and (
+                bool(self.cfg.saved_state.get("vanilla_playthrough", False))
+                or (hasattr(self, "cb_vanilla_playthrough") and self.cb_vanilla_playthrough.isChecked())
+            )
+        )
         if self._select_combo_by_path(self.seed_combo, artifact_path):
-            self._activate_seed_mode()
+            if not keep_vanilla:
+                self._activate_seed_mode()
             return True
         target_meta = self._read_seed_manifest_meta(str(artifact_path))
         target_sid = target_meta.get("seed_id") or ""
@@ -3472,6 +3596,110 @@ class MainWindow(QMainWindow):
             short_ok = bool(target_short and cmeta.get("short_id") == target_short)
             if sid_ok or short_ok:
                 self.seed_combo.setCurrentIndex(i)
-                self._activate_seed_mode()
+                if not keep_vanilla:
+                    self._activate_seed_mode()
                 return True
         return False
+
+    def _watched_mod_dirs(self) -> List[str]:
+        candidates = [
+            self.cfg.live_mods_dir,
+            self.cfg.backup_dir,
+            self.cfg.staged_mods_dir,
+            self.cfg.disabled_mods_dir,
+            self.cfg.core_slot_dir("character"),
+        ]
+        out: List[str] = []
+        seen: set[str] = set()
+        for raw in candidates:
+            if not raw:
+                continue
+            abs_p = os.path.abspath(os.path.expanduser(raw))
+            target = abs_p if os.path.isdir(abs_p) else os.path.dirname(abs_p)
+            if target and os.path.isdir(target):
+                norm_k = _norm_path_key(target)
+                if norm_k not in seen:
+                    seen.add(norm_k)
+                    out.append(target)
+        return out
+
+    def _compute_mod_dirs_signature(self) -> Tuple:
+        rows = []
+        for raw in (
+            self.cfg.live_mods_dir,
+            self.cfg.backup_dir,
+            self.cfg.staged_mods_dir,
+            self.cfg.disabled_mods_dir,
+            self.cfg.core_slot_dir("character"),
+        ):
+            if not raw:
+                rows.append((raw, False, ()))
+                continue
+            abs_p = os.path.abspath(os.path.expanduser(raw))
+            if not os.path.isdir(abs_p):
+                rows.append((abs_p, False, ()))
+                continue
+            try:
+                sig_items = []
+                for e in sorted(os.listdir(abs_p)):
+                    if e.startswith("."):
+                        continue
+                    try:
+                        st = os.stat(os.path.join(abs_p, e))
+                        sig_items.append((e, st.st_mtime_ns, st.st_size))
+                    except OSError:
+                        sig_items.append((e, 0, 0))
+                entries = tuple(sig_items)
+            except OSError:
+                entries = ()
+            rows.append((abs_p, True, entries))
+        return tuple(rows)
+
+    def _sync_fs_watcher(self) -> None:
+        if not hasattr(self, "_fs_watcher"):
+            return
+        wanted = self._watched_mod_dirs()
+        cur = set(self._fs_watcher.directories())
+        want_set = set(wanted)
+        to_rm = [d for d in cur if d not in want_set]
+        if to_rm:
+            self._fs_watcher.removePaths(to_rm)
+        to_add = [d for d in wanted if d not in cur]
+        if to_add:
+            self._fs_watcher.addPaths(to_add)
+
+    def _on_watched_dir_changed(self, _path: str) -> None:
+        if self.worker and self.worker.isRunning():
+            self._pending_refresh = True
+            return
+        if hasattr(self, "_fs_refresh_timer"):
+            self._fs_refresh_timer.start()
+
+    def _on_external_fs_timer(self) -> None:
+        if self.worker and self.worker.isRunning():
+            self._pending_refresh = True
+            return
+        self.refresh_all()
+
+    def _check_external_mod_changes(self) -> None:
+        if self.worker and self.worker.isRunning():
+            return
+        sig = self._compute_mod_dirs_signature()
+        if self._last_fs_sig is not None and sig != self._last_fs_sig:
+            self.refresh_all()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if hasattr(self, "_fs_poll_timer") and not self._fs_poll_timer.isActive():
+            self._fs_poll_timer.start()
+        self._check_external_mod_changes()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if hasattr(self, "_fs_poll_timer") and self._fs_poll_timer.isActive():
+            self._fs_poll_timer.stop()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self._check_external_mod_changes()

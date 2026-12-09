@@ -17,6 +17,8 @@ from oot_rando import native_dialogs as filedialog
 
 from oot_rando.archipelago.bridge import to_ap_yaml
 from oot_rando.randomizer.randomizer_core import Settings, CHECKS, GENERATOR_VERSION, settings_from_patch
+from oot_rando.patching.item_replacements import (DEFAULT_ECONOMY_PRESET, ECONOMY_DESCRIPTION, ECONOMY_PRESETS,
+                                                   economy_preset_tooltip)
 from oot_rando.randomizer.artifact import read_artifact, regeneration_settings
 from oot_rando.randomizer.mods_folder import validate_mod_directory
 from oot_rando.randomizer.qol_install import install_qol
@@ -27,7 +29,9 @@ from oot_rando.tracker import live_memory
 from oot_rando.randomizer import spoiler_report
 from oot_rando.randomizer import settings_string
 from oot_rando.tracker import turbo_a
+from oot_rando.gui.rupee_custom_panel import RupeeCustomPanel
 from oot_rando.patching.randomize_kokiri import POOL, TITLE
+from oot_rando.catalog import forging
 from oot_rando.game.randomizer_categories import CATEGORIES
 from oot_rando.game.world_maps import SAFE_CATEGORIES
 from oot_rando.logic import rando_options
@@ -49,8 +53,15 @@ GAME_OPTIONS = [('randomize_chests', 'Randomize the four Kokiri chests (child an
                 ('skulltulas_always_present', 'Night-only gold skulltulas present day and night')]
 SKIP_OPTIONS = [('skip_locked_cutscenes', 'Skippable cutscenes: intro, title screen demo and end credits'),
                 ('skip_auto_dialogues', 'Automatic dialogues skippable with + (minigames, Navi: 12 sequences)'),
-                ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained')]
+                ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained'),
+                ('auto_skip_cutscenes', 'Auto-skip all cutscenes and story dialogues (zero mashing)')]
 OPTIONS = GAME_OPTIONS + SKIP_OPTIONS
+# What the Quality of life card shows: one + toggle drives both manual skip settings
+# (they stay separate Settings fields because they are part of seed identity).
+MANUAL_SKIP_KEYS = ('skip_locked_cutscenes', 'skip_auto_dialogues')
+SKIP_ROWS = [('auto_skip_cutscenes', 'Auto-skip all cutscenes and story dialogues (one-time scenes never trigger)'),
+             ('manual_skip', 'Skip cutscenes and dialogue with + (story scenes, intro, credits, owl, Navi, minigames)'),
+             ('skip_chest_cutscenes', SKIP_OPTIONS[2][1])]
 ARCHIVE = data_dir() / 'seeds-uninstalled'
 TRACKER_KINDS = {
     'full_chests': 'Chest', 'full_skulltula': 'Gold Skulltula', 'full_freestanding': 'Freestanding item',
@@ -68,19 +79,26 @@ TRACKER_KINDS = {
 }
 
 OPTION_COPY = {
+    'economy_preset': ('Rupee Mania', ECONOMY_DESCRIPTION),
     'accessibility': ('Accessibility goal', 'Choose whether every location must be reachable or finishing the game is enough.'),
     'shuffle_chests': ('Shuffle chest contents', 'Important items can be in any selected chest.'),
-    'chest_matching': ('Locations used for progression', 'Identified chests: exact matches. By zone: more chests, with the most cautious access conditions of the zone.'),
     'shuffle_remake_items': ('Include remake-only items', 'Adds the items specific to this version of the game to the shuffle, without making them required for progression.'),
-    'progressive_order': ('Find upgrades in order', 'Always on: each upgrade found gives the next level (Hookshot, then Longshot), whatever the order. Kept for older settings.'),
-    'progressive_strict': ('Require the previous level for each upgrade', 'Always on: an upgrade never skips a level. Kept for older settings.'),
     'shopsanity': ('Items shuffled per shop', 'Shuffled items cost 10 rupees. One copy of the required purchases stays available; masks are kept.'),
     'tokensanity': ('Gold Skulltulas', 'Skulltulas give a shuffled reward; their tokens can be elsewhere.'),
-    'shuffle_freestanding_items': ('Freestanding items', 'Includes rupees, hearts and heart pieces lying in the world.'),
+    'shuffle_freestanding_items': ('Freestanding rupees and hearts', 'Rupees and hearts lying in the world.'),
+    'shuffle_freestanding_hearts': ('Shuffle freestanding heart pieces', 'The pieces of heart lying in the world get '
+                                    'an item of the pool instead.'),
     'shuffle_npc_gifts': ('Character gifts and minigames', 'Shuffles the supported rewards of characters and minigames.'),
-    'shuffle_boss_rewards': ('Boss and dungeon rewards', 'Shuffles spiritual stones, medallions and heart containers. The game scenes are kept.'),
+    'shuffle_child_trade': ('Child Trading', 'The Weird Egg and Zelda\'s Letter. Masks stay vanilla.'),
+    'adult_trade': ('Adult Trading', 'The Pocket Egg to Claim Check trade sequence.'),
+    'adult_trade_count': ('Trade item shuffled', 'Counted from the end of the sequence (1: Claim Check).'),
+    'shuffle_biggoron_sword': ("Shuffle Biggoron's Sword", 'Biggoron gives a random item for the Claim Check.'),
+    'shuffle_boss_rewards': ('Dungeon rewards', 'Where the Spiritual Stones and Medallions can appear. The game scenes '
+                             'are kept.'),
+    'shuffle_boss_hearts': ('Shuffle boss heart containers', 'The heart container each boss leaves gets an item of the '
+                            'pool instead.'),
     'shuffle_great_fairies': ('Great fairy rewards', 'Shuffles spells, magic and defense upgrades.'),
-    'shuffle_quest_rewards': ('Main quest rewards', 'Includes the ocarinas, Zelda\'s Letter (with a shuffled child trade quest), the Light Arrows, the Biggoron Sword and Ruto\'s Letter. Songs follow the Songs setting.'),
+    'shuffle_quest_rewards': ('Main quest rewards', 'Includes the two ocarinas, the Light Arrows, the Fire Arrows (Lake Hylia sun) and Ruto\'s Letter. Zelda\'s Letter follows Child Trading, the Biggoron Sword its own checkbox, songs the Songs setting.'),
     'shuffle_pots': ('Pots', 'The first reward is shuffled. Once picked up, the pot goes back to its vanilla loot.'),
     'shuffle_crates': ('Crates', 'The first reward is shuffled. Later pickups use the vanilla loot.'),
     'shuffle_beehives': ('Beehives', 'The first reward is shuffled. Later pickups use the vanilla loot.'),
@@ -88,21 +106,32 @@ OPTION_COPY = {
     'shuffle_rocks': ('Rocks and stones', 'The first reward is shuffled. Then the rock goes back to its vanilla behaviour, even if it gave no item.'),
     'shuffle_trees': ('Trees', 'Roll into a tree: the first reward is shuffled. Then the tree goes back to its vanilla loot.'),
     'shuffle_signs': ('Wooden signs', 'Cut a small wooden sign with a sword: the first reward is shuffled (separate Child and Adult checks).'),
+    'shuffle_cows': ('Cows', 'Playing Epona\'s Song to each cow grants a shuffled item the first time, then normal Lon Lon Milk refills afterward.'),
     'shuffle_enemy_spawns': ('Enemy souls', 'Find souls to make the matching enemies appear. A new game is required.'),
     'start_inventory_from_pool': ('Starting inventory', 'Items held from the start, separated by commas, '
                                   'with a count if needed: "Hover Boots, Progressive Hookshot x2, Heart Container x3". '
-                                  'Songs by name ("Sarias Song"). Tunics are not available yet.'),
+                                  'Tunics ("Goron Tunic", "Zora Tunic") and songs ("Sarias Song") are supported.'),
     'item_pool_value': ('Item pool', 'Plentiful: an extra copy of the major items. Scarce: at most 3 bottles '
                         'and half the hearts. Minimal: one bottle and no extra hearts.'),
     'fake_item_traps': ('Fake item traps', 'Fake copies of items hide in chests and on the ground. They look '
                         'real, but Link is frozen. Some: one per major item. Plentiful: two per major item, '
                         'plus the medallions, spiritual stones and songs. Not tested in game yet.'),
+    'fill_hardness': ('Placement difficulty', 'Medium and hard put the items the world depends on most, and '
+                      'the items needed to beat the game, deeper in the game; the early locations get more '
+                      'junk. Hard is only slightly deeper than medium. The seed stays beatable. '
+                      'Not tested in game yet.'),
     'logic_no_night_tokens_without_suns_song': ("Night skulltulas need Sun's Song",
                                                  'Waiting for the night is not expected by the logic.'),
 }
+ECONOMY_OPTION = rando_options.Option(
+    'economy_preset', 'Items', OPTION_COPY['economy_preset'][0],
+    tuple((key, preset.label, None) for key, preset in ECONOMY_PRESETS.items()),
+    DEFAULT_ECONOMY_PRESET, help=OPTION_COPY['economy_preset'][1])
+GAME_CHOICE_OPTIONS = {'economy_preset': ECONOMY_OPTION}
 # Longer explanations, shown in the tooltip of each setting (hover the label or the ⓘ).
 # Missing entries use the short text above (OPTION_COPY) or the option's own help.
 OPTION_TIPS = {
+    'economy': ECONOMY_DESCRIPTION,
     'accessibility': 'Every location reachable: the logic guarantees that you can open every check of the seed. '
                      'Only victory guaranteed: some useless locations may stay out of reach, which allows more '
                      'varied placements.',
@@ -115,61 +144,91 @@ OPTION_TIPS = {
                    'are gone.',
     'open_kakariko': 'Closed: the guard opens the gate to Death Mountain once he has read Zelda\'s Letter, as in '
                      'the vanilla game. Open: the gate is open from the start and the Death Mountain part of the '
-                     'Fire Stone quest starts at once. Zelda\'s Letter has no use left: with the quest rewards '
-                     'shuffled, Zelda gives a shuffled item instead. To be confirmed in game.',
+                     'Fire Stone quest starts at once. With quest rewards shuffled, Zelda gives a shuffled item instead.',
     'open_door_of_time': 'The Door of Time is open from the start and the Master Sword can be pulled without the '
                          'Spiritual Stones or the Song of Time. Zelda\'s escape still gives the Ocarina of Time '
-                         'and the Song of Time. To be confirmed in game.',
+                         'and the Song of Time.',
     'starting_age': 'Child: the usual start in Kokiri Forest. Adult: a new game begins as adult Link in the '
-                    'Temple of Time, the Door of Time open (forced on) and time travel possible both ways at the '
-                    'pedestal. Link holds the Master Sword, needed to travel back, plus the starting inventory '
-                    'you choose below, nothing else. New save required. To be confirmed in game.',
+                    'Temple of Time, with the Door of Time open and time travel possible both ways at the '
+                    'pedestal. Link holds the Master Sword plus the starting inventory you choose below. '
+                    'New save required.',
     'door_of_time_requirement': 'Play the Song of Time with an ocarina at the door. Choose whether this also '
                                 'needs all three Spiritual Stones, only the Goron Ruby and Zora Sapphire, or '
                                 'no stones. Door of Time open overrides this choice. The stones for Zelda\'s '
-                                'escape are a separate setting. To be confirmed in game.',
+                                'escape are a separate setting.',
     'spiritual_stones': 'The stones Zelda\'s escape asks for to give the Ocarina of Time and the Song of Time. '
                         'Require all: Kokiri Emerald, Goron Ruby and Zora Sapphire. Vanilla: Goron Ruby and '
                         'Zora Sapphire only. Door of Time requirements are separate.',
     'zora_fountain': 'Ruto\'s Letter required: King Zora blocks the way to Zora\'s Fountain until he reads the '
                      'letter, as in the vanilla game. Always moved: he stands aside from the start and stays '
-                     'there; the letter can no longer be delivered, so it never becomes a bottle. '
-                     'To be confirmed in game.',
+                     'there; the letter is no longer delivered for a bottle.',
     'gerudo_fortress': 'Four carpenters: free the four carpenters to get the Gerudo Membership Card, as in the '
                        'vanilla game. One carpenter: the first one freed, in any cell, ends the fortress and '
-                       'gives the rescue reward, frees the remaining carpenters and opens all cells (the keys of '
-                       'the thieves not yet defeated lie in their cells). '
-                       'To be confirmed in game.',
-    'open_gerudo_valley_bridge': 'The broken bridge of Gerudo Valley is repaired from the start: the adult '
+                       'gives the rescue reward, freeing the remaining carpenters and opening all cells.',
+    'open_gerudo_valley_bridge': 'The broken bridge of Gerudo Valley is repaired from the start: adult Link '
                                  'crosses it on foot without Epona or the Longshot. The carpenters stay in their '
-                                 'cells; the last rescue still gives the Gerudo Membership Card. '
-                                 'To be confirmed in game.',
+                                 'cells and the rescue still gives the Gerudo Membership Card.',
     'shuffle_chests': 'On: every chest of the game (big and small, major items included) gets an item of the '
                       'shuffle. Off: chests keep their vanilla content.',
     'chest_matching': 'How chests are tied to the logic. Identified chests: only chests matched one to one with '
                       'the logic hold progression items (safest). Access by zone: more chests are used, each '
                       'with the most cautious access conditions of its zone.',
-    'shuffle_kokiri_sword': 'The Kokiri Sword leaves its chest and can be anywhere; its chest holds another item. '
-                            'Experimental: to be confirmed in game.',
+    'shuffle_kokiri_sword': 'The Kokiri Sword leaves its chest and can be anywhere; its chest holds another item.',
     'shuffle_remake_items': 'The remake adds a few items of its own (Deku seed and jar upgrades). On: they join '
                             'the shuffle as filler, never required to finish.',
     'tokensanity': 'Each gold skulltula gives a shuffled item instead of its token, and the tokens are placed '
                    'elsewhere. Dungeons / Overworld: only the skulltulas of that part of the world.',
-    'shuffle_freestanding_items': 'Rupees, hearts and heart pieces lying on the ground give shuffled items. '
-                                  'Dungeons / Overworld: only those of that part of the world.',
+    'shuffle_freestanding_items': 'Rupees and hearts lying on the ground give shuffled items. Dungeons / '
+                                  'Overworld: only those of that part of the world.',
+    'shuffle_freestanding_hearts': 'On: the pieces of heart lying on the ground are shuffled anywhere, as the '
+                                   'chests are (on by default). Off: they stay where they are. Pieces from chests, '
+                                   'characters, minigames and scrubs follow those settings.',
     'shuffle_scrubs': 'Business scrubs that sell one item (stick and nut upgrades, two heart pieces) sell a '
                       'shuffled item. The scrub still announces its vanilla item; you get the placed one. '
                       'Low price: 10 rupees. Remake price: 40 and 100 rupees (100 needs the Adult\'s Wallet). '
                       'Refill scrubs and Dream World scrubs are not included. To be confirmed in game.',
+    'shuffle_cows': 'Playing Epona\'s Song for a cow grants a randomized item the first time, then refills milk.',
     'shopsanity': 'Up to 8 slots of each shop sell shuffled items for 10 rupees (the Market bazaar, potion '
                   'shop and bombchu shop count as three shops). One copy of every purchase required by '
                   'the logic stays on sale, except with "Whole shops": every slot is shuffled and refills '
                   'come from the world. The mask shop is kept.',
     'shuffle_npc_gifts': 'Rewards given by characters and minigames (the supported ones) are shuffled.',
-    'shuffle_quest_rewards': 'The big story rewards are shuffled: ocarinas, Zelda\'s Letter (the child trade '
-                             'quest is shuffled with it), the Light Arrows, the Biggoron Sword and Ruto\'s Letter (the bottle in Lake Hylia).',
-    'shuffle_boss_rewards': 'Spiritual stones, medallions and boss heart containers are shuffled. The scenes '
-                            'still play.',
+    'shuffle_child_trade': 'Vanilla: Malon gives the Weird Egg, which hatches into the chicken, and Zelda gives '
+                           'her letter. Shuffled: the Weird Egg and Zelda\'s Letter are shuffled, and Malon and '
+                           'Zelda give random items; the egg still hatches into the chicken wherever you find it. '
+                           'The masks stay vanilla (the Happy Mask Shop opens when the Kakariko guard sees the '
+                           'letter). To be validated in game.',
+    'adult_trade': 'Vanilla: every trade item at its usual character, vanilla timers, no warping with a timed '
+                   'item. Vanilla Reduced: one trade item, chosen by the counter, is shuffled; the cucco lady '
+                   'gives a random item, and once you find that trade item you carry on from its next '
+                   'character like normal (the found item never spoils; the rest keeps the vanilla timers). '
+                   'Pocket Cucco and Claim Check: those two are shuffled; the cucco lady gives a random item and '
+                   'the Claim Check goes straight to Biggoron. Shuffled: every trade item is shuffled and every '
+                   'trade is a check, in any order (show each item to its character); no timers, and you can '
+                   'warp while holding them. To be validated in game.',
+    'adult_trade_count': 'With Vanilla Reduced: which trade item is shuffled, counted from the end of the '
+                         'sequence. 1: Claim Check, 2: Eyedrops, 3: Eyeball Frog, 4: Prescription, 5: Broken '
+                         'Sword, 6: Poacher\'s Saw, 7: Odd Potion, 8: Odd Mushroom, 9: Cojiro, 10: Pocket Egg.',
+    'shuffle_biggoron_sword': 'On (default): Biggoron gives a random item for the Claim Check, and his sword is '
+                              'shuffled somewhere in the game. Off: the sword stays his reward for the Claim Check.',
+    'shuffle_quest_rewards': 'The big story rewards are shuffled: the Fairy Ocarina (Saria), the Ocarina of Time, '
+                             'the Light Arrows, the Fire Arrows (Lake Hylia sun) and Ruto\'s Letter (the bottle in Lake '
+                             'Hylia). Not included: Zelda\'s Letter follows Child Trading (with Child Trading vanilla '
+                             'it stays with Zelda, unless the Kakariko gate opens without it), the Biggoron Sword '
+                             'follows its own checkbox, the adult trade items Adult Trading, and songs the Songs setting.',
+    'shuffle_boss_rewards': 'Where the Spiritual Stones and Medallions can appear.\n'
+                            'Vanilla Locations: as in the game.\n'
+                            'Dungeon Reward Locations: given by the bosses (and Rauru), but not necessarily the '
+                            'boss\'s own reward. In a multiworld they only appear in their own world.\n'
+                            'Own Dungeon: each one in its own dungeon, not necessarily on the boss. The Light '
+                            'Medallion appears in the Temple of Time.\n'
+                            'Overworld Only: only outside the dungeons.\n'
+                            'Any Dungeon: only inside the dungeons.\n'
+                            'Anywhere: anywhere in the world.\n'
+                            'Getting the last medallion needed for the burning of Kakariko while in Kakariko: the scene '
+                            'plays once you leave and come back (or go in and out of a building).',
+    'shuffle_boss_hearts': 'On: the heart container each boss leaves is shuffled, as the chests are (on by default). '
+                           'Off: each boss leaves its own heart container.',
     'shuffle_great_fairies': 'The great fairies give shuffled items instead of spells, magic and defense.',
     'shuffle_pots': 'The first item of each pot is shuffled. Once picked up, the pot gives its vanilla loot again.',
     'shuffle_crates': 'The first item of each crate is shuffled, then its vanilla loot.',
@@ -182,32 +241,62 @@ OPTION_TIPS = {
                        'copy of the major items. Scarce: at most 3 bottles and half the hearts. Minimal: one '
                        'bottle and no extra hearts.',
     'start_inventory_from_pool': 'Items held from the start, separated by commas, with a count if needed: '
-                                 '"Hover Boots, Progressive Hookshot x2, Heart Container x3". Songs by name '
-                                 '("Sarias Song"). They are taken out of the shuffle. Tunics are not available yet.',
+                                 '"Hover Boots, Progressive Hookshot x2, Heart Container x3". Tunics ("Goron Tunic", '
+                                 '"Zora Tunic") and songs ("Sarias Song") are supported and taken out of the shuffle.',
     'key_rings_list': 'Only used when "Key rings" is "Chosen dungeons": the dungeons that get a key ring, '
                       'separated by commas (for example "Forest Temple, Fire Temple").',
     'shuffle_enemy_spawns': 'Enemies only appear once you have found their soul. Bosses only: one soul per boss. '
                             'One soul per region: all enemies of a region at once. One soul per enemy type: '
                             'every kind of enemy has its own soul. A new game is required.',
+    'shuffle_npc_souls': 'NPCs only appear once you have found their NPC Soul. One soul per region, Key NPCs, '
+                         'or All NPCs (named NPCs plus townsfolk). A new game is required.',
+    'shuffle_languages': 'NPCs speak gibberish until you find their tribe\'s Language item (Hylian, Gerudo, '
+                         'Zora, Goron, and optionally Kokiri). A new game is required.',
     'ganon_trials': 'Skip: every trial starts completed, the tower barrier is gone and you can climb to Ganon\'s '
                     'Boss Key chest at once. Set number: choose how many trials to complete below (6 is the '
                     'vanilla game); which ones is drawn at random. Random number: the generator draws how many '
-                    '(0 to 6), you find out at the castle. A trial is completed by reaching its end and shooting '
-                    'the dark magic with the Light Arrows. To be confirmed in game.',
+                    '(0 to 6), you find out at the castle.',
     'trials': 'Only used with "Set number": how many trials must be completed (0 to 6).',
+    'bridge': 'What raises the rainbow bridge to Ganon\'s Castle. Vanilla: the Shadow and Spirit Medallions. '
+              'Spiritual Stones (1-3), Medallions (1-6), Dungeon Rewards (stones and medallions, 1-9), Gold '
+              'Skulltula Tokens (1-100) or Hearts (1-20): how many is set below, or random. Random: one of '
+              'these goals with a random number. A sign before the bridge says what it needs. To be '
+              'confirmed in game.',
+    'shuffle_ganon_bosskey': 'Vanilla: Ganon\'s Castle Boss Key will appear in the vanilla location. Own Dungeon: '
+                             'it can only appear inside Ganon\'s Castle. Overworld Only: only outside of dungeons. '
+                             'Any Dungeon: only inside of a dungeon, but not necessarily Ganon\'s Castle. Anywhere: '
+                             'anywhere in the world. Spiritual Stones, Medallions, Dungeon Rewards, Skulltula '
+                             'Tokens, Hearts: it will be awarded automatically when reaching the target number '
+                             'set below. To be confirmed in game.',
     'medallion_locked_trials': 'Each trial door stays shut until you hold its medallion (Forest Medallion for '
                                'the Forest Trial...). You need to enter a trial to open its chests and to '
-                               'complete it. To be confirmed in game.',
-    'big_poe_first_count': 'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5). '
-                           'To be confirmed in game.',
-    'big_poe_count': 'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10). '
-                     'To be confirmed in game.',
+                               'complete it.',
+    'big_poe_first_count': 'The Poe collector gives his 1st reward after this many Big Poes (vanilla: 5).',
+    'big_poe_count': 'The Poe collector gives his 2nd reward after this many Big Poes (vanilla: 10).',
     'chicken_count': 'The cucco lady in Kakariko gives her reward once this many of her cuccos are back in the '
                      'pen (vanilla: 7). Her lines name the new number. To be confirmed in game.',
+    'keep_minor_when_full': 'Repeatable sources such as trees, rocks, pots, crates and bushes keep their rupees '
+                            'and recovery hearts (and ammunition) if your wallet, hearts or ammo are full: break '
+                            'them again later to get the reward. Off (default): the location is done once you '
+                            'collect the reward, even if it is wasted; one you leave on the ground comes back '
+                            'with the source. The tracker\'s "Check off saved rupees and hearts" ticks saved '
+                            'ones off anyway.',
+    'free_scarecrow': "No need to learn Scarecrow's Song: take the ocarina out where a scarecrow can appear "
+                      'and he comes. Once he stands there, the ocarina plays as usual. In logic, scarecrow '
+                      'spots need only the ocarina. To be confirmed in game.',
     'skip_child_zelda': 'Start as if Malon, Talon, Zelda and Impa had been met: Zelda\'s Letter and Lullaby '
                         'are shuffled elsewhere. The child castle grounds become optional: their shuffled checks hold '
                         'green rupees, except the Great Fairy. Later events keep their conditions (Kokiri '
                         'Forest exit after the Deku Tree...). New save required. To be confirmed in game.',
+    'gossip_stall_hints': 'When enabled, talking to any Gossip Stone after going without progression for the stall timer '
+                          'guides you toward the next reachable story trigger or key item (1, 2, or 3 escalating stages).',
+    'gossip_stall_minutes': 'Minutes of active unpaused gameplay without progression before a Gossip Stone unlocks the next hint (20 to 60).',
+    'gossip_stall_followup': 'How long you wait on the same stuck step to escalate from Stage 1 to Stage 2 or Stage 3 (half or full stall timer).',
+    'gossip_stall_mask': 'Choose whether Gossip Stones speak directly to Child and Adult Link without a mask, or require wearing the Mask of Truth.',
+    'seed_pacing': 'Shapes how deeply progression items are chained behind one another (sphere depth). '
+                   'Breezy / Open places key items broadly so several regions open at once with minimal backtracking. '
+                   'Balanced / Anti-slog keeps steady multi-step progression while blocking extreme marathon chains. '
+                   'Deep / Unrestricted keeps the classic deepest-first placement with no sphere ceiling.',
 }
 # Settings page layout: (card title, card note, [option names]). "game:" names are the
 # general settings of the application (Settings fields), the others complete-mode options.
@@ -216,27 +305,41 @@ SETTING_GROUPS = (
     ('Open world', 'Zones and quests open from the start.',
      ['game:open_forest', 'starting_age', 'open_kakariko', 'open_door_of_time', 'door_of_time_requirement', 'spiritual_stones', 'zora_fountain', 'gerudo_fortress',
       'open_gerudo_valley_bridge', 'skip_child_zelda']),
-    ('Goal', 'What opens the way to Ganon.', ['bridge', 'ganon_trials', 'trials', 'medallion_locked_trials']),
+    ('Goal', 'What opens the way to Ganon.',
+     ['bridge', 'bridge_stones', 'bridge_medallions', 'bridge_rewards', 'bridge_tokens', 'bridge_hearts',
+      'shuffle_ganon_bosskey', 'ganon_bosskey_stones', 'ganon_bosskey_medallions', 'ganon_bosskey_rewards',
+      'ganon_bosskey_tokens', 'ganon_bosskey_hearts', 'ganon_trials', 'trials', 'medallion_locked_trials']),
     ('Logic and accessibility', '',
-     ['accessibility', 'logic_no_night_tokens_without_suns_song', 'game:skulltulas_always_present']),
+     ['accessibility', 'seed_pacing', 'logic_no_night_tokens_without_suns_song',
+      'game:skulltulas_always_present', 'free_scarecrow']),
     ('Item pool', 'What is shuffled and what you start with.',
-     ['item_pool_value', 'start_inventory_from_pool', 'shuffle_kokiri_sword',
+     ['item_pool_value', 'game:economy_preset', 'start_inventory_from_pool', 'shuffle_kokiri_sword',
       'shuffle_master_sword', 'shuffle_gerudo_card', 'shuffle_remake_items', 'blue_fire_arrows',
-      'fake_item_traps']),
+      'fake_item_traps', 'fill_hardness']),
     ('Shuffled locations', 'Where items can be found.',
-     ['shuffle_chests', 'chest_matching', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
+     ['shuffle_chests', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
+      'shuffle_child_trade', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
       'shuffle_quest_rewards', 'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_song_items',
-      'shopsanity', 'shuffle_scrubs']),
+      'shopsanity', 'shuffle_scrubs', 'shuffle_cows']),
     ('Pots, crates and scenery', 'The first item of each source is shuffled, then the vanilla loot.',
-     ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees', 'shuffle_signs']),
+     ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
+      'shuffle_signs', 'keep_minor_when_full']),
     ('Dungeon contents', '',
      ['shuffle_mapcompass', 'shuffle_smallkeys', 'key_rings', 'key_rings_list', 'shuffle_bosskeys']),
-    ('Enemy souls', '', ['shuffle_enemy_spawns']),
+    ('Souls & languages', '', ['shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages']),
     ('Minigames', '', ['big_poe_first_count', 'big_poe_count', 'chicken_count']),
+    ('Gossip Stone hints', 'Dynamic progression hints when your run stalls.',
+     ['gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask']),
 )
-# Kept in settings files (older seeds, AP YAML), but never shown.
-HIDDEN_OPTIONS = ('progressive_order', 'progressive_strict', 'fast_chests')
+# Kept in settings files (older seeds, AP YAML), or shown on dedicated tabs (Forging).
+HIDDEN_OPTIONS = (
+    'fast_chests', 'auto_skip_cutscenes',
+    'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
+    'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card', 'forging_cost_tier',
+)
 GAME_OPTION_COPY = {'open_forest': 'Open the way from Kokiri Forest to Hyrule Field',
+                    'economy': 'Economy replacement preset',
+                    'economy_preset': 'Economy replacement preset',
                     'skulltulas_always_present': 'Night-only gold skulltulas present day and night'}
 UNTESTED_WORDS = ('confirm', 'validated', 'pilot', 'experimental')
 # Pages without their own scroll area keep the same right margin as the scrolled ones.
@@ -254,12 +357,9 @@ def option_tip(option, label, help_text):
         if len(supported) > 1:
             lines = []
             for value, text in supported:
-                mark = ' (experimental)' if value in option.experimental else ''
                 default = ' (default)' if value == option.default else ''
-                lines.append(f'• {text}{default}{mark}')
+                lines.append(f'• {text}{default}')
             parts.append('Values:\n' + '\n'.join(lines))
-    elif option.experimental and not any(word in body.lower() for word in UNTESTED_WORDS):
-        parts.append('Experimental: to be confirmed in game.')
     return label + '\n' + '\n\n'.join(parts)
 
 
@@ -292,13 +392,16 @@ class CountOrRandomVar:
     def __init__(self, value):
         self.text = tk.StringVar(value=self.shown(value))
 
+    NAMED = {'random': 'Random', 'vanilla': 'Vanilla'}
+
     @staticmethod
     def shown(value):
-        return 'Random' if value == 'random' else str(value)
+        return CountOrRandomVar.NAMED.get(value, str(value))
 
     def get(self):
         text = self.text.get()
-        return 'random' if text == 'Random' else int(text)
+        named = {shown: value for value, shown in self.NAMED.items()}
+        return named[text] if text in named else int(text)
 
     def set(self, value):
         self.text.set(self.shown(value))
@@ -347,10 +450,17 @@ class Application(PartiesPage):
         self.tracker_details, self.tracker_signature = {}, None
         self.hotkey_thread_id = None
         self.seed = tk.StringVar(value=secrets.token_hex(8))
+        self.game_choice_vars = {k: tk.StringVar(value=v.default) for k, v in GAME_CHOICE_OPTIONS.items()}
+        self.game_choice_displays = {k: tk.StringVar(value=dict((val, lbl) for val, lbl, _ in v.values).get(v.default, v.default)) for k, v in GAME_CHOICE_OPTIONS.items()}
+        self.economy_preset = self.game_choice_vars['economy_preset']
+        self.economy_display = tk.StringVar(value=ECONOMY_PRESETS[DEFAULT_ECONOMY_PRESET].label)
         self.nup, self.mods = tk.StringVar(), tk.StringVar()
         self.options = {name: tk.BooleanVar(value=True) for name, _ in OPTIONS}
         self.options['randomize_chests'].set(False)
         self.options['skulltulas_always_present'].set(False)
+        self.options['auto_skip_cutscenes'].set(False)
+        self.manual_skip = tk.BooleanVar(value=True)
+        self.bind_manual_skip()
         self.pool = {name: tk.BooleanVar(value=name.startswith('TBox_Rupee_')) for name in POOL}
         self.categories = {name: tk.BooleanVar(value=False) for name in CATEGORIES}
         self.excluded = {check['id']: tk.BooleanVar(value=False) for check in CHECKS}
@@ -421,6 +531,7 @@ class Application(PartiesPage):
         self.parties_tab = self.tab('parties', 'My Games', 'My Games',
                                    'Find each adventure with its seed and its save.')
         self.settings_tab = self.tab('newseed', 'New seed', 'New seed', 'Pick an adventure, then generate it.')
+        self.forging_tab = self.tab('forging', 'Forging', 'Forging', 'Multi-piece smithy crafting at Medigoron and Biggoron.')
         self.tracker_tab = self.tab('tracker', 'Tracker', 'Tracker', 'What you found, and what you can reach now.')
         self.map_tab = self.tab('map', 'Map Tracker', 'Ocarina of Time Randomizer Map Tracker', '')
         self.map_view = None             # gui/map_view.py, built when the page is first shown
@@ -435,11 +546,13 @@ class Application(PartiesPage):
         self.home_body = self.scrollable(self.home_tab, locked=lambda: not self.artifact)
         self.build_action_bar()   # under the settings, never scrolled away
         self.settings_body = self.scrollable(self.settings_tab)
+        self.forging_body = self.scrollable(self.forging_tab)
         self.multiworld_body, self.setup_body = self.scrollable(self.multiworld_tab), self.scrollable(self.setup_tab)
         self.build_home()
         self.build_parties()
         self.build_setup()
         self.build_categories()
+        self.build_forging()
         self.build_tracker()
         self.build_multiworld()
         self.build_spoiler()
@@ -1081,13 +1194,8 @@ class Application(PartiesPage):
         dismissed = manifest.get('seed_id') and self.app_state.get('regen_dismissed') == manifest.get('seed_id')
         if self.regen_settings is not None and not dismissed:
             made_by = manifest.get('app_version')
-            lead = (
-                f'This seed was made before recent randomizer fixes in version {APP_VERSION}. '
-                if made_by and str(made_by) == str(APP_VERSION)
-                else f'This seed was made by version {made_by or "older than 0.7.3"}; this is {APP_VERSION}. '
-            )
             self.home_regen_text.set(
-                lead +
+                f'This seed was made by version {made_by or "older than 0.7.3"}; this is {APP_VERSION}. '
                 'Regenerating applies the fixes made since, with the same name and settings. Items may be '
                 'placed differently, so a new game may be needed'
                 + ('; the original game stays in My Games.' if self.party_context else '.'))
@@ -1309,13 +1417,27 @@ class Application(PartiesPage):
             rows.pack(fill='x')
             rows.columnconfigure(0, weight=1)
             self.setting_group = title
-            for index, name in enumerate(names):
+            row_index = 0
+            for name in names:
                 if name.startswith('game:'):
                     key = name[len('game:'):]
-                    text = GAME_OPTION_COPY[key]
-                    self.switch_row(rows, index, text, self.options[key], tip=text + '\n' + OPTION_TIPS[key])
+                    if key == 'economy_preset':
+                        self.option_row(rows, row_index, ECONOMY_OPTION, variable=self.economy_preset,
+                                        display=self.economy_display, tip=economy_preset_tooltip())
+                        row_index += 1
+                        self.rupee_custom_panel = RupeeCustomPanel(rows, ['Rupee (1)', 'Rupees (5)', 'Rupees (20)', 'Rupees (50)'])
+                        self.rupee_custom_panel.grid(row=row_index * 2, column=0, columnspan=2, sticky='ew', pady=2)
+                        if self.nup.get():
+                            self.rupee_custom_panel.load_rupee_icons(self.nup.get())
+                        self.nup.trace_add('write', lambda *args: self.rupee_custom_panel.load_rupee_icons(self.nup.get()))
+                        self.economy_preset.trace_add('write', lambda *args: self.update_rupee_custom_panel())
+                        self.update_rupee_custom_panel()
+                    else:
+                        text = GAME_OPTION_COPY[key]
+                        self.switch_row(rows, row_index, text, self.options[key], tip=text + '\n' + OPTION_TIPS[key])
                 else:
-                    self.option_row(rows, index, visible[name])
+                    self.option_row(rows, row_index, visible[name])
+                row_index += 1
         ttk.Frame(nav, style='Page.TFrame', height=1).pack(fill='x', pady=6)
         title = 'Quality of life'
         tab(title)
@@ -1325,10 +1447,11 @@ class Application(PartiesPage):
         rows.pack(fill='x')
         rows.columnconfigure(0, weight=1)
         self.setting_group = title
-        for index, (name, text) in enumerate(SKIP_OPTIONS):
-            self.switch_row(rows, index, text, self.options[name],
+        for index, (name, text) in enumerate(SKIP_ROWS):
+            variable = self.manual_skip if name == 'manual_skip' else self.options[name]
+            self.switch_row(rows, index, text, variable,
                             tip=text + '\nApplies when you generate a game. Turn off to keep the original behaviour.')
-        self.switch_row(rows, len(SKIP_OPTIONS), 'Turbo A: hold A in a dialogue', self.turbo_enabled,
+        self.switch_row(rows, len(SKIP_ROWS), 'Turbo A: hold A in a dialogue', self.turbo_enabled,
                         command=self.turbo_toggled,
                         tip='Turbo A\nPC port: repeat A while held in a dialogue. Remembered between app starts; takes effect immediately.')
         title = 'Share these settings'
@@ -1344,10 +1467,228 @@ class Application(PartiesPage):
         self.setting_query.trace_add('write', lambda *args: self.show_setting_group())
         self.root.bind_all('<Key-slash>', self.focus_setting_search, add='+')
         for name in {o for opts in rando_options.CATEGORY_OPTIONS.values() for o, _, _ in opts}:
-            self.full_vars[name].trace_add('write', lambda *args: self.sync_categories())
+            var = self.full_vars.get(name) or self.options.get(name) or self.game_choice_vars.get(name)
+            if var:
+                var.trace_add('write', lambda *args: self.sync_categories())
         self.keep_big_poes_apart()
+        self.keep_goal_counts_relevant()
+        self.keep_trade_count_relevant()
         self.show_setting_group(groups[0][0])
         self.apply_full(rando_options.preset('ap_defaults'), enable=True)
+
+    def build_forging(self):
+        parent = self.forging_body
+        self._forging_syncing = False
+        self._pre_standalone_shuffles = None
+        self.forging_mode_var = tk.StringVar(value='Off')
+        self.forging_counts_var = tk.StringVar(value='0 recipes / 0 components active')
+        self.forging_note_var = tk.StringVar(value='')
+        self.forging_membership_badge_var = tk.StringVar(value='Membership Card Required')
+
+        mode_card = self.card(parent, 'Multi-Piece Smithy Forging',
+                              'Split major upgrades, scales, spells, arrows, and gear into named components forged at Medigoron and Biggoron.')
+        top = self.buttons(mode_card, pady=(0, 8))
+        ttk.Checkbutton(
+            top, text='Enable Multi-Piece Smithy Forging',
+            variable=self.full_vars['multi_piece_forging'],
+            command=self.update_presets,
+        ).pack(side='left')
+        ttk.Label(top, textvariable=self.forging_mode_var, style='Chip.TLabel').pack(side='left', padx=(12, 0))
+        ttk.Label(top, textvariable=self.forging_counts_var, style='Value.TLabel').pack(side='right')
+
+        sw = self.buttons(mode_card, pady=(0, 6))
+        ttk.Label(sw, text='PLAY MODE', style='Field.TLabel').pack(side='left', padx=(0, 10))
+        ttk.Button(sw, text='Standalone (Vanilla World)', command=self.apply_forging_standalone).pack(side='left')
+        ttk.Button(sw, text='Integrated with Randomizer', command=self.apply_forging_integrated).pack(side='left', padx=(8, 0))
+        ttk.Label(mode_card, textvariable=self.forging_note_var, style='Small.TLabel',
+                  wraplength=760, justify='left').pack(anchor='w', pady=(4, 0))
+
+        cfg_card = self.card(parent, 'Smithy Rules & Categories')
+        rules_row = self.buttons(cfg_card, pady=(0, 8))
+        ttk.Checkbutton(
+            rules_row,
+            text='Biggoron Membership Card (Adult Trade Claim Check)',
+            variable=self.full_vars['forging_membership_card'],
+            command=self.update_presets,
+        ).pack(side='left')
+        tier_box = ttk.Frame(rules_row)
+        tier_box.pack(side='right')
+        ttk.Label(tier_box, text='RUPEE COST TIER', style='Field.TLabel').pack(side='left', padx=(0, 8))
+        tier_var = self.full_vars['forging_cost_tier']
+        tier_combo = ttk.Combobox(
+            tier_box, state='readonly', width=12,
+            values=('Low', 'Normal', 'High'),
+            textvariable=tier_var.display,
+        )
+        tier_combo.pack(side='left')
+
+        def _tier_selected(_event=None):
+            mapping = {'Low': 'low', 'Normal': 'normal', 'High': 'high'}
+            self.set_full_value('forging_cost_tier', mapping.get(tier_var.display.get(), 'normal'))
+            self.update_presets()
+
+        tier_combo.bind('<<ComboboxSelected>>', _tier_selected)
+
+        ttk.Label(
+            cfg_card,
+            text='Keeps the vanilla Adult Trade Quest intact; persistent Membership Card unlocks claiming Biggoron\'s Sword and Biggoron\'s final-tier upgrades.',
+            style='Small.TLabel', wraplength=760, justify='left',
+        ).pack(anchor='w', pady=(0, 10))
+        theme.rule(cfg_card).pack(fill='x', pady=(0, 10))
+
+        cat_row = self.buttons(cfg_card)
+        cat_labels = (
+            ('forging_bag_upgrades', 'Bag Upgrades'),
+            ('forging_scales', 'Scales'),
+            ('forging_core_items', 'Core Gear'),
+            ('forging_fairy_spells', 'Fairy Spells'),
+            ('forging_elemental_arrows', 'Elemental Arrows'),
+        )
+        for idx, (opt_name, label) in enumerate(cat_labels):
+            ttk.Checkbutton(
+                cat_row, text=label, variable=self.full_vars[opt_name], command=self.update_presets,
+            ).pack(side='left', padx=(0 if idx == 0 else 14, 0))
+
+        digest = ttk.Frame(parent, style='Page.TFrame')
+        digest.pack(fill='x', pady=(0, 14))
+        digest.columnconfigure((0, 1), weight=1, uniform='forging_digest')
+
+        medi_box = ttk.Frame(digest, style='Card.TFrame', padding=theme.CARD_PADDING)
+        medi_box.grid(row=0, column=0, sticky='nsew', padx=(0, 7))
+        ttk.Label(medi_box, text="Medigoron's Smithy", style='Heading.TLabel').pack(anchor='w')
+        ttk.Label(medi_box, text='Goron City — Child & Adult', style='Small.TLabel').pack(anchor='w', pady=(0, 8))
+        self.forging_medi_list = ttk.Frame(medi_box)
+        self.forging_medi_list.pack(fill='both', expand=True)
+
+        big_box = ttk.Frame(digest, style='Card.TFrame', padding=theme.CARD_PADDING)
+        big_box.grid(row=0, column=1, sticky='nsew', padx=(7, 0))
+        big_hdr = ttk.Frame(big_box)
+        big_hdr.pack(fill='x')
+        ttk.Label(big_hdr, text="Biggoron's Forge", style='Heading.TLabel').pack(side='left')
+        ttk.Label(big_hdr, textvariable=self.forging_membership_badge_var, style='Chip.TLabel').pack(side='right')
+        ttk.Label(big_box, text='Death Mountain Summit — Adult only', style='Small.TLabel').pack(anchor='w', pady=(0, 8))
+        self.forging_big_list = ttk.Frame(big_box)
+        self.forging_big_list.pack(fill='both', expand=True)
+
+        cta_card = self.card(parent)
+        cta_row = self.buttons(cta_card)
+        self.forging_cta_lbl = ttk.Label(cta_row, text='', style='Small.TLabel')
+        self.forging_cta_lbl.pack(side='left', fill='x', expand=True)
+        ttk.Button(
+            cta_row, text='Generate Seed with These Forging Settings',
+            style='Accent.TButton', command=self.generate,
+        ).pack(side='right')
+
+        for watch_name in (
+            'multi_piece_forging', 'forging_bag_upgrades', 'forging_scales', 'forging_core_items',
+            'forging_fairy_spells', 'forging_elemental_arrows', 'forging_membership_card',
+            'forging_cost_tier', 'shuffle_chests',
+        ):
+            var = self.full_vars.get(watch_name)
+            if var is not None:
+                var.trace_add('write', lambda *_args: self.update_forging_view())
+        self.update_forging_view()
+
+    def apply_forging_standalone(self):
+        vals = self.full_values()
+        overrides = rando_options.standalone_forging_overrides()
+        if not rando_options.is_standalone_forging(vals):
+            self._pre_standalone_shuffles = {
+                k: vals[k] for k in overrides if k != 'multi_piece_forging' and k in vals
+            }
+        vals.update(overrides)
+        self.apply_full(vals, enable=True)
+
+    def apply_forging_integrated(self):
+        vals = self.full_values()
+        vals['multi_piece_forging'] = True
+        if not vals.get('shuffle_chests', True):
+            if getattr(self, '_pre_standalone_shuffles', None):
+                vals.update(self._pre_standalone_shuffles)
+            if not vals.get('shuffle_chests', True):
+                vals['shuffle_chests'] = True
+        self.apply_full(vals, enable=True)
+
+    def update_forging_view(self):
+        if not hasattr(self, 'forging_medi_list') or getattr(self, '_forging_syncing', False):
+            return
+        self._forging_syncing = True
+        try:
+            vals = self.full_values()
+            master_on = bool(vals.get('multi_piece_forging'))
+            standalone = rando_options.is_standalone_forging(vals)
+            mode = 'Standalone (Vanilla World)' if standalone else ('Integrated with Randomizer' if master_on else 'Off')
+            self.forging_mode_var.set(mode)
+            if standalone:
+                self.forging_note_var.set(
+                    'Standalone (Vanilla World): other shuffles are OFF; components are placed in safe early vanilla chests.'
+                )
+            elif master_on:
+                self.forging_note_var.set(
+                    'Integrated with Randomizer: forging components mix with active randomizer shuffles. '
+                    'Switching to Standalone will turn off chest/world shuffles.'
+                )
+            else:
+                self.forging_note_var.set(
+                    'Multi-Piece Smithy Forging is OFF. Toggle it on or click Standalone (Vanilla World) to configure.'
+                )
+
+            act_r = forging.active_recipes(vals)
+            act_c = forging.active_components(vals)
+            sel_r = [r for r in forging.RECIPES if vals.get(r.category, True)]
+            sel_c = sum(len(r.parts) for r in sel_r)
+            if master_on:
+                self.forging_counts_var.set(f'{len(act_r)} recipes / {len(act_c)} components active')
+            else:
+                self.forging_counts_var.set(f'0 recipes / 0 components active ({len(sel_r)} / {sel_c} selected)')
+
+            membership_on = bool(vals.get('forging_membership_card', True))
+            self.forging_membership_badge_var.set(
+                'Membership Card Required' if membership_on else 'Open (No Membership Card)'
+            )
+            tier = vals.get('forging_cost_tier', 'normal')
+            wallet_names = {0: 'Child Wallet (200)', 1: 'Adult Wallet (500)', 2: "Giant's Wallet (1000)"}
+            self.forging_cta_lbl.configure(
+                text=f'Mode: {mode} · Cost tier: {str(tier).title()}' if master_on else 'Forging is Off.'
+            )
+
+            for container, smithy in ((self.forging_medi_list, 'medigoron'), (self.forging_big_list, 'biggoron')):
+                for child in container.winfo_children():
+                    child.destroy()
+                rows = [r for r in forging.RECIPES if r.smithy == smithy and vals.get(r.category, True)]
+                if not rows:
+                    ttk.Label(container, text='No categories selected.', style='Small.TLabel').pack(anchor='w')
+                    continue
+                for idx, r in enumerate(rows):
+                    if idx:
+                        theme.rule(container).pack(fill='x', pady=5)
+                    cost = forging.recipe_cost(r, tier)
+                    w_lbl = wallet_names.get(forging.wallet_tier(cost), "Giant's Wallet (1000)")
+                    prereqs = []
+                    if r.prereq is not None:
+                        prereqs.append(f'{r.prereq[0]} >= {r.prereq[1]}')
+                    if smithy == 'biggoron' and membership_on:
+                        prereqs.append('Membership Card')
+                    badges = []
+                    if r.id == 'golden_scale':
+                        badges.append('Golden Scale Swim Speed')
+                    elif r.id == 'adult_bunny_hood':
+                        badges.append('Adult Bunny Hood (+18% Land Speed)')
+                    badge_txt = f' · [{", ".join(badges)}]' if badges else ''
+                    ttk.Label(
+                        container,
+                        text=f'{r.label} — {cost}r ({w_lbl}){badge_txt}',
+                        style='Value.TLabel' if master_on else 'Muted.TLabel',
+                        wraplength=360, justify='left',
+                    ).pack(anchor='w')
+                    ttk.Label(
+                        container,
+                        text=f'Prereq: {" + ".join(prereqs) if prereqs else "None"} | Parts: {", ".join(r.components)}',
+                        style='Small.TLabel',
+                        wraplength=360, justify='left',
+                    ).pack(anchor='w', pady=(1, 0))
+        finally:
+            self._forging_syncing = False
 
     def focus_setting_search(self, event):
         """/ jumps to the setting search, unless a field is being typed in."""
@@ -1362,6 +1703,13 @@ class Application(PartiesPage):
         self.show_setting_group(target)
         self.setting_nav[target][0].focus_set()
         return 'break'
+
+    def update_rupee_custom_panel(self):
+        if not hasattr(self, 'rupee_custom_panel'):
+            return
+        economy_row = getattr(self, 'setting_rows', {}).get('economy_preset', {})
+        visible = self.economy_preset.get() == 'custom' and 'removed' not in economy_row
+        self.rupee_custom_panel.set_visible(visible)
 
     def show_setting_group(self, title=None):
         """One group at a time; while searching, the matching settings of every group."""
@@ -1407,6 +1755,7 @@ class Application(PartiesPage):
             else:
                 changed = self.changed_count.get(group, 0)
                 count.configure(text=f'{changed} changed' if changed else '', style=prefix + 'Badge.TLabel')
+        self.update_rupee_custom_panel()
 
     def choose_preset(self, key):
         self.base_preset = key
@@ -1432,7 +1781,7 @@ class Application(PartiesPage):
         base = rando_options.validate(rando_options.preset(self.base_preset))
         counts = {}
         for name, record in self.setting_rows.items():
-            if name not in base or name == 'fast_chests':
+            if name not in base or name in ('fast_chests', 'auto_skip_cutscenes'):
                 continue
             try:
                 changed = self.full_value(rando_options.BY_NAME[name]) != base[name]
@@ -1466,7 +1815,8 @@ class Application(PartiesPage):
             return
         current = next((key for key in self.preset_cards
                         if dict(rando_options.validate(rando_options.preset(key)),
-                                fast_chests=values['fast_chests']) == values), None)
+                                fast_chests=values['fast_chests'],
+                                auto_skip_cutscenes=values['auto_skip_cutscenes']) == values), None)
         self.current_preset = current
         if current:
             self.base_preset = current
@@ -1621,6 +1971,13 @@ class Application(PartiesPage):
         self.show_unshuffled = tk.BooleanVar(value=bool(self.app_state.get('show_unshuffled', False)))
         ttk.Checkbutton(top, text='Show unshuffled checks', variable=self.show_unshuffled,
                         command=self.toggle_unshuffled).pack(side='right', padx=(0, 14))
+        self.check_off_saved = tk.BooleanVar(value=self.app_state.get('check_off_saved', True) is not False)
+        saved_box = ttk.Checkbutton(top, text='Check off saved rupees and hearts', variable=self.check_off_saved,
+                                    command=self.toggle_check_off_saved)
+        saved_box.pack(side='right', padx=(0, 14))
+        theme.Tooltip((saved_box,), 'Locations are checked off from the tracker even if the rupee or heart '
+                      'has been saved for later (full wallet or hearts) when you check it for the first time. '
+                      'New seeds only.', self.fonts)
         filters = self.tracker_filters = self.buttons(box, pady=(0, 12))
         self.counters = {}
         # The counters are the filters of the location list; each wears the mark of its rows.
@@ -2028,6 +2385,7 @@ class Application(PartiesPage):
             found = pc_port.resolve_stale_nup_path(nup, new_mods, longshot_root=info['root'])
             if found is not None:
                 self.nup.set(str(found))
+                if hasattr(self, 'rupee_custom_panel'): self.rupee_custom_panel.load_rupee_icons(self.nup.get())
         save = self.save_path.get().strip()
         if save and not Path(save).exists():
             found = pc_port.resolve_stale_port_subpath(save, source, new_mods)
@@ -2168,9 +2526,10 @@ class Application(PartiesPage):
 
 
     # ------------------------------------------------------- complete mode
-    def option_row(self, parent, index, option):
+    def option_row(self, parent, index, option, variable=None, display=None, tip=None):
         label, help_text = OPTION_COPY.get(option.name, (option.label, option.help))
-        tip = option_tip(option, label, help_text)
+        tip = tip if tip is not None else option_tip(option, label, help_text)
+        external_variable = variable is not None
         row = index * 2
         def describe():
             self.update_presets()
@@ -2207,7 +2566,8 @@ class Application(PartiesPage):
         elif option.kind == 'int' and option.random:
             # A count or "Random" (drawn from the seed): a drop-down.
             variable = CountOrRandomVar(option.default)
-            choices = ['Random'] + [str(v) for v in option.supported_ints if v != 'random']
+            choices = ([CountOrRandomVar.shown(v) for v in option.named] + ['Random']
+                       + [str(v) for v in option.supported_ints if v != 'random' and v not in option.named])
             widget = ttk.Combobox(parent, state='readonly', values=choices, textvariable=variable.text,
                                   width=8) if parent else None
             if widget:
@@ -2223,8 +2583,10 @@ class Application(PartiesPage):
                     return 'Identified chests' if value == 'strict' else 'Access by zone'
                 return text
             labels = [choice_label(value, text) for value, text, reason in option.values]
-            variable = tk.StringVar(value=option.default)
-            display = tk.StringVar(value=labels[[v for v, label, reason in option.values].index(option.default)])
+            if variable is None:
+                variable = tk.StringVar(value=option.default)
+            if display is None:
+                display = tk.StringVar(value=labels[[v for v, label, reason in option.values].index(option.default)])
             variable.display, variable.labels = display, labels
             allowed = [choice_label(value, text) for value, text, reason in option.values if reason is None
                        and not (option.name == 'spiritual_stones' and value == 'door')]
@@ -2236,7 +2598,11 @@ class Application(PartiesPage):
                     variable.set(option.values[labels.index(display.get())][0])
                     describe()
                 widget.bind('<<ComboboxSelected>>', selected)
-        self.full_vars[option.name] = variable
+                widget.unbind_class("TCombobox", "<MouseWheel>")
+        # Every kind of option (counts, switches, lists, starting inventory), not only the
+        # drop-downs: an option missing here is generated at its stored default.
+        if not external_variable:
+            self.full_vars[option.name] = variable
         if widget:
             if option.kind != 'bool':
                 text_label, icon = self.label_cell(parent, index, label, tip, wraplength=420)
@@ -2302,6 +2668,60 @@ class Application(PartiesPage):
         return frame
 
 
+    def keep_goal_counts_relevant(self):
+        """Goal tab: one count row under the bridge and one under Ganon's Boss Key, the one of the
+        goal chosen in the drop-down (its own label, range and number); none for the other modes."""
+        pairs = (('bridge', 0), ('shuffle_ganon_bosskey', 1))
+
+        def show(name, visible):
+            record = self.setting_rows.get(name)
+            if record is None:
+                return
+            if visible:
+                for widget in record.pop('goal_hidden', ()):
+                    if widget.winfo_exists():
+                        widget.grid()
+            elif 'goal_hidden' not in record:
+                parent, row = record['parent'], record['row']
+                record['goal_hidden'] = parent.grid_slaves(row=row) + parent.grid_slaves(row=row + 1)
+                for widget in record['goal_hidden']:
+                    widget.grid_remove()
+
+        def refresh(*args):
+            for setting, column in pairs:
+                variable = self.full_vars.get(setting)
+                mode = variable.get() if variable is not None else None
+                for goal, names in rando_options.GOAL_COUNTS.items():
+                    show(names[column], mode == goal)     # a random bridge draws its own count
+        for setting, _ in pairs:
+            if setting in self.full_vars:
+                self.full_vars[setting].trace_add('write', refresh)
+        self.refresh_goal_counts = refresh
+        refresh()
+
+    def keep_trade_count_relevant(self):
+        """Adult Trading: its counter row only with Vanilla Reduced."""
+        record_name = 'adult_trade_count'
+
+        def refresh(*args):
+            record = self.setting_rows.get(record_name)
+            variable = self.full_vars.get('adult_trade')
+            if record is None or variable is None:
+                return
+            if variable.get() == 'reduced':
+                for widget in record.pop('trade_hidden', ()):
+                    if widget.winfo_exists():
+                        widget.grid()
+            elif 'trade_hidden' not in record:
+                parent, row = record['parent'], record['row']
+                record['trade_hidden'] = parent.grid_slaves(row=row) + parent.grid_slaves(row=row + 1)
+                for widget in record['trade_hidden']:
+                    widget.grid_remove()
+        if 'adult_trade' in self.full_vars:
+            self.full_vars['adult_trade'].trace_add('write', refresh)
+        self.refresh_trade_count = refresh
+        refresh()
+
     def full_value(self, option):
         return self.full_vars[option.name].get()
 
@@ -2334,17 +2754,20 @@ class Application(PartiesPage):
     def full_values(self):
         values = {option.name: self.full_value(option) for option in rando_options.OPTIONS
                   if option.name in self.full_vars}
-        if 'fast_chests' in values:
+        if 'fast_chests' in values and 'skip_chest_cutscenes' in self.options:
             values['fast_chests'] = self.options['skip_chest_cutscenes'].get()
+        if 'auto_skip_cutscenes' in values and 'auto_skip_cutscenes' in self.options:
+            values['auto_skip_cutscenes'] = self.options['auto_skip_cutscenes'].get()
         return values
 
     def apply_full(self, values, enable=None):
         values = rando_options.validate(values)
         for option in rando_options.OPTIONS:
-            variable = self.full_vars[option.name]
-            variable.set(values[option.name])
-            if option.kind == 'choice':
-                variable.display.set(variable.labels[[v for v, _, _ in option.values].index(values[option.name])])
+            if option.name in self.full_vars:
+                variable = self.full_vars[option.name]
+                variable.set(values[option.name])
+                if option.kind == 'choice':
+                    variable.display.set(variable.labels[[v for v, _, _ in option.values].index(values[option.name])])
         if enable is not None:
             self.full_enabled.set(enable)
             self.full_toggled()
@@ -2369,6 +2792,8 @@ class Application(PartiesPage):
                 supported = {k: (v if rando_options.BY_NAME[k].supported(v) else rando_options.BY_NAME[k].default)
                              for k, v in values.items()}
                 self.options['skip_chest_cutscenes'].set(supported['fast_chests'])
+                if 'auto_skip_cutscenes' in supported:
+                    self.options['auto_skip_cutscenes'].set(supported['auto_skip_cutscenes'])
                 self.apply_full(supported, enable=True)
                 if ignored:
                     self.show_notice('info', 'YAML imported. Some values were ignored or replaced by the supported value',
@@ -2450,6 +2875,36 @@ class Application(PartiesPage):
         except Exception as error:
             self.error(error)
 
+    def bind_manual_skip(self):
+        """Keep the single + skip switch and its two Settings fields in step.
+
+        Flipping the switch sets both fields; loading a seed whose fields differ shows
+        the switch off but leaves the exact pair alone until the user flips it."""
+        locked, auto = (self.options[key] for key in MANUAL_SKIP_KEYS)
+        syncing = [False]
+
+        def from_switch(*_):
+            if syncing[0]:
+                return
+            value = self.manual_skip.get()
+            for variable in (locked, auto):
+                if variable.get() != value:
+                    variable.set(value)
+
+        def from_fields(*_):
+            value = locked.get() and auto.get()
+            if self.manual_skip.get() != value:
+                syncing[0] = True
+                try:
+                    self.manual_skip.set(value)
+                finally:
+                    syncing[0] = False
+
+        self.manual_skip.set(locked.get() and auto.get())
+        self.manual_skip.trace_add('write', from_switch)
+        locked.trace_add('write', from_fields)
+        auto.trace_add('write', from_fields)
+
     def get_settings(self):
         full = self.full_values() if self.full_enabled.get() else None
         options = {n: v.get() for n, v in self.options.items()}
@@ -2457,17 +2912,42 @@ class Application(PartiesPage):
         if full is not None:
             options['randomize_chests'] = False
             categories = dict.fromkeys(categories, False)  # carried by the complete-mode options
+        # Rupee Mania belongs to the complete mode (its controls are on those pages).
+        economy = self.economy_preset.get() if full is not None else DEFAULT_ECONOMY_PRESET
         return Settings(seed=self.seed.get(), pool=[n for n, v in self.pool.items() if v.get()],
                         excluded_checks=[n for n, v in self.excluded.items() if v.get()],
-                        categories=categories, full=full, **options).validate()
+                        categories=categories, full=full, economy_preset=economy,
+                        custom_rupee_replacements=(
+                            self.rupee_custom_panel.get_settings()
+                            if economy == 'custom' and hasattr(self, 'rupee_custom_panel') else {}),
+                        **options).validate()
 
     def apply_settings(self, settings):
+        if hasattr(self, 'rupee_custom_panel'):
+            self.rupee_custom_panel.apply_settings(settings.custom_rupee_replacements)
         self.seed.set(settings.seed)
+        self.economy_preset.set(settings.economy_preset)
+        if settings.economy_preset == 'custom':
+            self.economy_display.set('Custom')
+        else:
+            self.economy_display.set(ECONOMY_PRESETS[settings.economy_preset].label)
         for name, variable in self.options.items():
             variable.set(getattr(settings, name))
+        for name, variable in self.game_choice_vars.items():
+            if hasattr(settings, name):
+                variable.set(getattr(settings, name))
+        for name, variable in self.game_choice_displays.items():
+            if hasattr(settings, name):
+                val = getattr(settings, name)
+                label = next((l for v, l, _ in GAME_CHOICE_OPTIONS[name].values if v == val), val)
+                if name == 'economy_preset' and val == 'custom':
+                    label = 'Custom'
+                variable.set(label)
         # The old complete-mode alias and the general setting share one control.
         self.options['skip_chest_cutscenes'].set(
             settings.skip_chest_cutscenes or bool((settings.full or {}).get('fast_chests')))
+        self.options['auto_skip_cutscenes'].set(
+            settings.auto_skip_cutscenes or bool((settings.full or {}).get('auto_skip_cutscenes')))
         for name, variable in self.pool.items():
             variable.set(name in settings.pool and name.startswith('TBox_Rupee_'))
         for name, variable in self.excluded.items():
@@ -2724,7 +3204,7 @@ class Application(PartiesPage):
     # ------------------------------------------------------------ spoiler
     MINOR_ITEMS = ('Green Rupee', 'Blue Rupee', 'Red Rupee', 'Purple Rupee', 'Gold Rupee', 'Recovery Heart',
                    'Gold Skulltula Token', 'Bombs (', 'Bombchus (', 'Arrows (', 'Deku Nuts', 'Deku Seeds',
-                   'Business Scrub Seed', 'Magic Jar')
+                   'Business Scrub Seed', 'Magic Jar', 'Large Magic Jar', 'Small Magic Jar', 'Nothing')
 
     def spoiler_roots(self):
         return [seeds_dir(), ARCHIVE]
@@ -2973,6 +3453,8 @@ class Application(PartiesPage):
             self.tracker = TrackerSession(self.artifact, self.slot.get(), save_path=self.save_path.get(),
                                           live=live, manual_directory=manual_directory)
             self.tracker.twins = {row['id']: row['twin'] for row in self.current_checks if row.get('twin')}
+            if hasattr(self, 'check_off_saved'):
+                self.tracker.check_off_saved = self.check_off_saved.get()
             self.spot_flags(refresh=False)
             if self.party_context:
                 imported = self.party_library.folder(self.party_context['id']) / 'imported-tracker.json'
@@ -3000,6 +3482,13 @@ class Application(PartiesPage):
         from oot_rando.tracker.map_model import shown_region
         return [dict(row, region=shown_region(row['region'])) if shown_region(row.get('region')) != row.get('region')
                 else row for row in rows]
+
+    def toggle_check_off_saved(self):
+        """Tracker and Map Tracker: a rupee or heart kept for later (full pouch) ticks its location."""
+        self.write_app_state(check_off_saved=bool(self.check_off_saved.get()))
+        if self.tracker:
+            self.tracker.check_off_saved = self.check_off_saved.get()
+            self.refresh_tracker()
 
     def toggle_unshuffled(self):
         """Tracker and Map Tracker: show or hide the checks this seed leaves as they are."""
@@ -3050,7 +3539,7 @@ class Application(PartiesPage):
         for container in containers:
             old = self.tracker_trees.get(container)
             selected = ()
-            had_focus = bool(old and old.winfo_exists() and self.root.focus_get() == old)
+            had_focus = bool(old and old.winfo_exists() and self.focused() == old)
             if old and old.winfo_exists():
                 self.tracker_scroll[container] = old.yview()[0]
                 selected = old.selection()
@@ -3393,6 +3882,14 @@ class Application(PartiesPage):
         self.hotkey_thread.start()
 
 
+    def focused(self):
+        """The widget with the keyboard focus, or None. Tk's ``focus_get`` raises KeyError
+        ('popdown') while a dropdown list is open (07/12)."""
+        try:
+            return self.root.focus_get()
+        except (KeyError, tk.TclError):
+            return None
+
     def poll(self):
         if self.closed:
             return
@@ -3469,7 +3966,10 @@ class Application(PartiesPage):
                             self.error(error)
         except queue.Empty:
             pass
-        self._schedule_after(100, self.poll)
+        finally:
+            # One failing message must not stop the pump: generation, tracker and updates
+            # all report through it (07/12: a Tk focus error left a seed "generating" forever).
+            self._schedule_after(100, self.poll)
 
     def save_extra_emulators(self):
         text = self.extra_emulators.get().strip()

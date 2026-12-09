@@ -109,6 +109,7 @@ class FlowRun:
 
     GIVE = {('GetPouchContent', 'GetPouchContentByActorName'), ('', 'GetInEvent_NotTurn_NotNpc')}
     SHOW = {('GetPouchContent', 'DisplayGetByActorName')}
+    NOOP_CALLS = {('Dm_SY_Get', 'MPOpen'), ('Dm_SY_Get', 'CheckHeart'), ('ActionGuide', 'ActionGuide')}
 
     def __init__(self, raw, names):
         self.entries = {e.name: e for e in parse_flow(raw).flowchart.entry_points}
@@ -152,6 +153,10 @@ class FlowRun:
                     self.flags[params['GameDataName']] = params['Value']
                 elif action == 'EventTriggerAddOrRemovePouchContent':
                     self.add(params['Actor'], params['Num'])
+                elif action == 'EventTriggerRequestOpenPickUpWindow':
+                    self.windows.append(params['ActorName'])
+                elif action in ('EventTriggerSetForGetWindow', 'EventTriggerRequestOpenSimpleInfo'):
+                    pass
                 else:
                     raise AssertionError('Unexpected action: ' + action)
             elif kind == 'SubFlowEvent':
@@ -161,6 +166,8 @@ class FlowRun:
                     self.add(params['ActorName'])
                 elif call in self.SHOW:
                     self.windows.append(params['ActorName'])
+                elif call in self.NOOP_CALLS:
+                    pass
                 elif call[0] == '':
                     self.run(call[1])
                 else:

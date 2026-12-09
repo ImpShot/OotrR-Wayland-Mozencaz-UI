@@ -33,7 +33,7 @@ class Option(unittest.TestCase):
                               ('gerudo_fortress', 'fast'), ('open_gerudo_valley_bridge', True)):
             with self.subTest(option=option):
                 self.assertEqual(rando_options.validate({option: value}, supported_only=True)[option], value)
-                self.assertIn(value, next(o for o in rando_options.OPTIONS if o.name == option).experimental)
+                self.assertTrue(next(o for o in rando_options.OPTIONS if o.name == option).supported(value))
         with self.assertRaises(ValueError):    # the card check would be lost
             rando_options.validate({'gerudo_fortress': 'open'}, supported_only=True)
 

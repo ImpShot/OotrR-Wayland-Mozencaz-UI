@@ -154,7 +154,13 @@ class NativeSourceTextureTests(unittest.TestCase):
                 raw = self.read(path)
                 maps[path] = {'raw': raw, 'root': codec.load(raw)['root']}
 
-        # 1. Full Randomizer with tokensanity='off', shuffle_trees=True:
+        # 1. Standalone Forging returns []
+        standalone_recs = textures.collect_skulltula_source_records(
+            {}, maps, {}, options={'multi_piece_forging': True, 'shuffle_chests': False, 'tokensanity': 'off'}
+        )
+        self.assertEqual(standalone_recs, [])
+
+        # 2. Full Randomizer with tokensanity='off', shuffle_trees=True:
         #    5 tree records / 7 Obj_Tree_A_01 instances, 0 bean patches
         tree_only_recs = textures.collect_skulltula_source_records(
             {}, maps, {}, options={'tokensanity': 'off', 'shuffle_trees': True}

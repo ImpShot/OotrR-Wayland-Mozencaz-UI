@@ -35,9 +35,9 @@ LAYERS = [
     ('patching',),
     ('randomizer.full_randomizer',),
     ('archipelago.bridge', 'archipelago.apworld_build', 'archipelago'),
-    ('randomizer', 'party_health', 'midnas_devotion.core', 'seed_loadouts'),
+    ('randomizer', 'patching.item_toasts', 'party_health', 'midnas_devotion.core', 'seed_loadouts'),
     ('tracker', 'archipelago.client', 'archipelago.receive', 'archipelago.reload_test', 'updater', 'parties'),
-    ('gui', 'gui_qt', 'midnas_devotion', '__main__'),
+    ('gui', 'gui_qt', 'midnas_devotion', 'debugger', 'chaos_tester', '__main__'),
 ]
 
 

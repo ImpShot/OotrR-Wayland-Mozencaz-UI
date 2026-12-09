@@ -21,7 +21,11 @@ def _requirements(lines):
 class DependencyTest(unittest.TestCase):
     def test_requirements_match_pyproject(self):
         project = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']
-        declared = _requirements(project['dependencies'] + project['optional-dependencies']['overlay'])
+        declared = _requirements(
+            project['dependencies']
+            + project['optional-dependencies']['overlay']
+            + project['optional-dependencies']['yaml']
+        )
         listed = _requirements((ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines())
         self.assertEqual(listed, declared)
 

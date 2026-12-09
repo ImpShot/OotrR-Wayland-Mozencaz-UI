@@ -29,12 +29,16 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 oot_rando = ["logic/world/*.json", "logic/world/*.txt", "logic/world/regions/*.json",
+             "game/label_overrides.json",
+             "archipelago/*.py.in", "archipelago/docs/*.md",
              "patching/title_badge.rgba.zlib", "patching/source_textures/*.zstd",
-             "assets/longshot_toasts/mod.toml", "assets/longshot_toasts/tsconfig.json",
-             "assets/longshot_toasts/app/*", "assets/longshot_toasts/images/*.png",
-             "assets/longshot_toasts/src/*.json",
+             "patching/song_textures/*.zstd", "patching/key_assets/*.zstd",
+             "patching/soul_assets/*.zstd",
              "tracker/map_pins.json", "tracker/check_twins.json",
-             "tracker/placeholder_maps.json"]
+             "tracker/placeholder_maps.json",
+             "companion_mod/mod.toml", "companion_mod/tsconfig.json", "companion_mod/README.md",
+             "companion_mod/app/*.ts", "companion_mod/app/*.tsx",
+             "companion_mod/images/*.png", "companion_mod/src/*.json"]
 
 [tool.ruff]
 line-length = 120

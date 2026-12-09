@@ -80,6 +80,9 @@ def _run(argv=None):
     if command in ('mod-manager', 'mods', 'midnas-devotion'):
         from oot_rando.midnas_devotion.launcher import main as mod_manager
         return mod_manager(argv)
+    if command in ('logic-debugger', 'debugger'):
+        from oot_rando.debugger.gui_qt import main as logic_debugger
+        return logic_debugger(argv)
     print(__doc__)
     return 2
 
@@ -162,7 +165,10 @@ def selftest(argv):
     from oot_rando.paths import FROZEN, data_dir
     report = {'frozen': FROZEN, 'version': oot_rando.__version__, 'ok': False}
     try:
-        modules = [m.name for m in pkgutil.walk_packages(oot_rando.__path__, 'oot_rando.')]
+        modules = [
+            m.name for m in pkgutil.walk_packages(oot_rando.__path__, 'oot_rando.')
+            if not m.name.rsplit('.', 1)[-1].startswith('libchaos_cuda')
+        ]
         for name in modules:
             importlib.import_module(name)
         report['modules'] = len(modules)

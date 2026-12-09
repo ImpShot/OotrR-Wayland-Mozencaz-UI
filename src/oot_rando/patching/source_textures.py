@@ -445,9 +445,10 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                 override = {'ModelInfoRef': '?' + model_ref, 'AIInfoRef': '?' + info_ref}
                 override['PreActorSettingRef'] = (
                     '?ActorSystem/PreActorSetting/ActorOnly.game__actor__PreActorSetting.bgyml')
-                # Invincible trees and cuttable signs drop via AI OneShotDropDrop, which rolls their
-                # default "" DropTable instead of Dynamic.Drop__DropActor. Replace/add the default ""
-                # DropTable on each shuffled pack with a 100% single-item table pointing at Obj_RandoOnce_*.
+                # Invincible trees drop via AI OneShotDropDrop, which rolls their default ""
+                # DropTable (DropTable_ResourceSupply_00) instead of Dynamic.Drop__DropActor.
+                # Replace the default "" DropTable on each shuffled tree pack with a 100%
+                # single-item table pointing at its Obj_RandoOnce_* pickup actor.
                 drop_actor = record.get('actor')
                 if (source.startswith(('Obj_Tree', 'Land_Tree')) or source in SIGN_ACTORS) and drop_actor:
                     sub_ref = f'Work/Drop/DropSubTable/{actor}.game__drop__DropSubTable.gyml'
@@ -523,16 +524,19 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
 def collect_skulltula_source_records(plan, maps, raw_maps, options=None):
     """Build source-texture records for Skulltula bonk trees and bean soil patches.
 
-    Every Skulltula bonk tree (``Gimmick_SwayingTree_Skulltula_Gold_*``) gets a Triforce
-    banner driven by its Skulltula's native ``IsGoldSkullDead.IsGoldSkullDead_<hash>`` flag,
-    keeping the actor's vanilla drop table and AI group links intact. Magic Bean soft-soil
+    In Full Randomizer seeds (anything other than Standalone Forging), every Skulltula
+    bonk tree (``Gimmick_SwayingTree_Skulltula_Gold_*``) gets a Triforce banner driven
+    by its Skulltula's native ``IsGoldSkullDead.IsGoldSkullDead_<hash>`` flag, keeping
+    the actor's vanilla drop table and AI group links intact. Magic Bean soft-soil
     patches (``Obj_SmallFarm_A_01`` / ``Obj_SmallFarm_A_02`` beside an
     ``Enemy_Skulltula_Gold`` with ``Enemy_Skulltula_Gold_IsMagicBeanSoil``) receive
     Triforce banners only when overworld Skulltulas are randomized
     (``tokensanity in ('overworld', 'all')``).
     """
+    from oot_rando.logic.rando_options import is_standalone_forging
+
     opts = options if isinstance(options, dict) else ((plan or {}).get('settings') or {})
-    include_trees = True
+    include_trees = not is_standalone_forging(opts)
     include_beans = opts.get('tokensanity', 'off') in ('overworld', 'all')
     skip_castle = bool(opts.get('skip_child_zelda'))
     if not (include_trees or include_beans) or not maps:

@@ -209,6 +209,9 @@ class Logic:
         self.data = data
         self.settings = dict(AP_VANILLA_SETTINGS)
         self.settings.update(settings or {})
+        # Items a "Souls|" guard no longer asks for: with free_scarecrow, Pierre comes with
+        # the Ocarina alone (rules: helper can_call_scarecrow; guards: game/remake_world.py).
+        self.waived = frozenset({'Scarecrow Song'} if self.settings.get('free_scarecrow') else ())
         required = self.settings.get('required_trials')
         if required is None:
             trials = self.settings['trials']
@@ -259,6 +262,7 @@ class Logic:
         self.location_region = {}
         self.location_rules = {}
         self.virtual = {}
+        self.virtual_rules = {}
         # item -> (item it stands for, count): a key ring counts as all its keys.
         self.bundles = {}
         self.referenced = set()
@@ -583,6 +587,11 @@ class Logic:
                     continue
                 if all(reachable(member) for member in members):
                     new.append(name)
+            for name, rule in self.virtual_rules.items():
+                if name in collected or name not in placements:
+                    continue
+                if rule(state, state.counts, 'child'):
+                    new.append(name)
             new = sorted(set(new))
             if not new:
                 break
@@ -630,8 +639,10 @@ class Logic:
                             changed = True
 
     def accessible(self, state, location):
+        if location in self.virtual_rules:
+            return bool(self.virtual_rules[location](state, state.counts, 'child'))
         if location.startswith('Souls|'):
-            return all(state.counts.get(item, 0) >= 1 for item in location.split('|')[1:])
+            return all(state.counts.get(item, 0) >= 1 or item in self.waived for item in location.split('|')[1:])
         only, location = split_age_member(location)
         if location.startswith(REGION_MEMBER):         # being in a region is enough (trees)
             region = location[len(REGION_MEMBER):]
@@ -680,6 +691,51 @@ class _SearchState(State):
         other.reached = {k: set(v) for k, v in self.reached.items()}
         other.tod = dict(self.tod)
         return other
+
+
+def forging_rule(recipe, options, soul_items=None):
+    """Return ``(rule_expr, extra_items)`` for virtual forging location ``Craft|<recipe.id>``."""
+    from oot_rando.catalog.forging import recipe_cost, wallet_tier
+    if recipe.smithy == 'medigoron':
+        clauses = ["at('Goron City', can_blast_or_smash or Progressive_Strength_Upgrade)"]
+    elif recipe.smithy == 'biggoron':
+        clauses = ["at('Death Mountain Summit', is_adult)"]
+    else:
+        raise ValueError(f'Unknown smithy: {recipe.smithy!r}')
+    if recipe.prereq is not None:
+        item, count = recipe.prereq
+        clauses.append(f'({escape_name(item)}, {count})')
+    w = wallet_tier(recipe_cost(recipe, options.get('forging_cost_tier', 'normal')))
+    if w == 1:
+        clauses.append('Progressive_Wallet')
+    elif w >= 2:
+        clauses.append(f'(Progressive_Wallet, {w})')
+    if options.get('forging_membership_card', True) and recipe.smithy == 'biggoron':
+        clauses.append("(Claim_Check or (guarantee_trade_path and ('Eyedrops Access' or (Eyedrops and disable_trade_revert))))")
+    extra_items = list(recipe.components)
+    npc_mode = options.get('shuffle_npc_souls', 'off')
+    if npc_mode in ('named', 'all'):
+        soul = 'Soul (NPC:Medigoron)' if recipe.smithy == 'medigoron' else 'Soul (NPC:Biggoron)'
+        if soul_items is None or soul in soul_items:
+            extra_items.append(soul)
+    elif npc_mode == 'regional':
+        soul = 'Soul (NPC:Region:GoronCity)' if recipe.smithy == 'medigoron' else 'Soul (NPC:Region:DeathMountainTrail)'
+        if soul_items is None or soul in soul_items:
+            extra_items.append(soul)
+    if options.get('shuffle_languages', 'off') != 'off':
+        lang = 'Soul (Lang:Goron)'
+        if soul_items is None or lang in soul_items:
+            extra_items.append(lang)
+    return ' and '.join(clauses), tuple(extra_items)
+
+
+def register_forging_rules(logic, options, recipes=None, soul_items=None):
+    """Compile active ``Craft|<recipe.id>`` virtual rules into ``logic.virtual_rules``."""
+    from oot_rando.catalog.forging import active_recipes
+    selected = active_recipes(options) if recipes is None else recipes
+    for recipe in selected:
+        rule_str, extra_items = forging_rule(recipe, options, soul_items=soul_items)
+        logic.virtual_rules[f'Craft|{recipe.id}'] = logic.compile(rule_str, extra_items)
 
 
 def vanilla_placements(data, logic, locations=None):

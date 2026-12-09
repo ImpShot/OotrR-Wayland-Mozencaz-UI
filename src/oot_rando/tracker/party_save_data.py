@@ -115,14 +115,56 @@ _SONG_ICON_TOKENS = {
 }
 
 
+# GameData String64/32/16 hashes with SaveFileIndex == -1 (transient runtime RAM:
+# Shop_SelectItemName, UI_MessageTargetActorName, Scrub_Business_TempItemName_00..03,
+# PlayerWeaponBeforeForceEquipMasterSword, etc.) or SaveFileIndex == 2 (system).
+# Never treat these transient strings as owned inventory items — e.g. hovering a shop
+# ware or triggering a Fake Item Trap UI message briefly writes an actor name here.
+TRANSIENT_STRING_HASHES = frozenset(
+    {
+        0x0B570AB2,
+        0x0D196685,
+        0x123AF204,
+        0x3AD1FD51,
+        0x4CE38750,
+        0x58E02405,
+        0x5DB4B3E2,
+        0x5F670179,
+        0x6000F875,
+        0x63BB68B9,
+        0x6815384F,
+        0x724542DE,
+        0x7620EAF1,
+        0x9824206C,
+        0x9F368CA1,
+        0xA242CCC2,
+        0xA2D53B0D,
+        0xB1C65019,
+        0xCAD3FFE5,
+        0xD7B68707,
+        0xDBB9ED91,
+        0xEE27BF71,
+        0xFA895B31,
+        0xFDF0879E,
+        0x0CCCC6CD,
+        0xF74E0E8E,
+    }
+)
+
+
 def _apply_string_snapshot_items(snapshot, counts):
     strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
     if not isinstance(strings_map, dict) or not strings_map:
         return
     present = set()
-    for v in strings_map.values():
+    for h, v in strings_map.items():
         if not v:
             continue
+        try:
+            if int(h) in TRANSIENT_STRING_HASHES:
+                continue
+        except (TypeError, ValueError):
+            pass
         sv = str(v)
         low_sv = sv.lower()
         if (
@@ -158,16 +200,33 @@ def _apply_string_snapshot_items(snapshot, counts):
 def _list_party_saves(saves_dir):
     root = Path(saves_dir)
     search_roots = []
-    if root.is_dir():
+    if root.name == "saves":
+        for sub in ("save-work", "save"):
+            cand = root / sub
+            if cand.is_dir():
+                search_roots.append(cand)
+        if not search_roots and root.is_dir():
+            search_roots.append(root)
+    elif root.name == "save":
+        if (root.parent / "save-work").is_dir():
+            search_roots.append(root.parent / "save-work")
+        if root.is_dir():
+            search_roots.append(root)
+    elif root.name == "save-work":
+        if root.is_dir():
+            search_roots.append(root)
+        if (root.parent / "save").is_dir():
+            search_roots.append(root.parent / "save")
+    elif root.is_dir():
         search_roots.append(root)
-    if root.name == "save" and (root.parent / "save-work").is_dir():
-        search_roots.append(root.parent / "save-work")
     if not search_roots:
         return []
     found = []
     seen = set()
     for sroot in search_roots:
         for sav in sroot.rglob("progress.sav"):
+            if "modstore" in sav.parts:
+                continue
             try:
                 rp = str(sav.resolve())
                 if rp in seen:
@@ -180,11 +239,15 @@ def _list_party_saves(saves_dir):
     found.sort(key=lambda item: item[0], reverse=True)
     return found
 
+
 def _sibling_save_mtime_ns(sav):
     """When Longshot bulk-copies save/ -> save-work/ on launch, use sibling save/ mtime to break ties."""
     parts = list(sav.parts)
     if "save-work" not in parts:
-        return 0
+        try:
+            return sav.stat().st_mtime_ns
+        except OSError:
+            return 0
     idx = parts.index("save-work")
     parts[idx] = "save"
     sib = Path(*parts)

@@ -11,18 +11,16 @@ from collections import defaultdict
 import re
 from typing import Any
 
-from oot_rando.game import extra_sources as _extra_sources
 from oot_rando.game.extra_sources import (
     AFTER_GANONDORF,
     AREA_REGIONS,
+    COW_SPOTS,
     KNOWN_SOURCE_LOCATIONS,
     LABEL_LOCATIONS,
     LABEL_RULES,
     N64_POT_NAMES,
     TIER3_EXACT_GUARDS,
 )
-
-COW_SPOTS = getattr(_extra_sources, 'COW_SPOTS', ())
 from oot_rando.game.remake_world import (
     CHEST_RULE_EVENTS,
     KNOWN_CHEST_LOCATIONS,

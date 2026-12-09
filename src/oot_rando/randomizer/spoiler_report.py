@@ -14,7 +14,7 @@ KIND_LABELS = {
     'chest': 'Chest', 'skulltula': 'Gold Skulltula', 'freestanding': 'Freestanding item', 'shop': 'Shop',
     'pots': 'Pot', 'crates': 'Crate', 'beehives': 'Beehive', 'bushes': 'Bush', 'rocks': 'Rock', 'trees': 'Tree', 'signs': 'Sign',
     'npc': 'NPC', 'boss': 'Dungeon reward', 'bossheart': 'Boss heart container',
-    'fairy': 'Great fairy', 'quest': 'Quest reward', 'scrub': 'Business scrub', 'song': 'Song',
+    'fairy': 'Great fairy', 'quest': 'Quest reward', 'scrub': 'Business scrub', 'cow': 'Cow', 'song': 'Song',
     'gerudo_card': 'Gerudo Membership Card', 'master_sword': 'Master Sword',
 }
 
@@ -42,6 +42,7 @@ EXTRA_ORIGINALS = {
     'Item_Dungeon_BossKey': 'Boss Key', 'Shop_Heart': 'Recovery Heart', 'Shop_DekuStick': 'Deku Stick',
     'Shop_Bottle_Fish': 'Bottled Fish', 'Shop_Bottle_RedPotion': 'Red Potion',
     'Shop_Weapon_Shield_Hylian': 'Hylian Shield', 'Shop_Weapon_Shield_Deku': 'Deku Shield',
+    'Animal_Cow': 'Lon Lon Milk', 'Animal_Cow_LinkHouse': 'Lon Lon Milk',
 }
 SHOP_PREFIXES = {'Shop_BombBundle': 'Bombs', 'Shop_BombchuBundle': 'Bombchus',
                  'Shop_ArrowBundle': 'Arrows', 'Shop_DekuNutBundle': 'Deku Nuts',
@@ -109,14 +110,15 @@ def load_report(directory, extra_roots=()):
         check = catalogue.get(ident, {})
         zone = check.get('zone') or ident.split('#', 1)[0]
         region = check.get('region') or zone_label(zone) or 'Autres'
-        if placement.get('category') == 'kokiri_chests' or 'item' not in placement:
+        if 'item' not in placement:
             # Historical Kokiri/world chests: only the replaced actor is known.
             after = placement.get('after', '')
             item = reward_label(actor_item(after, zone or 'KokiriForest'), after) if after else ''
-            source = 'chest'
         else:
             item = item_label(placement['item'], placement.get('reward_actor') or placement.get('actor'))
-            source = placement.get('source', '')
+        category = placement.get('category', '')
+        source = placement.get('source') or ('chest' if category in ('kokiri_chests', 'world_chests')
+                                              else category)
         aps = placement.get('ap_locations') or []
         name = check.get('name') or placement.get('location') or ident
         if placement.get('location'):
@@ -131,7 +133,8 @@ def load_report(directory, extra_roots=()):
         playthrough.append({'sphere': sphere['sphere'],
                             'items': [_renamed(_playthrough_entry(text), renamed) for text in sphere.get('items', [])]})
     report = {'seed_id': spoiler.get('seed_id', ''), 'seed': seed, 'rows': rows,
-              'playthrough': playthrough, 'path': str(path)}
+              'playthrough': playthrough, 'greg_exception': spoiler.get('greg_exception'),
+              'path': str(path)}
     if trials is not None:
         report['trials'] = list(trials)
     return report
@@ -142,6 +145,10 @@ def render_text(report):
              'Seed: ' + (report.get('seed') or '?'),
              'Identity: ' + report.get('seed_id', '')[:16],
              f'{len(report["rows"])} shuffled locations', '']
+    if report.get('greg_exception'):
+        resources, actor_hash = report['greg_exception']
+        resources = [resources] if isinstance(resources, str) else resources
+        lines += ['Preserved green rupee: ' + ' | '.join([*resources, actor_hash]), '']
     if 'trials' in report:
         lines[-1:-1] = ["Ganon's Castle trials: " + (', '.join(report['trials']) or 'none (skipped)')]
     if report['playthrough']:

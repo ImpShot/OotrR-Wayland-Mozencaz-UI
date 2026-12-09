@@ -8,6 +8,7 @@ from pathlib import Path
 from oot_rando.catalog.traps import ALL_TRAPPED, trap_item
 from oot_rando.formats.evfl_tools import parse_flow
 from oot_rando.patching import (
+    bow_gated_arrows,
     fake_traps,
     item_toasts,
     key_adapter,
@@ -48,6 +49,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
         guide, _ = key_adapter.add_key_hook(guide, key_adapter.key_records(['Small Key Ring (Forest Temple)']))
         guide, _ = fake_traps.add_trap_hook(guide, fake_traps.trap_records([trap_item(next(iter(ALL_TRAPPED)))]))
         guide, _ = progressive.add_converter(guide, ['Item_Prog_Bow_1'])
+        guide, _ = bow_gated_arrows.add_bow_gate(guide)
         guide, _ = story_fixes.zelda_escape_on_item_get(guide, story_fixes.escape_stones({}))
         extra_raw[item_toasts.ACTION_GUIDE_FLOW] = guide
 
@@ -61,7 +63,8 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             report['dm_sy_shop_get']['extra_actors'],
             ['Item_AP_123456789abc', 'Item_Soul_Stalfos'],
         )
-        # Lens of Truth ActorInfo.ActorName ('Armor_GlassTruth') and dynamic shop actors must dispatch to DisplayGetByActorName
+        # Lens of Truth ActorInfo.ActorName ('Armor_GlassTruth'), built-in Enemy Souls, and dynamic shop actors
+        # must dispatch to DisplayGetByActorName
         shop_chart = parse_flow(extra_raw[item_toasts.DM_SY_SHOP_GET_FLOW]).flowchart
         shop_eps = {e.name: e for e in shop_chart.entry_points}
         shop_reached = reachable(shop_eps['ShopGet_Common'].main_event.v)
@@ -70,7 +73,15 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             for ev in shop_reached
             if getattr(ev.data, 'params', None) is not None and ev.data.params.data.get('GameDataName') == 'Shop_SelectItemName'
         }
-        for actor in ('Armor_GlassTruth', 'Obj_Rupee_Purple', 'Obj_ArrowBundle_Medium', 'Item_Soul_Stalfos', 'Item_AP_123456789abc'):
+        for actor in (
+            'Armor_GlassTruth',
+            'Obj_Rupee_Purple',
+            'Obj_ArrowBundle_Medium',
+            'Item_Soul_Stalfos',
+            'Item_Soul_Tailpasaran',
+            'Item_Soul_Tektite',
+            'Item_AP_123456789abc',
+        ):
             self.assertIn(actor, dispatched)
         self.assertNotIn('Item_Prog_Bow_1', dispatched)
 
@@ -112,6 +123,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
                         'shopsanity': 'all',
                         'tokensanity': 'all',
                         'shuffle_enemy_spawns': 'bosses',
+                        'multi_piece_forging': True,
                         'open_kakariko': 'open',
                         'open_door_of_time': True,
                         'gerudo_fortress': 'fast',
@@ -174,8 +186,8 @@ class ItemToastsIntegrationTests(unittest.TestCase):
         })
         mf_on = {
             'seed_id': 'd' * 64,
-            'app_version': '0.8.7',
-            'saves_from': '0.8.7',
+            'app_version': '0.8.8-beta.1-tier4',
+            'saves_from': '0.8.8-beta.1-tier4',
             'skips': {'item_toasts': {'mals': []}},
         }
         vals_on = save_patch.migration_values(mf_on)
@@ -184,8 +196,47 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             sorted(name for name, _, _ in changes_on),
             sorted(item_toasts.FIRST_PICKUP_SUPPRESSED_FLAGS),
         )
-        mf_off = {'seed_id': 'd' * 64, 'app_version': '0.8.7', 'skips': {}}
+        mf_off = {'seed_id': 'd' * 64, 'app_version': '0.8.8-beta.1-tier4', 'skips': {}}
         self.assertEqual(save_patch.migration_values(mf_off), {})
+
+    def test_bow_gated_arrow_captions_and_bowless_smithy_forging(self):
+        from oot_rando.catalog import forging
+        from oot_rando.formats import msbt
+        from oot_rando.formats.inspect_resources import sarc
+        from oot_rando.patching import forging_adapter
+
+        messages = ['Mals/USen.Product.110.sarc.zs', 'Mals/EUfr.Product.110.sarc.zs']
+        mod, _ = bow_gated_arrows.build_held_arrow_files(self.raw, messages)
+        usen_pouch = msbt.read_messages(dict(sarc(mod['Mals/USen.Product.110.sarc.zs']))['ActorMsg/PouchContent.msbt'])
+        eufr_pouch = msbt.read_messages(dict(sarc(mod['Mals/EUfr.Product.110.sarc.zs']))['ActorMsg/PouchContent.msbt'])
+        for elem in bow_gated_arrows.ELEMENTS:
+            actor = bow_gated_arrows.ARROW_ACTORS[elem]
+            self.assertIn(b'Fairy Bow', usen_pouch[f'{actor}_GetCaption'])
+            self.assertIn(b'acquired', usen_pouch[f'{actor}_GetMessage'].lower())
+            self.assertIn("Arc des Fées".encode('utf-8'), eufr_pouch[f'{actor}_GetCaption'])
+
+        # Smithy MSBT + EventFlow allow forging Elemental Arrows before Fairy Bow and run RandoBowGate
+        med_entries_en = forging_adapter.smithy_msbt_entries(
+            'Npc_Goron_Medigoron_Adult', 'medigoron', forging.RECIPES, language='USen',
+        )
+        big_entries_en = forging_adapter.smithy_msbt_entries(
+            'Npc_Goron_Biggoron_Adult', 'biggoron', forging.RECIPES, language='USen',
+        )
+        self.assertIn('Fairy Bow', med_entries_en['RandoForge_DoneNoBow_fire_arrows'])
+        self.assertIn('Fairy Bow', big_entries_en['RandoForge_DoneNoBow_ice_arrows'])
+        self.assertIn('Fairy Bow', big_entries_en['RandoForge_DoneNoBow_light_arrows'])
+
+        med_patched = forging_adapter.patch_smithy_flow(
+            'Npc_Goron_Medigoron_Adult',
+            self.raw('Event/EventFlow/Npc_Goron_Medigoron_Adult.bfevfl.zs'),
+            forging.RECIPES,
+        )
+        med_chart = parse_flow(med_patched).flowchart
+        med_names = [ev.name for ev in med_chart.events]
+        # No prereq block on fire_arrows, and RF_BowGate_fire_arrows + RF_DoneNoBowMsg_fire_arrows exist!
+        self.assertFalse(any(n.startswith('RF_Prereq_fire_arrows_') for n in med_names))
+        self.assertTrue(any(n.startswith('RF_BowGate_fire_arrows_') for n in med_names))
+        self.assertTrue(any(n.startswith('RF_DoneNoBowMsg_fire_arrows_') for n in med_names))
 
     def test_in_game_toasts_toggle_reconcile_ap_mailbox_and_midna_overlay(self):
         from test_ap_mailbox import MailboxSimulator
@@ -232,7 +283,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
         # 3. Full seed generation with in_game_toasts=False + reconcile_seed_toasts(Off -> On -> Off)
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            seed_dir = tmp_path / 'OoT_Randomizer_test'
+            seed_dir = tmp_path / 'ImpShot_Seed'
             full_opts = {
                 'fast_chests': True,
                 'shuffle_pots': 'all',
@@ -265,15 +316,15 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             sig_off = midna_config.AppConfig.compute_merge_signature(rando_path=str(seed_dir), thin_overlay=True)
 
             # No-op when already False
-            noop_off = qol_install.reconcile_seed_toasts(seed_dir, NUP, enabled=False)
+            noop_off = item_toasts.reconcile_seed_toasts(seed_dir, NUP, enabled=False)
             self.assertFalse(noop_off['changed'])
 
             # Toggle False -> True in-place (preserving seed_id and custom marker file)
-            (seed_dir / '.custom_marker').write_text('keep', encoding='utf-8')
-            rec_on = qol_install.reconcile_seed_toasts(seed_dir, NUP, enabled=True)
+            (seed_dir / '.impshot_marker').write_text('keep', encoding='utf-8')
+            rec_on = item_toasts.reconcile_seed_toasts(seed_dir, NUP, enabled=True)
             self.assertTrue(rec_on['changed'])
             self.assertEqual(rec_on['seed_id'], mf_off['seed_id'])
-            self.assertEqual((seed_dir / '.custom_marker').read_text(encoding='utf-8'), 'keep')
+            self.assertEqual((seed_dir / '.impshot_marker').read_text(encoding='utf-8'), 'keep')
             mf_on, _ = read_artifact(seed_dir)
             self.assertIn('item_toasts', mf_on['skips'])
             # Stale patch_revision must NOT force a silent seed regenerate on Play when toast flows already match
@@ -313,7 +364,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
             for lbl in item_toasts.SIMPLE_INFO_TOAST_LABELS:
                 self.assertEqual(merged_si[lbl], item_toasts.toast_message_bytes('USen'))
             merged_pouch = msbt.read_messages(merged_files[item_toasts.POUCH_CONTENT_MSBT])
-            self.assertIn(b'fire', merged_pouch['Item_Arrow_Fire_GetCaption'].lower())
+            self.assertIn(b'Fairy Bow', merged_pouch['Item_Arrow_Fire_GetCaption'])
             sample_once = next(k for k in actor_aliases if k.startswith('Obj_RandoOnce_'))
             self.assertIsNotNone(merged_pouch.get(f'{sample_once}_Name'))
 
@@ -350,6 +401,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
                 skip_locked_cutscenes=True,
                 skip_auto_dialogues=True,
                 skip_chest_cutscenes=True,
+                auto_skip_cutscenes=False,
                 in_game_toasts=False,
                 full_values=rando_options.defaults(),
             )

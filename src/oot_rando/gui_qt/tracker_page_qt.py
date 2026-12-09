@@ -307,6 +307,309 @@ class _TrackerRefreshThread(QThread):
             self.finished_refresh.emit(self._session, None, str(exc))
 
 
+def _smithing_qicon(tokens: Any, owned: bool = True, size: int = 20) -> QIcon:
+    try:
+        from oot_rando.gui.party_save_card import _icon_search_dirs
+        from oot_rando.gui_qt.game_overlay_qt import _resolve_hud_icon_candidates
+        from oot_rando.paths import state_dir
+
+        dirs = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
+        pm = _resolve_hud_icon_candidates(tokens, dirs, size, owned=owned, ghost_unowned=not owned)
+        if not pm.isNull():
+            return QIcon(pm)
+    except Exception:
+        pass
+    return QIcon()
+
+
+def _populate_smithing_tree(
+    tree: QTreeWidget,
+    summary: Dict[str, Any],
+    query: str = "",
+    *,
+    incomplete_only: bool = False,
+) -> None:
+    """Populate a 4-column Smithing QTreeWidget from ``forging_overlay_summary`` output."""
+    from oot_rando.tracker import game_overlay
+
+    tree.clear()
+    if not isinstance(summary, dict) or not summary.get("enabled"):
+        return
+    from PySide6.QtCore import QSize
+    tree.setIconSize(QSize(22, 22))
+    q = (query or "").strip()
+    ready_brush = QBrush(QColor(STATE_COLORS["available"]))
+    wait_brush = QBrush(QColor(STATE_COLORS.get("partial", COLORS["gold"])))
+    forged_brush = QBrush(QColor(COLORS["gold"]))
+    muted_brush = QBrush(QColor(STATE_COLORS["blocked"]))
+
+    def _matches_row(row: Dict[str, Any], smithy_title: str) -> bool:
+        if incomplete_only and row.get("forged"):
+            return False
+        if not q:
+            return True
+        comp_names = " ".join(str(c.get("name") or "") for c in (row.get("components") or ()))
+        return check_matches_search(
+            q,
+            str(row.get("label") or ""),
+            smithy_title,
+            str(row.get("id") or ""),
+            extra_text=f"{comp_names} {row.get('status_note', '')} {row.get('prereq_label') or ''}",
+        )
+
+    def _add_recipe_node(parent: QTreeWidgetItem, row: Dict[str, Any]) -> None:
+        owned_c = int(row.get("owned_count") or 0)
+        total_c = int(row.get("total_count") or 0)
+        cost = int(row.get("cost") or 0)
+        wallet_lbl = str(row.get("wallet_label") or "")
+        fee_txt = f"{cost}R · {wallet_lbl}"
+        req_parts: List[str] = []
+        if row.get("prereq_label"):
+            mark = "✔" if row.get("prereq_met") else "○"
+            req_parts.append(f"{mark} {row['prereq_label']}")
+        if row.get("membership_required"):
+            m_mark = "✔" if row.get("membership_ready") else "○"
+            req_parts.append(f"{m_mark} Membership Card")
+        if row.get("bonus_badges"):
+            req_parts.extend(str(b) for b in row["bonus_badges"])
+        req_txt = " · ".join(req_parts) if req_parts else "—"
+        if row.get("forged"):
+            st_txt = "★ Forged"
+            brush = forged_brush
+        elif row.get("all_parts"):
+            st_txt = f"✔ Ready ({owned_c}/{total_c})" if row.get("ready_now") else f"⏳ {row.get('status_note', 'Waiting')}"
+            brush = ready_brush if row.get("ready_now") else wait_brush
+        elif owned_c > 0:
+            st_txt = f"In Progress ({owned_c}/{total_c})"
+            brush = wait_brush
+        else:
+            st_txt = f"0/{total_c} parts"
+            brush = muted_brush
+        r_item = QTreeWidgetItem([str(row.get("label") or ""), st_txt, fee_txt, req_txt])
+        rec_cands = row.get("icon_candidates") or game_overlay.forging_recipe_icons(str(row.get("id") or ""))
+        r_icon = _smithing_qicon(rec_cands, owned=bool(row.get("forged") or row.get("all_parts") or owned_c > 0), size=22)
+        if not r_icon.isNull():
+            r_item.setIcon(0, r_icon)
+        for col in range(4):
+            r_item.setForeground(col, brush)
+        parent.addChild(r_item)
+        for comp in (row.get("components") or ()):
+            c_owned = bool(comp.get("owned"))
+            c_mark = "✔" if c_owned else "○"
+            c_item = QTreeWidgetItem(
+                [
+                    f"{c_mark}  {comp.get('name', '')}",
+                    "Held" if c_owned else "Missing",
+                    "",
+                    str(comp.get("actor") or ""),
+                ]
+            )
+            c_tok = comp.get("icon") or game_overlay.forging_component_icon(str(comp.get("actor") or comp.get("name") or ""))
+            c_icon = _smithing_qicon((c_tok,), owned=c_owned, size=20)
+            if not c_icon.isNull():
+                c_item.setIcon(0, c_icon)
+            c_brush = ready_brush if c_owned else muted_brush
+            for col in range(4):
+                c_item.setForeground(col, c_brush)
+            r_item.addChild(c_item)
+        r_item.setExpanded(bool(q) or row.get("status") in ("ready", "in_progress"))
+
+    ready_rows = [r for r in (summary.get("ready_to_forge") or []) if _matches_row(r, str(r.get("smithy_label") or ""))]
+    if ready_rows:
+        r_grp = QTreeWidgetItem([f"Ready to Forge ({len(ready_rows)})", "Collect fee & visit smithy", "", ""])
+        r_ic = _smithing_qicon(("Forge_DamascusWedge",), owned=True, size=22)
+        if not r_ic.isNull():
+            r_grp.setIcon(0, r_ic)
+        else:
+            ready_now_n = sum(1 for r in ready_rows if r.get("ready_now"))
+            r_grp.setIcon(0, _zone_bar_icon(ready_now_n, len(ready_rows)))
+        tree.addTopLevelItem(r_grp)
+        r_grp.setExpanded(True)
+        for r in ready_rows:
+            _add_recipe_node(r_grp, r)
+
+    for grp_key, grp_title, sm_tok in (
+        ("medigoron_recipes", "Medigoron's Smithy (Goron City — Child & Adult)", "Forge_Medigoron"),
+        ("biggoron_recipes", "Biggoron's Forge (Death Mountain Summit — Adult)", "Forge_Biggoron"),
+    ):
+        all_rows = list(summary.get(grp_key) or [])
+        shown = [r for r in all_rows if _matches_row(r, grp_title)]
+        if not shown:
+            continue
+        forged_n = sum(1 for r in all_rows if r.get("forged"))
+        grp = QTreeWidgetItem([grp_title, f"{forged_n} / {len(all_rows)} forged", "", ""])
+        sm_ic = _smithing_qicon((sm_tok,), owned=True, size=22)
+        grp.setIcon(0, sm_ic if not sm_ic.isNull() else _zone_bar_icon(forged_n, len(all_rows)))
+        tree.addTopLevelItem(grp)
+        grp.setExpanded(True)
+        for r in shown:
+            _add_recipe_node(grp, r)
+
+
+class SmithingTrackerWindow(QDialog):
+    """Dedicated pop-out desktop window showing live Multi-Piece Forging progress."""
+
+    def __init__(
+        self,
+        state: Optional[QtAppState] = None,
+        fonts: Optional[FontsQt] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.state = state
+        self._fonts = fonts or FontsQt()
+        self._last_summary: Dict[str, Any] = {}
+        self.setWindowTitle("OoT Randomizer — Smithing Tracker")
+        self.resize(780, 620)
+        self.setMinimumSize(560, 400)
+        self.setObjectName("ShellContent")
+        self.setStyleSheet(build_shell_stylesheet(self._fonts))
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 14, 14, 14)
+        lay.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.header_icon_lbl = QLabel(self)
+        hdr_pm = _smithing_qicon(("Forge_Biggoron",), owned=True, size=24).pixmap(24, 24)
+        if not hdr_pm.isNull():
+            self.header_icon_lbl.setPixmap(hdr_pm)
+            top.addWidget(self.header_icon_lbl)
+        self.header_lbl = QLabel("Smithing Tracker", self)
+        self.header_lbl.setObjectName("CardHeading")
+        top.addWidget(self.header_lbl, 1)
+
+        self.card_icon_lbl = QLabel(self)
+        c_pm = _smithing_qicon(("Item_ClaimCheck", "Forge_MembershipCard"), owned=True, size=20).pixmap(20, 20)
+        if not c_pm.isNull():
+            self.card_icon_lbl.setPixmap(c_pm)
+            top.addWidget(self.card_icon_lbl)
+        self.card_badge_lbl = QLabel("Membership Card: —", self)
+        self.card_badge_lbl.setObjectName("SmallLabel")
+        top.addWidget(self.card_badge_lbl)
+
+        self.wallet_badge_lbl = QLabel("Wallet: Child (200)", self)
+        self.wallet_badge_lbl.setObjectName("SmallLabel")
+        top.addWidget(self.wallet_badge_lbl)
+        lay.addLayout(top)
+
+        self.ready_banner_lbl = QLabel("Open a forging seed to track Medigoron & Biggoron recipes.", self)
+        self.ready_banner_lbl.setObjectName("MutedLabel")
+        self.ready_banner_lbl.setWordWrap(True)
+        lay.addWidget(self.ready_banner_lbl)
+
+        flt = QHBoxLayout()
+        flt.setSpacing(8)
+        self.search_edit = QLineEdit(self)
+        self.search_edit.setPlaceholderText("Filter recipes or named components…")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.textChanged.connect(lambda _t: self._rerender())
+        flt.addWidget(self.search_edit, 1)
+
+        self.incomplete_cb = QCheckBox("Hide forged recipes", self)
+        self.incomplete_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.incomplete_cb.toggled.connect(lambda _c: self._rerender())
+        flt.addWidget(self.incomplete_cb)
+        lay.addLayout(flt)
+
+        self.tree = QTreeWidget(self)
+        self.tree.setColumnCount(4)
+        self.tree.setHeaderLabels(["Smithy / Recipe / Component", "Status", "Fee & Wallet", "Requirements / Prereq"])
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setRootIsDecorated(True)
+        self.tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        hdr = self.tree.header()
+        hdr.setStretchLastSection(False)
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        hdr.resizeSection(1, 155)
+        hdr.resizeSection(2, 165)
+        lay.addWidget(self.tree, 1)
+
+        if self.state is not None and hasattr(self.state, "state_changed"):
+            self.state.state_changed.connect(self.refresh_from_state)
+        self.refresh_from_state()
+
+    def refresh_from_state(self) -> None:
+        from oot_rando.tracker import game_overlay
+        tracker = getattr(self.state, "tracker", None) if self.state is not None else None
+        if tracker is not None:
+            inv, _readable, tracked = tracker.inventory()
+            opts = tracker._dungeon_options() if hasattr(tracker, "_dungeon_options") else {}
+            summary = game_overlay.forging_overlay_summary(inv, tracked, options=opts)
+        else:
+            opts = self.state.get_full_options() if (self.state is not None and hasattr(self.state, "get_full_options")) else {}
+            summary = game_overlay.forging_overlay_summary({}, set(), options=opts)
+        self.update_summary(summary)
+
+    def update_summary(self, summary: Dict[str, Any]) -> None:
+        self._last_summary = dict(summary or {})
+        self._rerender()
+
+    def _rerender(self) -> None:
+        s = self._last_summary
+        if not isinstance(s, dict) or not s.get("enabled"):
+            self.header_lbl.setText("Smithing Tracker (Forging inactive)")
+            self.card_badge_lbl.setText("Membership Card: —")
+            self.wallet_badge_lbl.setText("Wallet: —")
+            self.ready_banner_lbl.setText("Multi-Piece Smithy Forging is not enabled in the loaded seed.")
+            self.ready_banner_lbl.setStyleSheet("")
+            self.tree.clear()
+            return
+
+        crafted_n = int(s.get("crafted_count") or 0)
+        total_n = int(s.get("total_recipes") or 0)
+        held_n = int(s.get("held_count") or 0)
+        total_parts = int(s.get("total_components") or 0)
+        self.header_lbl.setText(f"Smithing Tracker — {crafted_n}/{total_n} Forged · {held_n}/{total_parts} Parts Held")
+
+        has_card = bool(s.get("membership_card"))
+        req_card = bool(s.get("membership_required", True))
+        if not req_card:
+            self.card_badge_lbl.setText("Membership Card: Not Required")
+            self.card_badge_lbl.setStyleSheet(f"color: {COLORS['muted']}; font-weight: 600;")
+        elif has_card:
+            self.card_badge_lbl.setText("Membership Card: Active ✔")
+            self.card_badge_lbl.setStyleSheet(f"color: {STATE_COLORS['available']}; font-weight: 700;")
+        else:
+            self.card_badge_lbl.setText("Membership Card: Missing ○")
+            self.card_badge_lbl.setStyleSheet(f"color: {COLORS['gold']}; font-weight: 700;")
+
+        wallet_lbl = str(s.get("wallet_label") or "Child Wallet (200)")
+        rupees = int(s.get("rupees") or 0)
+        self.wallet_badge_lbl.setText(f"{wallet_lbl} · {rupees} Rupees")
+
+        ready_rows = list(s.get("ready_to_forge") or [])
+        ready_now = [r for r in ready_rows if r.get("ready_now")]
+        waiting_rows = [r for r in ready_rows if not r.get("ready_now")]
+        if ready_now:
+            labels = ", ".join(f"{r['label']} ({r['smithy_label']}, {r['cost']}R)" for r in ready_now[:4])
+            if len(ready_now) > 4:
+                labels += f" +{len(ready_now) - 4} more"
+            self.ready_banner_lbl.setText(f"★ Ready to Forge now: {labels}")
+            self.ready_banner_lbl.setStyleSheet(f"color: {STATE_COLORS['available']}; font-weight: 700;")
+        elif waiting_rows:
+            labels = ", ".join(f"{r['label']} ({r['status_note']})" for r in waiting_rows[:3])
+            self.ready_banner_lbl.setText(f"⏳ All parts collected (waiting): {labels}")
+            self.ready_banner_lbl.setStyleSheet(f"color: {COLORS['gold']}; font-weight: 700;")
+        else:
+            in_prog_n = len(s.get("in_progress_recipes") or [])
+            self.ready_banner_lbl.setText(
+                f"{in_prog_n} recipe(s) in progress across Medigoron & Biggoron · Collect named components to forge."
+            )
+            self.ready_banner_lbl.setStyleSheet("")
+
+        _populate_smithing_tree(
+            self.tree,
+            s,
+            self.search_edit.text(),
+            incomplete_only=self.incomplete_cb.isChecked(),
+        )
+
+
 class _TrackerPopoutDialog(QDialog):
     def __init__(self, fonts: FontsQt, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -363,13 +666,16 @@ class TrackerPageQt(QWidget):
         self._keys_shown: Any = None
         self._souls_shown: Any = None
         self._trophies_shown: Any = None
+        self._smithing_shown: Any = None
         self._notice_key: Optional[str] = None
         self._popout: Optional[_TrackerPopoutDialog] = None
+        self._smithing_popout: Optional[SmithingTrackerWindow] = None
         self._hud: Any = None
         self._dungeon_hud: Any = None
         self._stats_hud: Any = None
         self._area_hud: Any = None
         self._sticky_hud: Any = None
+        self._smithing_hud: Any = None
         self._last_hud_sig: Any = None
 
         lay = QVBoxLayout(self)
@@ -397,6 +703,13 @@ class TrackerPageQt(QWidget):
         self.hud_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hud_btn.clicked.connect(self._toggle_hud)
         bar.addWidget(self.hud_btn)
+
+        self.smithing_btn = QPushButton("Smithing window", self)
+        self.smithing_btn.setObjectName("LinkButton")
+        self.smithing_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.smithing_btn.setToolTip("Open dedicated Smithing Tracker window (Medigoron & Biggoron recipes)")
+        self.smithing_btn.clicked.connect(self._toggle_smithing_window)
+        bar.addWidget(self.smithing_btn)
 
         pop_btn = QPushButton("Pop-out window", self)
         pop_btn.setObjectName("LinkButton")
@@ -430,6 +743,7 @@ class TrackerPageQt(QWidget):
                 ("keys", "Keys"),
                 ("souls", "Souls"),
                 ("trophies", "Trophies"),
+                ("smithing", "Smithing"),
             ],
             self.set_tracker_view,
             value="locations",
@@ -438,6 +752,7 @@ class TrackerPageQt(QWidget):
         self.view_switch.set_choice_visible("keys", False)
         self.view_switch.set_choice_visible("souls", False)
         self.view_switch.set_choice_visible("trophies", False)
+        self.view_switch.set_choice_visible("smithing", False)
         top_row.addWidget(self.view_switch)
         top_row.addStretch(1)
 
@@ -562,6 +877,23 @@ class TrackerPageQt(QWidget):
         thdr.resizeSection(3, 210)
         self._views_stack.addWidget(self.trophies_tree)
 
+        # Multi-Piece Smithing Tree
+        self.smithing_tree = QTreeWidget(self._views_stack)
+        self.smithing_tree.setColumnCount(4)
+        self.smithing_tree.setHeaderLabels(["Smithy / Recipe / Component", "Status", "Fee & Wallet", "Requirements / Prereq"])
+        self.smithing_tree.setAlternatingRowColors(True)
+        self.smithing_tree.setRootIsDecorated(True)
+        self.smithing_tree.setTextElideMode(Qt.TextElideMode.ElideRight)
+        sm_hdr = self.smithing_tree.header()
+        sm_hdr.setStretchLastSection(False)
+        sm_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        sm_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        sm_hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        sm_hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        sm_hdr.resizeSection(1, 155)
+        sm_hdr.resizeSection(2, 165)
+        self._views_stack.addWidget(self.smithing_tree)
+
         self._views_stack.hide()
         c_lay.addWidget(self._views_stack, 1)
 
@@ -676,7 +1008,7 @@ class TrackerPageQt(QWidget):
         )
 
     def set_filter(self, key: str) -> None:
-        if key in ("keys", "souls", "trophies"):
+        if key in ("keys", "souls", "trophies", "smithing"):
             self.set_tracker_view(key)
             return
         if key not in self._chips:
@@ -696,6 +1028,8 @@ class TrackerPageQt(QWidget):
             self._views_stack.setCurrentWidget(self.souls_tree)
         elif view == "trophies":
             self._views_stack.setCurrentWidget(self.trophies_tree)
+        elif view == "smithing":
+            self._views_stack.setCurrentWidget(self.smithing_tree)
         else:
             self._views_stack.setCurrentWidget(self.tree)
         self.render_tracker()
@@ -767,6 +1101,7 @@ class TrackerPageQt(QWidget):
         self._keys_shown = None
         self._souls_shown = None
         self._trophies_shown = None
+        self._smithing_shown = None
         self._notice_key = None
         self._clear_tracker_notice()
         if not self.state.artifact:
@@ -857,6 +1192,7 @@ class TrackerPageQt(QWidget):
             self._render_keys()
             self._render_souls()
             self._render_trophies()
+            self._render_smithing()
             self._place_view_tabs()
 
         inv, _readable, _tracked = tracker.inventory()
@@ -931,6 +1267,13 @@ class TrackerPageQt(QWidget):
                 reg = top.data(0, Qt.ItemDataRole.UserRole)
                 if isinstance(reg, str):
                     self._trophies_open[reg] = expanded
+            return
+        if self._view == "smithing":
+            for i in range(self.smithing_tree.topLevelItemCount()):
+                top = self.smithing_tree.topLevelItem(i)
+                top.setExpanded(expanded)
+                for j in range(top.childCount()):
+                    top.child(j).setExpanded(expanded)
             return
         for i in range(self.tree.topLevelItemCount()):
             top = self.tree.topLevelItem(i)
@@ -1077,17 +1420,58 @@ class TrackerPageQt(QWidget):
                     child.setForeground(col, brush)
                 node.addChild(child)
 
+    def _current_forging_summary(self) -> Dict[str, Any]:
+        from oot_rando.tracker import game_overlay
+        tracker = self.state.tracker
+        if tracker is None:
+            return game_overlay.forging_overlay_summary({}, set())
+        inv, _readable, tracked = tracker.inventory()
+        opts = tracker._dungeon_options() if hasattr(tracker, "_dungeon_options") else {}
+        return game_overlay.forging_overlay_summary(inv, tracked, options=opts)
+
+    def _render_smithing(self) -> None:
+        summary = self._current_forging_summary()
+        if not summary.get("enabled"):
+            self._smithing_shown = None
+            self.smithing_tree.clear()
+            if self._smithing_popout is not None and self._smithing_popout.isVisible():
+                self._smithing_popout.update_summary(summary)
+            return
+        crafted = int(summary.get("crafted_count") or 0)
+        total = int(summary.get("total_recipes") or 0)
+        ready_n = len(summary.get("ready_to_forge") or [])
+        badge = f"Smithing  {crafted}/{total}" + (f" · ★{ready_n}" if ready_n > 0 else "")
+        self.view_switch.set_choice_text("smithing", badge)
+        query = self.search_edit.text().strip()
+        sig = (
+            crafted,
+            total,
+            int(summary.get("held_count") or 0),
+            bool(summary.get("membership_card")),
+            int(summary.get("wallet_tier") or 0),
+            tuple((r["id"], r["owned_count"], r["forged"], r["ready_now"]) for r in (summary.get("recipes") or [])),
+            query,
+        )
+        if sig != self._smithing_shown or self.smithing_tree.topLevelItemCount() == 0:
+            self._smithing_shown = sig
+            _populate_smithing_tree(self.smithing_tree, summary, query)
+        if self._smithing_popout is not None and self._smithing_popout.isVisible():
+            self._smithing_popout.update_summary(summary)
+
     def _place_view_tabs(self) -> None:
         has_keys = bool(self._keys_shown)
         has_souls = bool(self._souls_shown)
         has_trophies = bool(self._trophies_shown)
+        has_smithing = bool(self._smithing_shown)
         self.view_switch.set_choice_visible("keys", has_keys)
         self.view_switch.set_choice_visible("souls", has_souls)
         self.view_switch.set_choice_visible("trophies", has_trophies)
+        self.view_switch.set_choice_visible("smithing", has_smithing)
         if (
             (self._view == "keys" and not has_keys)
             or (self._view == "souls" and not has_souls)
             or (self._view == "trophies" and not has_trophies)
+            or (self._view == "smithing" and not has_smithing)
         ):
             self.set_tracker_view("locations")
 
@@ -1098,6 +1482,7 @@ class TrackerPageQt(QWidget):
             self.keys_tree.clear()
             self.souls_tree.clear()
             self.trophies_tree.clear()
+            self.smithing_tree.clear()
             self._views_stack.hide()
             self.empty_lbl.show()
             for chip in self._chips.values():
@@ -1105,6 +1490,7 @@ class TrackerPageQt(QWidget):
             self.view_switch.set_choice_visible("keys", False)
             self.view_switch.set_choice_visible("souls", False)
             self.view_switch.set_choice_visible("trophies", False)
+            self.view_switch.set_choice_visible("smithing", False)
             self.summary_lbl.setText("Open a seed to show its locations.")
             return
 
@@ -1204,6 +1590,7 @@ class TrackerPageQt(QWidget):
         self._render_keys()
         self._render_souls()
         self._render_trophies()
+        self._render_smithing()
         self._place_view_tabs()
         self._update_popout(states)
 
@@ -1222,6 +1609,15 @@ class TrackerPageQt(QWidget):
                 self.refresh_tracker()
         except Exception:
             pass
+
+    def _toggle_smithing_window(self) -> None:
+        if self._smithing_popout is not None and self._smithing_popout.isVisible():
+            self._smithing_popout.close()
+            self._smithing_popout = None
+            return
+        self._smithing_popout = SmithingTrackerWindow(self.state, self.fonts, parent=self)
+        self._smithing_popout.update_summary(self._current_forging_summary())
+        self._smithing_popout.show()
 
     def _toggle_popout(self) -> None:
         if self._popout is not None and self._popout.isVisible():
@@ -1280,11 +1676,12 @@ class TrackerPageQt(QWidget):
         live_ok = bool(getattr(tracker, "live_connected", False))
         cur_area = tracker.current_area()[0] if hasattr(tracker, "current_area") else ""
         cur_age = getattr(tracker, "game_age", None) or ""
+        opts = tracker._dungeon_options() if hasattr(tracker, "_dungeon_options") else None
         avail_cnt = sum(1 for v in states.values() if not v.get("completed") and v.get("access") in ("available", "partial"))
-        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), avail_cnt, cur_area, cur_age, live_ok)
+        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), avail_cnt, cur_area, cur_age, live_ok, bool((opts or {}).get("multi_piece_forging")))
         if hud_sig != self._last_hud_sig:
             self._last_hud_sig = hud_sig
-            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons, current_area=cur_area, current_age=cur_age)
+            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons, current_area=cur_area, current_age=cur_age, options=opts)
             self._hud.update_model(model, live_active=live_ok)
             if self._dungeon_hud is not None:
                 self._dungeon_hud.update_model(model, live_active=live_ok)
@@ -1294,6 +1691,8 @@ class TrackerPageQt(QWidget):
                 self._area_hud.update_model(model, live_active=live_ok)
             if self._sticky_hud is not None:
                 self._sticky_hud.update_model(model, live_active=live_ok)
+            if self._smithing_hud is not None:
+                self._smithing_hud.update_model(model, live_active=live_ok)
         extra = []
         if self._hud.icons and getattr(self._hud.icons, "status", ""):
             extra.append(self._hud.icons.status)
@@ -1399,6 +1798,27 @@ class TrackerPageQt(QWidget):
             self._sticky_hud.flush_note()
             self._sticky_hud.toggle()
 
+        fg_summary = self._current_forging_summary()
+        want_smithing = (
+            self._hud is not None
+            and bool(getattr(self._hud, "enabled", False))
+            and (getattr(self.state, "hud_show_smithing", True) is not False)
+            and bool(fg_summary.get("enabled"))
+        )
+        if want_smithing:
+            if self._smithing_hud is None:
+                from oot_rando.gui_qt.game_overlay_qt import QtSmithingHud
+                self._smithing_hud = QtSmithingHud(self.state, self.fonts)
+                self._smithing_hud.closed_hud.connect(lambda: self.state.set_hud_show_smithing(False))
+            self._bind_aux_hud_to_main(self._smithing_hud)
+            self._last_hud_sig = None
+            self._update_hud()
+            if not self._smithing_hud.enabled:
+                self._smithing_hud.toggle()
+            self._smithing_hud._ensure_within_screen_bounds()
+        elif self._smithing_hud is not None and self._smithing_hud.enabled:
+            self._smithing_hud.toggle()
+
     def _on_hud_closed(self) -> None:
         if self._dungeon_hud is not None and self._dungeon_hud.enabled:
             self._dungeon_hud.toggle()
@@ -1409,6 +1829,8 @@ class TrackerPageQt(QWidget):
         if self._sticky_hud is not None and self._sticky_hud.enabled:
             self._sticky_hud.flush_note()
             self._sticky_hud.toggle()
+        if self._smithing_hud is not None and self._smithing_hud.enabled:
+            self._smithing_hud.toggle()
         self.hud_btn.setText("In-game overlay")
         self._poll_timer.setInterval(2000)
         self.hud_status_lbl.setText("Overlay hidden")
@@ -1435,6 +1857,12 @@ class TrackerPageQt(QWidget):
             if self._sticky_hud.enabled:
                 self._sticky_hud.toggle()
             self._sticky_hud.close()
+        if self._smithing_hud is not None:
+            if self._smithing_hud.enabled:
+                self._smithing_hud.toggle()
+            self._smithing_hud.close()
+        if self._smithing_popout is not None:
+            self._smithing_popout.close()
         if self._popout is not None:
             self._popout.close()
 

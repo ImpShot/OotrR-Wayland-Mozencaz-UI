@@ -238,31 +238,6 @@ def generate_in_mods(nup, title_directory, settings, progress=None, archive=None
                          + '. Move these mods out of the title folder, then generate again.')
     if archive is not None:
         archive_previous_seeds(title_directory, Path(archive), keep=name)
-    try:
-        from oot_rando.longshot_v4 import (
-            ensure_toast_companion_installed,
-            is_longshot_v4_port,
-            make_mod_id,
-            profile_dir_for_mods,
-            register_single_mod_in_profile,
-        )
-        prof_dir = profile_dir_for_mods(title_directory)
-        if prof_dir is not None and is_longshot_v4_port(prof_dir):
-            register_single_mod_in_profile(
-                title_directory,
-                name,
-                mod_id=make_mod_id(name, owner="local"),
-                name=name,
-                order="last",
-                enabled=True,
-                disable_other_seeds=True,
-            )
-            ensure_toast_companion_installed(
-                prof_dir,
-                enable=bool(getattr(settings, 'in_game_toasts', True)),
-            )
-    except Exception:
-        pass
     warning = qol_seed_warning(title_directory)
     if warning:
         report('Warning: ' + warning)

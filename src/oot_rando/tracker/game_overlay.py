@@ -15,6 +15,7 @@ try:
 except ImportError:
     tk = None
 from pathlib import Path
+from oot_rando.catalog import forging
 from oot_rando.paths import resource, state_dir
 
 # (AP item, abbreviation, label, levels shown, colour when owned)
@@ -111,8 +112,171 @@ def icon_name(item, level):
     return names[min(max(level, 1), len(names)) - 1]
 
 
+FORGING_ROMFS_ICONS = (
+    'Item_ClaimCheck',
+    'Item_StickBag_Medium',
+    'Item_StickBag_Large',
+    'Item_NutBag_Medium',
+    'Item_NutBag_Large',
+    'Armor_Child_Mask_Bunny',
+    'Item_Wallet_Small',
+)
+
+SMITHY_ICONS = {
+    'medigoron': 'Forge_Medigoron',
+    'biggoron': 'Forge_Biggoron',
+}
+
+MEMBERSHIP_CARD_ICONS = ('Item_ClaimCheck', 'Forge_MembershipCard')
+
+RECIPE_ICONS = {
+    'bomb_bag_1': ('Item_BombBag_Small', 'Forge_HidePouch'),
+    'bomb_bag_2': ('Item_BombBag_Medium', 'Forge_HidePouch'),
+    'bomb_bag_3': ('Item_BombBag_Large', 'Forge_BlastPowder'),
+    'bow_1': ('Weapon_Range_Bow', 'Forge_BowStave'),
+    'bow_2': ('Item_Quiver_Medium', 'Forge_QuiverTube'),
+    'bow_3': ('Item_Quiver_Large', 'Forge_ForestLeather'),
+    'slingshot_1': ('Weapon_Range_SlingShot', 'Forge_SlingshotYoke'),
+    'slingshot_2': ('Item_BulletBag_Medium', 'Forge_WovenSack'),
+    'slingshot_3': ('Item_BulletBag_Large', 'Forge_GoldScalePlate'),
+    'stick_2': ('Item_StickBag_Medium', 'Forge_SlingshotYoke'),
+    'stick_3': ('Item_StickBag_Large', 'Forge_IronwoodHaft'),
+    'nut_2': ('Item_NutBag_Medium', 'Forge_WovenSack'),
+    'nut_3': ('Item_NutBag_Large', 'Forge_ObsidianClasp'),
+    'silver_scale': ('Item_Scale_Silver', 'Forge_SilverScalePlate'),
+    'golden_scale': ('Item_Scale_Gold', 'Forge_GoldScalePlate'),
+    'boomerang': ('Item_Boomerang', 'Forge_CrescentWing'),
+    'hookshot_1': ('Item_Hookshot', 'Forge_GrappleClaw'),
+    'longshot': ('Item_Longshot', 'Forge_GrappleClaw'),
+    'lens': ('Armor_GlassTruth', 'Forge_CrystalLens'),
+    'hammer': ('Item_Hammer', 'Forge_MeteoriteHead'),
+    'mirror_shield': ('Weapon_Shield_Mirror', 'Forge_MirrorGlass'),
+    'iron_boots': ('Armor_Adult_HeavyBoot', 'Forge_IronBootsPlate'),
+    'hover_boots': ('Armor_Adult_HoverBoot', 'Forge_WingedAnklet'),
+    'adult_bunny_hood': ('Armor_Child_Mask_Bunny', 'Forge_BunnyEars'),
+    'dins_fire': ('Item_DinFire', 'Forge_FairyCore_Fire'),
+    'farores_wind': ('Item_FaroreWind', 'Forge_FairyCore_Wind'),
+    'nayrus_love': ('Item_NayruLove', 'Forge_FairyCore_Water'),
+    'fire_arrows': ('Item_Arrow_Fire', 'Forge_BowGem_Fire'),
+    'ice_arrows': ('Item_Arrow_Ice', 'Forge_BowGem_Ice'),
+    'light_arrows': ('Item_Arrow_Light', 'Forge_BowGem_Light'),
+}
+
+COMPONENT_ICONS = {
+    # Bag & Quiver capacity upgrades
+    'Item_Part_BombBag2A': 'Forge_HidePouch',
+    'Item_Part_BombBag2B': 'Forge_BlastPowder',
+    'Item_Part_BombBag2C': 'Forge_BrassBuckle',
+    'Item_Part_BombBag3A': 'Forge_HidePouch',
+    'Item_Part_BombBag3B': 'Forge_BlastPowder',
+    'Item_Part_BombBag3C': 'Forge_RubyClasp',
+    'Item_Part_Quiver2A': 'Forge_QuiverTube',
+    'Item_Part_Quiver2B': 'Forge_LeatherStrap',
+    'Item_Part_Quiver2C': 'Forge_BrassBuckle',
+    'Item_Part_Quiver3A': 'Forge_ForestLeather',
+    'Item_Part_Quiver3B': 'Forge_QuiverTube',
+    'Item_Part_Quiver3C': 'Forge_SageFeather',
+    'Item_Part_Bullet2A': 'Forge_WovenSack',
+    'Item_Part_Bullet2B': 'Forge_SinewCord',
+    'Item_Part_Bullet2C': 'Forge_LeatherStrap',
+    'Item_Part_Bullet3A': 'Forge_GoldScalePlate',
+    'Item_Part_Bullet3B': 'Forge_ElvenSilk',
+    'Item_Part_Bullet3C': 'Forge_BalanceGem',
+    'Item_Part_Stick2A': 'Forge_SlingshotYoke',
+    'Item_Part_Stick2B': 'Forge_LeatherStrap',
+    'Item_Part_Stick2C': 'Forge_BrassBuckle',
+    'Item_Part_Stick3A': 'Forge_IronwoodHaft',
+    'Item_Part_Stick3B': 'Forge_SinewCord',
+    'Item_Part_Stick3C': 'Forge_HidePouch',
+    'Item_Part_Nut2A': 'Forge_WovenSack',
+    'Item_Part_Nut2B': 'Forge_BrassBuckle',
+    'Item_Part_Nut2C': 'Forge_SinewCord',
+    'Item_Part_Nut3A': 'Forge_WovenSack',
+    'Item_Part_Nut3B': 'Forge_ObsidianClasp',
+    'Item_Part_Nut3C': 'Forge_ElvenSilk',
+    # Zora Scales
+    'Item_Part_SilverScA': 'Forge_SilverScalePlate',
+    'Item_Part_SilverScB': 'Forge_FinBacking',
+    'Item_Part_SilverScC': 'Forge_ZoraPearl',
+    'Item_Part_GoldScA': 'Forge_GoldScalePlate',
+    'Item_Part_GoldScB': 'Forge_ZoraPearl',
+    'Item_Part_GoldScC': 'Forge_FairyCore_Water',
+    # Core progression gear
+    'Item_Part_Sling1A': 'Forge_SlingshotYoke',
+    'Item_Part_Sling1B': 'Forge_SinewCord',
+    'Item_Part_Sling1C': 'Forge_WovenSack',
+    'Item_Part_BoomA': 'Forge_CrescentWing',
+    'Item_Part_BoomB': 'Forge_BalanceGem',
+    'Item_Part_BoomC': 'Forge_BrassBuckle',
+    'Item_Part_BombBag1A': 'Forge_HidePouch',
+    'Item_Part_BombBag1B': 'Forge_BlastPowder',
+    'Item_Part_BombBag1C': 'Forge_SinewCord',
+    'Item_Part_Bow1A': 'Forge_BowStave',
+    'Item_Part_Bow1B': 'Forge_SinewCord',
+    'Item_Part_Bow1C': 'Forge_BowSight',
+    'Item_Part_Hook1A': 'Forge_GrappleClaw',
+    'Item_Part_Hook1B': 'Forge_ChainCoil',
+    'Item_Part_Hook1C': 'Forge_RecoilSpring',
+    'Item_Part_LensA': 'Forge_CrystalLens',
+    'Item_Part_LensB': 'Forge_SpellSeal_Ruby',
+    'Item_Part_LensC': 'Forge_IronwoodHaft',
+    'Item_Part_Hook2A': 'Forge_GrappleClaw',
+    'Item_Part_Hook2B': 'Forge_ChainCoil',
+    'Item_Part_Hook2C': 'Forge_RecoilSpring',
+    'Item_Part_HammerA': 'Forge_MeteoriteHead',
+    'Item_Part_HammerB': 'Forge_IronwoodHaft',
+    'Item_Part_HammerC': 'Forge_DamascusWedge',
+    'Item_Part_MirrorA': 'Forge_MirrorGlass',
+    'Item_Part_MirrorB': 'Forge_RubyClasp',
+    'Item_Part_MirrorC': 'Forge_LeatherStrap',
+    'Item_Part_IronBtA': 'Forge_IronBootsPlate',
+    'Item_Part_IronBtB': 'Forge_LeadSole',
+    'Item_Part_IronBtC': 'Forge_BrassBuckle',
+    'Item_Part_HoverBtA': 'Forge_HoverInsole',
+    'Item_Part_HoverBtB': 'Forge_WingedAnklet',
+    'Item_Part_HoverBtC': 'Forge_HoverHeel',
+    'Item_Part_BunnyA': 'Forge_BunnyEars',
+    'Item_Part_BunnyB': 'Forge_ObsidianClasp',
+    'Item_Part_BunnyC': 'Forge_ElvenSilk',
+    # Fairy spells
+    'Item_Part_DinFireA': 'Forge_FairyCore_Fire',
+    'Item_Part_DinFireB': 'Forge_SpellSeal_Ruby',
+    'Item_Part_DinFireC': 'Forge_FireOilVial',
+    'Item_Part_FaroreA': 'Forge_FairyCore_Wind',
+    'Item_Part_FaroreB': 'Forge_SpellSeal_Emerald',
+    'Item_Part_FaroreC': 'Forge_SageFeather',
+    'Item_Part_NayruA': 'Forge_FairyCore_Water',
+    'Item_Part_NayruB': 'Forge_SpellSeal_Sapphire',
+    'Item_Part_NayruC': 'Forge_CrystalLens',
+    # Bow elemental socket gemstones
+    'Item_Part_BowGemF': 'Forge_BowGem_Fire',
+    'Item_Part_BowGemI': 'Forge_BowGem_Ice',
+    'Item_Part_BowGemL': 'Forge_BowGem_Light',
+}
+
+
+def forging_recipe_icons(recipe_id: str) -> tuple[str, ...]:
+    """Return ordered icon token candidates ``(romfs_icon, bundled_fallback, ...)`` for ``recipe_id``."""
+    return RECIPE_ICONS.get(str(recipe_id), ('Forge_Medigoron',))
+
+
+def forging_component_icon(actor_or_name: str) -> str:
+    """Return bundled custom icon token ``Forge_*`` for a component actor or display name."""
+    key = str(actor_or_name or '').strip()
+    if key in COMPONENT_ICONS:
+        return COMPONENT_ICONS[key]
+    comp = forging.component_by_name(key)
+    if comp is not None and comp.actor in COMPONENT_ICONS:
+        return COMPONENT_ICONS[comp.actor]
+    return 'Forge_DamascusWedge'
+
+
 def all_icon_names():
-    return sorted({name for names in ICONS.values() for name in names} | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
+    return sorted(
+        {name for names in ICONS.values() for name in names}
+        | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'}
+        | set(FORGING_ROMFS_ICONS)
+    )
 
 
 def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
@@ -194,57 +358,126 @@ class _Win32:
         from ctypes import wintypes
         self.wt = wintypes
         self.user32, self.kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
-        u = self.user32
-        u.GetWindowLongPtrW.restype = ctypes.c_ssize_t
-        u.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-        u.SetWindowLongPtrW.restype = ctypes.c_ssize_t
-        u.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
-        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                   ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-        u.GetForegroundWindow.restype = wintypes.HWND
+        u, k = self.user32, self.kernel32
         self.enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        get_long = getattr(u, 'GetWindowLongPtrW', None) or u.GetWindowLongW
+        set_long = getattr(u, 'SetWindowLongPtrW', None) or u.SetWindowLongW
+        get_long.restype = ctypes.c_ssize_t
+        get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+        set_long.restype = ctypes.c_ssize_t
+        set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        self._get_window_long = get_long
+        self._set_window_long = set_long
+
+        u.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, wintypes.UINT]
+        u.SetWindowPos.restype = wintypes.BOOL
+        u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        u.ShowWindow.restype = wintypes.BOOL
+        u.GetForegroundWindow.argtypes = []
+        u.GetForegroundWindow.restype = wintypes.HWND
+        u.IsWindow.argtypes = [wintypes.HWND]
+        u.IsWindow.restype = wintypes.BOOL
+        u.IsWindowVisible.argtypes = [wintypes.HWND]
+        u.IsWindowVisible.restype = wintypes.BOOL
+        u.IsIconic.argtypes = [wintypes.HWND]
+        u.IsIconic.restype = wintypes.BOOL
+        u.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        u.GetWindowThreadProcessId.restype = wintypes.DWORD
+        u.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetClientRect.restype = wintypes.BOOL
+        u.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        u.GetWindowRect.restype = wintypes.BOOL
+        u.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        u.ClientToScreen.restype = wintypes.BOOL
+        u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        u.GetWindowTextW.restype = wintypes.c_int if hasattr(wintypes, 'c_int') else ctypes.c_int
+        u.EnumWindows.argtypes = [self.enum_proc, wintypes.LPARAM]
+        u.EnumWindows.restype = wintypes.BOOL
+        u.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        u.MonitorFromWindow.restype = wintypes.HMONITOR
+        u.MonitorFromPoint.argtypes = [wintypes.POINT, wintypes.DWORD]
+        u.MonitorFromPoint.restype = wintypes.HMONITOR
+        u.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
+        u.GetMonitorInfoW.restype = wintypes.BOOL
+
+        k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k.OpenProcess.restype = wintypes.HANDLE
+        k.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        k.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        k.CloseHandle.restype = wintypes.BOOL
+
+    def _hwnd(self, hwnd):
+        return hwnd if isinstance(hwnd, ctypes.c_void_p) else self.wt.HWND(hwnd)
 
     def pid(self, hwnd):
         pid = self.wt.DWORD()
-        self.user32.GetWindowThreadProcessId(self.wt.HWND(hwnd), ctypes.byref(pid))
+        self.user32.GetWindowThreadProcessId(self._hwnd(hwnd), ctypes.byref(pid))
         return pid.value
 
     def exe(self, pid):
-        handle = self.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        handle = self.kernel32.OpenProcess(0x1000, False, self.wt.DWORD(int(pid)))  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return ''
+        h = handle if isinstance(handle, ctypes.c_void_p) else self.wt.HANDLE(handle)
         try:
             size = self.wt.DWORD(520)
             buffer = ctypes.create_unicode_buffer(size.value)
-            if self.kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            if self.kernel32.QueryFullProcessImageNameW(h, 0, buffer, ctypes.byref(size)):
                 return buffer.value
             return ''
         finally:
-            self.kernel32.CloseHandle(handle)
+            self.kernel32.CloseHandle(h)
 
     def client_rect(self, hwnd):
         rect, origin = self.wt.RECT(), self.wt.POINT(0, 0)
-        h = self.wt.HWND(hwnd)
+        h = self._hwnd(hwnd)
         if not self.user32.GetClientRect(h, ctypes.byref(rect)) or not self.user32.ClientToScreen(h, ctypes.byref(origin)):
             return None
         return origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top
 
+    def _title(self, hwnd):
+        try:
+            buf = ctypes.create_unicode_buffer(256)
+            length = self.user32.GetWindowTextW(self._hwnd(hwnd), buf, 256)
+            return buf.value[:length] if length > 0 else ''
+        except Exception:
+            return ''
+
     def find_game(self):
-        """The largest visible top-level window of a PC port process (Hookshot, Longshot...)."""
-        found, names = [], {}
+        """The largest visible top-level window of a PC port process (both legacy single-exe
+        ``bin/longshot.exe`` and split ``Longshot.exe`` supervisor + ``builds/<id>/longshot-game.exe``)."""
+        found, proc_info = [], {}
 
         def visit(hwnd, _):
             if self.user32.IsWindowVisible(hwnd):
                 pid = self.pid(hwnd)
-                if pid not in names:
-                    names[pid] = is_port_process(self.exe(pid))
-                if names[pid]:
+                if pid not in proc_info:
+                    image = self.exe(pid)
+                    exe_name = Path(image).name.lower() if image else ''
+                    tier = 2 if exe_name == 'longshot-game.exe' else (1 if is_port_process(image) else 0)
+                    proc_info[pid] = tier
+                tier = proc_info[pid]
+                if tier:
+                    title_low = self._title(hwnd).lower()
+                    if any(
+                        skip in title_low
+                        for skip in ('loading pipelines', 'preparing shaders', 'longshot builder', 'fullscreen tracker')
+                    ):
+                        return True
                     rect = self.client_rect(hwnd)
                     if rect and rect[2] > 0 and rect[3] > 0:
-                        found.append((rect[2] * rect[3], hwnd, pid))
+                        found.append((tier, rect[2] * rect[3], hwnd, pid))
             return True
         self.user32.EnumWindows(self.enum_proc(visit), 0)
-        return max(found)[1:] if found else (None, None)
+        return max(found)[2:] if found else (None, None)
 
 
 def decoder_pythons():
@@ -408,15 +641,15 @@ class GameHud:
         self.top.update_idletasks()
         self.hwnd = int(self.top.wm_frame(), 16)
         self._apply_style()
-        self.win.user32.ShowWindow(self.hwnd, SW_HIDE)
+        self.win.user32.ShowWindow(self.win.wt.HWND(self.hwnd), SW_HIDE)
         self.root.after(self.TICK_MS, self._tick)
 
     def _apply_style(self):
-        u = self.win.user32
-        style = u.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        h = self.win.wt.HWND(self.hwnd)
+        style = self.win._get_window_long(h, GWL_EXSTYLE)
         wanted = (style | HUD_STYLE) & ~WS_EX_TRANSPARENT
         if style != wanted:
-            u.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, wanted)
+            self.win._set_window_long(h, GWL_EXSTYLE, wanted)
 
     # ------------------------------------------------------------ position
     def _load_offset(self):
@@ -477,7 +710,7 @@ class GameHud:
         if self.preview:
             return 0, 0, 1280, 720
         u = self.win.user32
-        if self.game and not u.IsWindow(self.game):
+        if self.game and not u.IsWindow(self.win.wt.HWND(self.game)):
             self.game = None
         if not self.game:
             self.rescan -= 1
@@ -489,7 +722,7 @@ class GameHud:
             if not self.game:
                 self.status = 'Overlay: game not found (Hookshot / Longshot)'
                 return None
-        if u.IsIconic(self.game):
+        if u.IsIconic(self.win.wt.HWND(self.game)):
             self.status = 'Overlay: game minimised'
             return None
         foreground = u.GetForegroundWindow()
@@ -517,11 +750,11 @@ class GameHud:
                 self._apply_style()
                 u = self.win.user32
                 if not self.shown:
-                    u.ShowWindow(self.hwnd, SW_SHOWNOACTIVATE)
+                    u.ShowWindow(self.win.wt.HWND(self.hwnd), SW_SHOWNOACTIVATE)
                     self.shown = True
-                u.SetWindowPos(self.hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                u.SetWindowPos(self.win.wt.HWND(self.hwnd), self.win.wt.HWND(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
             elif self.shown:
-                self.win.user32.ShowWindow(self.hwnd, SW_HIDE)
+                self.win.user32.ShowWindow(self.win.wt.HWND(self.hwnd), SW_HIDE)
                 self.shown = False
         except tk.TclError:
             return
@@ -539,7 +772,7 @@ class GameHud:
         cell, gap, pad, line = s(22), s(2), s(2), s(13)
         cols = max([len(row) for row in m['cells']] + [len(m.get('keys') or ())])
         width = 2 * pad + cols * cell + (cols - 1) * gap
-        text_lines = 1 + bool(m['souls'])   # only the soul and check counts are written
+        text_lines = 1 + bool(m['souls']) + bool((m.get('forging') or {}).get('enabled'))   # soul, forge, and check counts
         rows = len(m['cells']) + bool(m.get('keys'))
         height = 2 * pad + rows * (cell + gap) + s(4) + text_lines * line
         abbr_font = ('Segoe UI', -s(9), 'bold')
@@ -611,6 +844,9 @@ class GameHud:
             y += line
         if m['souls']:
             count('Souls', *m['souls'])
+        fg_info = m.get('forging') or {}
+        if fg_info.get('enabled'):
+            count('Forge', fg_info.get('crafted_count', 0), fg_info.get('total_recipes', 0) or len(forging.RECIPES))
         count('Checks', m['done'], m['total'])
         self._size = (width, height)
         return self._size
@@ -711,7 +947,7 @@ def check_matches_overlay_area(chk, area_name: str | None) -> bool:
     return _check_matches_overlay_area(chk, _canonical_overlay_area(area_name))
 
 
-def required_other_age(chk, st, current_age: str | None) -> str | None:
+def required_other_age(chk, st, current_age: str | None, meta_row=None) -> str | None:
     """Return 'adult' or 'child' when an uncompleted available/partial check requires swapping age, else None."""
     age = str(current_age or "").strip().casefold()
     if age not in ("child", "adult"):
@@ -730,10 +966,280 @@ def required_other_age(chk, st, current_age: str | None) -> str | None:
         if age in avail_ages:
             return None
         return other
+    from oot_rando.tracker.auto_tracker import infer_banc_age_only
+    banc_only = infer_banc_age_only(chk, meta_row)
+    if banc_only and banc_only != age:
+        return banc_only
     return None
 
 
-def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None):
+def compute_area_check_counts(checks, states, area_name: str | None, current_age: str | None = None) -> tuple[int, int, int, int]:
+    """Return ``(available_now, available_overall, done, total)`` capping grouped 'partial' checks."""
+    clean_area = str(area_name or "").strip()
+    age_clean = str(current_age or "").strip().casefold()
+    if age_clean not in ("child", "adult"):
+        age_clean = ""
+    if not clean_area or not checks:
+        return 0, 0, 0, 0
+    low_area = clean_area.casefold()
+    a_avail, a_now, a_done, a_total = 0, 0, 0, 0
+    grp_caps: dict[str, int] = {}
+    grp_avail: dict[str, int] = {}
+    grp_now: dict[str, int] = {}
+    for chk in checks:
+        if isinstance(chk, dict) and chk.get("randomized") is False:
+            continue
+        if not _check_matches_overlay_area(chk, low_area):
+            continue
+        a_total += 1
+        st = (states or {}).get(chk.get("id")) or {}
+        if st.get("completed"):
+            a_done += 1
+            continue
+        acc = st.get("access")
+        if acc == "available":
+            a_avail += 1
+            if not age_clean or required_other_age(chk, st, age_clean) is None:
+                a_now += 1
+        elif acc == "partial":
+            gkey = st.get("group_key")
+            gcap = st.get("group_cap")
+            is_now = not age_clean or required_other_age(chk, st, age_clean) is None
+            if gkey and isinstance(gcap, int):
+                grp_caps[str(gkey)] = gcap
+                grp_avail[str(gkey)] = grp_avail.get(str(gkey), 0) + 1
+                if is_now:
+                    grp_now[str(gkey)] = grp_now.get(str(gkey), 0) + 1
+            else:
+                a_avail += 1
+                if is_now:
+                    a_now += 1
+    for gkey, cap in grp_caps.items():
+        a_avail += min(grp_avail.get(gkey, 0), cap)
+        a_now += min(grp_now.get(gkey, 0), cap)
+    return a_now, a_avail, a_done, a_total
+
+
+_SMITHY_LABELS = {
+    'medigoron': 'Medigoron',
+    'biggoron': 'Biggoron',
+}
+
+_WALLET_LABELS = {
+    0: 'Child Wallet (200)',
+    1: 'Adult Wallet (500)',
+    2: "Giant's Wallet (1000)",
+}
+
+_FORGING_BONUS_BADGES = {
+    'golden_scale': ('Golden Scale Swim Speed',),
+    'adult_bunny_hood': ('Adult Bunny Hood (+18% Land Speed)',),
+}
+
+
+def forging_overlay_summary(counts, tracked, options=None):
+    """Build live smithy forging progress for the HUD, Tracker Window, and ImpShot overlay.
+
+    Parameters
+    ----------
+    counts : dict | None
+        Inventory / save / flag counts mapping item names, actor names, and
+        ``RandoCraft.<recipe.id>`` keys to integer quantities.
+    tracked : iterable | None
+        Set or sequence of tracked item / flag names in the current seed.
+    options : dict | None
+        Optional randomizer seed options dict (reads ``multi_piece_forging``,
+        ``forging_cost_tier``, ``forging_membership_card``, and category flags).
+    """
+    counts = counts or {}
+    tracked_set = set(tracked or ())
+    opts = options if isinstance(options, dict) else {}
+
+    cost_tier = str(opts.get('forging_cost_tier') or 'normal').strip().lower()
+    if cost_tier not in forging.COST_TIERS:
+        cost_tier = 'normal'
+    membership_required = bool(opts.get('forging_membership_card', True))
+
+    held_components = []
+    tracked_components = 0
+    for comp in forging.COMPONENTS:
+        if comp.name in tracked_set or comp.actor in tracked_set:
+            tracked_components += 1
+        qty = int(counts.get(comp.name, 0) or counts.get(comp.actor, 0) or 0)
+        if qty > 0:
+            held_components.append((comp.name, qty))
+
+    tracked_recipes = [r for r in forging.RECIPES if f'RandoCraft.{r.id}' in tracked_set]
+    if opts.get('multi_piece_forging'):
+        target_recipes = list(forging.active_recipes(opts))
+    elif tracked_recipes:
+        target_recipes = tracked_recipes
+    else:
+        target_recipes = list(forging.RECIPES)
+
+    membership_card = bool(counts.get('Claim Check') or counts.get('Biggoron Membership Card'))
+    wallet_level = max(0, int(counts.get('Progressive Wallet', 0) or 0))
+    raw_rupees = counts.get('Rupees', counts.get('Rupee'))
+    has_rupees = isinstance(raw_rupees, (int, float)) and not isinstance(raw_rupees, bool)
+    rupees = max(0, int(raw_rupees or 0)) if has_rupees else 0
+    enabled = bool(opts.get('multi_piece_forging') or tracked_components or tracked_recipes or held_components or any(
+        counts.get(f'RandoCraft.{r.id}') for r in forging.RECIPES
+    ))
+
+    recipe_rows = []
+    medigoron_recipes = []
+    biggoron_recipes = []
+    ready_to_forge = []
+    in_progress_med = []
+    in_progress_big = []
+    in_progress_recipes = []
+    forged_recipes = []
+    crafted_recipes = []
+    ready_recipes = []
+
+    for recipe in target_recipes:
+        forged = bool(counts.get(f'RandoCraft.{recipe.id}'))
+        comp_rows = []
+        owned_count = 0
+        for part in recipe.parts:
+            owned = bool(int(counts.get(part.name, 0) or counts.get(part.actor, 0) or 0) > 0)
+            if owned:
+                owned_count += 1
+            comp_rows.append({
+                'name': part.name,
+                'actor': part.actor,
+                'owned': owned,
+                'icon': forging_component_icon(part.actor),
+            })
+        total_count = len(comp_rows)
+        all_parts = (total_count > 0 and owned_count >= total_count)
+        cost = forging.recipe_cost(recipe, cost_tier)
+        w_tier = forging.wallet_tier(cost)
+        w_label = _WALLET_LABELS.get(w_tier, f'Wallet {w_tier}')
+        wallet_ready = wallet_level >= w_tier
+        rupees_ready = (not has_rupees) or (rupees >= cost)
+        need_membership = (recipe.smithy == 'biggoron' and membership_required)
+        membership_ready = (not need_membership) or membership_card
+
+        prereq_label = None
+        prereq_met = True
+        if recipe.prereq is not None:
+            p_item, p_count = recipe.prereq
+            prereq_label = f'{p_item} x{p_count}' if p_count > 1 else str(p_item)
+            prereq_met = int(counts.get(p_item, 0) or 0) >= int(p_count)
+
+        waiting_reasons = []
+        if not wallet_ready:
+            waiting_reasons.append(w_label)
+        if not rupees_ready:
+            waiting_reasons.append(f'Need {cost}r (have {rupees}r)')
+        if not membership_ready:
+            waiting_reasons.append('Membership Card')
+        if not prereq_met and prereq_label:
+            waiting_reasons.append(prereq_label)
+
+        ready_now = (not forged) and all_parts and not waiting_reasons
+        if forged:
+            status = 'forged'
+            status_note = 'Forged'
+        elif all_parts:
+            status = 'ready'
+            status_note = 'Ready to forge!' if ready_now else ('Needs ' + ', '.join(waiting_reasons))
+        elif owned_count > 0:
+            status = 'in_progress'
+            status_note = f'{owned_count}/{total_count} parts'
+        else:
+            status = 'unstarted'
+            status_note = f'0/{total_count} parts'
+
+        rec_icons = forging_recipe_icons(recipe.id)
+        row = {
+            'id': recipe.id,
+            'label': recipe.label,
+            'ap_item': recipe.ap_item,
+            'category': recipe.category,
+            'smithy': recipe.smithy,
+            'smithy_label': _SMITHY_LABELS.get(recipe.smithy, recipe.smithy.title()),
+            'smithy_icon': SMITHY_ICONS.get(recipe.smithy, 'Forge_Medigoron'),
+            'icon': rec_icons[0] if rec_icons else '',
+            'icon_candidates': rec_icons,
+            'cost': cost,
+            'wallet_tier': w_tier,
+            'wallet_label': w_label,
+            'wallet_ready': wallet_ready,
+            'membership_required': need_membership,
+            'membership_ready': membership_ready,
+            'prereq_label': prereq_label,
+            'prereq_met': prereq_met,
+            'owned_count': owned_count,
+            'total_count': total_count,
+            'components': comp_rows,
+            'all_parts': all_parts,
+            'forged': forged,
+            'ready_now': ready_now,
+            'waiting_reasons': waiting_reasons,
+            'status': status,
+            'status_note': status_note,
+            'bonus_badges': _FORGING_BONUS_BADGES.get(recipe.id, ()),
+        }
+        recipe_rows.append(row)
+        if recipe.smithy == 'medigoron':
+            medigoron_recipes.append(row)
+        else:
+            biggoron_recipes.append(row)
+
+        if forged:
+            crafted_recipes.append(recipe.id)
+            forged_recipes.append(row)
+        elif all_parts:
+            ready_recipes.append(recipe.label)
+            ready_to_forge.append(row)
+        elif owned_count > 0:
+            in_progress_recipes.append(row)
+            if recipe.smithy == 'medigoron':
+                in_progress_med.append(row)
+            else:
+                in_progress_big.append(row)
+
+    ready_to_forge.sort(key=lambda r: (0 if r['ready_now'] else 1, 0 if r['smithy'] == 'medigoron' else 1, r['label']))
+    in_progress_recipes.sort(key=lambda r: (-(r['owned_count'] / max(1, r['total_count'])), r['smithy'], r['label']))
+    ready_now_count = sum(1 for r in ready_to_forge if r['ready_now'])
+    waiting_ready_count = len(ready_to_forge) - ready_now_count
+
+    return {
+        'enabled': enabled,
+        'held_components': held_components,
+        'held_count': len(held_components),
+        'total_components': sum(len(r.parts) for r in target_recipes) if enabled else 0,
+        'tracked_components': tracked_components,
+        'crafted_recipes': crafted_recipes,
+        'crafted_count': len(crafted_recipes),
+        'total_recipes': len(target_recipes) if enabled else 0,
+        'ready_recipes': ready_recipes,
+        'ready_to_forge': ready_to_forge,
+        'ready_now_count': ready_now_count,
+        'waiting_ready_count': waiting_ready_count,
+        'in_progress': {
+            'medigoron': in_progress_med,
+            'biggoron': in_progress_big,
+        },
+        'in_progress_recipes': in_progress_recipes,
+        'forged_recipes': forged_recipes,
+        'medigoron_recipes': medigoron_recipes,
+        'biggoron_recipes': biggoron_recipes,
+        'membership_card': membership_card,
+        'membership_required': membership_required,
+        'membership_icon_candidates': MEMBERSHIP_CARD_ICONS,
+        'smithy_icons': dict(SMITHY_ICONS),
+        'wallet_tier': wallet_level,
+        'wallet_label': _WALLET_LABELS.get(min(2, wallet_level), f'Wallet {wallet_level}'),
+        'rupees': rupees,
+        'cost_tier': cost_tier,
+        'recipes': recipe_rows,
+    }
+
+
+def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None, options=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
         norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
@@ -771,47 +1277,14 @@ def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_
         model["max_magic"] = max_mp
         model["magic_level"] = magic_lvl
         model["double_defense"] = bool((counts or {}).get("Double Defense", 0))
+        fg_summary = forging_overlay_summary(counts, tracked, options=options)
+        if fg_summary["enabled"]:
+            model["forging"] = fg_summary
         area_name = str(current_area or "").strip()
         age_clean = str(current_age or "").strip().casefold()
         if age_clean not in ("child", "adult"):
             age_clean = ""
-        a_avail, a_now, a_done, a_total = 0, 0, 0, 0
-        if area_name and checks:
-            low_area = area_name.casefold()
-            grp_caps: dict[str, int] = {}
-            grp_avail: dict[str, int] = {}
-            grp_now: dict[str, int] = {}
-            for chk in checks:
-                if isinstance(chk, dict) and chk.get("randomized") is False:
-                    continue
-                if not _check_matches_overlay_area(chk, low_area):
-                    continue
-                a_total += 1
-                st = (states or {}).get(chk.get("id")) or {}
-                if st.get("completed"):
-                    a_done += 1
-                    continue
-                acc = st.get("access")
-                if acc == "available":
-                    a_avail += 1
-                    if not age_clean or required_other_age(chk, st, age_clean) is None:
-                        a_now += 1
-                elif acc == "partial":
-                    gkey = st.get("group_key")
-                    gcap = st.get("group_cap")
-                    is_now = not age_clean or required_other_age(chk, st, age_clean) is None
-                    if gkey and isinstance(gcap, int):
-                        grp_caps[str(gkey)] = gcap
-                        grp_avail[str(gkey)] = grp_avail.get(str(gkey), 0) + 1
-                        if is_now:
-                            grp_now[str(gkey)] = grp_now.get(str(gkey), 0) + 1
-                    else:
-                        a_avail += 1
-                        if is_now:
-                            a_now += 1
-            for gkey, cap in grp_caps.items():
-                a_avail += min(grp_avail.get(gkey, 0), cap)
-                a_now += min(grp_now.get(gkey, 0), cap)
+        a_now, a_avail, a_done, a_total = compute_area_check_counts(checks, states, area_name, age_clean)
         ac_payload = {
             "area": area_name,
             "available": a_avail,

@@ -313,7 +313,7 @@ def _without_remake_fixes(enabled):
 def matched_entries(data, logic, groups, extra, options):
     """Chest groups and positioned sources matched to AP locations (exact or group)."""
     import copy
-    matches, _ = match_locations(groups, data, logic, options.get('chest_matching', 'strict'))
+    matches, _ = match_locations(groups, data, logic)
     for entry in matches.values():
         entry.setdefault('source', 'chest')
     used = {l for e in matches.values() if e['kind'] in ('exact', 'group') for l in e['ap']}

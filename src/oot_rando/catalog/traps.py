@@ -71,6 +71,23 @@ ALL_TRAPPED = {**TRAPPED, **EXTRA_TRAPPED}
 # Option ``fake_item_traps`` -> copies of each major item; the extras come with ``plentiful``.
 LEVELS = {'none': 0, 'some': 1, 'plentiful': 2}
 COPY_MARK = ' #'
+EXTRA_PREFIX = ' (Extra #'
+EXTRA_SUFFIX = ')'
+EXTRA_ACTOR_PREFIX = 'Item_Trap_X'
+MAX_EXTRA_COPIES = 99
+# Compact <=11-char codes for extra copies (Item_Trap_X99_<code> <= 25 chars).
+EXTRA_SHORT_CODES = {
+    'MirrorShield': 'MirrorShld',
+    'KokiriEmerald': 'KokiriEmrld',
+    'ZoraSapphire': 'ZoraSapph',
+    'ForestMedallion': 'ForestMed',
+    'FireMedallion': 'FireMed',
+    'WaterMedallion': 'WaterMed',
+    'ShadowMedallion': 'ShadowMed',
+    'SpiritMedallion': 'SpiritMed',
+    'LightMedallion': 'LightMed',
+}
+SHORT_TO_CODE = {short: code for code, short in EXTRA_SHORT_CODES.items()}
 
 
 def trap_item(item, copy=1):
@@ -80,13 +97,30 @@ def trap_item(item, copy=1):
     return PREFIX + item + ('' if copy == 1 else f'{COPY_MARK}{copy}')
 
 
+def extra_trap_item(item, index=1):
+    """Planner name of synthetic filler Ice Trap copy ``index`` (1..99) imitating ``item``."""
+    if item not in ALL_TRAPPED or type(index) is not int or not (1 <= index <= MAX_EXTRA_COPIES):
+        raise ValueError(f'No extra trap for: {item} (index {index})')
+    return f'{PREFIX}{item}{EXTRA_PREFIX}{index}{EXTRA_SUFFIX}'
+
+
 def is_trap_item(item):
     return isinstance(item, str) and item.startswith(PREFIX)
 
 
 def _split(trap):
-    """(imitated item, copy number) of a planner trap name."""
+    """(imitated item, copy_or_extra) of a planner trap name.
+
+    Standard copies return ``(item, 1 | 2)``; extra filler traps return
+    ``(item, ('extra', index))``.
+    """
     name = trap[len(PREFIX):] if is_trap_item(trap) else None
+    if name and EXTRA_PREFIX in name and name.endswith(EXTRA_SUFFIX):
+        base, _, idx_str = name[:-len(EXTRA_SUFFIX)].rpartition(EXTRA_PREFIX)
+        if idx_str.isdigit():
+            idx = int(idx_str)
+            if base in ALL_TRAPPED and 1 <= idx <= MAX_EXTRA_COPIES and trap == extra_trap_item(base, idx):
+                return base, ('extra', idx)
     copy = 1
     if name and name[-3:-1] == COPY_MARK and name[-1].isdigit():
         name, copy = name[:-3], int(name[-1])
@@ -102,22 +136,63 @@ def trapped_item(trap):
 
 def trap_actor(trap):
     item, copy = _split(trap)
-    return ACTOR_PREFIX + ALL_TRAPPED[item][0] + ('' if copy == 1 else str(copy))
+    code = ALL_TRAPPED[item][0]
+    if isinstance(copy, tuple) and copy[0] == 'extra':
+        short = EXTRA_SHORT_CODES.get(code, code)
+        return f'{EXTRA_ACTOR_PREFIX}{copy[1]}_{short}'
+    return ACTOR_PREFIX + code + ('' if copy == 1 else str(copy))
 
 
 CODE_TRAP = {trap_actor(trap)[len(ACTOR_PREFIX):]: trap
              for trap in [trap_item(i) for i in ALL_TRAPPED] + [trap_item(i, 2) for i in TRAPPED]}
+ACTOR_CODE_ITEM = {code: item for item, (code, _) in ALL_TRAPPED.items()}
+
+
+def _extra_actor_trap(actor):
+    if not isinstance(actor, str) or not actor.startswith(EXTRA_ACTOR_PREFIX):
+        return None
+    rest = actor[len(EXTRA_ACTOR_PREFIX):]
+    idx_str, sep, raw_code = rest.partition('_')
+    code = SHORT_TO_CODE.get(raw_code, raw_code)
+    if not sep or not idx_str.isdigit() or code not in ACTOR_CODE_ITEM:
+        return None
+    idx = int(idx_str)
+    if not (1 <= idx <= MAX_EXTRA_COPIES) or idx_str != str(idx):
+        return None
+    return extra_trap_item(ACTOR_CODE_ITEM[code], idx)
 
 
 def is_trap_actor(actor):
-    return isinstance(actor, str) and actor.startswith(ACTOR_PREFIX) and actor[len(ACTOR_PREFIX):] in CODE_TRAP
+    if not isinstance(actor, str) or not actor.startswith(ACTOR_PREFIX):
+        return False
+    return actor[len(ACTOR_PREFIX):] in CODE_TRAP or _extra_actor_trap(actor) is not None
 
 
 def actor_trap(actor):
     """Planner name of a trap actor."""
     if not is_trap_actor(actor):
-        raise ValueError('Not a trap actor: ' + actor)
-    return CODE_TRAP[actor[len(ACTOR_PREFIX):]]
+        raise ValueError('Not a trap actor: ' + str(actor))
+    stem = actor[len(ACTOR_PREFIX):]
+    if stem in CODE_TRAP:
+        return CODE_TRAP[stem]
+    return _extra_actor_trap(actor)
+
+
+def next_extra_trap(rng, used_traps: set[str], level: str = 'some') -> str:
+    """Pick a deterministic unused extra Ice Trap imitating a random item for ``level``."""
+    items = list(ALL_TRAPPED) if level == 'plentiful' else list(TRAPPED)
+    available = []
+    for item in items:
+        for idx in range(1, MAX_EXTRA_COPIES + 1):
+            cand = extra_trap_item(item, idx)
+            if cand not in used_traps:
+                available.append((item, idx, cand))
+                break
+    if not available:
+        raise ValueError('Exhausted extra Ice Trap actors.')
+    _, _, chosen = rng.choice(available)
+    used_traps.add(chosen)
+    return chosen
 
 
 def model_actor(trap):

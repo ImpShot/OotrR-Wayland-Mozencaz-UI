@@ -135,9 +135,9 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
         self.assertIn(('PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None), actions)
         toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
-        self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
+        self.assertEqual(toasts, [])
         banners = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenSimpleInfo']
-        self.assertEqual(banners, [{'Type': 27}])
+        self.assertEqual(banners, [])
         self.assertNotIn(('GetPouchContent', 'OpenGetWindow', None), subs)
         self.assertIn(('Get_StoneOfWater', 'StoneOfWater_GetRutoletter', None), subs)
         self.assertIn(('SubEvent_GetFireArrow', 'GetFireArrow', None), subs)
@@ -167,9 +167,9 @@ class ToastPickupsTests(unittest.TestCase):
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerSetOwnNameToMessage', None), actions)
         self.assertIn(('PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None), actions)
         toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
-        self.assertEqual(toasts, [{'ActorName': Argument('ActorName')}])
+        self.assertEqual(toasts, [])
         banners = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenSimpleInfo']
-        self.assertEqual(banners, [{'Type': 27}])
+        self.assertEqual(banners, [])
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerGetFirstExpansionMaxNumActor', None), actions)
         self.assertIn(('PouchContentGuestPerformer', 'EventTriggerAddOwnToPouch', None), actions)
         self.assertIn(('PouchContentGuestPerformer', 'EventGoOffstageForUser', {
@@ -284,7 +284,7 @@ class ToastPickupsTests(unittest.TestCase):
         for expected_actor in (
             'Armor_Adult_Goron', 'Item_Boomerang', 'Item_Melody_ZeldaLullaby',
             'Item_KeyRing_ForestTemple', 'Item_BossKey_FireTemple', 'Item_Map_Deku', 'Item_Compass_Well',
-            'Item_Rando_MasterSword',
+            toast_pickups.forging.RECIPES[0].parts[0].actor, 'Item_Rando_MasterSword',
             'Shop_ArrowBundle_01', 'Weapon_Range_Bow', 'Item_AP_001',
         ):
             self.assertIn(('GetPouchContent', 'DisplayGetByActorName', {'ActorName': expected_actor}), subs)

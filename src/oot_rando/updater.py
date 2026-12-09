@@ -33,12 +33,14 @@ from oot_rando import __version__
 from oot_rando.paths import FROZEN
 
 REPOSITORY = 'Mozencaz/OotrR'
-LATEST = f'https://api.github.com/repos/{REPOSITORY}/releases/latest'
-RECENT = f'https://api.github.com/repos/{REPOSITORY}/releases?per_page=30'   # newest first, pre-releases included
+UPDATE_REPOSITORY = os.environ.get('OOTR_UPDATE_REPOSITORY', '').strip() or REPOSITORY
+ALLOW_UPSTREAM_SELF_UPDATE = os.environ.get('OOTR_ALLOW_UPSTREAM_SELF_UPDATE', '').strip() == '1'
+LATEST = f'https://api.github.com/repos/{UPDATE_REPOSITORY}/releases/latest'
+RECENT = f'https://api.github.com/repos/{UPDATE_REPOSITORY}/releases?per_page=30'   # newest first, pre-releases included
 # Every download comes from this repository's releases, whatever the API answer says.
-DOWNLOADS = f'https://github.com/{REPOSITORY}/releases/download/'
+DOWNLOADS = f'https://github.com/{UPDATE_REPOSITORY}/releases/download/'
 SUMS, SIGNATURE = 'SHA256SUMS.txt', 'SHA256SUMS.txt.sig'
-PAGES = f'https://github.com/{REPOSITORY}/releases/'
+PAGES = f'https://github.com/{UPDATE_REPOSITORY}/releases/'
 USER_AGENT = 'OoT-Randomizer-updater'
 CA_FILES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt',
             '/etc/ssl/ca-bundle.pem', '/etc/ssl/cert.pem')
@@ -92,7 +94,20 @@ def public_key():
     return key if len(key) == 32 else None
 
 
-def can_self_update():
+def is_upstream_self_update_blocked(repository=None):
+    """Block standalone portable self-overwrite from stock upstream Mozencaz/OotrR unless opted in.
+
+    Replacing this ImpShot + Midna build with stock upstream binaries would strip Midna ModMerger,
+    Smithy Forging, Parties, Wayland LayerShell overlays, Logic Debugger, and Longshot 4.0.0 support.
+    """
+    eff_repo = (repository or os.environ.get('OOTR_UPDATE_REPOSITORY', '').strip() or UPDATE_REPOSITORY).strip()
+    allow = ALLOW_UPSTREAM_SELF_UPDATE or os.environ.get('OOTR_ALLOW_UPSTREAM_SELF_UPDATE', '').strip() == '1'
+    return eff_repo == REPOSITORY and not allow
+
+
+def can_self_update(repository=None):
+    if is_upstream_self_update_blocked(repository):
+        return False
     return FROZEN and asset_suffix() is not None and public_key() is not None
 
 
@@ -119,6 +134,12 @@ def _get(url, timeout, accept='application/octet-stream', limit=MAX_ARCHIVE):
             data = response.read(limit + 1)
     except OSError as error:   # URLError, timeouts, SSL errors
         raise UpdateError(f'Cannot reach GitHub: {getattr(error, "reason", error)}') from None
+    except ModuleNotFoundError as error:
+        if error.name != 'certifi':
+            raise
+        fix = ('Reinstall the portable application.' if FROZEN
+               else 'Run: python -m pip install -r requirements.txt')
+        raise UpdateError(f'The certifi package is missing. {fix}') from None
     if len(data) > limit:
         raise UpdateError('The download is unexpectedly large.')
     return data
@@ -253,10 +274,16 @@ def replace_executable(target, data):
         raise UpdateError(f'Cannot install the new version: {error}') from None
 
 
-def install(release, progress=None):
+def install(release, progress=None, *, repository=None):
     """Download, verify and install ``release``; returns the path of the new executable."""
     report = progress or (lambda message: None)
-    if not can_self_update():
+    ok_to_update = can_self_update() if repository is None else can_self_update(repository)
+    if not ok_to_update:
+        if FROZEN and is_upstream_self_update_blocked(repository):
+            raise UpdateError(
+                'Portable self-update from upstream Mozencaz/OotrR is disabled on this ImpShot + Midna build '
+                'to prevent overwriting Midna, Forging, Parties, and Longshot 4.0.0 support.'
+            )
         raise UpdateError('Only the portable application updates itself. From the sources, use git pull.')
     for url in (release.asset_url, release.sums_url, release.signature_url):
         if not url.startswith(DOWNLOADS):

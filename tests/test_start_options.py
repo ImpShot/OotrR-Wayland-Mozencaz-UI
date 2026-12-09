@@ -72,7 +72,7 @@ class OptionTests(unittest.TestCase):
         from oot_rando.randomizer.full_randomizer import ap_settings
         option = rando_options.BY_NAME['spiritual_stones']
         self.assertEqual((option.label, option.tab, option.default), ('Require Spiritual Stones', 'World', 'all'))
-        self.assertEqual(option.allowed(), ('door', 'all', 'vanilla'))
+        self.assertEqual(option.allowed(), ('all', 'vanilla'))
         self.assertEqual(rando_options.defaults()['spiritual_stones'], 'all')
         for value in option.allowed():
             values = rando_options.validate({'spiritual_stones': value}, supported_only=True)
@@ -80,7 +80,7 @@ class OptionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             rando_options.validate({'spiritual_stones': 'emerald'})
         spec = next(s for s in ap_option_specs() if s['name'] == 'spiritual_stones')
-        self.assertEqual((spec['values'], spec['default']), (['door', 'all', 'vanilla'], 'all'))
+        self.assertEqual((spec['values'], spec['default']), (['all', 'vanilla'], 'all'))
         imported, ignored = rando_options.from_ap_yaml(to_ap_yaml(
             rando_options.validate({'spiritual_stones': 'vanilla'})))
         self.assertEqual((imported['spiritual_stones'], ignored), ('vanilla', []))
@@ -138,8 +138,13 @@ class GuiSourceTests(unittest.TestCase):
         for name in placed:
             if name.startswith('game:'):
                 key = name[len('game:'):]
-                self.assertIn(key, g.GAME_OPTION_COPY)
-                self.assertTrue(g.OPTION_TIPS.get(key), key)
+                if key in g.GAME_CHOICE_OPTIONS:
+                    option = g.GAME_CHOICE_OPTIONS[key]
+                    self.assertTrue(option.label, key)
+                    self.assertTrue(option.help, key)
+                else:
+                    self.assertIn(key, g.GAME_OPTION_COPY)
+                    self.assertTrue(g.OPTION_TIPS.get(key), key)
         shown_names = set()
         # Every option the page shows has its card (names of options absent from this
         # version are skipped by the layout).
@@ -375,9 +380,9 @@ class Integration(unittest.TestCase):
         opts_lock = dict(rando_options.defaults(), shuffle_chests=False, skip_child_zelda=True,
                          shuffle_great_fairies=True, open_kakariko='open')
         with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
-            full_randomizer.prepare(self.data, opts_lock, groups_copy,
-                                    enemies_copy, 'self-lock', extra=extra_copy)
-        self.assertLess(time.perf_counter() - t0, 10.0)
+            full_randomizer.plan(self.data, opts_lock, groups_copy,
+                                 enemies_copy, 'self-lock', extra=extra_copy)
+        self.assertLess(time.perf_counter() - t0, 5.0)
 
 
 class KeyRingChoiceTests(unittest.TestCase):
@@ -486,8 +491,8 @@ class RemediationRegressionTests(unittest.TestCase):
         opts_12_in_11 = dict(rando_options.defaults(), shuffle_chests=False, tokensanity='overworld',
                              shuffle_song_items='shuffled', skip_child_zelda=True, open_kakariko='open')
         with self.assertRaisesRegex(full_randomizer.FillError, 'progression items for '):
-            full_randomizer.prepare(data, opts_12_in_11, {}, [], 'cap-songs', extra=extra_songs)
-        self.assertLess(time.perf_counter() - t0, 10.0)
+            full_randomizer.plan(data, opts_12_in_11, {}, [], 'cap-songs', extra=extra_songs)
+        self.assertLess(time.perf_counter() - t0, 5.0)
 
 
 if __name__ == '__main__':

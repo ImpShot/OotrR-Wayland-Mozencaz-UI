@@ -476,7 +476,6 @@ class MultiworldPageQt(QWidget):
 
     def _generate_from_patch(self) -> None:
         from oot_rando.archipelago import bridge
-        from oot_rando.randomizer.randomizer_core import settings_from_patch
         if not self.state.nup or not Path(self.state.nup).is_file():
             QMessageBox.warning(self, "Game file missing", "Select your local .nup file in Setup first.")
             return
@@ -491,6 +490,8 @@ class MultiworldPageQt(QWidget):
         if not chosen:
             return
         try:
+            from oot_rando.randomizer.randomizer_core import settings_from_patch
+
             settings = settings_from_patch(
                 bridge.load_patch(chosen),
                 self.state.skulltulas_always_present,

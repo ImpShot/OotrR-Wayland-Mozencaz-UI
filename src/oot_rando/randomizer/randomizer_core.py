@@ -19,9 +19,7 @@ from oot_rando.formats.inspect_resources import Byml, decompress, dictionaries, 
 from oot_rando.patching.randomize_kokiri import BUILD, TITLE, MAP, RESTBL, CHESTS, POOL, check_supported_game, patch_map
 from oot_rando.patching.qol_patches import (STATIC, STATIC_SOURCE_SHA256, DYNAMIC_SOURCE_SHA256, PHYSICS, EVENT_SETTINGS,
                          patch_forest, patch_baked_wall, sha256, cutscene_files, patch_dialogues,
-                         quick_chest, CHEST_FLOW,
-                         quick_small_chest, SMALL_CHEST_FLOW,
-                         KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, open_kokiri_shop,
+                         KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop,
                          release_kokiri_shop_goods, BOMB_LIFT_PACKS, free_bomb_lift,
                          DC_BOULDER_MODULE, let_bombs_break_dc_boulder, SCRUB_FLOW, keep_one_scrub_good,
                          ACTION_GUIDE_FLOW, ocarina_guide_on_get,
@@ -76,10 +74,10 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.28'  # Remake logic audit, solver swap repairs, and story/source fixes
+GENERATOR_VERSION = '0.12.35'  # Dedicated soul, key, harp models + goal/trade/economy/cutscene updates
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 # Increment when romfs/actor/item patches change within the same __version__.
-PATCH_REVISION = 15
+PATCH_REVISION = 32
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
 # (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
@@ -111,15 +109,7 @@ def _starting_entries(full):
 
 
 def starting_heart_values(full):
-    """Saved PlayerStatus.MaxLife / Life start values for starting Heart Containers & 4-piece sets.
-
-    ``PouchData.Obj_Heart_Container`` does not exist in GameDataList, and
-    ``EventTriggerAddOrRemovePouchContent`` during OpeningEvent does not run
-    ``Dm_SY_Get::CheckHeart`` (``EventTriggerRecoverByCureItem``). Full starting
-    hearts are therefore written directly to ``PlayerStatus.MaxLife`` and
-    ``PlayerStatus.Life`` (quarter-hearts, 12..80), while only ``pieces % 4``
-    ``Obj_Heart_Piece`` actors are pushed to the pouch.
-    """
+    """Saved PlayerStatus.MaxLife / Life start values for starting Heart Containers & 4-piece sets."""
     containers = 0
     pieces = 0
     for entry in _starting_entries(full):
@@ -140,12 +130,10 @@ def starting_pouch_items(full):
     """Actors given silently at the end of the opening: bag, quiver, starting items.
 
     Starting items come from the Archipelago patch, else from the starting
-    inventory option (solo seed, ``full['starting']``). Heart Containers and full
-    4-piece Heart Piece sets are applied via ``starting_heart_values``; only the
-    0..3 remainder ``Obj_Heart_Piece`` actors are added to the pouch.
+    inventory option (solo seed, ``full['starting']``).
     """
     full = full or {}
-    starting = _starting_entries(full)
+    starting = (full.get('archipelago') or {}).get('starting') if full.get('archipelago') else full.get('starting')
     options = full.get('options')
     # With the Master Sword shuffled, it is a find like any other: not given at start.
     held = (adult_start.START_ACTORS
@@ -156,7 +144,7 @@ def starting_pouch_items(full):
         'Obj_Armor_Goron': 'Armor_Adult_Goron',
         'Obj_Armor_Zora': 'Armor_Adult_Zora',
     }
-    for s in starting:
+    for s in starting or []:
         actor = s['actor']
         item = s.get('item', '')
         if actor in HEART_CONTAINER_ACTORS or item == 'Heart Container':
@@ -189,7 +177,7 @@ CHECKS = [{'id': str(ident), 'region': 'Kokiri Forest',
 PRUDENT_POOL = [name for name in POOL if name.startswith('TBox_Rupee_')]
 SKIP_OPTIONS = ('skip_locked_cutscenes', 'skip_auto_dialogues', 'skip_chest_cutscenes')
 # Omitted from ``to_dict`` while False (earlier seeds keep their identity).
-OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present',)
+OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present', 'auto_skip_cutscenes')
 # Removed options (≤ 0.7): their patches are part of the broader skips.
 LEGACY_SKIPS = {'skip_intro': 'skip_locked_cutscenes'}
 # Removed without replacement: NPC dialogue skips crashed in game (turbo A instead).
@@ -204,16 +192,20 @@ class Settings:
     excluded_checks: list[str] = field(default_factory=list)
     avoid_vanilla: bool = True
     open_forest: bool = True
+    economy_preset: str = 'vanilla'
     # Omitted from ``to_dict`` while False. ``skip_locked_cutscenes`` covers the intro
     # and every other locked cutscene (area presentations never play: always on).
     skip_locked_cutscenes: bool = False
     skip_auto_dialogues: bool = False
     # Big chests: lid animation, Link holds the item up, no chest performance.
     skip_chest_cutscenes: bool = False
+    # Automatically bypass gameplay timeline movies and forced story/Navi dialogues.
+    auto_skip_cutscenes: bool = False
     # Night-only gold skulltulas present day and night (the logic stays unchanged).
     skulltulas_always_present: bool = False
     # Non-blocking HUD item toasts & first-time heart/magic freeze suppression (omitted while True).
     in_game_toasts: bool = True
+    custom_rupee_replacements: dict[str, list[str]] = field(default_factory=dict)
     categories: dict[str, bool] = field(default_factory=lambda: dict.fromkeys(CATEGORIES, False))
     full: dict | None = None
     # Archipelago patch (``.aprmk`` content): the placements come from a multiworld.
@@ -224,6 +216,10 @@ class Settings:
         # filled in, lists in canonical order): validate() and to_dict() only read them.
         if isinstance(self.full, dict):
             self.full = rando_options.validate(self.full)
+        if isinstance(self.custom_rupee_replacements, dict):
+            self.custom_rupee_replacements = {
+                key: [values] if isinstance(values, str) else values
+                for key, values in self.custom_rupee_replacements.items()}
 
     def validate(self):
         """Raise ValueError unless the settings are consistent; returns ``self`` unchanged."""
@@ -267,11 +263,34 @@ class Settings:
             for ident, original in CHESTS.items():
                 if str(ident) not in self.excluded_checks and not [v for v in self.pool if not self.avoid_vanilla or v != original]:
                     raise ValueError('The pool cannot fill every active chest.')
+        self._validate_economy()
         if not (self.full is not None or any(self.categories.values()) or self.open_forest
                 or any(getattr(self, name) for name in OPTIONAL_SKIPS)
                 or (self.randomize_chests and len(self.excluded_checks) < len(CHESTS))):
             raise ValueError('Enable at least one option or chest to randomize to generate a mod.')
         return self
+
+    def _validate_economy(self):
+        from oot_rando.patching import item_replacements as economy
+        if not isinstance(self.custom_rupee_replacements, dict):
+            raise ValueError('Custom rupee replacements must be a dictionary.')
+        for source, targets in self.custom_rupee_replacements.items():
+            if source not in economy.CUSTOM_RUPEE_SOURCES:
+                raise ValueError(f'Unknown custom rupee source: {source!r}.')
+            if (not isinstance(targets, list)
+                    or any(item not in economy.CUSTOM_RUPEE_TARGETS for item in targets)):
+                raise ValueError(f'Unknown or invalid custom rupee replacement for {source!r}: {targets!r}.')
+            if len(set(targets)) != len(targets):
+                raise ValueError(f'Duplicate items found in custom rupee replacement for {source!r}.')
+        if not isinstance(self.economy_preset, str):
+            raise ValueError('Unknown Economy preset.')
+        rules = economy.economy_replacements(self.economy_preset, self.custom_rupee_replacements)
+        if self.economy_preset == economy.DEFAULT_ECONOMY_PRESET:
+            return
+        if self.full is None or self.archipelago is not None:
+            raise ValueError('Rupee Mania needs the complete randomizer, without Archipelago.')
+        if not economy.keeps_rupee_income(rules):
+            raise ValueError('Keep a source of rupees: green, blue and red rupees cannot all be replaced.')
 
     def validate_supported(self):
         self.validate()
@@ -293,6 +312,7 @@ class Settings:
         unset, the ``OPTIONAL_SKIPS`` while false, and the complete-mode options that
         ``rando_options.recorded`` leaves out. Lists are sorted. Never changes ``self``."""
         self.validate()
+        from oot_rando.patching.item_replacements import DEFAULT_ECONOMY_PRESET
         recorded = {}
         for f in fields(self):
             value = getattr(self, f.name)
@@ -301,6 +321,10 @@ class Settings:
             if f.name in OPTIONAL_SKIPS and not value:
                 continue
             if f.name == 'in_game_toasts' and value is True:
+                continue
+            if f.name == 'economy_preset' and value == DEFAULT_ECONOMY_PRESET:
+                continue
+            if f.name == 'custom_rupee_replacements' and not value:
                 continue
             if f.name in ('pool', 'excluded_checks'):
                 value = sorted(value)
@@ -351,6 +375,7 @@ def settings_from_patch(patch, skulltulas_always_present=False, in_game_toasts=T
                     categories=dict.fromkeys(CATEGORIES, False), full=options,
                     archipelago=patch, skulltulas_always_present=bool(skulltulas_always_present),
                     in_game_toasts=bool(in_game_toasts),
+                    auto_skip_cutscenes=bool(options.get('auto_skip_cutscenes', False)),
                     **dict.fromkeys(SKIP_OPTIONS, True)).validate()
 
 
@@ -552,6 +577,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
     replaces an older one (randomizer/save_patch.py, ``saves_from``)."""
     from oot_rando.path_safety import validate_path_headroom
     settings.validate_supported()
+    from oot_rando.patching import item_replacements
+    rules = item_replacements.economy_replacements(settings.economy_preset, settings.custom_rupee_replacements)
+    raw_cache: dict[str, bytes] | None = {} if rules else None
     output = Path(output)
     if output.exists():
         raise ValueError("The output folder already exists. Choose a new folder.")
@@ -575,13 +603,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         world = {'checks': [], 'placements': [], 'coverage': {}}
         if any(settings.categories.values()):
             report('Randomizing the selected categories…')
-            world = build_world(nup, d, settings.categories, settings_identity(settings), settings.avoid_vanilla, report)
+            world = build_world(nup, d, settings.categories, settings_identity(settings), settings.avoid_vanilla,
+                                report, raw_cache=raw_cache)
             raw_maps.update(world['raw_maps'])
             sources.update(world['sources'])
         full = None
         extra_raw, new_files = {}, {}
         if settings.full is not None:
-            full, extra_raw, new_files = _build_full(nup, d, members, settings, raw_maps, sources, read, report)
+            full, extra_raw, new_files = _build_full(
+                nup, d, members, settings, raw_maps, sources, read, report, raw_cache=raw_cache)
         chests = []
         active = settings.randomize_chests and len(settings.excluded_checks) < len(CHESTS)
         if active or settings.open_forest:
@@ -636,7 +666,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 current = raw_maps.get(path)
                 if current is None:
                     current = decompress(read(path), d)
-                patched, count = open_kokiri_shop(current, marker_name)
+                patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
                 if count:
                     raw_maps[path], opened = patched, opened + count
             if not opened:
@@ -688,6 +718,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 from oot_rando.patching.progressive import add_converter
                 extra_raw[ACTION_GUIDE_FLOW], progressive_converter = add_converter(
                     extra_raw[ACTION_GUIDE_FLOW], full['progressive']['actors'])
+            # Elemental arrows found before the Fairy Bow stay in Key Items until Bow is owned.
+            from oot_rando.patching import bow_gated_arrows
+            extra_raw[ACTION_GUIDE_FLOW], bow_gate_report = bow_gated_arrows.add_bow_gate(
+                extra_raw.get(ACTION_GUIDE_FLOW) or decompress(read(ACTION_GUIDE_FLOW), d))
             # The Kokiri Sword chest no longer hands over (and equips) the sword
             # through its cutscene whatever it contains.
             extra_raw[SWORD_CHEST_FLOW], sword_chest = skip_kokiri_sword_cutscene(
@@ -729,6 +763,35 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     )
             if ocarina_guards:
                 story['ocarina_guards'] = ocarina_guards
+            forging_skips = None
+            if full.get('forging'):
+                from oot_rando.catalog import forging as _forging_cat
+                from oot_rando.patching import forging_adapter
+                active_recipes = _forging_cat.active_recipes(settings.full)
+                forging_skips = forging_adapter.patch_smithy_files(
+                    extra_raw,
+                    members,
+                    lambda path: extra_raw.get(path) or decompress(read(path), d),
+                    active_recipes,
+                    cost_tier=full['forging']['cost_tier'],
+                    membership_card=full['forging']['membership_card'],
+                )
+                forging_skips.update({
+                    'parts': list(full['forging']['parts']),
+                    'adult_bunny_hood': full['forging']['adult_bunny_hood'],
+                })
+            if full.get('souls', {}).get('languages'):
+                from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
+                active_lang_set = set(full['souls']['languages'])
+                report(f"Patching NPC talk flows for {len(active_lang_set)} languages…")
+                for m_path in sorted(members):
+                    tribe = flow_tribe_of(m_path)
+                    if tribe not in active_lang_set:
+                        continue
+                    raw_flow = extra_raw.get(m_path) or decompress(read(m_path), d)
+                    patched_flow, wrapped_count = patch_npc_talk_flow(raw_flow, tribe)
+                    if wrapped_count > 0:
+                        extra_raw[m_path] = patched_flow
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -747,6 +810,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 from oot_rando.patching.quest_guard import challenge_steps
                 castle_steps = challenge_steps(decompress(read(CHALLENGE_TABLE), d))
                 story['child_castle'] = {}
+                # The castle Talon only while asleep: no awake copy beside the ranch one.
+                talon_map = child_castle_skip.CASTLE_TALON_MAP
+                raw_maps[talon_map], talon_index = child_castle_skip.hide_awake_castle_talon(
+                    raw_maps.get(talon_map) or decompress(read(talon_map), d))
+                story['castle_talon'] = {'map': talon_map, 'actor': talon_index}
                 for path in child_castle_skip.GUARDED_FLOWS:
                     extra_raw[path], story['child_castle'][path] = child_castle_skip.guard_flow(
                         path, extra_raw.get(path) or decompress(read(path), d), castle_steps)
@@ -817,8 +885,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw.get(story_fixes.SHEIK_TEMPLE_MODULE) or read(story_fixes.SHEIK_TEMPLE_MODULE))
             # Scenes no longer required: the Water Temple gate (Serenade), the Door of Time
             # (Zelda's escape) and the rainbow bridge (Zelda's revelation).
-            extra_raw[GAMEDATA], story['scene_conditions'] = story_fixes.scene_expressions(
-                extra_raw[GAMEDATA], rando_options.stored_value(settings.full, 'bridge'))
+            # The bridge as drawn for the seed (a random mode or count: full_randomizer).
+            bridge = rando_options.drawn_bridge(full['options'])
+            extra_raw[GAMEDATA], story['scene_conditions'] = story_fixes.scene_expressions(extra_raw[GAMEDATA], bridge)
+            story['bridge'] = bridge if isinstance(bridge, str) else list(bridge)
             extra_raw[GAMEDATA], story['gerudo_card_conditions'] = gerudo_fortress.membership_expressions(extra_raw[GAMEDATA])
             # The altar rejects the song before the opening flow can run unless
             # its native invalid-condition is updated too.
@@ -853,8 +923,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         fairy_flags = {**great_fairy_saved_flags(), **dampe_saved_flags()} if settings.full is not None else {}
         # Save Warp request (patching/save_warp.py): never true in a save.
         from oot_rando.patching.save_warp import SAVE_WARP_FLAG
+        shop_flags = {KOKIRI_SHORT_STOCK_HIDDEN: True} if settings.full is not None else {}
         extra_raw[GAMEDATA] = add_saved_flags(gamedata_source, {marker_name: False, SAVE_WARP_FLAG: False,
-                                                                **fairy_flags,
+                                                                **fairy_flags, **shop_flags,
                                                                 **({goal_name: False} if goal_name else {})})
         # Bind a save only when the actual new-game opening completes. A True
         # default would incorrectly bind an old save when its missing flags initialize.
@@ -891,7 +962,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 # Before the castle requests: they are chained after the same anchor, ahead of it.
                 extra_raw[opening], story['adult_start'] = adult_start.patch_opening(extra_raw[opening])
             start_values = dict(start_dungeon_values(settings.full), **story_fixes.story_start_values())
-            start_values.update(area_presentations.start_values())
+            opening_auto_skip = bool(settings.auto_skip_cutscenes or settings.full.get('auto_skip_cutscenes'))
+            start_values.update(area_presentations.start_values(opening_auto_skip))
+            if opening_auto_skip:
+                # One-time map scenes that never arm once their flags are set (auto_skip_cutscenes).
+                from oot_rando.patching import auto_skip_cutscenes as _auto_skip
+                start_values.update(_auto_skip.start_values())
+                story['auto_skip_start'] = sorted(_auto_skip.start_values())
             start_values.update(starting_heart_values(full))
             # Ganon's Castle trials not required start completed (patching/ganon_trials.py).
             from oot_rando.patching import ganon_trials
@@ -935,6 +1012,27 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 for path in cuccos.message_paths(members):
                     extra_raw[path], _ = cuccos.patch_messages(
                         extra_raw.get(path) or decompress(read(path), d), cucco_count)
+            # Free scarecrow: the ocarina taken out in his area calls Pierre (patching/free_scarecrow.py).
+            if settings.full.get('free_scarecrow'):
+                from oot_rando.patching import free_scarecrow
+                path = free_scarecrow.FLOW_PATH
+                extra_raw[path], story['free_scarecrow'] = free_scarecrow.patch_flow(
+                    extra_raw[path] if path in extra_raw else decompress(read(path), d))
+            # A sign before the rainbow bridge tells its goal (and Ganon's Boss Key's): patching/bridge_sign.py.
+            from oot_rando.patching import bridge_sign
+            sign_map = raw_maps[bridge_sign.MAP] if bridge_sign.MAP in raw_maps else decompress(read(bridge_sign.MAP), d)
+            raw_maps[bridge_sign.MAP], story['bridge_sign'] = bridge_sign.add_sign(
+                sign_map, decompress(read(bridge_sign.TEMPLATE_MAP), d))
+            sign_text = bridge_sign.sign_text(rando_options.drawn_bridge(full['options']),
+                                              rando_options.ganon_key_requirement(full['options']))
+            for path in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
+                extra_raw[path] = bridge_sign.add_message(extra_raw.get(path) or decompress(read(path), d), sign_text)
+            story['bridge_sign']['text'] = sign_text
+            # Dampé's race: a Song of Time block at the finish, a step up to the exit (patching/dampe_exit.py).
+            from oot_rando.patching import dampe_exit
+            grave_map = raw_maps[dampe_exit.MAP] if dampe_exit.MAP in raw_maps else decompress(read(dampe_exit.MAP), d)
+            raw_maps[dampe_exit.MAP], story['dampe_exit'] = dampe_exit.add_block(
+                grave_map, decompress(read(dampe_exit.TEMPLATE_MAP), d))
         skips = {'title_badge': title_badge}
         if settings.full is not None:
             skips['ocarina_guide'] = ocarina_guide
@@ -944,6 +1042,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 skips['key_items'] = {'records': full['key_items'], 'hook': key_hook}
             if full.get('fake_traps'):
                 skips['fake_traps'] = {'records': full['fake_traps'], 'hook': trap_hook}
+            if full.get('item_effects'):
+                skips['item_effects'] = full['item_effects']
             if full['progressive']['actors']:
                 skips['progressive'] = {'converter': progressive_converter, 'hooks': full['progressive']['hooks']}
             skips['sword_chest'] = sword_chest
@@ -954,6 +1054,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 skips['songs'] = full['song_flows']
             if full.get('master_sword_flows'):
                 skips['master_sword_flows'] = full['master_sword_flows']
+            if forging_skips is not None:
+                skips['forging'] = forging_skips
+            if full.get('item_effects'):
+                skips['item_effects'] = full['item_effects']
             poe_first, poe_count = rando_options.big_poe_counts(settings.full, settings_identity(settings))
             if (poe_count, poe_first) != (10, 5):
                 skips['big_poes'] = [poe_count, poe_first]
@@ -964,11 +1068,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # pre-marked at the start in full mode, else left on their first frame.
         report('Area presentations skipped…')
         from oot_rando.patching.area_presentations import presentation_files
-        flows, skips['area_presentations'] = presentation_files(current_flow, premarked=settings.full is not None)
+        presentation_auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        flows, skips['area_presentations'] = presentation_files(
+            current_flow, premarked=settings.full is not None, auto_skip=presentation_auto_skip)
         extra_raw.update(flows)
         if settings.full is not None:
             from oot_rando.patching.area_presentations import start_values as presentation_start_values
-            skips['presentation_flags'] = presentation_start_values()
+            skips['presentation_flags'] = presentation_start_values(presentation_auto_skip)
         if settings.in_game_toasts:
             report('Non-blocking HUD item toasts…')
             from oot_rando.patching.item_toasts import (
@@ -1002,9 +1108,25 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[GAMEDATA] = apply_first_pickup_suppression(extra_raw[GAMEDATA])
             skips['item_toasts']['suppressed_first_pickups'] = dict(FIRST_PICKUP_SUPPRESSED_FLAGS)
         elif settings.skip_chest_cutscenes or (settings.full or {}).get('fast_chests'):
-            report('Chests without cutscene…')
-            extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
-            extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(current_flow(SMALL_CHEST_FLOW))
+            report('Fast chest animations…')
+            from oot_rando.patching.qol_patches import (
+                CHEST_FLOW as _CHEST_FLOW,
+                SMALL_CHEST_FLOW as _SMALL_CHEST_FLOW,
+                quick_chest,
+                quick_small_chest,
+            )
+            extra_raw[_CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(_CHEST_FLOW))
+            extra_raw[_SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(
+                current_flow(_SMALL_CHEST_FLOW)
+            )
+        auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        if auto_skip:
+            report('Auto-skipping cutscenes and story dialogues…')
+            from oot_rando.patching.auto_skip_cutscenes import auto_skip_files
+            all_flow_paths = [p for p in members if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')]
+            auto_flows, skips['auto_skip_cutscenes'] = auto_skip_files(
+                current_flow, all_flow_paths, decompress(read(EVENT_SETTINGS), d))
+            extra_raw.update(auto_flows)
         if settings.skip_locked_cutscenes:
             # Flow-driven cutscenes: native skip windows up to each
             # event, with idempotent state writes replayed when skipped. Analysed on
@@ -1051,7 +1173,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(
                 current_raw(ap_mailbox.FLOW_PATH),
                 mailbox_items,
-                toasts=bool(settings.in_game_toasts),
+                toasts=False,
             )
             mailbox_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
                                           else current_raw(mailbox_flow_path(name))
@@ -1068,7 +1190,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 'items': mailbox_items,
                 'row': mailbox_row,
                 'signal': ap_mailbox.SIGNAL,
-                'toasts': bool(settings.in_game_toasts),
+                'toasts': False,
             }
         if full is not None and full['progressive']['actors']:
             # Safety net of the progressive tokens: the global sequence converts any token
@@ -1082,6 +1204,67 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             main_update = plain_raw.get(progressive.MAIN_UPDATE) or read(progressive.MAIN_UPDATE)
             plain_raw[progressive.MAIN_UPDATE] = progressive.patch_main_update(main_update, full['progressive']['actors'])
             skips['progressive_watch'] = {'tokens': list(full['progressive']['actors']), 'row': watch_row}
+        if full is not None:
+            from oot_rando.patching import bow_gated_arrows
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as bg_info_path, flow_path as bg_flow_path
+            bg_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            bg_flows = lambda name: (bg_raw(bg_flow_path(name)) if bg_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = bow_gated_arrows.watch_bow_gate_event_row(bg_raw(EVENT_SETTINGS))
+            extra_raw[bg_info_path], bg_watch_row = bow_gated_arrows.watch_bow_gate_analyzed_row(
+                bg_raw(bg_info_path), bg_flows)
+            bg_main = plain_raw.get(bow_gated_arrows.MAIN_UPDATE) or read(bow_gated_arrows.MAIN_UPDATE)
+            plain_raw[bow_gated_arrows.MAIN_UPDATE] = bow_gated_arrows.patch_main_update_bow_gate(bg_main)
+            skips['bow_gated_arrows'] = {'gate': bow_gate_report, 'row': bg_watch_row}
+        ganon_goal = rando_options.ganon_key_requirement(full['options']) if full is not None else None
+        if ganon_goal:
+            # Ganon's Boss Key on a counted goal: the global sequence hands it over once the goal
+            # is reached (patching/ganon_key.py), with the reception's item get.
+            report("Ganon's Boss Key given at its goal…")
+            from oot_rando.patching import ap_mailbox, ganon_key
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as key_info, flow_path as key_flow_path
+            key_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            key_record = ganon_key.record()
+            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(
+                key_raw(ap_mailbox.FLOW_PATH), [key_record], dispatch=False, toasts=False)
+            key_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
+                                      else key_raw(key_flow_path(name)) if key_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(key_raw(EVENT_SETTINGS), [key_record], dispatch=False)
+            extra_raw[key_info], key_row = ap_mailbox.add_analyzed_rows(
+                key_raw(key_info), [key_record], key_flows, dispatch=False)
+            main_update = plain_raw.get(ganon_key.MAIN_UPDATE) or read(ganon_key.MAIN_UPDATE)
+            plain_raw[ganon_key.MAIN_UPDATE] = ganon_key.patch_main_update(main_update, read(ganon_key.QUERY_MODULE))
+            extra_raw[GAMEDATA] = ganon_key.add_expressions(extra_raw[GAMEDATA], *ganon_goal)
+            skips['ganon_key'] = {'mode': ganon_goal[0], 'count': ganon_goal[1], 'row': key_row}
+        trade_items = rando_options.adult_trade_items(full['options']) if full is not None else []
+        if trade_items:
+            # Adult trade start items (patching/trade_quest.py): getting one moves the trade quest
+            # to the step its giver leaves it at; a found timed item never spoils.
+            report('Adult trade quest start items…')
+            from oot_rando.patching import ap_mailbox, trade_quest
+            from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as trade_info, flow_path as trade_flow_path
+            trade_raw = lambda path: extra_raw[path] if path in extra_raw else decompress(read(path), d)
+            trade_records = [trade_quest.record(item) for item in trade_items]
+            extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(
+                trade_raw(ap_mailbox.FLOW_PATH), trade_records, dispatch=False,
+                donor=trade_raw(trade_flow_path(trade_quest.DONOR_FLOW)), toasts=False)
+            trade_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
+                                        else trade_raw(trade_flow_path(name)) if trade_flow_path(name) in members else None)
+            extra_raw[EVENT_SETTINGS] = ap_mailbox.add_event_rows(trade_raw(EVENT_SETTINGS), trade_records, dispatch=False)
+            extra_raw[trade_info], trade_row = ap_mailbox.add_analyzed_rows(
+                trade_raw(trade_info), trade_records, trade_flows, dispatch=False)
+            main_update = plain_raw.get(trade_quest.MAIN_UPDATE) or read(trade_quest.MAIN_UPDATE)
+            plain_raw[trade_quest.MAIN_UPDATE] = trade_quest.patch_main_update(
+                main_update, read(trade_quest.QUERY_MODULE), trade_items)
+            extra_raw[GAMEDATA] = trade_quest.add_expressions(extra_raw[GAMEDATA], trade_items)
+            skips['trade_quest'] = {'items': list(trade_items), 'row': trade_row}
+        if full is not None and full['options'].get('adult_trade') == 'shuffle':
+            # Adult Trading "Shuffled": no timer, and Anju trades whenever the cucco is in the pouch.
+            report('Adult trade quest in any order…')
+            from oot_rando.patching import trade_quest
+            extra_raw[trade_quest.ANJU_FLOW] = trade_quest.anju_any_order(
+                extra_raw.get(trade_quest.ANJU_FLOW) or decompress(read(trade_quest.ANJU_FLOW), d))[0]
+            extra_raw[GAMEDATA] = trade_quest.timer_off(extra_raw[GAMEDATA])
+            skips['trade_shuffle'] = True
         from oot_rando.patching import ganon_trials
         if full is not None and list(full['required_trials']) != list(ganon_trials.TRIALS):
             skips['ganon_trials'] = {'required': list(full['required_trials'])}
@@ -1129,9 +1312,69 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for record in records:
                 full['matches'][record['id']]['tracking_flag'] = record['flag']
             skips['chest_flags'] = {'records': records, 'skipped': skipped, 'analyzed_rows': analyzed}
+            if full.get('cows'):
+                from oot_rando.patching import cow_adapter
+                from oot_rando.patching.event_info import flow_path as cow_flow_path
+                cow_records = full['cows']
+                for path, flow_records in sorted(cow_adapter.by_flow(cow_records).items()):
+                    extra_raw[path] = cow_adapter.add_entries(current_raw(path), flow_records)
+                cow_flows = lambda name: (current_raw(cow_flow_path(name)) if cow_flow_path(name) in members else None)
+                extra_raw[chest_flags.EVENT_SETTINGS] = chest_flags.add_rows(
+                    current_raw(chest_flags.EVENT_SETTINGS), cow_records)
+                extra_raw[chest_flags.ANALYZED], _ = cow_adapter.add_analyzed_rows(
+                    current_raw(chest_flags.ANALYZED), cow_records, cow_flows)
+                extra_raw[GAMEDATA] = add_saved_flags(
+                    extra_raw[GAMEDATA], {r['flag']: False for r in cow_records})
+                skips['cows'] = cow_records
+            from oot_rando.patching import gossip_hints
+            if gossip_hints.enabled(settings.full):
+                report('Dynamic Gossip Stone stall hints…')
+                hint_cfg = gossip_hints.config_from_options(settings.full)
+                hint_flags_by_id = {
+                    gid: entry['tracking_flag']
+                    for gid, entry in full['matches'].items()
+                    if entry.get('tracking_flag')
+                }
+                hint_steps = gossip_hints.plan_hint_steps(
+                    full['spoiler'],
+                    full['checks'],
+                    full['playthrough'],
+                    hint_flags_by_id,
+                    full['progressive']['tokens'],
+                    full['required_trials'],
+                    settings.full,
+                    settings.open_forest,
+                )
+                extra_raw[GAMEDATA] = gossip_hints.register_gamedata(extra_raw[GAMEDATA], hint_steps)
+                gossip_raw = current_raw(gossip_hints.GOSSIP_FLOW_PATH)
+                extra_raw[gossip_hints.GOSSIP_FLOW_PATH] = gossip_hints.patch_gossip_flow(
+                    gossip_raw, hint_steps, settings.full
+                )
+                hint_main = plain_raw.get(gossip_hints.MAIN_UPDATE) or read(gossip_hints.MAIN_UPDATE)
+                plain_raw[gossip_hints.MAIN_UPDATE] = gossip_hints.patch_main_update_stall_timer(
+                    hint_main, hint_steps
+                )
+                mals_archives = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+                for mpath in mals_archives:
+                    lang = mpath.split('/', 1)[1].split('.', 1)[0]
+                    extra_raw[mpath] = gossip_hints.patch_mals_archive(
+                        current_raw(mpath), lang, hint_steps, hint_cfg
+                    )
+                skips['gossip_hints'] = {
+                    'mode': hint_cfg['mode'],
+                    'max_stage': hint_cfg['max_stage'],
+                    'minutes': hint_cfg['minutes'],
+                    'followup': hint_cfg['followup'],
+                    'mask': hint_cfg['mask'],
+                    'steps': len(hint_steps),
+                }
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
+            # Quick gear switching: hold D-pad up for masks / Lens, down for boots (patching/gear_cycle.py).
+            from oot_rando.patching import gear_cycle
+            plain_raw[gear_cycle.COUNTER_MODULE] = gear_cycle.patch_counter(read(gear_cycle.COUNTER_MODULE))
+            skips['gear_cycle'] = True
         # Apply last: derived world/shop/drop actors can embed the same pouch data.
         from oot_rando.patching import bomb_refills
         skips['bomb_refills'] = bomb_refills.apply(
@@ -1149,6 +1392,23 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for path, fix in blue_fire_arrows.resource_fixes():
                 extra_raw[path] = fix(extra_raw.get(path) or decompress(read(path), d))
             skips['blue_fire_arrows'] = True
+        if (settings.full or {}).get('multi_piece_forging'):
+            from oot_rando.patching import golden_scale_speed
+            adult_bunny_hood = bool(settings.full.get('forging_core_items', True))
+            skips['golden_scale_speed'] = golden_scale_speed.apply(
+                extra_raw,
+                lambda path: decompress(read(path), d),
+                adult_bunny_hood=adult_bunny_hood,
+            )
+        replacement_stats = None
+        if rules:
+            replacement_stats = item_replacements.apply_to_generation(
+                nup, members, raw_maps, extra_raw, plain_raw, new_files, d, read, report,
+                economy_preset=settings.economy_preset,
+                custom_rupee_replacements=settings.custom_rupee_replacements, raw_cache=raw_cache,
+                seed=settings.seed, owned=full['economy_owned'])
+            raw_cache.clear()
+            skips['item_replacements'] = replacement_stats
         from oot_rando.patching import magic_capacity
         skips['magic_capacity'] = magic_capacity.apply(
             extra_raw, new_files, lambda path: decompress(read(path), d))
@@ -1170,17 +1430,20 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         rest_raw = decompress(read(RESTBL), d)
         for path, (raw, template) in sorted(new_files.items()):
             compress(path, raw, read(template))
-            # A copy of a resource (model, texture) needs at least the original's allocation.
-            new_sizes[path] = max((len(raw) + 0x1000 + 4095) & ~4095, allocation(rest_raw, template) or 0)
+            # A copy of a resource (model, texture) needs at least the original's allocation,
+            # plus gsys::ModelResource runtime heap headroom for custom BFRES models.
+            headroom = max(0x40000, len(raw) // 8) if path.startswith('Model/') else 0x1000
+            new_sizes[path] = max((len(raw) + headroom + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
-        if settings.skip_locked_cutscenes:
+        if settings.skip_locked_cutscenes or auto_skip:
             report('Skippable cutscenes…')
             cutscenes, skips['cutscenes'] = cutscene_files(read)
             files.update(cutscenes)
 
         from oot_rando import __version__ as app_version
         manifest = {'schema_version': 1, 'generator_version': GENERATOR_VERSION,
-                    'adapter_version': ADAPTER_VERSION, 'app_version': app_version, 'patch_revision': PATCH_REVISION, 'seed_id': settings_identity(settings),
+                    'adapter_version': ADAPTER_VERSION, 'app_version': app_version,
+                    'patch_revision': PATCH_REVISION, 'seed_id': settings_identity(settings),
                     'title_id': TITLE, 'build_id': BUILD, 'settings': settings.to_dict(),
                     'scope': 'Four Kokiri chests, ordinary chests, explicit drops of the selected pots, bushes and rocks, and QoL. Progression and ambiguous sources kept.',
                     'files': {p: {'size': len(v), 'sha256': sha256(v)} for p, v in sorted(files.items())},
@@ -1189,6 +1452,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     'coverage': world['coverage'], 'skips': skips, 'progression_randomized': full is not None,
                     'complete_randomizer': False,
                     'validation': 'Static checks done; this composed seed is still to be tested in game.'}
+        if settings.full is not None:
+            manifest['kokiri_shop_flag'] = KOKIRI_SHORT_STOCK_HIDDEN   # older seeds: the seed marker
         if save_seed_id:
             manifest['save_seed_id'] = save_seed_id
         if saves_from:
@@ -1238,6 +1503,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                                   + ([dict(p, category='full_' + ('chests' if p['source'] == 'chest' else p['source']))
                                       for p in full['spoiler']] if full else []),
                    'playthrough': full['playthrough'] if full else []}
+        if replacement_stats and replacement_stats['greg_exception']:
+            spoiler['greg_exception'] = list(replacement_stats['greg_exception'])
 
         def tracking_read(path):
             if path in extra_raw:
@@ -1263,6 +1530,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 if row:
                     actor = placement.get('after', '')
                     row['reward'] = reward_label(actor_item(actor, placement.get('folder', '')), actor)
+        if replacement_stats:
+            item_replacements.relabel_tracker(tracking, full, replacement_stats)
         tracking_bytes = json.dumps(tracking, ensure_ascii=False, indent=2).encode('utf-8')
         manifest['tracking'] = {'schema_version': 1, 'sha256': sha256(tracking_bytes),
                                 'new_save_required': True, 'mode': 'save'}
@@ -1272,7 +1541,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             from oot_rando.longshot_v4 import make_mod_id, write_mod_toml
             from oot_rando.randomizer.spoiler_report import SPOILER_TEXT, load_report, write_text
             write_text(load_report(staging), staging / SPOILER_TEXT)
-            seed_mod_id = make_mod_id(output.name, owner='local')
+            is_impshot_seed_out = output.name.lower() == 'impshot_seed' or (
+                output.name.lower() == 'seed'
+                and output.parent.name.lower().startswith(('.seed-stage-', 'impshot'))
+            )
+            seed_mod_id = (
+                'impshot/seed'
+                if is_impshot_seed_out
+                else make_mod_id(output.name, owner='local')
+            )
             write_mod_toml(
                 staging,
                 mod_id=seed_mod_id,
@@ -1286,16 +1563,18 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     write_spoiler_text)
         try:
             from oot_rando.longshot_v4 import (
-                ensure_toast_companion_installed,
-                is_longshot_v4_port,
+                ensure_companion_mod_staged,
                 make_mod_id,
                 profile_dir_for_mods,
                 register_single_mod_in_profile,
-                write_toast_companion_seed_actors,
             )
-            prof_dir = profile_dir_for_mods(output.parent)
-            if prof_dir is not None:
-                seed_mod_id = make_mod_id(output.name, owner='local')
+            pdir = profile_dir_for_mods(output.parent)
+            if pdir is not None:
+                seed_mod_id = (
+                    'impshot/seed'
+                    if output.name.lower() == 'impshot_seed'
+                    else make_mod_id(output.name, owner='local')
+                )
                 register_single_mod_in_profile(
                     output.parent,
                     output.name,
@@ -1306,19 +1585,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     disable_other_seeds=True,
                     nup_path=str(nup_path),
                 )
-                if is_longshot_v4_port(prof_dir):
-                    ensure_toast_companion_installed(prof_dir, enable=bool(settings.in_game_toasts))
-                    seed_actors = {}
-                    for rec in (full or {}).get('repeatables', ()):
-                        if rec.get('actor') and rec.get('canonical'):
-                            row = (tracking.get('checks') or {}).get(rec['id']) or {}
-                            entry = {'actor': rec['canonical']}
-                            lbl = str(row.get('reward') or row.get('item') or '').strip()
-                            if lbl:
-                                entry['label'] = lbl
-                            seed_actors[rec['actor']] = entry
-                    if seed_actors:
-                        write_toast_companion_seed_actors(prof_dir, seed_actors)
+                ensure_companion_mod_staged(
+                    pdir,
+                    seed_dir=output,
+                    toasts_enabled=bool(settings.in_game_toasts),
+                )
         except Exception:
             pass
         report('Generation done.')
@@ -1327,14 +1598,16 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         nup.stream.close()
 
 
-def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, report):
+def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, report, raw_cache=None):
     """Plan and compose the complete randomizer. Returns (plan, modified, new)."""
     from collections import defaultdict
     from oot_rando.randomizer import full_randomizer
 
     report('Reading the remake logic…')
     data = World()
-    maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report)
+    maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
+    from oot_rando.patching.npc_soul_adapter import scan_npcs
+    npcs = scan_npcs(maps)
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
@@ -1346,24 +1619,33 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         plan = full_randomizer.plan_assigned(data, settings.full, groups, enemies, patch['seed_key'],
                                              bridge.assigned_items(patch), settings.open_forest, report,
                                              extra=extra, labels=bridge.foreign_labels(patch),
-                                             starting=patch.get('precollected', ()))
+                                             starting=patch.get('precollected', ()), npcs=npcs)
         plan['archipelago'] = {'starting': plan['starting'], 'seed_name': patch.get('seed_name'), 'slot_name': patch.get('slot_name'),
                                'player': patch.get('player'), 'location_ids': patch.get('location_ids', {}),
                                'remote': patch['remote'], 'spheres': bridge.patch_spheres(patch)}
     else:
         report('Glitchless placement and independent check…')
+        from oot_rando.patching import item_replacements
+        rules = item_replacements.economy_replacements(settings.economy_preset, settings.custom_rupee_replacements)
+        cycle = item_replacements.ReplacementCycle(rules) if rules else None
         plan = full_randomizer.plan(data, settings.full, groups, enemies, settings_identity(settings),
-                                    settings.open_forest, report, extra=extra)
+                                    settings.open_forest, report, extra=extra,
+                                    substitute=cycle.next_target if cycle else None, npcs=npcs)
+        if rules:
+            plan['economy_owned'] = item_replacements.owned_sources(plan, maps)
     from oot_rando.game import map_places
     plan['skulltula_spots'] = map_places.skulltula_spots(extra, data, skip=set(plan['matches']))
     plan['event_places'] = map_places.event_places(plan['matches'], maps)     # NPC gifts: where the NPC stands
     from oot_rando.patching.repeatable_adapter import (prepare_repeatables, patch_repeatable_sources,
                                      build_repeatable_packs, register_repeatable_flags)
-    repeatables = prepare_repeatables(plan, maps)
+    repeatables = prepare_repeatables(
+        plan, maps, keep_when_full=rando_options.stored_value(settings.full, 'keep_minor_when_full'))
     repeatable_actors = {r['actor'] for r in repeatables}
     plan['repeatables'] = repeatables
     for record in repeatables:
         plan['matches'][record['id']]['tracking_flag'] = record['flag']
+        if record.get('seen_flag'):   # a rupee or heart kept for later (full pouch) has dropped
+            plan['matches'][record['id']]['seen_flag'] = record['seen_flag']
         for row in plan['spoiler']:
             if row['id'] == record['id']:
                 row['reward_actor'] = row['actor']
@@ -1404,9 +1686,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     for resource, edits in presence_changes(plan['souls']['edits'] + plan['souls'].get('door_edits', []),
                                             {path: maps[path]['root'] for path in maps}).items():
         changes[resource].extend(edits)
+    from oot_rando.catalog.filler_drops import NOTHING_ACTOR
     actors = {p['after'] for p in plan['placements'] + natives} - {p['before'] for p in plan['placements']}
     for actor in sorted(actors):
-        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_derived(actor) or actor in repeatable_actors
+        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_', 'Item_Part_')) or actor == NOTHING_ACTOR
+                or is_derived(actor) or actor in repeatable_actors
                 or _is_key_actor(actor) or is_token(actor)
                 or (settings.full.get('shuffle_master_sword') and actor == MASTER_SWORD_ACTOR)):
             continue
@@ -1437,10 +1721,29 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             plan['souls']['items'], messages)
         modified.update(soul_modified)
         new.update(soul_new)
+        from oot_rando.patching import soul_models
+        smod_modified, smod_packs, smod_resources = soul_models.build_files(
+            lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+            lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            plan['souls']['items'])
+        modified.update(smod_modified)
+        for pack_path, raw_sarc in smod_packs.items():
+            new[pack_path] = (raw_sarc, new[pack_path][1])
+        new.update(smod_resources)
         # Enemies with their own Presence read "soul AND vanilla condition" BoolExps.
         from oot_rando.patching.soul_adapter import GAMEDATA as _GAMEDATA, add_soul_expressions
         modified[_GAMEDATA] = add_soul_expressions(
             modified.get(_GAMEDATA) or decompress(read(_GAMEDATA), dictionaries_), plan['souls']['edits'])
+        if plan['souls'].get('languages'):
+            from oot_rando.patching.npc_soul_adapter import patch_language_messages
+            lang_tribes = tuple(plan['souls']['languages'])
+            for m_path in messages:
+                lang_code = m_path.split('/', 1)[1].split('.', 1)[0]
+                modified[m_path] = patch_language_messages(
+                    modified.get(m_path) or decompress(read(m_path), dictionaries_),
+                    lang_code,
+                    lang_tribes,
+                )
     # Dungeon-specific keys (key rings, boss keys found outside their dungeon).
     from oot_rando.patching.key_adapter import (build_key_files, check_dungeon_data, check_got_flags, is_key_actor,
                                                key_records)
@@ -1451,6 +1754,10 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     key_items = {p['item'] for p in plan['placements'] if is_key_actor(_reward(p))}
     # Received from other worlds too: the mailbox hands over the same actors.
     key_items = sorted(key_items | set(_mailbox_key_items(ap_records(settings))))
+    if rando_options.ganon_key_requirement(plan['options']):
+        # Ganon's Boss Key on a goal: handed over by the seed's own key actor (patching/ganon_key.py).
+        from oot_rando.patching.ganon_key import KEY_ITEM as _GANON_KEY
+        key_items = sorted(set(key_items) | {_GANON_KEY})
     plan['key_items'] = key_records(key_items)
     if plan['key_items']:
         report("Building dungeon-specific items (key rings, boss keys, maps, compasses)…")
@@ -1465,6 +1772,14 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         check_got_flags(key_modified[_GAMEDATA], plan['key_items'])
         modified.update(key_modified)
         new.update(key_new)
+        from oot_rando.patching import key_models
+        kmod_modified, kmod_packs, kmod_resources = key_models.build_files(
+            key_read, lambda actor: new[f'Pack/Actor/{actor}.pack.zs'][0],
+            [r['actor'] for r in plan['key_items']])
+        modified.update(kmod_modified)
+        for pack_path, raw_sarc in kmod_packs.items():
+            new[pack_path] = (raw_sarc, new[pack_path][1])
+        new.update(kmod_resources)
     if settings.archipelago is not None:
         from oot_rando.archipelago.bridge import foreign_items
         from oot_rando.patching.ap_item import build_ap_files
@@ -1480,17 +1795,32 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             ap_modified, ap_new = build_ap_files(ap_read, ap_items, messages)
             modified.update(ap_modified)
             new.update(ap_new)
+    has_nothing = (
+        any(_reward(p) == NOTHING_ACTOR for p in plan['placements'])
+        or any(r.get('actor') == NOTHING_ACTOR for r in ap_records(settings))
+    )
+    if has_nothing:
+        from oot_rando.patching.nothing_item import build_nothing_files
+        report('Building Nothing dummy reward actor…')
+        messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+        def nothing_read(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        nothing_modified, nothing_new = build_nothing_files(nothing_read, messages)
+        modified.update(nothing_modified)
+        new.update(nothing_new)
     # Songs in chests or as pickups (and song fake traps): drawn as Sheik's harp in their colour
     # (patching/song_models.py). Built before fake_traps so song traps inherit the tinted harp model.
     from oot_rando.catalog.traps import actor_trap, is_trap_actor, model_actor
 
     def _harp_song(placement):
         reward = _reward(placement)
-        if reward in song_models.SONG_COLOURS:
+        if reward in song_models.SONG_HARPS:
             return reward
         if is_trap_actor(reward):
             lender = model_actor(actor_trap(reward))
-            if lender in song_models.SONG_COLOURS:
+            if lender in song_models.SONG_HARPS:
                 return lender
         return None
 
@@ -1498,7 +1828,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
                          for s in (_harp_song(p),) if s is not None})
     plan['song_models'] = {song: song_models.project_of(song) for song in harp_songs}
     if harp_songs:
-        report(f'Building {len(harp_songs)} song harps (one colour per song)…')
+        report(f'Building {len(harp_songs)} song harps (custom emblem per song)…')
         harp_modified, harp_new = song_models.build_files(
             lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_), harp_songs)
         modified.update(harp_modified)
@@ -1530,6 +1860,43 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         token_modified, token_new = build_token_files(token_read, tokens, messages)
         modified.update(token_modified)
         new.update(token_new)
+    from oot_rando.patching import bow_gated_arrows
+    bg_messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+    def bow_gate_read(path):
+        return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+    bg_modified, bg_new = bow_gated_arrows.build_held_arrow_files(bow_gate_read, bg_messages)
+    modified.update(bg_modified)
+    new.update(bg_new)
+    if settings.full.get('multi_piece_forging'):
+        from oot_rando.catalog import forging as _forging_cat
+        from oot_rando.patching import forging_adapter
+        active_recipes = _forging_cat.active_recipes(settings.full)
+        membership_card = bool(settings.full.get('forging_membership_card', True))
+        adult_bunny_hood = bool(settings.full.get('forging_core_items', True))
+        part_specs = forging_adapter.part_specs(active_recipes)
+        report(f'Building {len(active_recipes)} forging recipes ({len(part_specs)} parts)…')
+
+        def forge_read(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        fg_modified, fg_new = forging_adapter.build_part_files(
+            forge_read,
+            active_recipes,
+            bg_messages,
+            membership_card=membership_card,
+            adult_bunny_hood=adult_bunny_hood,
+        )
+        modified.update(fg_modified)
+        new.update(fg_new)
+        plan['forging'] = {
+            'recipes': [r.id for r in active_recipes],
+            'parts': [p['actor'] for p in part_specs],
+            'cost_tier': settings.full.get('forging_cost_tier', 'normal'),
+            'membership_card': membership_card,
+            'adult_bunny_hood': adult_bunny_hood,
+        }
     for resource, edits in sorted(event_changes.items()):
         report('Event: ' + resource.split('/')[-1])
         modified[resource] = patch_event_params(decompress(read(resource), dictionaries_), edits)
@@ -1655,6 +2022,43 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             modified[path], _ = limit_shop_stock(
                 decompress(read(path), dictionaries_), slots, vanilla_prices=shop_prices
             )
+    # Tier 4: Cow shuffle adapter (per-cow cloned actor packs, ReplaceEventParam & banc Gyaml swaps;
+    # EventSetting/EventFlow/GameAnalyzedEventInfo/flags are finalized right after complete_event_info).
+    from oot_rando.patching import cow_adapter
+    from oot_rando.patching import chest_flags as _cow_rows
+    cow_settings_raw = (modified[_cow_rows.EVENT_SETTINGS] if _cow_rows.EVENT_SETTINGS in modified
+                        else decompress(read(_cow_rows.EVENT_SETTINGS), dictionaries_))
+    cow_settings_rows = {row['__RowId']: row for row in Byml(cow_settings_raw).root}
+    cow_records = cow_adapter.plan_records(
+        plan['placements'], extra, lambda p: maps[p]['root'], settings_identity(settings), cow_settings_rows
+    )
+    if cow_records:
+        report(f'Building {len(cow_records)} shuffled cows…')
+        for resource, edits in sorted(cow_adapter.map_edits(cow_records).items()):
+            if resource not in raw_maps:
+                sources[resource] = sha256(maps[resource]['compressed'])
+            raw_maps[resource] = patch_strings(raw_maps.get(resource, maps[resource]['raw']), edits)
+        for r in cow_records:
+            plan['matches'][r['id']]['tracking_flag'] = r['flag']
+        plan['cows'] = cow_records
+
+    from oot_rando.patching import item_effects
+    from oot_rando.catalog.souls import soul_actor as _soul_actor
+    from oot_rando.catalog.ap_items import ap_actor as _ap_actor
+    pouch_effect_actors = (
+        [_soul_actor(i) for i in plan['souls']['items']]
+        + [r['actor'] for r in plan['key_items']]
+        + ([_ap_actor(i) for i in ap_items] if settings.archipelago is not None and ap_items else [])
+        + list(tokens)
+        + [f'Item_Held_{el}' for el in bow_gated_arrows.ELEMENTS]
+        + (list(plan['forging']['parts']) if plan.get('forging') else [])
+        + [s for s in harp_songs if any(_reward(p) == s and p['form'] in ('chest', 'world') for p in plan['placements'])]
+        + ([MASTER_SWORD_ACTOR] if settings.full.get('shuffle_master_sword') else [])
+    )
+    effect_users = item_effects.apply_pouch_effects(
+        lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
+        modified, new, pouch_effect_actors)
+
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
     from oot_rando.patching.source_textures import (
         build_files as build_source_texture_files,
@@ -1662,7 +2066,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         persist_skulltula_dead_flags,
     )
     gs_source_records = collect_skulltula_source_records(plan, maps, raw_maps, options=settings.full)
-    if derived or repeatables or gs_source_records:
+    if derived or repeatables or cow_records or gs_source_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1691,6 +2095,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
         new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
+        effect_users |= item_effects.apply_world_major_effects(
+            new, tables['ActorInfo'], derived, repeatables)
         report('Building unchecked source textures…')
         for rec in gs_source_records:
             for variant in rec.get('variants', ()):
@@ -1704,8 +2110,21 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         )
         new.update(build_source_texture_files(
             textured_repeatables + gs_source_records, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        if cow_records:
+            new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
+    if effect_users:
+        def _effect_read_raw(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        modified[item_effects.ELINK_PATH] = item_effects.patch_elink_table(
+            _effect_read_raw(item_effects.ELINK_PATH), effect_users)
+        new.update(item_effects.build_effect_banks(_effect_read_raw, effect_users))
+        if item_effects.EFFECT_FILE_INFO_PATH in members:
+            modified[item_effects.EFFECT_FILE_INFO_PATH] = item_effects.patch_effect_file_info(
+                _effect_read_raw(item_effects.EFFECT_FILE_INFO_PATH), effect_users)
+        plan['item_effects'] = sorted(effect_users)
     plan['skulltula_sources'] = gs_source_records
     if repeatables or gs_source_records:
         raw = modified.get(GAMEDATA)

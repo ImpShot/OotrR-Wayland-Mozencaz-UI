@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import threading
 
+from oot_rando.catalog import forging
+from oot_rando.catalog.hashing import murmur3
 from oot_rando.logic.rules import split_age_member
 from oot_rando.randomizer.artifact import read_artifact
 from oot_rando.tracker.manual_tracker import ManualTracker
@@ -35,6 +37,42 @@ BOTTLE_ITEM_NAMES = (
 )
 
 RUPEE_INT_HASH = 0xA77921D7  # murmur3('PlayerStatus.CurrentRupee')
+BOMBCHU_STOCK_INT_HASH = 0xDF7C517A  # murmur3('PouchData.Item_Bombchu.StockNum')
+BOMBCHU_ISGET_HASHES = (
+    0x5AB49C8E,  # murmur3('IsGet.Item_Bombchu')
+    0xE43374EB,  # murmur3('IsGet.Item_BombchuBundle_Medium')
+)
+BOMBCHU_ITEMS = (
+    'Bombchus',
+    'Bombchus (5)',
+    'Bombchus (10)',
+    'Bombchus (20)',
+    'Buy Bombchu (5)',
+    'Buy Bombchu (10)',
+    'Buy Bombchu (20)',
+    'Bombchu Drop',
+)
+
+
+def _enforce_bombchu_bomb_bag_gate(counts, known=None, snapshot=None):
+    """In the 2026 remake, Link cannot hold or use Bombchus without a Bomb Bag (pouch capacity = 0)."""
+    if int(counts.get('Bomb Bag', 0) or 0) >= 1:
+        return
+    had_chu_signal = any(item in counts for item in BOMBCHU_ITEMS)
+    for item in BOMBCHU_ITEMS:
+        counts.pop(item, None)
+    if known is not None:
+        bools_map = snapshot.get('bool') if isinstance(snapshot, dict) else None
+        ints_map = snapshot.get('int') if isinstance(snapshot, dict) else None
+        has_chu_flag = (
+            had_chu_signal
+            or 'Bomb Bag' in known
+            or any(item in known for item in BOMBCHU_ITEMS)
+            or (isinstance(bools_map, dict) and any(h in bools_map for h in BOMBCHU_ISGET_HASHES))
+            or (isinstance(ints_map, dict) and BOMBCHU_STOCK_INT_HASH in ints_map)
+        )
+        if has_chu_flag:
+            known.update(BOMBCHU_ITEMS)
 
 
 def snapshot_rupees(snapshot):
@@ -48,11 +86,6 @@ def snapshot_rupees(snapshot):
             return 0
     return None
 
-
-from oot_rando.catalog.hashing import murmur3
-
-CURRENT_BANC_STR_HASH = murmur3('Sequence_CurrentBanc')
-PLAYER_CURRENT_POS_VEC_HASH = murmur3('PlayerStatus.CurrentPos')
 
 _SONG_STRING_TOKENS = {
     'Song_Lullaby': 'Zeldas Lullaby',
@@ -83,6 +116,24 @@ _SONG_STRING_TOKENS = {
     'Item_Melody_LightPrelude': 'Prelude of Light',
     'Item_Melody_ScarecrowSong': 'Scarecrows Song',
 }
+
+_SONG_ISGET_HASHES = tuple(
+    (song_name, murmur3('IsGet.' + actor))
+    for song_name, actor in (
+        ('Zeldas Lullaby', 'Item_Melody_ZeldaLullaby'),
+        ('Eponas Song', 'Item_Melody_EponaSong'),
+        ('Sarias Song', 'Item_Melody_SariaSong'),
+        ('Suns Song', 'Item_Melody_SunSong'),
+        ('Song of Time', 'Item_Melody_TimeSong'),
+        ('Song of Storms', 'Item_Melody_StormSong'),
+        ('Minuet of Forest', 'Item_Melody_ForestMinuet'),
+        ('Bolero of Fire', 'Item_Melody_FireBolero'),
+        ('Serenade of Water', 'Item_Melody_WaterSerenade'),
+        ('Requiem of Spirit', 'Item_Melody_SpiritRequiem'),
+        ('Nocturne of Shadow', 'Item_Melody_ShadowNocturne'),
+        ('Prelude of Light', 'Item_Melody_LightPrelude'),
+    )
+)
 
 _FALLBACK_SHOP_BUNDLES = {
     'Shop_ArrowBundle_01': ('Arrows', 10),
@@ -118,53 +169,6 @@ def _resolve_shop_ware_label(actor):
     except ImportError:
         ware = _FALLBACK_SHOP_BUNDLES.get(act)
         return f'{ware[0]} ({ware[1]})' if ware else None
-_SONG_ISGET_HASHES = tuple(
-    (song_name, murmur3('IsGet.' + actor))
-    for song_name, actor in (
-        ('Zeldas Lullaby', 'Item_Melody_ZeldaLullaby'),
-        ('Eponas Song', 'Item_Melody_EponaSong'),
-        ('Sarias Song', 'Item_Melody_SariaSong'),
-        ('Suns Song', 'Item_Melody_SunSong'),
-        ('Song of Time', 'Item_Melody_TimeSong'),
-        ('Song of Storms', 'Item_Melody_StormSong'),
-        ('Minuet of Forest', 'Item_Melody_ForestMinuet'),
-        ('Bolero of Fire', 'Item_Melody_FireBolero'),
-        ('Serenade of Water', 'Item_Melody_WaterSerenade'),
-        ('Requiem of Spirit', 'Item_Melody_SpiritRequiem'),
-        ('Nocturne of Shadow', 'Item_Melody_ShadowNocturne'),
-        ('Prelude of Light', 'Item_Melody_LightPrelude'),
-    )
-)
-
-
-def is_trap_check(item_name="", actor="", reward=""):
-    """Return True when a check/item/actor represents an Ice Trap or Fake Item trap."""
-    for raw in (item_name, reward):
-        s = str(raw or "").strip()
-        if not s:
-            continue
-        low = s.lower()
-        if (
-            low.startswith(("trap:", "ice trap", "fake item", "fake "))
-            or low in ("ice trap", "trap", "fake item trap")
-            or "ice trap" in low
-            or "(trap)" in low
-        ):
-            return True
-    act = str(actor or "").strip()
-    if act:
-        base = (
-            act.removeprefix("Obj_RandoWaterDrop_")
-            .removeprefix("Obj_RandoWater_")
-            .removeprefix("Obj_RandoDrop_")
-            .removeprefix("Obj_RandoOnce_")
-            .removeprefix("Obj_Rando_")
-            .removeprefix("Shop_RandoOnce_")
-            .removeprefix("Shop_Rando_")
-        )
-        if base.startswith(("Item_Trap_", "RandoTrap")) or base == "Obj_TBox_A_04" or "Item_Trap_" in act:
-            return True
-    return False
 
 
 # --- Bottle & PouchData GameData Int resolution helpers ---
@@ -233,7 +237,10 @@ _STONE_OF_FIRE_EXP_BOOL = 2466661925
 _GOT_BLUE_FIRE_BOOL = 1406867110
 
 _REPEATABLE_TAGS = ("#pots#", "#crates#", "#bushes#", "#rocks#", "#beehives#", "#trees#")
-_MINOR_REPEATABLE_EXACT = frozenset(("Recovery Heart", "Magic Jar", "Scrub Seed"))
+_MINOR_REPEATABLE_EXACT = frozenset((
+    "Recovery Heart", "Magic Jar", "Large Magic Jar", "Small Magic Jar", "Scrub Seed", "Nothing",
+    "Remake: Magic Jar", "Remake: Small Magic Jar", "Remake: Scrub Seed", "Remake: Nothing",
+))
 _MINOR_REPEATABLE_PREFIXES = (
     "Rupee (",
     "Rupees (",
@@ -413,6 +420,11 @@ def resolve_current_area(strings_map, prev_area: str = "", vectors_map=None) -> 
             tok in bgm for tok in ("shrineoftime", "templeoftime", "timetemple")
         ):
             area_label = tot_label
+    elif area_label == "Desert Colossus":
+        # Spirit Temple's two exterior hand chests (Mirror Shield & Silver Gauntlets) sit on the
+        # DesertColossus statue hands (x ≈ -168.6, y ≈ 113.25) reached only from inside Spirit Temple.
+        if pos is not None and pos[0] <= -160.0 and pos[1] >= 110.0:
+            area_label = _ZLABELS.get("SpiritTemple", "Spirit Temple")
     if area_label not in valid_zone_labels:
         prev_clean = str(prev_area or "").strip()
         if prev_clean in valid_zone_labels:
@@ -454,9 +466,9 @@ POUCH_ITEM_INT_LEVELS = {
     "Dins Fire": ((0xB796C16D, 1),),
     "Farores Wind": ((0x47F2CA87, 1),),
     "Nayrus Love": ((0xF0828CD0, 1),),
-    "Fire Arrows": ((0x5E529AB9, 1), (0xE32AD20F, 1)),
-    "Ice Arrows": ((0x40735A8D, 1), (0x667C7BA3, 1)),
-    "Light Arrows": ((0xBFB285C8, 1), (0x28298287, 1)),
+    "Fire Arrows": ((0x5E529AB9, 1), (0xE32AD20F, 1), (0xD06607F4, 1)),
+    "Ice Arrows": ((0x40735A8D, 1), (0x667C7BA3, 1), (0x21C87A3E, 1)),
+    "Light Arrows": ((0xBFB285C8, 1), (0x28298287, 1), (0x5F7A81EB, 1)),
     "Zeldas Letter": ((0x6BE5C3B0, 1),),
     "Stone of Agony": ((0xF3B14CE2, 1),),
     "Gerudo Membership Card": ((0xFEB4D56B, 1),),
@@ -480,46 +492,40 @@ _BOTTLE_EQUIP_ENUM_LEVELS = {
 }
 
 
-BOMBCHU_STOCK_INT_HASH = 0xD2A9AE2B  # murmur3('Pouch.StockNum.Item_Bombchu')
-BOMBCHU_ISGET_HASHES = (
-    0x5AB49C8E,  # murmur3('IsGet.Item_Bombchu')
-    0xE43374EB,  # murmur3('IsGet.Item_BombchuBundle_Medium')
-)
-BOMBCHU_ITEMS = (
-    'Bombchus',
-    'Bombchus (5)',
-    'Bombchus (10)',
-    'Bombchus (20)',
-    'Buy Bombchu (5)',
-    'Buy Bombchu (10)',
-    'Buy Bombchu (20)',
-    'Bombchu Drop',
-)
-
-
-def _enforce_bombchu_bomb_bag_gate(counts, known=None, snapshot=None):
-    """In the 2026 remake, Link cannot hold or use Bombchus without a Bomb Bag (pouch capacity = 0)."""
-    if int(counts.get('Bomb Bag', 0) or 0) >= 1:
-        return
-    had_chu_signal = any(item in counts for item in BOMBCHU_ITEMS)
-    for item in BOMBCHU_ITEMS:
-        counts.pop(item, None)
-    if known is not None:
-        bools_map = snapshot.get('bool') if isinstance(snapshot, dict) else None
-        ints_map = snapshot.get('int') if isinstance(snapshot, dict) else None
-        has_chu_flag = (
-            had_chu_signal
-            or 'Bomb Bag' in known
-            or any(item in known for item in BOMBCHU_ITEMS)
-            or (isinstance(bools_map, dict) and any(h in bools_map for h in BOMBCHU_ISGET_HASHES))
-            or (isinstance(ints_map, dict) and BOMBCHU_STOCK_INT_HASH in ints_map)
+def is_trap_check(item_name="", actor="", reward=""):
+    """True when a check/item/actor is an Ice Trap or Fake Item Trap (never a real inventory item)."""
+    for raw in (item_name, reward):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        low = s.lower()
+        if (
+            low.startswith(("trap:", "ice trap", "fake item", "fake "))
+            or low in ("ice trap", "trap", "fake item trap")
+            or "ice trap" in low
+            or "(trap)" in low
+        ):
+            return True
+    act = str(actor or "").strip()
+    if act:
+        base = (
+            act.removeprefix("Obj_RandoWaterDrop_")
+            .removeprefix("Obj_RandoWater_")
+            .removeprefix("Obj_RandoDrop_")
+            .removeprefix("Obj_RandoOnce_")
+            .removeprefix("Obj_Rando_")
+            .removeprefix("Shop_RandoOnce_")
+            .removeprefix("Shop_Rando_")
         )
-        if has_chu_flag:
-            known.update(BOMBCHU_ITEMS)
+        if base.startswith(("Item_Trap_", "RandoTrap")) or base == "Obj_TBox_A_04" or "Item_Trap_" in act:
+            return True
+    return False
 
 
 def is_bottle_item_or_actor(item_name="", actor="", reward=""):
-    """True when an item/actor/reward represents an actual bottle container (excluding shop refills)."""
+    """True when an item/actor/reward represents an actual bottle container (excluding shop refills & traps)."""
+    if is_trap_check(item_name, actor, reward):
+        return False
     act = str(actor or "").strip()
     if act.startswith("Shop_Bottle_"):
         return False
@@ -644,8 +650,18 @@ def resolve_bottle_count(snapshot, counts, observed_counts=None, max_bottles=5, 
     string_min = 0
     strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
     if isinstance(strings_map, dict):
-        if any(str(v).startswith("Item_Bottle") for v in strings_map.values() if v):
-            string_min = 1
+        from oot_rando.tracker.party_save_data import TRANSIENT_STRING_HASHES
+        for h, v in strings_map.items():
+            if not v:
+                continue
+            try:
+                if int(h) in TRANSIENT_STRING_HASHES:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            if str(v).startswith("Item_Bottle"):
+                string_min = 1
+                break
     return min(max_bottles, max(pouch_slot_count, flag_count, acquired, enum_min, string_min))
 
 
@@ -662,6 +678,81 @@ def apply_pouch_int_items(snapshot, counts, known=None):
             counts[item_name] = max(int(counts.get(item_name, 0)), lvl)
     if known is not None and any(h in ints_map for h in POUCH_BOTTLE_INT_HASHES):
         known.add("Bottle")
+
+
+_FORGING_STOCK_HASHES = {comp: murmur3(f"PouchData.{comp.actor}.StockNum") for comp in forging.COMPONENTS}
+_FORGING_ISGET_HASHES = {comp: murmur3(f"IsGet.{comp.actor}") for comp in forging.COMPONENTS}
+_FORGING_CRAFT_HASHES = {recipe: murmur3(f"RandoCraft.{recipe.id}") for recipe in forging.RECIPES}
+_CLAIM_CHECK_ISGET_HASH = murmur3("IsGet.Item_ClaimCheck")
+_CLAIM_CHECK_STOCK_HASH = murmur3("PouchData.Item_ClaimCheck.StockNum")
+
+
+def apply_forging_snapshot_items(snapshot, counts, known=None, options=None):
+    """Overlay ``Item_Part_*`` pouch stocks, ``IsGet`` flags, Claim Check, and ``RandoCraft.*`` flags."""
+    if not isinstance(snapshot, dict):
+        return
+    ints_map = snapshot.get("int")
+    bools_map = snapshot.get("bool")
+    has_ints = isinstance(ints_map, dict)
+    has_bools = isinstance(bools_map, dict)
+    for comp in forging.COMPONENTS:
+        stock_h = _FORGING_STOCK_HASHES[comp]
+        isget_h = _FORGING_ISGET_HASHES[comp]
+        if has_ints and stock_h in ints_map:
+            if known is not None:
+                known.add(comp.name)
+            qty = max(0, int(ints_map.get(stock_h, 0) or 0))
+            if qty > 0:
+                counts[comp.name] = max(int(counts.get(comp.name, 0)), qty)
+            else:
+                counts.pop(comp.name, None)
+        elif has_bools and isget_h in bools_map:
+            if known is not None:
+                known.add(comp.name)
+            if bools_map.get(isget_h) is True:
+                counts[comp.name] = max(int(counts.get(comp.name, 0)), 1)
+    if (has_bools and _CLAIM_CHECK_ISGET_HASH in bools_map) or (has_ints and _CLAIM_CHECK_STOCK_HASH in ints_map):
+        if known is not None:
+            known.add("Claim Check")
+        held_claim = (
+            (has_bools and bools_map.get(_CLAIM_CHECK_ISGET_HASH) is True)
+            or (has_ints and int(ints_map.get(_CLAIM_CHECK_STOCK_HASH, 0) or 0) > 0)
+        )
+        if held_claim:
+            counts["Claim Check"] = max(int(counts.get("Claim Check", 0)), 1)
+            if options and options.get("forging_membership_card", True):
+                counts["Biggoron Membership Card"] = max(int(counts.get("Biggoron Membership Card", 0)), 1)
+                if known is not None:
+                    known.add("Biggoron Membership Card")
+    if has_bools:
+        for recipe, craft_h in _FORGING_CRAFT_HASHES.items():
+            if craft_h in bools_map:
+                flag_key = f"RandoCraft.{recipe.id}"
+                if known is not None:
+                    known.add(flag_key)
+                if bools_map.get(craft_h) is True:
+                    counts[flag_key] = 1
+
+
+def resolve_forging_progress(snapshot=None, options=None, counts=None, tracked=None):
+    """Return structured Multi-Piece Forging progress from a save/RAM snapshot and/or inventory counts."""
+    from oot_rando.tracker.game_overlay import forging_overlay_summary
+
+    merged_counts = dict(counts or {})
+    if isinstance(snapshot, dict):
+        apply_forging_snapshot_items(snapshot, merged_counts, options=options)
+    held_components = {}
+    held_actors = {}
+    for comp in forging.COMPONENTS:
+        qty = int(merged_counts.get(comp.name, 0) or merged_counts.get(comp.actor, 0) or 0)
+        if qty > 0:
+            held_components[comp.name] = qty
+            held_actors[comp.actor] = qty
+    summary = forging_overlay_summary(merged_counts, tracked or (), options=options)
+    result = dict(summary)
+    result["held_components"] = held_components
+    result["held_actors"] = held_actors
+    return result
 
 
 def normalize_item_aliases(counts, known=None):
@@ -767,17 +858,42 @@ def resolve_snapshot_inventory(
             known.add("Rutos Letter")
             if bools_map[0x170B5DF2] is True:
                 counts["Rutos Letter"] = max(int(counts.get("Rutos Letter", 0)), 1)
+        for song_name, song_hash in _SONG_ISGET_HASHES:
+            if song_hash in bools_map:
+                known.add(song_name)
+                if bools_map.get(song_hash) is True:
+                    counts[song_name] = max(int(counts.get(song_name, 0)), 1)
         if 0x5E86FB4D in bools_map:
             known.add("Scarecrow Song")
             if bools_map[0x5E86FB4D] is True:
                 counts["Scarecrow Song"] = max(int(counts.get("Scarecrow Song", 0)), 1)
                 counts["Scarecrows Song"] = max(int(counts.get("Scarecrows Song", 0)), 1)
+        if 0x69EC28BE in bools_map:
+            known.add("Bow")
+            if bools_map[0x69EC28BE] is True:
+                counts["Bow"] = max(int(counts.get("Bow", 0)), 1)
+        for arrow_item, arrow_hashes in (
+            ("Fire Arrows", (0x4DB7EAE0, 0x936068B2, 0xD9561910)),
+            ("Ice Arrows", (0x5C8F3099, 0x415BEBBE, 0xE0057EF6)),
+            ("Light Arrows", (0x8637BAB4, 0x5DC7055D, 0xC9FD4A75)),
+        ):
+            if any(h in bools_map for h in arrow_hashes):
+                known.add(arrow_item)
+                if any(bools_map.get(h) is True for h in arrow_hashes):
+                    counts[arrow_item] = max(int(counts.get(arrow_item, 0)), 1)
     apply_pouch_int_items(snapshot, counts, known)
-    from oot_rando.tracker.party_save_data import _apply_string_snapshot_items
+    from oot_rando.tracker.party_save_data import TRANSIENT_STRING_HASHES, _apply_string_snapshot_items
     _apply_string_snapshot_items(snapshot, counts)
     strings_map = snapshot.get("strings") if isinstance(snapshot, dict) else None
     if isinstance(strings_map, dict):
-        for val in strings_map.values():
+        for h, val in strings_map.items():
+            if not val:
+                continue
+            try:
+                if int(h) in TRANSIENT_STRING_HASHES:
+                    continue
+            except (TypeError, ValueError):
+                pass
             sg = _SONG_STRING_TOKENS.get(str(val))
             if sg:
                 counts[sg] = max(int(counts.get(sg, 0)), 1)
@@ -799,7 +915,7 @@ def resolve_snapshot_inventory(
         if is_trap_check(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
             continue
         raw_item = ITEM_ALIASES.get(row.get("item"), row.get("item"))
-        if raw_item:
+        if raw_item and not is_trap_check(raw_item):
             observed_checks[raw_item] += 1
         if is_bottle_item_or_actor(raw_item or "", row.get("actor", ""), row.get("reward", "")):
             bottle_checks += 1
@@ -809,17 +925,19 @@ def resolve_snapshot_inventory(
             row = checks_map.get(gid) or {}
             if isinstance(row, dict) and not row.get("collection"):
                 manual_extra.add(gid)
+                if is_trap_check(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
+                    continue
                 if is_bottle_item_or_actor(row.get("item", ""), row.get("actor", ""), row.get("reward", "")):
                     bottle_checks += 1
     tracked_set = set(tracked_items or ())
     start_hc, start_hp = count_starting_hearts(manifest)
     for item_name, amt in observed_checks.items():
-        if item_name in ("Heart Container", "Piece of Heart", "Piece of Heart (Treasure Chest Game)"):
+        if is_trap_check(item_name) or item_name in ("Heart Container", "Piece of Heart", "Piece of Heart (Treasure Chest Game)"):
             continue
         if item_name == "Gold Skulltula Token" or item_name.startswith(("Small Key (", "Small Key Ring (", "Boss Key (")):
             counts[item_name] = max(int(counts.get(item_name, 0)), amt)
         elif (
-            item_name in tracked_set
+            (item_name in tracked_set and item_name not in known)
             or item_name in _SONG_STRING_TOKENS.values()
             or item_name.endswith("Song")
             or "Lullaby" in item_name
@@ -836,14 +954,8 @@ def resolve_snapshot_inventory(
         counts["Heart Container"] = max(int(counts.get("Heart Container", 0)), total_hc)
     if total_hp > 0:
         counts["Piece of Heart"] = max(int(counts.get("Piece of Heart", 0)), total_hp)
-    bools_map = snapshot.get("bool") if isinstance(snapshot, dict) else None
-    if isinstance(bools_map, dict):
-        for song_name, song_hash in _SONG_ISGET_HASHES:
-            if song_hash in bools_map:
-                known.add(song_name)
-                if bools_map.get(song_hash) is True:
-                    counts[song_name] = max(int(counts.get(song_name, 0)), 1)
     opts = _extract_seed_options(manifest, metadata)
+    apply_forging_snapshot_items(snapshot, counts, known, options=opts)
     _apply_dungeon_keys(counts, known, metadata, snapshot, observed_checks, options=opts)
     b_cnt = resolve_bottle_count(
         snapshot,
@@ -964,19 +1076,20 @@ def port_appdata_names(root):
     Both spellings are kept (``longshot`` from the exe, ``Longshot`` as the port writes it): they
     are one folder on Windows (find_save_slots merges them) but two on case-sensitive systems."""
     exe = port_exe(root) if root.is_dir() else None
-    names = [exe.stem] if exe else []
+    names = [port_save_name(exe.stem)] if exe else []
     for known in KNOWN_EXES:
-        name = Path(known).stem.capitalize()
+        name = port_save_name(Path(known).stem).capitalize()
         if name not in names:
             names.append(name)
     return names
 
 
-def linux_data_home():
-    """``$XDG_DATA_HOME``, else ``~/.local/share`` (None on Windows)."""
-    if os.name == 'nt':
-        return None
-    return Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share')
+def port_save_name(stem):
+    """The save folder name of a port exe: Longshot 4.x's game (``longshot-game``) saves as ``Longshot``."""
+    return stem[:-len('-game')] if stem.lower().endswith('-game') else stem
+
+
+LONGSHOT4_PROFILES = ('Longshot', 'data', 'profiles')   # below %LOCALAPPDATA%
 
 
 def macos_app_support():
@@ -987,20 +1100,48 @@ def macos_app_support():
     return Path.home() / 'Library' / 'Application Support'
 
 
+def longshot4_save_roots():
+    """Save folders of Longshot 4.x: ``%LOCALAPPDATA%/Longshot/data/profiles/<profile>/saves``,
+    one per profile (``default`` unless the player made others). Empty off Windows or without 4.x."""
+    local = os.environ.get('LOCALAPPDATA')
+    if not local:
+        return []
+    profiles = Path(local).joinpath(*LONGSHOT4_PROFILES)
+    try:
+        folders = sorted(p for p in profiles.iterdir() if p.is_dir())
+    except OSError:
+        return []
+    return [folder / 'saves' for folder in folders]
+
+
+def linux_data_home():
+    """``$XDG_DATA_HOME``, else ``~/.local/share`` (None on Windows)."""
+    if os.name == 'nt':
+        return None
+    return Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share')
+
+
 def save_roots(hookshot_root=None, mods=None):
     """Save folders of a PC port (``<game>/user/save``, or ``%APPDATA%/<Port>/save`` where Longshot
     moves them on import, renaming the old folder ``save.moved-<date>``; Longshot's Linux build:
     ``~/.local/share/longshot/save``), of a portable emulator holding ``mods`` (its mods folder or
-    a seed in it), and of Eden in %APPDATA% (NAND user saves)."""
+    a seed in it), of Longshot 4.x's profiles (always: they don't depend on the game folder), and
+    of Eden in %APPDATA% (NAND user saves)."""
     roots = []
     appdata = os.environ.get('APPDATA')
-    data = linux_data_home()
     if hookshot_root:
         root = Path(hookshot_root)
         if root.name.lower() == 'mods':
             root = root.parent
+        roots.append(root / 'saves' / 'save-work')
+        roots.append(root / 'saves' / 'save')
         roots.append(root / 'user' / 'save')
         roots.append(root / 'user' / 'save-work')
+        if (root / 'profiles').is_dir():
+            for prof in sorted((root / 'profiles').iterdir()):
+                if prof.is_dir():
+                    roots.append(prof / 'saves' / 'save-work')
+                    roots.append(prof / 'saves' / 'save')
         try:
             from oot_rando import pc_port
             layout = pc_port.longshot_layout_root(root)
@@ -1011,26 +1152,20 @@ def save_roots(hookshot_root=None, mods=None):
         except Exception:
             pass
         if appdata:
-            for name in port_appdata_names(root):
-                roots.append(Path(appdata) / name / 'save')
-                roots.append(Path(appdata) / name / 'save-work')
+            roots.extend(Path(appdata) / name / 'save' for name in port_appdata_names(root))
+        data = linux_data_home()
         if data:
             names = dict.fromkeys(name.lower() for name in port_appdata_names(root))
-            for name in names:
-                roots.append(data / name / 'save')
-                roots.append(data / name / 'save-work')
-
-    if hookshot_root or not mods:
-        for std_root in default_port_save_roots():
-            roots.append(std_root)
+            roots.extend(data / name / 'save' for name in names)
 
     portable = emulator_save_root(mods) if mods else None
     if portable:
         roots.append(portable)
+    if not hookshot_root and not mods:
+        roots.extend(default_port_save_roots())
+    roots.extend(longshot4_save_roots())   # 4.x keeps its saves in a profile, whatever the game folder
     if appdata:
         roots.append(Path(appdata) / 'eden' / 'nand' / 'user' / 'save')
-    if data:
-        roots.append(data / 'eden' / 'nand' / 'user' / 'save')
     unique = []
     for root in roots:
         if root not in unique:
@@ -1080,27 +1215,33 @@ def newest_save(hookshot_root=None, title=None, mods=None):
 
 
 def default_port_save_roots():
-    """Standard OS save folders for known PC ports across Windows, Linux, and macOS."""
+    """Standard OS save folders for known PC ports when no port root is specified."""
     roots = []
-    names = port_appdata_names(Path("."))
+    names = list(dict.fromkeys(port_appdata_names(Path(".")) + ['ImpShot', 'impshot']))
+    def _add_base_roots(base_path, dir_names):
+        for name in dir_names:
+            p = Path(base_path) / name
+            roots.append(p / 'save')
+            roots.append(p / 'save-work')
+            profs = p / 'profiles'
+            if profs.is_dir():
+                for prof in sorted(profs.iterdir()):
+                    if prof.is_dir():
+                        roots.append(prof / 'saves' / 'save-work')
+                        roots.append(prof / 'saves' / 'save')
     for env_key in ('APPDATA', 'LOCALAPPDATA'):
         base = os.environ.get(env_key)
         if base:
-            for name in names:
-                roots.append(Path(base) / name / 'save')
-                roots.append(Path(base) / name / 'save-work')
+            _add_base_roots(base, names)
     data = linux_data_home()
     if data:
         all_names = list(dict.fromkeys([n.lower() for n in names] + list(names)))
-        for name in all_names:
-            roots.append(data / name / 'save')
-            roots.append(data / name / 'save-work')
+        _add_base_roots(data, all_names)
     mac = macos_app_support()
     if mac:
         all_names = list(dict.fromkeys(list(names) + [n.lower() for n in names]))
-        for name in all_names:
-            roots.append(mac / name / 'save')
-            roots.append(mac / name / 'save-work')
+        _add_base_roots(mac, all_names)
+    roots.extend(longshot4_save_roots())
     unique = []
     for root in roots:
         if root not in unique:
@@ -1292,7 +1433,14 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
     valid_tokens = known_items | known_events
 
     def _valid_item_token(tok):
-        return tok.startswith('Soul (') or (not valid_tokens) or (tok in valid_tokens)
+        return (
+            tok.startswith('Soul (')
+            or tok.startswith('Item_Part_')
+            or forging.is_forging_component(tok)
+            or forging.is_forging_actor(tok)
+            or (not valid_tokens)
+            or (tok in valid_tokens)
+        )
 
     exits = {}
     for row in (graph.get('exits') or ()):
@@ -1302,11 +1450,72 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
         if a in known_regions and b in known_regions:
             exits[(str(a), str(b))] = {str(it) for it in (items or ()) if _valid_item_token(str(it))}
 
+    # Upgrade legacy conservative Deku Tree dungeon-entrance soul gates to the
+    # exact 2-3-1 Deku Scrub Brothers door so Lobby/Slingshot/Compass/Basement
+    # checks are in logic as soon as the player can enter Deku Tree.
+    dt_entry = exits.get(('KF Outside Deku Tree', 'Deku Tree Lobby'))
+    if dt_entry:
+        dt_souls = {s for s in dt_entry if s in (
+            'Soul (DekuScrub)', 'Soul (Skulltula)', 'Soul (Skullwalltula)',
+            'Soul (Region:InsideTheDekuTree)',
+        )}
+        if dt_souls:
+            remaining = dt_entry - dt_souls
+            if remaining:
+                exits[('KF Outside Deku Tree', 'Deku Tree Lobby')] = remaining
+            else:
+                exits.pop(('KF Outside Deku Tree', 'Deku Tree Lobby'), None)
+            boss_back = exits.get(('Queen Gohma Boss Room', 'Deku Tree Boss Door'))
+            if boss_back:
+                rem_back = boss_back - dt_souls
+                if rem_back:
+                    exits[('Queen Gohma Boss Room', 'Deku Tree Boss Door')] = rem_back
+                else:
+                    exits.pop(('Queen Gohma Boss Room', 'Deku Tree Boss Door'), None)
+            scrub_gate = {s for s in dt_souls if s in ('Soul (DekuScrub)', 'Soul (Region:InsideTheDekuTree)')}
+            if scrub_gate and 'Deku Tree Before Boss' in known_regions and 'Deku Tree Boss Door' in known_regions:
+                exits.setdefault(('Deku Tree Before Boss', 'Deku Tree Boss Door'), set()).update(scrub_gate)
+
+    # Upgrade legacy conservative Dodongo's Cavern dungeon-entrance soul gates
+    # to the Upper Lizalfos room so Lobby/Lower Right/Staircase/Climb checks
+    # are in logic as soon as the player can enter Dodongo's Cavern.
+    dc_entry = exits.get(('Death Mountain', 'Dodongos Cavern Beginning'))
+    if dc_entry:
+        dc_souls = {s for s in dc_entry if s in (
+            'Soul (Beamos)', 'Soul (Lizalfos)', 'Soul (Region:DodongoCavern)',
+        )}
+        if dc_souls:
+            rem_dc = dc_entry - dc_souls
+            if rem_dc:
+                exits[('Death Mountain', 'Dodongos Cavern Beginning')] = rem_dc
+            else:
+                exits.pop(('Death Mountain', 'Dodongos Cavern Beginning'), None)
+            kd_back = exits.get(('King Dodongo Boss Room', 'Dodongos Cavern Boss Door'))
+            if kd_back:
+                rem_kd = kd_back - dc_souls
+                if rem_kd:
+                    exits[('King Dodongo Boss Room', 'Dodongos Cavern Boss Door')] = rem_kd
+                else:
+                    exits.pop(('King Dodongo Boss Room', 'Dodongos Cavern Boss Door'), None)
+            liz_gate = {s for s in dc_souls if s in ('Soul (Lizalfos)', 'Soul (Region:DodongoCavern)')}
+            if (
+                liz_gate
+                and 'Dodongos Cavern Before Upper Lizalfos' in known_regions
+                and 'Dodongos Cavern Upper Lizalfos' in known_regions
+            ):
+                exits.setdefault(
+                    ('Dodongos Cavern Before Upper Lizalfos', 'Dodongos Cavern Upper Lizalfos'), set()
+                ).update(liz_gate)
+                if 'Dodongos Cavern Far Bridge' in known_regions:
+                    exits.setdefault(
+                        ('Dodongos Cavern Far Bridge', 'Dodongos Cavern Upper Lizalfos'), set()
+                    ).update(liz_gate)
+
     clean_locs = {}
     raw_loc_reqs = graph.get('locations') or {}
     if isinstance(raw_loc_reqs, dict):
         for loc_name, reqs in raw_loc_reqs.items():
-            if loc_name not in known_locations:
+            if loc_name not in known_locations and not str(loc_name).startswith('Craft|'):
                 continue
             kept = [
                 str(it)
@@ -1322,6 +1531,7 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
         for vkey, members in raw_virtual.items():
             if not isinstance(members, list):
                 continue
+            is_craft_node = str(vkey).startswith('Craft|')
             kept_m = []
             for m in members:
                 ms = str(m)
@@ -1334,19 +1544,18 @@ def _sanitize_seed_graph(wdata, graph, active_ring_sk):
                 if base_loc.startswith('Region|'):
                     if base_loc[len('Region|'):] in known_regions:
                         kept_m.append(ms)
-                elif base_loc in known_locations or base_loc in valid_tokens:
+                elif (
+                    base_loc.startswith(('Craft|', 'Item_Part_'))
+                    or forging.is_forging_component(base_loc)
+                    or forging.is_forging_actor(base_loc)
+                    or base_loc in known_locations
+                    or base_loc in valid_tokens
+                    or (base_loc.startswith('Soul (') and base_loc.endswith(')'))
+                ):
                     kept_m.append(ms)
-            if kept_m or not members:
+            if is_craft_node or kept_m or not members:
                 clean_virtual[str(vkey)] = kept_m
     return exits, clean_locs, clean_virtual
-
-
-def _is_minor_repeatable_row(gid, row):
-    if not any(t in gid for t in _REPEATABLE_TAGS):
-        return False
-    item = str(row.get("item") or "")
-    actor = str(row.get("actor") or "")
-    return item in _MINOR_REPEATABLE_EXACT or item.startswith(_MINOR_REPEATABLE_PREFIXES) or actor == "Obj_Heart"
 
 
 _BANC_ADULT_ZONES = frozenset({'GerudoTrainingGround', 'InsideGanonCastle'})
@@ -1388,13 +1597,20 @@ def infer_banc_age_only(chk=None, meta_row=None, cid=''):
     return None
 
 
+def _is_minor_repeatable_row(gid, row):
+    if not any(t in gid for t in _REPEATABLE_TAGS):
+        return False
+    item = str(row.get("item") or "")
+    actor = str(row.get("actor") or "")
+    return item in _MINOR_REPEATABLE_EXACT or item.startswith(_MINOR_REPEATABLE_PREFIXES) or actor == "Obj_Heart"
+
+
 class TrackerSession:
     """A session observes one selected save; rollbacks replace its automatic state."""
     def __init__(self, directory, slot, save_path='', live=None, manual_directory=None):
         self.directory = Path(directory)
         self.live, self.live_status = live, ''   # live_memory.LiveGameData, optional
         self.live_bool64 = False
-        self.live_connected = False
         self.manifest, catalogue = read_artifact(directory)
         self.seed_id, self.slot = self.manifest['seed_id'], slot
         self.checks = catalogue['checks']
@@ -1421,14 +1637,21 @@ class TrackerSession:
         self._minor_b64_map = None
         self._minor_persisted_cache = {}
         self._banc_age_only = {}
+        _meta_checks = (self.metadata or {}).get('checks') if isinstance(self.metadata, dict) else None
+        _meta_checks = _meta_checks if isinstance(_meta_checks, dict) else {}
+        _by_chk_id = {}
         for _chk in self.checks:
-            _cid = _chk.get('id')
-            _nm = str(_chk.get('name') or '').strip().lower()
-            if _cid:
-                if _nm.endswith('(child)'):
-                    self._banc_age_only[_cid] = 'child'
-                elif _nm.endswith('(adult)'):
-                    self._banc_age_only[_cid] = 'adult'
+            if isinstance(_chk, dict) and _chk.get('id'):
+                _cid = str(_chk['id'])
+                _by_chk_id[_cid] = _chk
+                _inferred = infer_banc_age_only(_chk, _meta_checks.get(_cid), _cid)
+                if _inferred:
+                    self._banc_age_only[_cid] = _inferred
+        for _cid, _mrow in _meta_checks.items():
+            if _cid not in self._banc_age_only:
+                _inferred = infer_banc_age_only(_by_chk_id.get(_cid), _mrow, _cid)
+                if _inferred:
+                    self._banc_age_only[_cid] = _inferred
         self._soul_reasons = {}
         self.twins = {}                  # remake check id -> its logic row's id (tracker/check_twins)
         self.game_age = None             # 'child' or 'adult' in the latest save read, None until known
@@ -1441,12 +1664,31 @@ class TrackerSession:
         self._logic, self._logic_error, self._fixed, self._earned = None, '', {}, frozenset()
         self._observed, self._goal = False, False
         self._link = 'none'   # see ``link``
+        # A rupee or heart kept for later (full wallet or hearts) checks its row off anyway.
+        self._check_off_saved = True
         self._source_path = ''
         self._good_summary = None
         active_count = sum(1 for c in self.checks if c.get('id') not in self._unshuffled_ids)
         self._summary = {'status': 'Choose a save to enable automatic tracking.',
                          'updated_at': '', 'automatic': 0, 'available': 0, 'blocked': 0,
                          'unknown': active_count}
+
+    @property
+    def check_off_saved(self):
+        return self._check_off_saved
+
+    @check_off_saved.setter
+    def check_off_saved(self, value):
+        with self._lock:
+            self._check_off_saved = bool(value)
+            self._fingerprint = None             # read the save again
+
+    def _row_collected(self, row, snapshot):
+        """A row's own flag, or (check off saved) the flag of its minor reward having dropped."""
+        if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True:
+            return True
+        return bool(self._check_off_saved and row.get('seen')
+                    and self._collected(row['seen'], snapshot, self.metadata) is True)
 
     @property
     def link(self):
@@ -1520,8 +1762,7 @@ class TrackerSession:
             for ident, ref in refs.items():
                 if ident in rows and not rows[ident].get('collection'):
                     rows[ident]['collection'] = ref
-            self._fingerprint = None
-        self._last_snapshot = None             # read the save again with them
+            self._fingerprint = None             # read the save again with them
 
     def _get_logic(self):
         if self._logic is not None or self._logic_error:
@@ -1553,6 +1794,9 @@ class TrackerSession:
             built = Logic(data, graph.get('settings'), exits, clean_locs)
             built.virtual = clean_virtual
             built.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
+            if opts.get('multi_piece_forging'):
+                from oot_rando.logic.rules import register_forging_rules
+                register_forging_rules(built, opts)
             from oot_rando.tracker.logic_upgrader import upgrade_tracker_logic
             upgrade_tracker_logic(getattr(self, 'checks', None), self.metadata, built)
             self._logic = built
@@ -1564,7 +1808,7 @@ class TrackerSession:
                 options=opts,
                 active_ring_sk=active_ring_sk,
             )
-            self._earned = self.earned_items(data, self._fixed)
+            self._earned = self.earned_items(data, {k: v for k, v in self._fixed.items() if not str(k).startswith('Craft|')})
         except (OSError, ValueError, KeyError, ImportError) as error:
             self._logic_error = str(error)
         return self._logic
@@ -1607,12 +1851,19 @@ class TrackerSession:
                     if region_name in state.reached[age] and rule(state, state.counts, age):
                         events.setdefault(event, set()).add(age)
 
+        all_event_names = {
+            event
+            for region in logic.regions.values()
+            for event, _ in region.get('events', ())
+        }
+
         def member_ok(member, age):
             if member.startswith('Souls|'):
                 return True
             only, location = split_age_member(member)
             return (not only or only == age) and logic.accessible(state, age_member(age, location))
         result = {}
+        banc_only_map = getattr(self, '_banc_age_only', None) or {}
         for gid, row in (self.metadata or {}).get('checks', {}).items():
             location = self.logic_location(gid, row)
             if not location:
@@ -1623,15 +1874,26 @@ class TrackerSession:
             else:
                 others = [m for m in members if not m.startswith('Souls|')]
                 if not others:                       # a remake event: its own rule's ages
-                    named = [m.split('|', 1)[1] for m in members if not m.startswith('Souls|Soul (')]
+                    raw_tokens = [
+                        tok
+                        for m in members
+                        if m.startswith('Souls|')
+                        for tok in m.split('|')[1:]
+                        if tok
+                    ]
+                    named = [ev for ev in raw_tokens if ev in all_event_names]
                     if not named:
-                        continue
-                    ages = set.intersection(*(events.get(name, set()) for name in named))
+                        ages = {'child', 'adult'}
+                    else:
+                        ages = set.intersection(*(events.get(name, set()) for name in named))
                 elif row.get('logic') in ('area', 'group'):
                     aged = [m for m in others if split_age_member(m)[0]] or others
                     ages = {age for age in ('child', 'adult') if any(member_ok(m, age) for m in aged)}
                 else:
                     ages = {age for age in ('child', 'adult') if all(member_ok(m, age) for m in others)}
+            banc_only = banc_only_map.get(gid)
+            if banc_only:
+                ages &= {banc_only}
             if ages:
                 result[gid] = ages
         return result
@@ -1642,6 +1904,10 @@ class TrackerSession:
             counts, known = self._inventory
             tracked = {rule['item'] for rule in (self.metadata or {}).get('inventory', [])}
             tracked |= (set(known) & set(POUCH_ITEM_INT_LEVELS.keys()))
+            opts = self._dungeon_options()
+            if opts.get('multi_piece_forging'):
+                tracked.update(comp.name for comp in forging.active_components(opts))
+                tracked.update(f'RandoCraft.{r.id}' for r in forging.active_recipes(opts))
             return dict(counts), set(known), tracked
 
     def keys(self):
@@ -1702,7 +1968,11 @@ class TrackerSession:
     # prove a shield bought, a stick from a Deku Baba, adult Link or the way past King Zora, and
     # every check behind them shows "logic unknown".
     FIXED_TYPES = ('Shop', 'Drop', 'Event')
-    FIXED_LOCATIONS = ('Master Sword Pedestal',)
+    # The bean salesman is never shuffled: reached as child, the logic has the beans (Ryan, 07/12).
+    FIXED_LOCATIONS = ('Master Sword Pedestal', 'ZR Magic Bean Salesman')
+    # Beans the logic may also name but no seed places (beans are not shuffled): with the
+    # salesman fixed they are never assumed, so a bean spot is red until he is reachable.
+    UNPLACED_BEANS = ('Magic Bean', 'Magic Bean Pack')
 
     @classmethod
     def fixed_items(cls, data, logic, unshuffled_ids=None, checks_meta=None, options=None, active_ring_sk=None):
@@ -1769,6 +2039,13 @@ class TrackerSession:
                 if not item or item.startswith('Remake:') or item in ring_sk:
                     continue
                 fixed[uloc] = item
+        if (options or {}).get('multi_piece_forging'):
+            for rec in forging.active_recipes(options):
+                fixed.setdefault(f'Craft|{rec.id}', rec.ap_item)
+        from oot_rando.logic.rando_options import GANON_KEY_GOALS
+        if (getattr(logic, 'settings', None) or {}).get('shuffle_ganon_bosskey') in GANON_KEY_GOALS:
+            # Ganon's Boss Key given on its goal: the logic gets it there (full_randomizer).
+            fixed['Gift from Sages'] = 'Boss Key (Ganons Castle)'
         return fixed
 
     @staticmethod
@@ -1811,6 +2088,11 @@ class TrackerSession:
         for buys, held in STAND_INS:
             if not any(b in referenced for b in buys):
                 continue
+            # In the 2026 remake, Link cannot hold Bombchus without a Bomb Bag (capacity is 0).
+            if 'Bombchu Drop' in buys and not counts.get('Bomb Bag'):
+                if 'Bomb Bag' in known or any(item in known for item in held):
+                    known.update(buys)
+                continue
             if any(counts.get(item) for item in held):
                 for buy in buys:
                     counts[buy] = max(counts[buy], 1)
@@ -1828,6 +2110,8 @@ class TrackerSession:
         # The remake's own events too (remake.json: "GC Lower Ledge Chests", "DMC Lower Grotto
         # Chest"…): a chest behind one that is not earned yet is blocked (red), not unknown.
         events |= {name for names in (getattr(data, 'remake', {}) or {}).get('events', {}).values() for name in names}
+        if 'Buy Magic Bean' in fixed.values():
+            events |= set(TrackerSession.UNPLACED_BEANS)
         return frozenset(events | set(fixed.values()))
 
     def _availability(self, snapshot, metadata, *, automatic=None):
@@ -1863,10 +2147,28 @@ class TrackerSession:
                 known.add("Rutos Letter")
                 if bools_map[0x170B5DF2] is True:
                     counts["Rutos Letter"] = max(int(counts.get("Rutos Letter", 0)), 1)
+            for song_name, song_hash in _SONG_ISGET_HASHES:
+                if song_hash in bools_map:
+                    known.add(song_name)
+                    if bools_map.get(song_hash) is True:
+                        counts[song_name] = max(int(counts.get(song_name, 0)), 1)
             if 0x5E86FB4D in bools_map:
                 known.add("Scarecrow Song")
                 if bools_map[0x5E86FB4D] is True:
                     counts["Scarecrow Song"] = max(int(counts.get("Scarecrow Song", 0)), 1)
+            if 0x69EC28BE in bools_map:
+                known.add("Bow")
+                if bools_map[0x69EC28BE] is True:
+                    counts["Bow"] = max(int(counts.get("Bow", 0)), 1)
+            for arrow_item, arrow_hashes in (
+                ("Fire Arrows", (0x4DB7EAE0, 0x936068B2, 0xD9561910)),
+                ("Ice Arrows", (0x5C8F3099, 0x415BEBBE, 0xE0057EF6)),
+                ("Light Arrows", (0x8637BAB4, 0x5DC7055D, 0xC9FD4A75)),
+            ):
+                if any(h in bools_map for h in arrow_hashes):
+                    known.add(arrow_item)
+                    if any(bools_map.get(h) is True for h in arrow_hashes):
+                        counts[arrow_item] = max(int(counts.get(arrow_item, 0)), 1)
         # Observed, completed sources can confirm cumulative counts (e.g. keys already spent).
         # They must never add rewards from unchecked locations.
         observed_counts = Counter()
@@ -1884,25 +2186,14 @@ class TrackerSession:
         mf = getattr(self, "manifest", None)
         start_hc, start_hp = count_starting_hearts(mf)
         for item, amount in observed_counts.items():
-            if item in ('Heart Container', 'Piece of Heart'):
-                continue
-            if item.startswith(('Small Key (', 'Small Key Ring (', 'Boss Key (')) or item == 'Gold Skulltula Token':
+            if item.startswith(('Small Key (', 'Small Key Ring (', 'Boss Key (')) or item in (
+                    'Gold Skulltula Token', 'Heart Container', 'Piece of Heart'):
                 counts[item] = max(counts[item], amount)
-        total_hc = start_hc + int(observed_counts.get('Heart Container', 0)) + int(
-            observed_counts.get('Piece of Heart (Treasure Chest Game)', 0) and 0
-        )
-        total_hp = (
-            start_hp
-            + int(observed_counts.get('Piece of Heart', 0))
-            + int(observed_counts.get('Piece of Heart (Treasure Chest Game)', 0))
-        )
-        if total_hc > 0:
-            counts['Heart Container'] = max(counts['Heart Container'], total_hc)
-        if total_hp > 0:
-            counts['Piece of Heart'] = max(counts['Piece of Heart'], total_hp)
         self.saved_counts(snapshot, metadata, logic.referenced, counts, known)
-        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts, options=self._dungeon_options())
+        opts_cur = self._dungeon_options()
+        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts, options=opts_cur)
         apply_pouch_int_items(snapshot, counts, known)
+        apply_forging_snapshot_items(snapshot, counts, known, options=opts_cur)
         ints_map = snapshot.get("int") if isinstance(snapshot, dict) else None
         if isinstance(ints_map, dict):
             pouch_gs = max(0, int(ints_map.get(GOLD_TOKEN_INT_HASH, 0) or 0))
@@ -1927,6 +2218,7 @@ class TrackerSession:
         normalize_item_aliases(counts, known)
         _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
         self.stand_ins(counts, known, logic.referenced)
+        _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts)
         placements = {location: None for location in logic.location_names()}
         placements.update({location: None for location in logic.virtual})
         placements.update(getattr(self, '_fixed', None) or {})
@@ -1957,11 +2249,35 @@ class TrackerSession:
                 result[gid] = 'blocked'
             else:
                 result[gid] = 'unknown'
+        has_real_regions = isinstance(getattr(logic, 'regions', None), dict)
+        ages_by_gid = {}
+        if has_real_regions:
+            reachable_gids = {gid for gid, val in result.items() if val in ('available', 'partial')}
+            ages_by_gid = self._ages_in_state(logic, state, metadata, only_gids=reachable_gids)
+            banc_only_map = getattr(self, '_banc_age_only', None) or {}
+            suspect_banc_gids = {
+                gid for gid, banc_only in banc_only_map.items()
+                if banc_only
+                and gid in result
+                and self.logic_location(gid, metadata['checks'][gid]) in known_locations
+                and (
+                    (result[gid] in ('available', 'partial') and banc_only not in ages_by_gid.get(gid, ()))
+                    or result[gid] == 'unknown'
+                )
+            }
+            if suspect_banc_gids:
+                ages_best_by_gid = self._ages_in_state(logic, best, metadata, only_gids=suspect_banc_gids)
+                for gid in suspect_banc_gids:
+                    banc_only = banc_only_map[gid]
+                    result[gid] = 'unknown' if banc_only in ages_best_by_gid.get(gid, ()) else 'blocked'
         from oot_rando.tracker.logic_upgrader import compute_group_cardinality_caps
-        auto_done_ids = {
-            gid for gid, row in metadata['checks'].items()
-            if row.get('collection') and self._collected(row['collection'], snapshot, metadata) is True
-        }
+        if automatic is not None:
+            auto_done_ids = set(automatic)
+        else:
+            auto_done_ids = {
+                gid for gid, row in metadata['checks'].items()
+                if row.get('collection') and self._collected(row['collection'], snapshot, metadata) is True
+            }
         manual_done_ids = set(getattr(getattr(self, 'manual', None), 'completed', ()) or ())
         group_caps = compute_group_cardinality_caps(
             logic, state, best, metadata, auto_done_ids | manual_done_ids, result
@@ -1983,9 +2299,11 @@ class TrackerSession:
                 ):
                     if bf_gid in result:
                         result[bf_gid] = 'blocked'
-        reachable_gids = {gid for gid, val in result.items() if val in ('available', 'partial')}
-        ages_by_gid = self._ages_in_state(logic, state, metadata, only_gids=reachable_gids)
-        latest_avail_ages = {gid: tuple(sorted(ages)) for gid, ages in ages_by_gid.items()}
+        latest_avail_ages = {
+            gid: tuple(sorted(ages))
+            for gid, ages in ages_by_gid.items()
+            if result.get(gid) in ('available', 'partial')
+        }
         if lock is not None:
             with lock:
                 self._group_caps = group_caps
@@ -2005,6 +2323,11 @@ class TrackerSession:
         regions_map = getattr(logic, 'regions', None)
         if not isinstance(regions_map, dict):
             return {}
+        all_event_names = {
+            event
+            for region in regions_map.values()
+            for event, _ in region.get('events', ())
+        }
         events = {}
         for region_name, region in regions_map.items():
             for event, rule in region['events']:
@@ -2038,14 +2361,15 @@ class TrackerSession:
                 guards = [m for m in members if m.startswith('Souls|')]
                 others = [m for m in members if not m.startswith('Souls|')]
                 if not others:
-                    named = [m.split('|', 1)[1] for m in members if not m.startswith('Souls|Soul (')]
-                    soul_guards = [m for m in members if m.startswith('Souls|Soul (')]
-                    if not all(member_ok(g, 'child') for g in soul_guards):
+                    if not all(member_ok(g, 'child') for g in guards):
                         ages = set()
-                    elif not named:
-                        ages = {'child', 'adult'}
                     else:
-                        ages = set.intersection(*(events.get(name, set()) for name in named))
+                        raw_tokens = [tok for m in guards for tok in m.split('|')[1:] if tok]
+                        named = [ev for ev in raw_tokens if ev in all_event_names]
+                        if not named:
+                            ages = {'child', 'adult'}
+                        else:
+                            ages = set.intersection(*(events.get(name, set()) for name in named))
                 elif not all(member_ok(g, 'child') for g in guards):
                     ages = set()
                 elif row.get('logic') in ('area', 'group'):
@@ -2118,9 +2442,12 @@ class TrackerSession:
             return row.get('location')
         if row.get('logic') == 'junk':
             from oot_rando.game.extra_sources import KNOWN_SOURCE_LOCATIONS
-            mapped = KNOWN_SOURCE_LOCATIONS.get(gid)
+            from oot_rando.game.remake_world import CHEST_RULE_EVENTS, KNOWN_CHEST_LOCATIONS, REMAKE_ONLY_CHESTS
+            mapped = KNOWN_SOURCE_LOCATIONS.get(gid) or KNOWN_CHEST_LOCATIONS.get(gid)
             if mapped:
                 return mapped
+            if gid in REMAKE_ONLY_CHESTS and gid in CHEST_RULE_EVENTS:
+                return row.get('location') or f'Remake|{gid}'
             if gid.startswith('scrub#'):
                 return gid[6:]
         return None
@@ -2289,8 +2616,8 @@ class TrackerSession:
             snap["hos_game"] = dict(hos_g)
             if not snap["strings"].get(CURRENT_BANC_STR_HASH) and hos_g.get("map"):
                 snap["strings"][CURRENT_BANC_STR_HASH] = str(hos_g["map"])
-            if isinstance(hos_g.get("pos"), (list, tuple)) and len(hos_g["pos"]) == 3:
-                snap.setdefault("vectors", {})[PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g["pos"])
+            if not snap["vectors"].get(PLAYER_CURRENT_POS_VEC_HASH) and isinstance(hos_g.get("pos"), (list, tuple)) and len(hos_g["pos"]) == 3:
+                snap["vectors"][PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g["pos"])
         extra = self._promote_minor_repeatables(snap)
         digest = live["sha256"]
         if extra:
@@ -2362,7 +2689,7 @@ class TrackerSession:
         return snap
 
     def refresh(self):
-        """Called off the UI thread. Invalid reads retain the last good display."""
+        """Called off the Tk thread. Invalid reads retain the last good display."""
         path = str(self.save_path).strip()
         if not self.metadata:
             with self._lock:
@@ -2456,8 +2783,7 @@ class TrackerSession:
                     return dict(self._summary)
             from oot_rando.tracker.dream_trophies import evaluate_dream_trophies
             dream_trophies = evaluate_dream_trophies(snapshot)
-            automatic = {gid for gid, row in self.metadata['checks'].items()
-                         if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True}
+            automatic = {gid for gid, row in self.metadata['checks'].items() if self._row_collected(row, snapshot)}
             goal_key = self.metadata.get('goal_marker')
             goal = bool(goal_key) and snapshot['bool'].get(int(goal_key)) is True
             access = self._availability(snapshot, self.metadata, automatic=automatic)
@@ -2474,7 +2800,11 @@ class TrackerSession:
             obs_for_dungeons = Counter()
             for gid in automatic:
                 row = (self.metadata.get('checks') or {}).get(gid) or {}
-                if isinstance(row, dict) and row.get('item'):
+                if not isinstance(row, dict):
+                    continue
+                if is_trap_check(row.get('item', ''), row.get('actor', ''), row.get('reward', '')):
+                    continue
+                if row.get('item'):
                     obs_for_dungeons[row['item']] += 1
             dungeons = self._build_dungeon_items(snapshot, obs_for_dungeons)
             mtime_val = int(snapshot.get('mtime_ns') or 0)
@@ -2482,11 +2812,11 @@ class TrackerSession:
             status = 'Synced with end-of-run snapshot' if retained_end_of_run else 'Synced with the latest save'
             if live_digest:
                 stamp = datetime.now().strftime('%H:%M:%S')
-                status = 'Real time (game memory)' + ('' if self.live_bool64 else ' · chests at the latest save')
+                status = 'Real time (game memory)' + ('' if self.live_bool64 else ' • chests at the latest save')
             elif self.live_status:
-                status += ' · real time unavailable: ' + self.live_status
+                status += ' • real time unavailable: ' + self.live_status
             if self._logic_error:
-                status += ' · accessibility unavailable: ' + self._logic_error
+                status += ' • accessibility unavailable: ' + self._logic_error
             elif not self.metadata.get('logic'):
                 status += ' · accessibility not available for this seed'
             slot_lbl = Path(path).parent.name if (path and Path(path).parent.name.startswith("slot_")) else "Live"
@@ -2520,16 +2850,20 @@ class TrackerSession:
             return self._failure('Lecture indisponible : ' + str(error))
 
     def _merge_live(self, snapshot, marker):
-        """Overlay the running game bools/ints/enums on the save; None when not usable."""
+        """Overlay the running game's bools on the save's; None when not usable.
+
+        Live bools are used only when the running game also carries this seed's marker
+        (title screen, another seed or a game not started: save only). The live Bool64bitKey
+        flags replace the save's when they could be read; otherwise they stay from the save.
+        """
         from oot_rando.tracker.live_memory import LiveUnavailable
-        self.live_connected = False
         try:
             live = self.live.snapshot()
         except LiveUnavailable as error:
             self.live_status = str(error)
             return None
         if live['bool'].get(marker) is not True:
-            self.live_status = "the running game is not this seed" + chr(39) + "s"
+            self.live_status = 'the running game is not this seed\'s'
             return None
         snapshot['bool'] = {**snapshot['bool'], **live['bool']}
         self.live_bool64 = live.get('bool64_complete', False)
@@ -2550,7 +2884,6 @@ class TrackerSession:
                 snapshot.setdefault('strings', {})[CURRENT_BANC_STR_HASH] = str(hos_g['map'])
             if isinstance(hos_g.get('pos'), (list, tuple)) and len(hos_g['pos']) == 3 and not (snapshot.get('vectors') or {}).get(PLAYER_CURRENT_POS_VEC_HASH):
                 snapshot.setdefault('vectors', {})[PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g['pos'])
-        self.live_connected = True
         extra = self._promote_minor_repeatables(snapshot)
         digest = live['sha256']
         return f"{digest}{extra}" if extra else digest
@@ -2559,6 +2892,7 @@ class TrackerSession:
         unshuffled = getattr(self, '_unshuffled_ids', frozenset()) or frozenset()
         active_count = sum(1 for c in self.checks if c.get('id') not in unshuffled)
         with self._lock:
+            # A different slot must never inherit collection from the previous one.
             if reset or (self._source_path and str(self.save_path).strip() != self._source_path):
                 self._automatic, self._access, self._soul_reasons = set(), {}, {}
                 self._available_ages = {}
@@ -2572,8 +2906,6 @@ class TrackerSession:
                 self.game_map = ''
                 self._last_snapshot = None
                 self._goal = False
-                self._last_live_run = None
-                self._last_live_only = None
                 self._fingerprint, self._observed, self._source_path = None, False, ''
                 self._good_summary = None
                 self._summary.update(updated_at='', automatic=0, available=0, blocked=0, unknown=active_count)

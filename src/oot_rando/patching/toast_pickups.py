@@ -10,14 +10,13 @@ from evfl.common import Argument
 from evfl.event import SubFlowEvent
 from evfl.util import make_index
 
-from oot_rando.catalog import keys
+from oot_rando.catalog import forging, keys, souls
 from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
 from oot_rando.catalog.tokens import is_token
 from oot_rando.game.remake_world import ACTOR_ITEMS
 from oot_rando.patching.event_info import reachable
 from oot_rando.patching.master_sword_item import MASTER_SWORD_ACTOR
 from oot_rando.patching.progressive import FlowEditor, link
-from oot_rando.patching.toast_pouch_guide import SIMPLE_INFO_TOAST_TYPE
 
 DM_SY_GET_FLOW = 'Event/EventFlow/Dm_SY_Get.bfevfl.zs'
 DM_SY_GET_WITHOUT_PLAYER_FLOW = 'Event/EventFlow/Dm_SY_Get_WithoutPlayer.bfevfl.zs'
@@ -60,6 +59,9 @@ SHOP_TOAST_ACTORS = tuple(sorted({
     *(keys.boss_actor(f) for f in keys.BOSS_KEY_DUNGEONS),
     *(keys.map_actor(f) for f in keys.MAP_DUNGEONS),
     *(keys.compass_actor(f) for f in keys.MAP_DUNGEONS),
+    *(part.actor for recipe in forging.RECIPES for part in recipe.parts),
+    *(souls.soul_actor(souls.soul_item(key)) for key in souls.BY_ID),
+    *(souls.soul_actor(souls.soul_item(key)) for key in souls.REGION_LABELS),
 } - {''}))
 
 
@@ -102,13 +104,15 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
             raise ValueError('Missing Dm_SY_Get entry point: ' + required)
 
     played = editor.action(PREFIX + 'Played', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
-    banner = editor.action(PREFIX + 'Banner', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
-                           {'Type': SIMPLE_INFO_TOAST_TYPE})
     entries['PouchAddItem'].main_event = make_index(events['Event38'])
     events['Event38'].data.nxt = make_index(played)
     played.data.nxt = make_index(events['Event43'])
-    events['Event45'].data.nxt = make_index(banner)
-    banner.data.nxt = make_index(events['Event123'])
+    # Bypass native Event45 (EventTriggerRequestOpenPickUpWindow) and Event37 wait;
+    # custom HUD toasts are rendered exclusively by the companion mod.
+    events['Event176'].data.nxt = make_index(events['Event123'])
+    events['Event181'].data.cases = {
+        k: make_index(events['Event176' if k == 1 else 'Event123']) for k in range(5)
+    }
 
     # Eliminate 93f/153f/130f player freezes in CheckHeart, CheckHeart_Shop, and MPOpen.
     events['Event146'].data.nxt = make_index(events['Event103'])
@@ -146,7 +150,7 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         _sync_subflows(chart, entries[ep_name])
 
     result, _ = editor.write('Dm_SY_Get toast patch')
-    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 3}
+    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 4}
 
 
 def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
@@ -159,8 +163,6 @@ def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
 
     mp_open = editor.subflow(PREFIX + 'MPOpen', 'Dm_SY_Get', 'MPOpen', None)
     played = editor.action(PREFIX + 'Played', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
-    banner = editor.action(PREFIX + 'Banner', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
-                           {'Type': SIMPLE_INFO_TOAST_TYPE})
     wait_pouch = editor.action(PREFIX + 'WaitPouch', 'EventSystemActor', 'EventWait',
                                {'Frames': 2, 'IsWaitEnd': True})
     death = editor.action(PREFIX + 'Death', 'PouchContentGuestPerformer', 'EventTriggerRequestDeath', {'DeathReason': 10})
@@ -174,9 +176,8 @@ def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
     mp_open.data.nxt = make_index(events['Event3'])
     events['Event0'].data.nxt = make_index(events['Event17'])
     events['Event17'].data.nxt = make_index(played)
-    played.data.nxt = make_index(events['Event11'])
-    events['Event11'].data.nxt = make_index(banner)
-    banner.data.nxt = make_index(wait_pouch)
+    # Bypass native Event11 (EventTriggerRequestOpenPickUpWindow); companion mod renders custom HUD toasts.
+    played.data.nxt = make_index(wait_pouch)
     wait_pouch.data.nxt = make_index(events['Event8'])
     events['Event8'].data.nxt = make_index(events['Event6'])
     _set_param(editor, events['Event6'], 'IsWaitEnd', False)
@@ -185,7 +186,7 @@ def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
     _sync_subflows(chart, entries['Dm_SY_Get_WithoutPlayer'])
 
     result, _ = editor.write('Dm_SY_Get_WithoutPlayer toast patch')
-    return result, {'flow': 'Dm_SY_Get_WithoutPlayer', 'entries': ['Dm_SY_Get_WithoutPlayer'], 'version': 3}
+    return result, {'flow': 'Dm_SY_Get_WithoutPlayer', 'entries': ['Dm_SY_Get_WithoutPlayer'], 'version': 4}
 
 
 def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:

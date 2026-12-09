@@ -30,11 +30,22 @@ from oot_rando.patching.key_adapter import ring_item
 from oot_rando.patching.key_adapter import small_key_item
 from oot_rando.patching.key_adapter import small_key_item as _small_key
 from oot_rando.patching.key_adapter import start_logic_items
-from oot_rando.catalog.traps import is_trap_item, planned_traps
+from oot_rando.catalog import filler_drops as _filler_drops
+from oot_rando.catalog.filler_drops import (
+    LARGE_MAGIC_JAR,
+    NOTHING_ITEM,
+    SMALL_MAGIC_JAR,
+    SYNTHETIC_FILLER,
+    check_collection_age,
+    is_synthetic_source_entry,
+    roll_synthetic_filler_item,
+)
+from oot_rando.catalog.traps import is_trap_item, next_extra_trap, planned_traps
 
-FILLER_PRIORITY = ('Rupee (1)', 'Rupees (5)', 'Deku Nuts (5)', 'Deku Stick (1)', 'Arrows (5)', 'Bombs (5)',
-                   'Rupees (20)', 'Arrows (10)', 'Deku Seeds (30)', 'Bombchus (5)', 'Arrows (30)',
-                   'Remake: Scrub Seed', 'Rupees (50)', 'Remake: Magic Jar', 'Rupees (200)')
+FILLER_PRIORITY = ('Rupee (1)', 'Rupees (5)', NOTHING_ITEM, 'Deku Nuts (5)', 'Deku Stick (1)',
+                   'Arrows (5)', 'Bombs (5)', SMALL_MAGIC_JAR, 'Rupees (20)', 'Arrows (10)',
+                   'Deku Seeds (30)', 'Bombchus (5)', 'Arrows (30)', 'Remake: Scrub Seed',
+                   'Rupees (50)', LARGE_MAGIC_JAR, 'Rupees (200)')
 MAX_ATTEMPTS = int(__import__("os").environ.get("OOT_MAX_ATTEMPTS", "25"))
 # A crate deep under water (``underwater.mark_deep``): adult Link walks to it with
 # the Iron Boots and breaks it with the Hookshot (AP's "LH GS Lab Crate" rule).
@@ -50,21 +61,24 @@ HEARTS = ('Heart Container', 'Piece of Heart')
 MINIMAL_REMOVED = HEARTS + ('Double Defense', 'Deku Nut Capacity', 'Deku Stick Capacity')
 
 
-def apply_item_pool(pool, value, relevant, never_extra=()):
+def apply_item_pool(pool, value, relevant, never_extra=(), never_remove=(), filler_replacement=POOL_FILLER):
     """OoTR-style item pool on the shuffled locations (their number never changes).
 
     * plentiful: one extra copy of each major non-progressive item, replacing filler;
     * scarce: at most 3 empty bottles, half the hearts;
     * minimal: one empty bottle, no hearts, no double defense or capacity upgrades.
-    Removed copies become rupees.
+    Removed copies become ``filler_replacement``.
     """
     pool = list(pool)
     if value == 'plentiful':
+        def _filler_rank(item):
+            return -1 if item == SYNTHETIC_FILLER else FILLER_PRIORITY.index(item)
+
         for item in sorted(set(i for i in pool if i in relevant and i not in PROGRESSIVE and i not in never_extra)):
-            fillers = [i for i in pool if i in FILLER_PRIORITY]
+            fillers = [i for i in pool if i == SYNTHETIC_FILLER or i in FILLER_PRIORITY]
             if not fillers:
                 break
-            pool.remove(min(fillers, key=FILLER_PRIORITY.index))
+            pool.remove(min(fillers, key=_filler_rank))
             pool.append(item)
         return pool
 
@@ -74,7 +88,7 @@ def apply_item_pool(pool, value, relevant, never_extra=()):
             if item in items:
                 held += 1
                 if held > limit:
-                    pool[index] = POOL_FILLER
+                    pool[index] = filler_replacement
 
     if value == 'scarce':
         keep_at_most(EMPTY_BOTTLES, 3)
@@ -82,7 +96,8 @@ def apply_item_pool(pool, value, relevant, never_extra=()):
             keep_at_most((heart,), pool.count(heart) // 2)
     elif value == 'minimal':
         keep_at_most(EMPTY_BOTTLES, 1)
-        keep_at_most(MINIMAL_REMOVED, 0)
+        removed = tuple(item for item in MINIMAL_REMOVED if item not in never_remove)
+        keep_at_most(removed, 0)
     return pool
 
 
@@ -95,7 +110,7 @@ def add_fake_traps(pool, spare, level='some'):
     logic ignores them.
     """
     pool, spare = list(pool), Counter(spare)
-    rank = {name: index for index, name in enumerate((GREEN_RUPEE,) + FILLER_PRIORITY)}
+    rank = {name: index for index, name in enumerate((SYNTHETIC_FILLER, GREEN_RUPEE) + FILLER_PRIORITY)}
     for trap in planned_traps(pool, level):   # most important first, when filler runs out
         fillers = sorted(+spare, key=lambda i: (rank.get(i, len(rank)), i))
         if not fillers:
@@ -110,13 +125,13 @@ def add_fake_traps(pool, spare, level='some'):
 GREEN_RUPEE = 'Rupee (1)'
 
 
-def balance_pool(pool, slots, removable, keep=None):
+def balance_pool(pool, slots, removable, keep=None, fill=GREEN_RUPEE):
     """Make the pool exactly ``slots`` items long (one per shuffled check).
 
-    Too many items: green rupees leave the pool first, then the other filler
-    (``removable(item)``), lowest value first (FILLER_PRIORITY). Too few: green
-    rupees fill the free checks. ``keep``: item → copies that must stay (the
-    green rupees reserved for the skipped castle checks).
+    Too many items: synthetic filler and green rupees leave the pool first, then
+    the other filler (``removable(item)``), lowest value first (FILLER_PRIORITY).
+    Too few: ``fill`` items pad the free checks. ``keep``: item → copies that must
+    stay (the green rupees reserved for the skipped castle checks).
     """
     pool = list(pool)
     keep = Counter(keep or {})
@@ -125,6 +140,8 @@ def balance_pool(pool, slots, removable, keep=None):
         held = Counter(pool)
 
         def rank(item):
+            if item == SYNTHETIC_FILLER:
+                return -2
             if item == GREEN_RUPEE:
                 return -1
             return FILLER_PRIORITY.index(item) if item in FILLER_PRIORITY else len(FILLER_PRIORITY)
@@ -149,7 +166,7 @@ def balance_pool(pool, slots, removable, keep=None):
                 kept.append(item)
         pool = kept[::-1]
     elif excess < 0:
-        pool.extend([GREEN_RUPEE] * -excess)
+        pool.extend([fill] * -excess)
     return pool
 
 
@@ -169,17 +186,65 @@ def enabled_sources(options):
                                 ('npc', 'shuffle_npc_gifts', False), ('boss', 'shuffle_boss_rewards', False),
                                 ('bossheart', 'shuffle_boss_rewards', False), ('fairy', 'shuffle_great_fairies', False),
                                 ('quest', 'shuffle_quest_rewards', False), ('scrub', 'shuffle_scrubs', 'off'),
+                                ('cow', 'shuffle_cows', False),
                                 ('master_sword', 'shuffle_master_sword', False),
                                 ('gerudo_card', 'shuffle_gerudo_card', False),
                                 ('song', 'shuffle_song_items', 'song')):
         value = options.get(option, off)
+        if source == 'boss':
+            # Stones and medallions: shuffled unless vanilla (where they go: reward_allowed).
+            value = off if rando_options.boss_rewards_mode(options) == 'vanilla' else True
+        elif source == 'bossheart':
+            # Boss heart containers: their own option (before it, the reward switch).
+            value = rando_options.boss_hearts_shuffled(options) or off
         if value != off:
             result[source] = value if value in ('dungeons', 'overworld') else 'all'
+    # Freestanding pieces of heart: their own option (before it, the freestanding items).
+    if rando_options.freestanding_hearts_shuffled(options):
+        result[FREESTANDING_HEART] = 'all'
+    # Trade quests: their own options, whatever the NPC gifts and quest rewards switches.
+    if options.get('shuffle_child_trade', 'vanilla') == 'shuffle':
+        result['child_trade'] = 'all'
+    if options.get('shuffle_child_trade', 'vanilla') == 'shuffle' or options.get('shuffle_quest_rewards'):
+        # With the quest rewards (as before), kept at Zelda while Child Trading is vanilla and the
+        # gate closed (kept_for_child_trade); shuffled with Child Trading or an open gate.
+        result['zelda_letter'] = 'all'
+    if options.get('adult_trade', 'vanilla') in rando_options.ADULT_TRADE_SHUFFLED:
+        result['adult_trade'] = 'all'
+    if options.get('adult_trade', 'vanilla') == 'shuffle':
+        result['adult_trades'] = 'all'     # every trader's hand-over (extra_sources.TRADE_EVENTS)
+    if rando_options.biggoron_sword_shuffled(options):
+        result['biggoron'] = 'all'
     return result
 
 
+# Trade quest checks (by their AP location): the family deciding whether they are shuffled.
+TRADE_FAMILIES = {'HC Malon Egg': 'child_trade', 'HC Zeldas Letter': 'zelda_letter',
+                  'Kak Anju as Adult': 'adult_trade', 'DMT Biggoron': 'biggoron'}
+
+
+# Source key of the freestanding pieces of heart in :func:`enabled_sources` (their entries keep
+# the source 'freestanding'; :func:`source_family` tells them apart by their vanilla item).
+FREESTANDING_HEART = 'freestanding_heart'
+
+
+def source_family(entry):
+    source = entry.get('source', 'chest')
+    ap = list(entry.get('ap') or ())
+    if source in ('npc', 'quest') and len(ap) == 1 and ap[0] in TRADE_FAMILIES:
+        return TRADE_FAMILIES[ap[0]]
+    guards = list(entry.get('guards') or ())
+    if source == 'npc' and not ap and guards and guards[0].startswith('Souls|'):
+        from oot_rando.game.extra_sources import TRADE_EVENTS
+        if guards[0][len('Souls|'):] in TRADE_EVENTS:
+            return 'adult_trades'
+    if source == 'freestanding' and entry.get('vanilla') == 'Piece of Heart':
+        return FREESTANDING_HEART
+    return source
+
+
 def source_in_scope(entry, sources):
-    scope = sources.get(entry.get('source', 'chest'))
+    scope = sources.get(source_family(entry))
     if scope is None:
         return False
     if scope == 'dungeons':
@@ -187,6 +252,151 @@ def source_in_scope(entry, sources):
     if scope == 'overworld':
         return entry['folder'] not in FOLDER_DUNGEON
     return True
+
+
+STANDALONE_JUNK_PREFIXES = ('Rupee', 'Rupees', 'Recovery Heart', 'Arrows', 'Bombs',
+                            'Deku Nuts', 'Deku Seeds', 'Deku Stick')
+STANDALONE_MID_DUNGEONS = frozenset(('BottomOfTheWell', 'ForestTemple', 'IceCavern'))
+STANDALONE_LATE_DUNGEONS = frozenset((
+    'FireTemple', 'WaterTemple', 'ShadowTemple', 'SpiritTemple',
+    'GerudoTrainingGround', 'InsideGanonCastle',
+))
+
+
+def forging_in_scope(entry, options, active=None):
+    """True when ``entry``'s vanilla reward is replaced by an active forging recipe."""
+    if active is None:
+        from oot_rando.catalog.forging import active_recipes
+        active = active_recipes(options)
+    if not active:
+        return False
+    item = entry.get('vanilla')
+    recipes = [r for r in active if not r.additive and r.ap_item == item]
+    if not recipes:
+        return False
+    if item in ('Bomb Bag', 'Bow', 'Slingshot'):
+        is_chest = entry.get('source', 'chest') == 'chest'
+        return any((r.tier == 1) == is_chest for r in recipes)
+    return True
+
+
+def _standalone_junk_chests(matches, shuffled, logic, base, options, seed_key, count, forced=None):
+    """Deterministically pick ``count`` in-logic vanilla junk chests, early-reachable first."""
+    candidates = [
+        gid for gid, entry in sorted(matches.items())
+        if gid not in shuffled
+        and entry.get('source', 'chest') == 'chest'
+        and entry.get('kind') != 'junk'
+        and vname(gid) in logic.virtual
+        and entry.get('id') != TREASURE_GAME_REWARD
+        and not (options.get('skip_child_zelda') and skipped_castle_check(entry))
+        and not adult_start_check(entry, options)
+        and entry.get('vanilla') not in logic.referenced
+        and entry.get('vanilla', '').startswith(STANDALONE_JUNK_PREFIXES)
+    ]
+    if forced is not None:
+        return [gid for gid in candidates if gid in forced]
+    if len(candidates) < count:
+        raise FillError(
+            f'Standalone forging needs {count} vanilla junk chests, only {len(candidates)} available.'
+        )
+    no_craft_base = {k: (None if k.startswith('Craft|') else v) for k, v in base.items()}
+    start_counts = Counter(options.get('start_inventory_from_pool', {}))
+    _, early_col, _ = logic.sweep(no_craft_base, logic.new_state(start_counts))
+    tier0a, tier0b, tier1, tier2 = [], [], [], []
+    for gid in candidates:
+        folder = matches[gid]['folder']
+        if folder in STANDALONE_LATE_DUNGEONS:
+            tier2.append(gid)
+        elif folder in STANDALONE_MID_DUNGEONS:
+            tier1.append(gid)
+        elif vname(gid) in early_col:
+            tier0a.append(gid)
+        else:
+            tier0b.append(gid)
+    rng = DetRandom(hashlib.sha256((seed_key + '\0standalone-forging-v1').encode('utf-8')).digest())
+
+    def _rupee_priority(gids):
+        low = [g for g in gids if matches[g].get('vanilla') in (GREEN_RUPEE, 'Rupees (5)')]
+        mid = [g for g in gids if matches[g].get('vanilla') not in (GREEN_RUPEE, 'Rupees (5)', 'Rupees (50)', 'Rupees (200)')]
+        high = [g for g in gids if matches[g].get('vanilla') in ('Rupees (50)', 'Rupees (200)')]
+        return rng.shuffle(low) + rng.shuffle(mid) + rng.shuffle(high)
+
+    ordered = _rupee_priority(tier0a) + _rupee_priority(tier0b) + _rupee_priority(tier1) + _rupee_priority(tier2)
+    return ordered[:count]
+
+
+_ACTIVE_SPHERE_TUNING = None
+
+
+@dataclass(frozen=True)
+class _PacingSteering:
+    deep_bias_pct: int = 100
+    routing_mode: int = 0
+    witness_mode: int = 0
+    sphere0_prog_cap: int = 0
+
+
+def seed_pacing_wave_cap(pacing: str, prog_count: int, forging_on: bool = False) -> int | None:
+    """Target ceiling on shuffled progression waves for ``seed_pacing`` (``None`` = uncapped)."""
+    if pacing == 'deep' or prog_count <= 0:
+        return None
+    scale = min(8, max(0, (prog_count - 25) // 32))
+    if pacing == 'breezy':
+        return 11 + (scale * 5) // 8 + (3 if forging_on else 0)
+    return 15 + scale + (5 if forging_on else 0)
+
+
+def _resolve_pacing_steering(options, prog_count: int, valid_seen: int = 0):
+    """Return ``(steering_or_None, max_shuffled_waves_or_None, max_valid_candidates, raw_target)``."""
+    if _ACTIVE_SPHERE_TUNING is not None:
+        bok = max(1, min(4, int(getattr(_ACTIVE_SPHERE_TUNING, 'best_of_k', 1))))
+        tgt = max(0, int(getattr(_ACTIVE_SPHERE_TUNING, 'target_spheres', 0)))
+        return _ACTIVE_SPHERE_TUNING, None, (bok if tgt > 0 else 1), (tgt if bok > 1 else 0)
+    pacing = options.get('seed_pacing', 'balanced')
+    if pacing == 'deep' or prog_count <= 0 or rando_options.is_standalone_forging(options):
+        return None, None, 1, 0
+    forging_on = bool(options.get('multi_piece_forging'))
+    wave_cap = seed_pacing_wave_cap(pacing, prog_count, forging_on=forging_on)
+    if pacing == 'breezy':
+        return _PacingSteering(deep_bias_pct=85, routing_mode=1, witness_mode=2), wave_cap, 2, 0
+    bias = max(20, 55 - 20 * valid_seen)
+    wm = 3 if valid_seen >= 2 else 2
+    return _PacingSteering(deep_bias_pct=bias, routing_mode=0, witness_mode=wm), wave_cap, 3, 0
+
+
+def set_active_sphere_tuning(tuning) -> None:
+    """Install or clear an optional SphereTuningConfig for Chaos Studio experiments."""
+    global _ACTIVE_SPHERE_TUNING  # noqa: PLW0603
+    _ACTIVE_SPHERE_TUNING = tuning if (tuning is not None and getattr(tuning, 'enabled', False)) else None
+
+
+def _upgrade_forging_rupees(pool, options, seed_key, keep_green=0):
+    """Upgrade remaining low-value 1r/5r Rupee filler slots when Multi-Piece Forging is active."""
+    if not options.get('multi_piece_forging') or rando_options.is_standalone_forging(options):
+        return pool
+    rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v1').encode('utf-8')).digest())
+    dt = getattr(_filler_drops, '_ACTIVE_DROP_TUNING', None)
+    if options.get('item_pool_value') in ('scarce', 'minimal'):
+        table = ('Rupees (20)',) * 4 + ('Rupees (50)',)
+    elif dt is not None and getattr(dt, 'enabled', False):
+        w20 = max(0, int(getattr(dt, 'forging_20r_weight', 11)))
+        w50 = max(0, int(getattr(dt, 'forging_50r_weight', 7)))
+        w200 = max(0, int(getattr(dt, 'forging_200r_weight', 2)))
+        table = (('Rupees (20)',) * w20 + ('Rupees (50)',) * w50 + ('Rupees (200)',) * w200) or ('Rupees (20)',)
+    else:
+        table = ('Rupees (20)',) * 11 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 2
+    reserved = keep_green
+    upgraded = []
+    for item in pool:
+        if item == GREEN_RUPEE and reserved > 0:
+            reserved -= 1
+            upgraded.append(item)
+        elif item in (GREEN_RUPEE, 'Rupees (5)'):
+            upgraded.append(rng.choice(table))
+        else:
+            upgraded.append(item)
+    return upgraded
 
 
 # Zelda's Letter takes the pouch slot of the Weird Egg and the Cucco: found before
@@ -266,6 +476,59 @@ class DetRandom:
             other = self.below(index + 1)
             values[index], values[other] = values[other], values[index]
         return values
+
+    def weighted(self, values, weights):
+        """One value, each with a chance proportional to its (positive, integer) weight."""
+        pick = self.below(sum(weights))
+        for value, weight in zip(values, weights):
+            if pick < weight:
+                return value
+            pick -= weight
+        raise ValueError('Tirage pondere vide.')
+
+
+# ``fill_hardness``: (exponent of the depth weight, gating level a major item must exceed).
+# Integers only: the weights stay exact whatever the platform. Measured on 20 seeds of the
+# small presets: (2, 1) placed the major items no deeper than medium, (3, 2) about 10 %
+# deeper; stronger settings gained little on small worlds and lost depth on large ones.
+FILL_HARDNESS = {'medium': (1, 0), 'hard': (3, 2)}
+
+
+def gating_profile(progression, logic_locations, sweep):
+    """How much the world depends on each progression item.
+
+    Returns ``(impact, requires, goal)``: ``impact[item]`` is the number of logic locations
+    that become unreachable when every copy of the item is missing, ``requires[gid]`` the
+    number of distinct progression items the location cannot be reached without (0: free
+    from the start, higher: deeper in the game), ``goal`` the items the game cannot be
+    finished without (Light Arrows, the bridge medallions…), whatever their impact.
+    """
+    everything = Counter(progression)
+    _, full, _ = sweep({}, +everything)
+    reachable = [g for g in logic_locations if vname(g) in full]
+    impact, requires, goal = {}, Counter(), set()
+    for item in sorted(set(progression)):
+        state, got, _ = sweep({}, +Counter({i: n for i, n in everything.items() if i != item}))
+        lost = [g for g in reachable if vname(g) not in got]
+        impact[item] = len(lost)
+        requires.update(lost)
+        if not state.has('Triforce'):
+            goal.add(item)
+    return impact, requires, goal
+
+
+def major_items(impact, goal):
+    """``(major, rank)``: the items placed first and kept deep, and their placing weight.
+
+    Major: the upper half of the items by impact, plus every item the goal needs. A goal
+    item ranks at least as high as the threshold, so a low location count (Light Arrows
+    only open Ganon's tower) does not send it to the end of the order.
+    """
+    positive = sorted(v for v in impact.values() if v > 0)
+    threshold = positive[len(positive) // 2] if positive else 1
+    major = {item for item, value in impact.items() if value > 0 and value >= threshold} | set(goal)
+    rank = {item: max(value, threshold) if item in goal else value for item, value in impact.items()}
+    return major, rank
 
 
 def vname(group_id):
@@ -350,6 +613,9 @@ class FillContext:
     is_mapcompass: Callable
     _pruned_elig: dict | None = None
     _witness_elig: dict | None = None
+    _synthetic_filler_count: int = 0
+    _synthetic_pool_items: tuple = ()
+    _check_ages: dict | None = None
 
 
 def _override_location_rule(logic, region_name, location, new_rule):
@@ -495,7 +761,7 @@ def _check_bipartite_sets(item_counts, elig_by_unique, locations,
 
 
 def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None,
-            extra=None):
+            extra=None, npcs=None):
     """Everything before the fill: matched sources, shuffled locations, item pool and rules.
 
     Shared by :func:`plan` (built-in fill) and the Archipelago world (AP fill).
@@ -503,6 +769,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     """
     report = progress or (lambda message: None)
     options = rando_options.validate(options, supported_only=True)
+    # The Poe collector's 2nd reward left vanilla (his gold rupee): not a shuffled check.
+    poe_second_shuffled = rando_options.big_poe_second_shuffled(options)
     # Random Big Poe counts: drawn from the seed, the logic sees the counts.
     options = rando_options.with_big_poe_counts(options, seed_key)
     settings = ap_settings(options, open_forest)
@@ -512,7 +780,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     if trials != TRIALS:
         settings['required_trials'] = list(trials)   # absent for the six trials: same logic settings as before
     probe = Logic(data, settings)
-    matches, unmatched_ap = match_locations(groups, data, probe, options.get('chest_matching', 'strict'))
+    matches, unmatched_ap = match_locations(groups, data, probe)
     for entry in matches.values():
         entry.setdefault('source', 'chest')
         entry.setdefault('form', 'chest')
@@ -520,10 +788,16 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     # Remake chests the matching left on the whole-area rule: their own rule, by label (01/12).
     from oot_rando.game.extra_sources import apply_label_rules
     apply_label_rules(matches, probe, unmatched=True)
+    from oot_rando.catalog.forging import active_recipes
+    active_forging = active_recipes(options)
+    start_counts = options.get('start_inventory_from_pool', {})
+    crafted_recipes = [r for r in active_forging if r.additive or start_counts.get(r.ap_item, 0) < r.tier]
     sources = enabled_sources(options)
     if extra:
         import copy as _copy
-        chosen = {gid: _copy.deepcopy(e) for gid, e in extra.items() if source_in_scope(e, sources) or adult_start_check(e, options)}
+        chosen = {gid: _copy.deepcopy(e) for gid, e in extra.items()
+                  if source_in_scope(e, sources) or adult_start_check(e, options)
+                  or forging_in_scope(e, options, active_forging)}
         used = {l for e in matches.values() if e['kind'] in ('exact', 'group') for l in e['ap']}
         match_sources(chosen, data, probe, used)
         for gid, entry in chosen.items():
@@ -535,6 +809,23 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 entry['guards'] = list(entry['guards']) + [DEEP_GUARD]
         matches.update(chosen)
     souls = plan_souls(options['shuffle_enemy_spawns'], enemies, data.regions)
+    from oot_rando.patching.npc_soul_adapter import plan_languages, plan_npc_souls
+    npc_souls = plan_npc_souls(options.get('shuffle_npc_souls', 'off'), npcs or ())
+    lang_plan = plan_languages(options.get('shuffle_languages', 'off'))
+    if npc_souls['items'] or lang_plan['items']:
+        souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
+        souls['edits'] = list(souls['edits']) + list(npc_souls['edits'])
+        for loc, reqs in npc_souls['location_requirements'].items():
+            souls['location_requirements'].setdefault(loc, [])
+            for req in reqs:
+                if req not in souls['location_requirements'][loc]:
+                    souls['location_requirements'][loc].append(req)
+        for loc, reqs in lang_plan['location_requirements'].items():
+            souls['location_requirements'].setdefault(loc, [])
+            for req in reqs:
+                if req not in souls['location_requirements'][loc]:
+                    souls['location_requirements'][loc].append(req)
+    souls['languages'] = list(lang_plan['tribes'])
     location_requirements = {k: set(v) for k, v in souls['location_requirements'].items()}
     # Scrubs keep their remake price with 'regular': above the child wallet, buying
     # needs the first wallet upgrade (the AP rules do not know these prices).
@@ -547,11 +838,18 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     if options['shuffle_chests'] and not options.get('shuffle_npc_gifts'):
         # Unshuffled NPC upgrades outside STATIC_TIER_SOURCES (where progressive tokens
         # already handle tier 1) need the base item in the remake.
+        intercepted_locs = {
+            loc
+            for e in matches.values()
+            if e.get('source', 'chest') != 'chest' and forging_in_scope(e, options, active_forging)
+            for loc in e.get('ap', ())
+        }
         for family in BASE_REQUIRED:
             for location in sorted(probe.location_names()):
                 if (data.vanilla_item(location) == family
                         and data.location_type(location) != 'Chest'
-                        and location not in STATIC_TIER_SOURCES):
+                        and location not in STATIC_TIER_SOURCES
+                        and location not in intercepted_locs):
                     location_requirements.setdefault(location, set()).add(family)
     # A key ring may only land where its dungeon's doors cannot lock it in: the matching of
     # remake sources to AP locations never checked the remake's own chain locks, so every
@@ -565,7 +863,14 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 for _location in _region.get('locations', {}):
                     if _location not in KEY_FREE_SPOTS:
                         location_requirements.setdefault(_location, set()).add(_small_key(_folder))
+    if options.get('adult_trade', 'vanilla') == 'shuffle':
+        # Every trader gives a random item: the sword only comes for a found Claim Check (the AP
+        # rule's vanilla trade path no longer exists).
+        location_requirements.setdefault('DMT Biggoron', set()).add('Claim Check')
     logic = Logic(data, settings, souls['exit_requirements'], location_requirements)
+    if crafted_recipes:
+        from oot_rando.logic.rules import register_forging_rules
+        register_forging_rules(logic, options, recipes=crafted_recipes, soul_items=set(souls['items']))
 
     def is_key(item):
         return item.startswith(('Small Key (', 'Boss Key ('))
@@ -595,6 +900,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     ring_keys = {small_key_item(folder): ring_item(folder) for folder in ring_folders}
     specific_boss = options['shuffle_chests'] and options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity')
     boss_keys = ({f'Boss Key ({FOLDER_DUNGEON[f]})' for f in BOSS_KEY_DUNGEONS} if specific_boss else set())
+    # Ganon's Boss Key has its own setting: shuffled (its own actor, placed by its zone rule) or
+    # given on a counted goal (the AP "Gift from Sages" location; its chest holds filler).
+    ganon_mode = options.get('shuffle_ganon_bosskey', 'vanilla')
+    ganon_goal = rando_options.ganon_key_requirement(options) is not None
+    if ganon_mode in rando_options.GANON_KEY_PLACED or ganon_goal:
+        boss_keys.add(GANON_BOSS_KEY)
     # A ring counts as every small key of its dungeon (logic.bundles).
     logic.bundles.update({ring_item(f): (small_key_item(f), RING_DUNGEONS[f]) for f in ring_folders})
     # "Removed" keys: every key is held from the start (start_dungeon_values), the
@@ -645,9 +956,11 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         if entry['source'] != 'chest':
             if kept_for_child_trade(entry, options):
                 return False
+            if not poe_second_shuffled and entry.get('ap') and entry['ap'][0] == BIG_POE_SECOND:
+                return False      # vanilla: the gold rupee stays (logic: its virtual location keeps it)
             return entry['kind'] != 'junk' or entry['reason'] in SAFE_JUNK
         if not options['shuffle_chests']:
-            return False
+            return forging_in_scope(entry, options, active_forging)
         if entry['id'] == TREASURE_GAME_REWARD:
             if forced is not None and entry['id'] in forced:
                 return True
@@ -748,6 +1061,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         if base[location] in ring_keys or base[location] in moved_boss:
             # Rings: the remake's own small keys (unshuffled sources) only add spare keys.
             base[location] = None
+    if ganon_goal:
+        base[GANON_GIFT] = GANON_BOSS_KEY   # given at the goal (AP rule can_receive_ganon_bosskey)
     # Souls for conditional chests and named enemy checks.
     for gid, entry in matches.items():
         name = vname(gid)
@@ -815,53 +1130,72 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         logic.virtual.pop(name, None)
         base.pop(name, None)
     # --- item pool ------------------------------------------------------------
+    # Adult trade (Vanilla Reduced, Pocket Cucco and Claim Check): Anju's check stands for the
+    # first shuffled trade item instead of the Pocket Egg (the quest picks up from it in game).
+    trade_items = rando_options.adult_trade_items(options)
+    anju_shuffled = False
+    for gid, entry in shuffled.items():
+        if trade_items and source_family(entry) == 'adult_trade':
+            entry['vanilla'] = trade_items[0]
+            anju_shuffled = True
     pool = []
     for gid, entry in shuffled.items():
         item = entry['vanilla']
+        if is_synthetic_source_entry(entry):
+            item = SYNTHETIC_FILLER
         if is_mapcompass(item) and options['shuffle_mapcompass'] in ('remove', 'startwith'):
-            item = 'Rupees (5)'
-        if item in removed_keys:
-            item = 'Rupees (5)'
+            item = SYNTHETIC_FILLER
+        if item in removed_keys or (item == GANON_BOSS_KEY and ganon_goal):
+            item = SYNTHETIC_FILLER
         if entry['source'] == 'shop':
-            item = SHOP_FILLER  # the displaced purchase stays sold in other slots
+            item = SYNTHETIC_FILLER  # the displaced purchase stays sold in other slots
             # Full shopsanity removes even the last tunic shelf. Move those
             # equipment items into the pool instead of deleting their copies.
             if options['shopsanity'] == 'all':
                 item = {'Buy Goron Tunic': 'Goron Tunic',
-                        'Buy Zora Tunic': 'Zora Tunic'}.get(entry['vanilla'], SHOP_FILLER)
+                        'Buy Zora Tunic': 'Zora Tunic'}.get(entry['vanilla'], SYNTHETIC_FILLER)
         if item in ring_keys:
-            item = 'Rupees (5)'
+            item = SYNTHETIC_FILLER
         if item == 'Zeldas Letter' and letter_removed(options):
-            item = POOL_FILLER
+            item = SYNTHETIC_FILLER
         if item == 'Rutos Letter' and ruto_letter_removed(options):
             item = 'Bottle'
         if item == 'Master Sword' and adult_start_check(entry, options) and not options.get('shuffle_master_sword'):
-            item = POOL_FILLER   # held from the start (randomizer_core.starting_pouch_items)
+            item = SYNTHETIC_FILLER   # held from the start (randomizer_core.starting_pouch_items)
         pool.append(item)
 
     def removable(item):
         return item not in relevant and not is_mapcompass(item) and not is_key(item)
 
-    # Key rings and souls are added on top; balance_pool (below) takes green rupees
-    # (then other filler) out so that the pool matches the shuffled checks.
+    # Key rings and souls are added on top; balance_pool (below) takes synthetic
+    # filler / green rupees (then other filler) out so that the pool matches the shuffled checks.
     pool.extend(sorted(ring_keys.values()))
     pool.extend(souls['items'])
-    pool = balance_pool(pool, len(shuffled), removable)
+    # Adult trade start items beyond the one Anju's check stands for (Pocket Cucco and Claim Check).
+    pool.extend(trade_items[1:] if anju_shuffled else [])
+    standalone_forging = rando_options.is_standalone_forging(options)
+    if not standalone_forging:
+        pool = balance_pool(pool, len(shuffled), removable, fill=SYNTHETIC_FILLER)
     from oot_rando.catalog.songs import SONG_ACTOR_ITEMS
-    never_extra = (set(ring_keys.values()) | set(souls['items'])
+    craftable_ap_items = {r.ap_item for r in active_forging}
+    never_extra = (set(ring_keys.values()) | set(souls['items']) | craftable_ap_items
+                   | set(REWARD_DUNGEON) | set(trade_items)
                    | {i for i in pool if is_key(i)} | {'Gold Skulltula Token', 'Ocarina'})
     if options.get('shuffle_song_items', 'song') != 'everywhere':
         never_extra |= set(SONG_ACTOR_ITEMS.values())
-    pool = apply_item_pool(pool, options['item_pool_value'], relevant, never_extra=never_extra)
+    pool = apply_item_pool(pool, options['item_pool_value'], relevant,
+                           never_extra=never_extra, never_remove=craftable_ap_items,
+                           filler_replacement=SYNTHETIC_FILLER)
     # Starting inventory: each copy found in the pool is taken out of it (OoTR /
     # AP start_inventory_from_pool); progressive copies take the lowest levels.
+    crafted_need = Counter(r.ap_item for r in crafted_recipes if not r.additive)
     start_items = []
     from_pool = Counter()
     for item, count in sorted(options['start_inventory_from_pool'].items()):
         for _ in range(count):
             start_items.append(item)
-            if item in pool:
-                pool[pool.index(item)] = POOL_FILLER
+            if pool.count(item) > crafted_need[item]:
+                pool[pool.index(item)] = SYNTHETIC_FILLER
                 from_pool[item] += 1
     castle_junk = []
     if options.get('skip_child_zelda'):
@@ -887,13 +1221,69 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     adult_junk = sorted(g for g in shuffled if adult_start_check(shuffled[g], options))
     pool.extend([CASTLE_JUNK] * len(adult_junk))
     castle_junk = castle_junk + adult_junk
+    if crafted_recipes:
+        for r in crafted_recipes:
+            if not r.additive and r.ap_item in pool:
+                pool.remove(r.ap_item)
+            pool.extend(r.components)
+            base[f'Craft|{r.id}'] = r.ap_item
+    if standalone_forging and crafted_recipes:
+        held_before = Counter(pool)
+        kept_before = Counter({CASTLE_JUNK: len(castle_junk)})
+        removable_existing = sum(
+            max(0, held_before[i] - kept_before[i])
+            for i in held_before if removable(i)
+        )
+        needed_for_balance = len(pool) - len(shuffled) - removable_existing
+        castle_set_pre = set(castle_junk)
+        song_mode_pre = options.get('shuffle_song_items', 'song')
+        castle_skip_pre = bool(options.get('skip_child_zelda'))
+        non_song_logic = sum(
+            1 for g in shuffled
+            if g not in castle_set_pre and vname(g) in logic.virtual and shuffled[g]['source'] != 'song'
+        )
+        song_logic = sum(
+            1 for g in shuffled
+            if g not in castle_set_pre and vname(g) in logic.virtual and shuffled[g]['source'] == 'song'
+        )
+        songs_confined = (
+            sum(
+                1 for i in pool
+                if i in SONG_ACTOR_ITEMS.values() and not (castle_skip_pre and i == CASTLE_SONG)
+            )
+            if song_mode_pre in ('shuffled', 'dungeon', 'any')
+            else 0
+        )
+        non_song_prog = sum(
+            1 for i in pool
+            if i in relevant and (
+                song_mode_pre not in ('shuffled', 'dungeon', 'any')
+                or i not in SONG_ACTOR_ITEMS.values()
+                or (castle_skip_pre and i == CASTLE_SONG)
+            )
+        )
+        free_song_for_prog = 0 if song_mode_pre == 'shuffled' else max(0, song_logic - songs_confined)
+        needed_for_logic = non_song_prog - (non_song_logic + free_song_for_prog)
+        needed_junk = max(0, needed_for_balance, needed_for_logic)
+        if needed_junk or forced is not None:
+            for gid in _standalone_junk_chests(
+                matches, shuffled, logic, base, options, seed_key, needed_junk, forced=forced,
+            ):
+                entry = matches[gid]
+                shuffled[gid] = entry
+                pool.append(entry['vanilla'])
+                base.pop(vname(gid), None)
     # Whatever was added or replaced above: exactly one item per shuffled check.
-    pool = balance_pool(pool, len(shuffled), removable, keep={CASTLE_JUNK: len(castle_junk)})
+    pool = balance_pool(pool, len(shuffled), removable, keep={CASTLE_JUNK: len(castle_junk)},
+                        fill=SYNTHETIC_FILLER)
+    pool = _upgrade_forging_rupees(pool, options, seed_key, keep_green=len(castle_junk))
     logic_locations = sorted(g for g in shuffled if vname(g) in logic.virtual)
     restricted_dungeon = {}   # item -> (zone rule, dungeon)
     for item in set(pool):
         if item in ring_keys.values():
             rule = options['shuffle_smallkeys']
+        elif item == GANON_BOSS_KEY and item in moved_boss:
+            rule = ganon_mode
         elif item in moved_boss:
             rule = options['shuffle_bosskeys']
         elif is_key(item) or (is_mapcompass(item) and options['shuffle_mapcompass'] == 'dungeon'):
@@ -904,6 +1294,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             continue
         if rule != 'keysanity':
             restricted_dungeon[item] = (rule, item[item.index('(') + 1:-1])
+    if rando_options.boss_rewards_mode(options) not in ('vanilla', 'anywhere'):
+        # Stones and medallions bound to a zone (reward_rule): placed first, and kept in their own
+        # world in a multiworld (bridge.PlayerWorld.local_only).
+        for entry in shuffled.values():
+            if entry['source'] == 'boss' and entry['vanilla'] in pool:
+                restricted_dungeon[entry['vanilla']] = ('reward', REWARD_DUNGEON.get(entry['vanilla']))
     folder_dungeon = {gid: _dungeon_name(e['folder']) for gid, e in shuffled.items()}
 
     canonical_cache = {}
@@ -915,6 +1311,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         return canonical_cache[key]
 
     castle_junk_set = set(castle_junk)
+    reward_allowed = reward_rule(rando_options.boss_rewards_mode(options), shuffled, castle_junk_set, folder_dungeon)
     castle_skipped = bool(options.get('skip_child_zelda'))
     song_loc_count = sum(1 for g in shuffled if g not in castle_junk_set and shuffled[g]['source'] == 'song')
     songs_for_song_locs = sum(
@@ -929,6 +1326,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
     def allowed(item, gid):
         if gid in castle_junk_set:
             return item == CASTLE_JUNK
+        if not reward_allowed(item, gid):
+            return False
         rule, dungeon = restricted_dungeon.get(item, (None, None))
         if rule == 'dungeon' and folder_dungeon[gid] != dungeon:
             return False
@@ -971,9 +1370,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                 forced_rd_in_logic[item] = cnt - non_logic_slots
 
     if options.get('fake_item_traps', 'none') != 'none':
-        # Only plain filler (rupees, ammunition…) leaves; the castle junk stays reserved,
+        # Only plain filler (synthetic filler, rupees, ammunition…) leaves; the castle junk stays reserved,
         # and traps never exceed the free chest/world slots left after mandatory items.
-        junk = {GREEN_RUPEE, *FILLER_PRIORITY}
+        junk = {SYNTHETIC_FILLER, GREEN_RUPEE, *FILLER_PRIORITY}
         spare = Counter(i for i in pool if i in junk and removable(i)) - Counter({CASTLE_JUNK: len(castle_junk)})
         trap_locs = {g for g in shuffled if g not in castle_junk_set
                      and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'}
@@ -990,7 +1389,7 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         effective_prog_in_trap = max(trap_only_prog, len(progression) + rd_in_other_logic - other_logic_locs)
         max_traps = max(0, len(trap_locs) - trap_only_non_prog - effective_prog_in_trap)
         if sum(spare.values()) > max_traps:
-            rank = {name: idx for idx, name in enumerate((GREEN_RUPEE,) + FILLER_PRIORITY)}
+            rank = {name: idx for idx, name in enumerate((SYNTHETIC_FILLER, GREEN_RUPEE) + FILLER_PRIORITY)}
             capped, budget = Counter(), max_traps
             for name in sorted(+spare, key=lambda i: (rank.get(i, len(rank)), i)):
                 take = min(budget, spare[name])
@@ -1001,6 +1400,52 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
                     break
             spare = capped
         pool = add_fake_traps(pool, spare, options['fake_item_traps'])
+    check_ages = {
+        gid: check_collection_age(entry, logic, everything_state, vname(gid))
+        for gid, entry in shuffled.items()
+    }
+    synthetic_filler_count = pool.count(SYNTHETIC_FILLER)
+    synthetic_pool_items = []
+    if synthetic_filler_count:
+        pool_rng = DetRandom(hashlib.sha256((seed_key + '\0synthetic-filler-pool-v1').encode()).digest())
+        age_Pool = [check_ages[g] for g in sorted(shuffled) if g not in castle_junk_set] or [None]
+        ice_level = options.get('fake_item_traps', 'none')
+        ice_on = ice_level != 'none'
+        used_pool_traps = {i for i in pool if is_trap_item(i)}
+        trap_locs_pool = {g for g in shuffled if g not in castle_junk_set
+                          and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'}
+        trap_cap = max(
+            0,
+            len(trap_locs_pool)
+            - sum(1 for i in pool if is_trap_item(i))
+            - sum(1 for i in progression if all(g in trap_locs_pool for g in logic_locations if allowed(i, g))),
+        )
+        extra_traps_rolled = 0
+        resolved_pool = []
+        for item in pool:
+            if item != SYNTHETIC_FILLER:
+                resolved_pool.append(item)
+                continue
+            allow_trap_here = ice_on and extra_traps_rolled < trap_cap
+            sampled_age = pool_rng.choice(age_Pool)
+            rolled = roll_synthetic_filler_item(
+                pool_rng,
+                ice_traps_enabled=allow_trap_here,
+                age=sampled_age,
+                form='world',
+                next_trap_fn=lambda r: next_extra_trap(r, used_pool_traps, ice_level),
+            )
+            if is_trap_item(rolled):
+                extra_traps_rolled += 1
+            synthetic_pool_items.append(rolled)
+            resolved_pool.append(rolled)
+        if options.get('multi_piece_forging') and not standalone_forging:
+            upgraded_syn = _upgrade_forging_rupees(synthetic_pool_items, options, seed_key + '\0syn')
+            it_up = iter(upgraded_syn)
+            resolved_pool = [next(it_up) if orig == SYNTHETIC_FILLER else cur
+                             for orig, cur in zip(pool, resolved_pool)]
+            synthetic_pool_items = list(upgraded_syn)
+        pool = resolved_pool
     start_actors = starting_actors(start_items)
 
     # OoTR/AP vanilla-key compensation: with vanilla Fire Temple keys the logic
@@ -1146,7 +1591,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         restricted_dungeon=restricted_dungeon, allowed=allowed, sweep=sweep, base=base, souls=souls,
         unmatched_ap=unmatched_ap, natives=natives, starting=starting, report=report,
         start_items=start_items, start_actors=start_actors, castle_junk=castle_junk,
-        is_key=is_key, is_mapcompass=is_mapcompass, _pruned_elig=pruned_elig, _witness_elig=witness_elig)
+        is_key=is_key, is_mapcompass=is_mapcompass, _pruned_elig=pruned_elig, _witness_elig=witness_elig,
+        _synthetic_filler_count=synthetic_filler_count, _synthetic_pool_items=tuple(synthetic_pool_items),
+        _check_ages=check_ages)
 
 
 def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total_traps):
@@ -1168,6 +1615,9 @@ def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total
         ('Progressive Strength Upgrade', 'Progressive Strength Upgrade', 'Progressive Strength Upgrade'),
         ('Progressive Scale', 'Progressive Scale'),
     ])
+    from oot_rando.catalog.forging import active_recipes
+    for recipe in active_recipes(c.options):
+        bundles.append(tuple(sorted(recipe.components)))
     bundles = sorted({b for b in bundles if all(i in unplaced for i in b)}, key=lambda b: (len(b), b))
 
     while sum(unplaced.values()) > 0:
@@ -1301,13 +1751,17 @@ def _forward_bootstrap_fill(c, placed, rng, elig, witness_sets, trap_locs, total
     return True
 
 
-def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None):
+def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=None, forced=None, extra=None,
+         substitute=None, npcs=None):
     """Return the complete placement plan. Raises if no beatable seed is found.
 
     With ``forced`` (group id → item), no fill is done: the given placements are
     swept from scratch and the sphere of every chest is returned (``replay``).
+
+    ``substitute(item, accept=...)`` may exchange a filler item once placed (Rupee
+    Mania); the beatability check below sees the result.
     """
-    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra)
+    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, forced, extra, npcs=npcs)
     options, logic, matches, shuffled, pool = c.options, c.logic, c.matches, c.shuffled, c.pool
     relevant, progression, logic_locations = c.relevant, c.progression, c.logic_locations
     restricted_dungeon, allowed, sweep, base, souls = c.restricted_dungeon, c.allowed, c.sweep, c.base, c.souls
@@ -1333,21 +1787,37 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
     }
     witness_sets = c._witness_elig or elig_sets
     max_elig = len(logic_locations)
+    hardness = options.get('fill_hardness', 'easy')
+    impact = requires = major = None
+    if hardness in FILL_HARDNESS:
+        impact, requires, goal = gating_profile(progression, logic_locations, sweep)
+        major, impact = major_items(impact, goal)
     castle_junk_set = set(c.castle_junk)
     trap_locs = frozenset(
         g for g in shuffled
         if g not in castle_junk_set and shuffled[g]['form'] in ('chest', 'world') and shuffled[g]['source'] != 'song'
     )
-    total_traps = sum(1 for i in pool if i not in relevant and is_trap_item(i))
+    total_traps = sum(
+        1 for i in (Counter(pool) - Counter(c._synthetic_pool_items)).elements()
+        if i not in relevant and is_trap_item(i)
+    )
     _, base_collected, _ = sweep({})
+    prog_item_set = logic.referenced | set(souls['items']) | set(logic.bundles)
+    solver_failures = 0
+    valid_seen = 0
+    best_valid = None
 
     last_error = 'no attempt'
     for attempt in range(MAX_ATTEMPTS):
+        st, wave_cap, max_cands, raw_target = _resolve_pacing_steering(
+            options, len(progression), valid_seen
+        )
         placed = {gid: CASTLE_JUNK for gid in c.castle_junk}
         failed = False
-        rest = [i for i in pool if i not in relevant]
-        rest_counter = Counter(rest)
+        syn_pool_counter = Counter(c._synthetic_pool_items)
+        rest_counter = Counter(i for i in pool if i not in relevant) - syn_pool_counter
         rest_counter[CASTLE_JUNK] -= len(c.castle_junk)
+        rest = list((+rest_counter).elements())
         # Dungeon-bound items outside the logic (maps, compasses) first, in
         # chests the logic cannot use (or deep chests) whenever possible.
         for item in rng.shuffle([i for i in rest if i in restricted_dungeon]):
@@ -1360,19 +1830,62 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             placed[rng.choice(junk_free or deep_free or free)] = item
             rest_counter[item] -= 1
         if failed:
+            solver_failures += 1
             continue
-
-        if attempt % 4 == 3 and progression:
+        if impact is not None:
+            ordered = (rng.shuffle([i for i in progression if i in restricted_dungeon])
+                       + rng.shuffle([i for i in progression if i not in restricted_dungeon]))
+            # The items the world depends on most go first: placed first, they see the
+            # widest choice and end up the deepest. The noise keeps the order random.
+            noisy = [impact.get(item, 0) * (500 + rng.below(1000)) for item in ordered]
+            fixed = sum(1 for item in ordered if item in restricted_dungeon)
+            body = sorted(range(fixed, len(ordered)), key=lambda index: -noisy[index])
+            ordered = ordered[:fixed] + [ordered[index] for index in body]
+            remaining = Counter(ordered)
+            for item in ordered:
+                remaining[item] -= 1
+                state, collected, _ = sweep(placed, +remaining)
+                options_here = [g for g in logic_locations if g not in placed and allowed(item, g)
+                                and vname(g) in collected]
+                if not options_here:
+                    failed, last_error = True, f'no reachable chest for {item}'
+                    break
+                if attempt % 4 != 3 and sum(remaining.values()):
+                    _, early, _ = sweep(placed)
+                    deep = [g for g in options_here if vname(g) not in early]
+                    if deep:
+                        options_here = deep
+                exponent, free_level = FILL_HARDNESS[hardness]
+                if item in major:
+                    # Major items stay out of the shallow locations whenever the logic allows it.
+                    options_here = [g for g in options_here if requires[g] > free_level] or options_here
+                placed[rng.weighted(options_here, [(1 + requires[g]) ** exponent for g in options_here])] = item
+            if failed:
+                solver_failures += 1
+                continue
+        elif best_valid is None and attempt % 4 == 3 and progression:
             if not _forward_bootstrap_fill(c, placed, rng, elig_sets, witness_sets, trap_locs, total_traps):
                 last_error = 'no forward bootstrap placement'
+                solver_failures += 1
                 continue
         else:
             sign = -1 if attempt % 2 == 1 else 1
+            flat_witness = False
+            if st is not None:
+                wm = int(getattr(st, 'witness_mode', 0))
+                if wm == 1:
+                    sign = 1
+                elif wm == 2:
+                    sign = -1
+                elif wm == 3:
+                    flat_witness = True
             by_bucket = defaultdict(list)
             for item in progression:
                 e_len = len(elig_sets[item])
                 w_len = len(witness_sets[item])
-                if item in restricted_dungeon:
+                if flat_witness:
+                    b = (0, e_len // 4, 0) if item in restricted_dungeon else (1, 0, 0)
+                elif item in restricted_dungeon:
                     b = (0, e_len // 4, sign * (w_len // 2))
                 elif e_len < max_elig - 2:
                     b = (1, e_len // 8, sign * (w_len // 6))
@@ -1391,7 +1904,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             while todo:
                 item = todo.popleft()
                 remaining[item] -= 1
-                state, collected, _ = sweep(placed, +remaining)
+                state, collected, spheres_rem = sweep(placed, +remaining)
                 options_here = [g for g in logic_locations if g not in placed and g in elig_sets[item]
                                 and vname(g) in collected]
                 if total_traps and options_here and not (elig_sets[item] <= trap_locs):
@@ -1456,13 +1969,52 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                     break
                 # Keep early chests for the last items: prefer chests that need
                 # some of the still unplaced items, unless swaps have occurred.
-                if sum(remaining.values()) and swaps == 0:
-                    _, early, _ = sweep(placed)
-                    deep = [g for g in options_here if vname(g) not in early]
-                    if deep:
-                        options_here = deep
+                if st is None:
+                    if sum(remaining.values()) and swaps == 0:
+                        _, early, _ = sweep(placed)
+                        deep = [g for g in options_here if vname(g) not in early]
+                        if deep:
+                            options_here = deep
+                elif swaps == 0 and len(options_here) > 1:
+                    s0_cap = int(getattr(st, 'sphere0_prog_cap', 0))
+                    if s0_cap > 0 and sum(remaining.values()) > 0:
+                        s0_used = sum(
+                            1 for g0, it0 in placed.items()
+                            if g0 not in castle_junk_set and it0 in relevant and vname(g0) in base_collected
+                        )
+                        if s0_used >= s0_cap:
+                            non_s0 = [g for g in options_here if vname(g) not in base_collected]
+                            if non_s0:
+                                options_here = non_s0
+                    bias = int(getattr(st, 'deep_bias_pct', 100))
+                    if len(options_here) > 1 and (bias >= 100 or (bias > 0 and rng.below(100) < bias)):
+                        rm = int(getattr(st, 'routing_mode', 0))
+                        sp_map = {loc: idx for idx, sp_set in enumerate(spheres_rem) for loc in sp_set}
+                        if rm == 1:
+                            s0_free = sum(1 for g0 in logic_locations if g0 not in placed and vname(g0) in base_collected)
+                            cand_pool = [g for g in options_here if s0_free > 6 or vname(g) not in base_collected] or options_here
+                            min_sp = min((sp_map.get(vname(g), 999) for g in cand_pool), default=999)
+                            flat_c = [g for g in cand_pool if sp_map.get(vname(g), 999) <= min_sp + 1]
+                            if flat_c:
+                                options_here = flat_c
+                        elif rm == 2:
+                            if sum(remaining.values()):
+                                _, early, _ = sweep(placed)
+                                deep = [g for g in options_here if vname(g) not in early]
+                                if deep:
+                                    options_here = deep
+                            max_sp = max((sp_map.get(vname(g), 0) for g in options_here), default=0)
+                            tip_c = [g for g in options_here if sp_map.get(vname(g), 0) >= max(0, max_sp - 1)]
+                            if tip_c:
+                                options_here = tip_c
+                        elif sum(remaining.values()):
+                            _, early, _ = sweep(placed)
+                            deep = [g for g in options_here if vname(g) not in early]
+                            if deep:
+                                options_here = deep
                 placed[rng.choice(options_here)] = item
             if failed:
+                solver_failures += 1
                 continue
 
         # Fake item traps (chests and ground checks, item_forms.can_take): placed
@@ -1476,46 +2028,127 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             placed[rng.choice(free)] = item
             rest_counter[item] -= 1
         if failed:
+            solver_failures += 1
             continue
         free_list = rng.shuffle([g for g in shuffled if g not in placed])
-        filler = rng.shuffle(sorted((+rest_counter).elements()))
-        if len(free_list) != len(filler):
+        vanilla_filler = rng.shuffle(sorted((+rest_counter).elements()))
+        syn_count = c._synthetic_filler_count
+        if len(free_list) != len(vanilla_filler) + syn_count:
             raise FillError('Item and chest counts do not match.')
-        if any(shuffled[g]['form'] == 'shop' for g in free_list):
-            constrained_f = [i for i in filler if not all(allowed(i, g) for g in free_list)]
-            universal_f = [i for i in filler if all(allowed(i, g) for g in free_list)]
-            rem_free = list(free_list)
-            for item in constrained_f:
-                valid_g = [g for g in rem_free if allowed(item, g)]
-                pick = valid_g[0] if valid_g else rem_free[0]
-                placed[pick] = item
-                rem_free.remove(pick)
-            placed.update(zip(rem_free, universal_f))
-        else:
-            placed.update(zip(free_list, filler))
+        rem_free = list(free_list)
+        if vanilla_filler:
+            if any(shuffled[g]['form'] == 'shop' for g in rem_free):
+                constrained_f = [i for i in vanilla_filler if not all(allowed(i, g) for g in rem_free)]
+                universal_f = [i for i in vanilla_filler if all(allowed(i, g) for g in rem_free)]
+                for item in constrained_f:
+                    valid_g = [g for g in rem_free if allowed(item, g)]
+                    pick = valid_g[0] if valid_g else rem_free[0]
+                    placed[pick] = item
+                    rem_free.remove(pick)
+                for item in universal_f:
+                    pick = rem_free.pop(0)
+                    placed[pick] = item
+            else:
+                for item in vanilla_filler:
+                    pick = rem_free.pop(0)
+                    placed[pick] = item
+        if rem_free:
+            filler_rng = DetRandom(
+                hashlib.sha256((seed_key + f'\0synthetic-filler-v1\0{attempt}').encode()).digest()
+            )
+            ice_level = options.get('fake_item_traps', 'none')
+            ice_on = ice_level != 'none'
+            used_traps = {i for i in placed.values() if is_trap_item(i)}
+            check_ages = c._check_ages or {}
+            # Step 1: 1 in 20 chance of extra Ice Trap per synthetic filler slot when enabled.
+            trap_flags = [ice_on and filler_rng.below(20) == 0 for _ in rem_free]
+            if any(trap_flags):
+                non_trap_cap_indices = [
+                    idx for idx, g in enumerate(rem_free)
+                    if not trap_flags[idx] and g in trap_locs
+                ]
+                filler_rng.shuffle(non_trap_cap_indices)
+                for idx, g in enumerate(rem_free):
+                    if trap_flags[idx] and g not in trap_locs:
+                        if non_trap_cap_indices:
+                            swap_idx = non_trap_cap_indices.pop()
+                            trap_flags[idx] = False
+                            trap_flags[swap_idx] = True
+                        else:
+                            trap_flags[idx] = False
+            syn_items = []
+            for idx, g in enumerate(rem_free):
+                if trap_flags[idx]:
+                    syn_items.append(next_extra_trap(filler_rng, used_traps, ice_level))
+                else:
+                    syn_items.append(
+                        roll_synthetic_filler_item(
+                            filler_rng,
+                            ice_traps_enabled=False,
+                            age=check_ages.get(g),
+                            form=shuffled[g]['form'],
+                        )
+                    )
+            if options.get('multi_piece_forging') and not rando_options.is_standalone_forging(options):
+                syn_items = _upgrade_forging_rupees(syn_items, options, seed_key + f'\0syn-{attempt}')
+            for g, item in zip(rem_free, syn_items):
+                placed[g] = item
+        if substitute is not None:
+            # After the fill: the random draws, so other seeds, are unaffected. The
+            # junk reserved for checks that never play stays.
+            for gid in sorted(g for g in placed if g not in c.castle_junk):
+                target = substitute(placed[gid], accept=lambda item: allowed(item, gid))
+                if target is not None:
+                    placed[gid] = target
+        wanted = test_placements()
+        if wanted:
+            for line in apply_test_placements(placed, shuffled, wanted):
+                report(line)
         # --- independent verification -----------------------------------------
         child_missing = child_door_missing(c, placed)
         if child_missing:
             last_error = 'Door of Time items unavailable before adulthood: ' + ', '.join(child_missing)
+            solver_failures += 1
             continue
         state, collected, spheres = sweep(placed)
         if not state.has('Triforce'):
             last_error = 'victory not guaranteed'
+            solver_failures += 1
             continue
         soul_missing = sorted(item for item in souls['items'] if not state.has(item))
         if soul_missing:
             last_error = 'Unreachable enemy souls: ' + ', '.join(soul_missing)
+            solver_failures += 1
             continue
         if options['accessibility'] == 'full':
             missing = [g for g in logic_locations if vname(g) not in collected]
             if missing:
                 last_error = f'{len(missing)} unreachable chests: ' + ', '.join(
                     str(shuffled[g]['ap'][:1]) for g in missing[:3])
+                solver_failures += 1
                 continue
-        sphere_of = {loc: index for index, sphere in enumerate(spheres) for loc in sphere}
-        report(f'Beatable seed found (attempt {attempt + 1}, {len(spheres)} spheres).')
-        result = _result(data, logic, options, matches, shuffled, placed, c.natives, sphere_of, spheres, souls,
-                         unmatched_ap, attempt + 1, base)
+        shuffled_waves = sum(
+            1 for sphere in spheres
+            if any(loc.startswith('Remake|') and placed.get(loc[7:]) in prog_item_set for loc in sphere)
+        )
+        valid_seen += 1
+        rep_attempts = solver_failures + 1
+        if raw_target > 0:
+            score = (abs(len(spheres) - raw_target), shuffled_waves)
+            satisfied = score[0] == 0 or valid_seen >= max_cands
+        else:
+            score = (shuffled_waves, len(spheres))
+            satisfied = wave_cap is None or shuffled_waves <= wave_cap or valid_seen >= max_cands
+        if best_valid is None or score < best_valid[0]:
+            best_valid = (score, dict(placed), spheres, rep_attempts)
+        if satisfied:
+            break
+    if best_valid is not None:
+        _, best_placed, best_spheres, best_attempts = best_valid
+        sphere_of = {loc: index for index, sphere in enumerate(best_spheres) for loc in sphere}
+        report(f'Beatable seed found (attempt {best_attempts}, {len(best_spheres)} spheres).')
+        result = _result(data, logic, options, matches, shuffled, best_placed, c.natives, sphere_of,
+                         best_spheres, souls, unmatched_ap, best_attempts, base)
         result['starting'] = [{'item': item, 'actor': actor} for item, actor in zip(c.start_items, c.start_actors)]
         return result
     raise FillError('No beatable seed in ' + str(MAX_ATTEMPTS) + ' attempts (' + last_error
@@ -1613,7 +2246,7 @@ def starting_actors(starting):
 
 
 def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_forest=True, progress=None,
-                  extra=None, labels=None, starting=()):
+                  extra=None, labels=None, starting=(), npcs=None):
     """Plan with placements chosen elsewhere (Archipelago): gid → item, every shuffled gid.
 
     Items of other players are given as a stand-in by the caller. Victory is not
@@ -1621,7 +2254,7 @@ def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_fores
     starting items (AP names), collected from the start; progressive copies among
     them take the lowest levels.
     """
-    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, extra=extra)
+    c = prepare(data, options, groups, enemies, seed_key, open_forest, progress, extra=extra, npcs=npcs)
     if set(assigned) != set(c.shuffled):
         extra_ids = sorted(set(assigned) - set(c.shuffled))[:3]
         missing = sorted(set(c.shuffled) - set(assigned))[:3]
@@ -1645,6 +2278,60 @@ def plan_assigned(data, options, groups, enemies, seed_key, assigned, open_fores
             row['item'] = labels[row['id']]
     result['starting'] = [{'item': item, 'actor': actor} for item, actor in zip(starting, start_actors)]
     return result
+
+
+# Dungeon rewards (``shuffle_boss_rewards``): each stone and medallion's own dungeon ("Own
+# Dungeon"); the Light Medallion's is the Temple of Time (its ``ToT`` locations).
+REWARD_DUNGEON = {'Kokiri Emerald': 'Deku Tree', 'Goron Ruby': 'Dodongos Cavern', 'Zora Sapphire': 'Jabu Jabus Belly',
+                  'Forest Medallion': 'Forest Temple', 'Fire Medallion': 'Fire Temple',
+                  'Water Medallion': 'Water Temple', 'Shadow Medallion': 'Shadow Temple',
+                  'Spirit Medallion': 'Spirit Temple', 'Light Medallion': 'Temple of Time'}
+TEMPLE_OF_TIME_PREFIX = 'ToT '
+
+
+def reward_rule(mode, shuffled, junk, folder_dungeon):
+    """``allowed(item, gid)`` for the stones and medallions of the shuffled reward spots.
+
+    A reward spot (source ``boss``: the bosses, Rauru) counts as inside its dungeon, Rauru's as the
+    Temple of Time. ``reward``: rewards and reward spots only together; with an adult start Rauru's
+    spot holds junk, his Light Medallion then goes anywhere but a reward spot.
+    """
+    spots = {g: e for g, e in shuffled.items() if e['source'] == 'boss'}
+    rewards = {e['vanilla'] for e in spots.values()}
+    if mode in ('vanilla', 'anywhere') or not rewards:
+        return lambda item, gid: True
+    in_play = {e['vanilla'] for g, e in spots.items() if g not in junk}
+    home = {e['vanilla']: g for g, e in spots.items()}
+
+    def temple_of_time(gid):
+        return any(name.startswith(TEMPLE_OF_TIME_PREFIX) for name in shuffled[gid].get('ap', ()))
+
+    tot_spots = [g for g in shuffled if g not in junk and temple_of_time(g)]
+
+    def dungeon_of(gid):
+        if gid in spots:   # a boss room, or Rauru (Temple of Time)
+            vanilla = spots[gid]['vanilla']
+            return REWARD_DUNGEON.get(vanilla) or folder_dungeon.get(gid)
+        return 'Temple of Time' if temple_of_time(gid) else folder_dungeon.get(gid)
+
+    def allowed(item, gid):
+        if mode == 'reward':
+            if item in in_play:
+                return gid in spots
+            return gid not in spots
+        if item not in rewards:
+            return True
+        place = dungeon_of(gid)
+        if mode == 'dungeon':
+            if item == 'Light Medallion' and home.get(item) in junk and not tot_spots:
+                return True   # adult start, no Temple of Time location shuffled: anywhere
+            return place == REWARD_DUNGEON[item]
+        if mode == 'any_dungeon':
+            return place is not None and place != 'Temple of Time'
+        if mode == 'overworld':
+            return place is None or place == 'Temple of Time'
+        return True
+    return allowed
 
 
 def _dungeon_name(folder):
@@ -1747,6 +2434,48 @@ def _spot_actor(actor, entry):
     return underwater_actor(actor) if _underwater(entry) else actor
 
 
+# Team test seeds only: ``OOTRR_TEST_PLACE="DMT Great Fairy Reward=Heart Container"`` (several
+# separated by ";") swaps each item onto that location after the fill, from wherever the fill
+# put it; the seed is then verified as usual. Never set for a real seed.
+TEST_PLACE_ENV = 'OOTRR_TEST_PLACE'
+TEST_FILLER = __import__('re').compile(r'Rupee|Arrows|^Bombs \(|^Deku (Nuts|Seeds|Stick)')
+
+
+def test_placements(environ=None):
+    """[(location, item)] asked for in the environment ([] when unset)."""
+    import os
+    text = ((environ if environ is not None else os.environ).get(TEST_PLACE_ENV) or '').strip()
+    wanted = []
+    for part in filter(None, (p.strip() for p in text.split(';'))):
+        location, sep, item = part.partition('=')
+        if not sep or not location.strip() or not item.strip():
+            raise FillError(f'{TEST_PLACE_ENV}: write "Location=Item"')
+        wanted.append((location.strip(), item.strip()))
+    return wanted
+
+
+def apply_test_placements(placed, shuffled, wanted):
+    """Swap each wanted item onto its location in ``placed``. Returns the lines to report."""
+    lines = []
+    for location, item in wanted:
+        target = next((g for g in sorted(shuffled) if check_name(shuffled[g], g) == location), None)
+        if target is None:
+            raise FillError(f'Test placement: "{location}" is not a shuffled location with these options')
+        if placed.get(target) != item:
+            source = next((g for g in sorted(shuffled) if g != target and placed.get(g) == item), None)
+            if source is None:
+                # Not in this seed (a gold rupee…): it replaces a minor item elsewhere, which
+                # takes the location's own item, so nothing that matters is lost.
+                source = next((g for g in sorted(shuffled) if g != target
+                               and TEST_FILLER.search(str(placed.get(g) or ''))), None)
+                if source is None:
+                    raise FillError(f'Test placement: no "{item}" in this seed and no minor item to replace')
+                placed[source] = item
+            placed[target], placed[source] = placed[source], placed[target]
+        lines.append(f'TEST SEED: {item} placed at {location}.')
+    return lines
+
+
 def _result(data, logic, options, matches, shuffled, placed, natives, sphere_of, spheres, souls,
             unmatched_ap, attempts, base):
     placements, checks, spoiler = [], [], []
@@ -1757,8 +2486,9 @@ def _result(data, logic, options, matches, shuffled, placed, natives, sphere_of,
         item = placed[gid]
         source = entry.get('source', 'chest')
         canonical = tokens[gid] if gid in tokens else item_actor(item, entry['folder'])
-        if (item.startswith('Boss Key (') and 'Ganons Castle' not in item
-                and options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity')):
+        if ((item.startswith('Boss Key (') and 'Ganons Castle' not in item
+                and options['shuffle_bosskeys'] in ('any_dungeon', 'keysanity'))
+                or (item == GANON_BOSS_KEY and options.get('shuffle_ganon_bosskey') in rando_options.GANON_KEY_PLACED)):
             from oot_rando.patching.key_adapter import boss_actor, item_folder
             canonical = boss_actor(item_folder(item))   # opens its own dungeon's boss door anywhere
         if (item.startswith(('Map (', 'Compass (')) and 'Ganons Castle' not in item
@@ -1866,6 +2596,8 @@ def tracker_checks(data, matches, shuffled):
         if entry['kind'] == 'exact' and entry['ap']:
             from oot_rando.game.check_names import _LABEL_OVERRIDES
             name = _LABEL_OVERRIDES.get(entry['ap'][0], entry['ap'][0])
+        elif source == 'cow' and gid.startswith('cow#'):
+            name = gid.split('#', 1)[1]
         else:
             name = check_name(entry, gid, zone_label(zone))
             age = source_age(entry['variants'])
@@ -1899,6 +2631,8 @@ def tracker_checks(data, matches, shuffled):
 
 # AP locations with no readable trace in the remake (absent from the spoiler, unticked by the tracker).
 UNTRACKED_LOCATIONS = frozenset({'Gift from Sages'})
+GANON_BOSS_KEY, GANON_GIFT = 'Boss Key (Ganons Castle)', 'Gift from Sages'
+BIG_POE_SECOND = 'Market 10 Big Poes'
 ORIGINAL_ONLY_TYPES = {'Freestanding', 'Pot', 'FlyingPot', 'Crate', 'SmallCrate', 'Beehive', 'RupeeTower'}
 _JUNK_PREFIXES = ('Rupee', 'Rupees', 'Recovery Heart', 'Deku Nuts', 'Deku Stick', 'Deku Seeds', 'Arrows',
                   'Bombs', 'Bombchus', 'Fairy', 'Magic Jar')
@@ -1912,11 +2646,13 @@ def _is_reward(item):
 SOURCE_LABELS = {'chest': 'chest', 'skulltula': 'skulltula', 'shop': 'shop', 'freestanding': 'freestanding',
                  'npc': 'NPC', 'boss': 'dungeon reward', 'bossheart': 'boss heart container',
                  'fairy': 'great fairy', 'quest': 'quest reward', 'scrub': 'business scrub', 'pots': 'pot', 'bushes': 'bush', 'rocks': 'rock', 'crates': 'crate',
-                 'beehives': 'beehive', 'song': 'song', 'trees': 'tree', 'signs': 'sign'}
+                 'beehives': 'beehive', 'song': 'song', 'trees': 'tree', 'signs': 'sign', 'cow': 'cow'}
 
 
 def _patches(entry):
     """Write targets of an entry: BYML map paths or event parameters."""
+    if entry.get('source') == 'cow':
+        return []
     result = []
     for variant in entry['variants']:
         if 'event' in variant:

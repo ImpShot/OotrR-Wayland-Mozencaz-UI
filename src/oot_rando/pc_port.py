@@ -16,8 +16,8 @@ KNOWN_NAMES = (
     'longshot-game',
     'longshot',
     'hookshot',
-    'impshot',
     'longshot.x86_64',
+    'impshot',
 )   # native Linux builds (both original bin/longshot and split Longshot.x86_64 + builds/<id>/longshot-game)
 DEFAULT_OPTIONS = 'hookshot_options.ini'
 

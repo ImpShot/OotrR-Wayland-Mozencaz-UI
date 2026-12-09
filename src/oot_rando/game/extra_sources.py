@@ -58,6 +58,31 @@ EMPTY_SOURCES = ('rocks', 'pots', 'crates', 'trees', 'bushes', 'beehives', 'sign
 EMPTY_VANILLA = 'Rupee (1)'
 # Tier 3.1: non-reset Drop__DropTable actors (strictly excluding SupplyItemResetSystemActor,
 # _Dream boss-rush actors, Respawn variants, Presence-gated actors, and 'None' drop tables).
+# Tier 4: physical cow spots in the 2026 remake (8 distinct cows across 14 banc instances).
+# Each entry: (cow_name, folder, (x, y, z), radius, ap_location_or_None, guards)
+COW_SPOTS = (
+    ('DMT Cow Grotto Cow', 'DeathMountainTrail', (-25.3, 63.7, -13.9), 4.0, 'DMT Cow Grotto Cow', ()),
+    ('HF Cow Grotto Cow', 'HyruleField', (-257.6, 120.3, 129.3), 4.0, 'HF Cow Grotto Cow', ()),
+    ('LLR Stables Left Cow', 'HyruleField', (-85.3, 150.7, 205.0), 1.6, 'LLR Stables Left Cow', ()),
+    ('LLR Stables Right Cow', 'HyruleField', (-86.0, 150.7, 208.2), 1.6, 'LLR Stables Right Cow', ()),
+    ('Kak Impas House Cow', 'KakarikoVillage', (-46.7, 104.6, 114.6), 4.0, 'Kak Impas House Cow', ()),
+    ('GV Cow', 'GerudoValley', (-7.9, 47.2, -15.2), 4.0, 'GV Cow', ()),
+    ('KF Links House Cow', 'KokiriForest', (-44.5, 118.4, 16.6), 4.0, 'KF Links House Cow', ()),
+    ('GF Cow', 'GerudoFortress', (58.2, 115.0, 56.3), 4.0, None,
+     ('Region|Gerudo Fortress', 'Souls|Can Play Eponas Song')),
+)
+
+
+def _match_cow_spot(folder, position):
+    if not isinstance(position, (list, tuple)) or len(position) != 3:
+        return None
+    for spec in COW_SPOTS:
+        name, s_folder, center, radius, ap_loc, guards = spec
+        if s_folder == folder and math.dist(position, center) <= radius:
+            return spec
+    return None
+
+
 TIER3_DROP_TABLE_SOURCES = ('pots', 'rocks', 'crates', 'bushes')
 # Tier 3.2: Deku Tree scrub-drop freestanding pickups (gated on room + can_stun_deku + DekuScrub soul).
 TIER3_SCRUB_DROP_PRESENCE = frozenset((
@@ -536,16 +561,43 @@ NPC_GIFTS = (
     # rupee at the 10th (the AP location; big_poe_count).
     ((), ('Souls|Market Big Poes 1st Reward',), 'Npc_Hylia_048_BottleShop', (('Event329', 'Item_Bottle'),)),
     (('Market 10 Big Poes',), (), 'Npc_Hylia_048_BottleShop', (('Event330', 'Obj_Rupee_Gold'),)),
+    # The child Market potion shop's bug tutorial (a remake reward, flow read 05/12): Event171
+    # gives the empty bottle the bug is caught in; Event172 later fills that bottle with a
+    # Red Potion (a refill, left as it is).
+    ((), ('Souls|Market Potion Shop Bottle',), 'Npc_Hylia_020_Shop_Child', (('Event171', 'Item_Bottle'),)),
     (('LLR Talons Chickens',), (), 'Minigame_FindOutCucco', (('Event23', 'Item_Bottle_Milk'),)),
     (('Kak 10 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event398', 'Item_Wallet_Medium'),)),
     (('Kak 20 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event75', 'Item_AgonyStone'),)),
     (('Kak 30 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event194', 'Item_Wallet_Large'),)),
     (('Kak 40 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event200', 'Item_BombchuBundle_Large'),)),
     (('Kak 50 Gold Skulltula Reward',), (), 'GatheringTokenGold', (('Event219', 'Obj_Heart_Piece'),)),
+    # Trade quests (flow surveys 06/12; they follow Child / Adult Trading, not the NPC gifts:
+    # full_randomizer.TRADE_FAMILIES). Malon's egg get (then the castle quest's Step03); Anju's
+    # hand-over of the Pocket Egg (then SubEvent_GetSwordBigGoron's StartSubEvent).
+    (('HC Malon Egg',), (), 'Goto_HyruleCastle', (('Event35', 'Item_WeirdEgg'),)),
+    (('Kak Anju as Adult',), (), 'Npc_Hylia_049_Adult', (('Event264', 'Item_PocketEgg'),)),
+    # Adult Trading "Shuffled": each trader's hand-over (remake events in remake.json; the show-item
+    # tables start each trade whatever the quest step: pack surveys 06/12). Repeat gives after a
+    # spoiled item (the timers are off then) are the same check.
+    *(((), ('Souls|' + name,), stem, sites) for name, stem, sites in (
+        ('Kak Anju Trade Pocket Cucco', 'Npc_Hylia_049_Adult', (('Event234', 'Item_CojiroCucco'),)),
+        ('LW Grog Trade Cojiro', 'Npc_Hylia_017_Adult', (('Event100', 'Item_OddMushroom'), ('Event116', 'Item_OddMushroom'))),
+        ('Kak Granny Trade Odd Mushroom', 'Npc_Hylia_053_Adult', (('Event167', 'Item_OddPowder'),)),
+        ('LW Fado Trade Odd Potion', 'Npc_Kokiri_Fado_Adult', (('Event123', 'Item_PoacherSaw'),)),
+        ('GV Carpenter Trade Poachers Saw', 'Npc_Hylia_012_Adult', (('Event58', 'Item_BrokenSword'),)),
+        ('DMT Biggoron Trade Broken Sword', 'Npc_Goron_Biggoron_Adult', (('Event232', 'Item_Prescription'),)),
+        ('ZD King Zora Trade Prescription', 'Npc_Zora_KingZora_adult',
+         (('Event131', 'Item_EyeballFrog'), ('Event87', 'Item_EyeballFrog'))),
+        ('LH Scientist Trade Eyeball Frog', 'Npc_Hylia_045_Adult',
+         (('Event26', 'Item_EyeDrop'), ('Event27', 'Item_EyeDrop'), ('Event45', 'Item_EyeDrop'))),
+        ('DMT Biggoron Trade Eyedrops', 'Dm_DeathMtTrail_0050', (('Event21', 'Item_ClaimCheck'),)))),
 )
+# The trades of Adult Trading "Shuffled" (their remake events, above).
+TRADE_EVENTS = tuple(guards[0][len('Souls|'):] for ap, guards, _, _ in NPC_GIFTS
+                     if not ap and guards and 'Trade' in guards[0])
 # Never shuffled, whatever the options (documented exclusions).
-EXCLUDED_NPC_LOCATIONS = ('DMT Biggoron', 'Kak Anju as Adult', 'GC Medigoron', 'Wasteland Bombchu Salesman',
-                          'ZR Magic Bean Salesman', 'HC Malon Egg', 'HC Zeldas Letter', 'HF Ocarina of Time Item')
+EXCLUDED_NPC_LOCATIONS = ('GC Medigoron', 'Wasteland Bombchu Salesman', 'ZR Magic Bean Salesman',
+                          'HF Ocarina of Time Item')
 # Ruto's Letter: the bottle Link fishes out of Lake Hylia is a placed pickup of the
 # child Hyrule Field map (``Obj_Bottle_Letter``, its AP location below). It is a
 # story reward (``quest``): the generic get sequence (``Dm_SY_Get``) sets
@@ -738,6 +790,19 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
             dynamic = actor.get('Dynamic') if isinstance(actor.get('Dynamic'), dict) else {}
             ident = str(ident)
             position = actor.get('Translate')
+            if name.startswith('Animal_Cow'):
+                spec = _match_cow_spot(folder, position)
+                if spec is None:
+                    continue
+                cow_name, _, _, _, ap_loc, cow_guards = spec
+                gid = f'cow#{cow_name}'
+                add('cow', 'event', gid, folder, 'Item_Bottle_Milk', 'Rupees (5)',
+                    {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}, ident)
+                if ap_loc:
+                    entries[gid].update(kind='exact', ap=[ap_loc], guards=list(cow_guards))
+                else:
+                    entries[gid].update(kind='group', ap=[], guards=list(cow_guards))
+                continue
             if name == 'Enemy_Skulltula_Gold':
                 before = dynamic.get('Drop__DropActor')
                 add('skulltula', 'world', f'{folder}#gs#{ident}', folder, 'Obj_Token_Gold', 'Gold Skulltula Token',
@@ -1184,6 +1249,14 @@ def _normalize_exact_guards(entry, guards):
     return out
 
 
+# Checks matched to a whole group (every Skulltula of a dungeon) whose label names a gimmick the
+# group's rules ignore: label pattern -> remake event (remake.json) also needed.
+GROUP_LABEL_EVENTS = (
+    (r'^DC GS Scarecrow$', 'DC GS Scarecrow Reach'),
+    (r'^SpT GS Big Statue Scarecrow$', 'SpT GS Big Statue Scarecrow Reach'),
+)
+
+
 def apply_label_rules(entries, logic, used=(), unmatched=False):
     """Checks the whole-area rule leaves "logic unknown", by label (LABEL_LOCATIONS, LABEL_RULES):
     map-based sources here, chests too (full_randomizer.prepare). ``area`` entries change, and with
@@ -1191,6 +1264,12 @@ def apply_label_rules(entries, logic, used=(), unmatched=False):
     from oot_rando.game.check_names import entry_label
     taken = set(used) | {l for e in entries.values() if e['kind'] in ('exact', 'group') for l in e['ap']}
     for entry in entries.values():
+        if entry['kind'] == 'group':
+            label = re.sub(r'\s*\((?:child|adult)\)$', '', entry_label(entry) or '')
+            for pattern, event in GROUP_LABEL_EVENTS:
+                if re.match(pattern, label) and 'Souls|' + event not in entry.get('guards', ()):
+                    entry['guards'] = list(entry.get('guards', ())) + ['Souls|' + event]
+            continue
         if not (entry['kind'] == 'area' or (unmatched and entry['kind'] == 'junk'
                                             and entry.get('reason') == 'no_reliable_ap_match')):
             continue
@@ -1224,7 +1303,7 @@ def match_sources(entries, data, logic, used=()):
             continue
         by_type[data.location_type(location)].append((location, data.vanilla_item(location), areas))
     for entry in entries.values():
-        if entry['source'] in EVENT_SOURCES:
+        if entry['source'] in EVENT_SOURCES or entry['source'] == 'cow':
             used.update(entry['ap'])
 
     def candidates(types, folder, item=None):
@@ -1239,7 +1318,7 @@ def match_sources(entries, data, logic, used=()):
             entry.update(kind='exact', ap=[location])
             used.add(location)
     for entry in entries.values():
-        if entry['source'] in EVENT_SOURCES or entry['reason']:
+        if entry['source'] in EVENT_SOURCES or entry['source'] == 'cow' or entry['reason']:
             continue
         if entry['id'] in KNOWN_SOURCE_LOCATIONS and entry['kind'] == 'exact':
             continue
@@ -1368,6 +1447,22 @@ def match_sources(entries, data, logic, used=()):
             # A tree only asks to be rolled into: reaching its area is enough (Ryan, 30/11),
             # not every check of the area.
             entry.update(kind='group', ap=[], guards=list(entry.get('guards', ())) + ['Region|' + region])
+    for entry in entries.values():
+        if entry['source'] != 'signs' or entry['kind'] != 'area' or entry.get('spot'):
+            continue
+        folder = entry['folder']
+        pos = entry['variants'][0].get('position') or (0.0, 0.0, 0.0)
+        if folder == 'GerudoTrainingGround':
+            sign_region = 'Gerudo Training Ground Lobby'
+        elif folder == 'HyruleField' and pos[2] > 400.0 and pos[1] < 140.0:
+            sign_region = 'Lake Hylia'
+        elif folder == 'DeathMountainTrail' and pos[1] >= 140.0:
+            sign_region = 'Death Mountain Summit'
+        else:
+            sign_region = AREA_REGIONS.get(folder)
+        if sign_region:
+            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
+                         + ['Region|' + sign_region, _aged_guard(entry, 'Can Cut Signs')])
     # Tier 2.1, 2.2, 3.1 & 3.2: exact region/grotto/room + tool guards for empty/DropTable actors & DT scrub drops.
     for entry in entries.values():
         if entry['source'] == 'bushes' and entry.get('spot'):
@@ -1425,29 +1520,6 @@ def match_sources(entries, data, logic, used=()):
                 entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
                              + [bush_rule, _aged_guard(entry, 'Can Cut Shrubs')])
     for entry in entries.values():
-        if entry['source'] != 'signs' or entry['kind'] != 'area' or entry.get('spot'):
-            continue
-        folder = entry['folder']
-        pos = entry['variants'][0].get('position') or (0.0, 0.0, 0.0)
-        if folder == 'GerudoTrainingGround':
-            sign_region = 'Gerudo Training Ground Lobby'
-        elif folder == 'HyruleField' and pos[2] > 400.0 and pos[1] < 140.0:
-            sign_region = 'Lake Hylia'
-        elif folder == 'DeathMountainTrail' and pos[1] >= 140.0:
-            sign_region = 'Death Mountain Summit'
-        else:
-            sign_region = AREA_REGIONS.get(folder)
-        if sign_region:
-            ages = entry.get('ages') or ()
-            if ages == ('child',):
-                cut_guard = 'Child|Souls|Can Cut Signs'
-            elif ages == ('adult',):
-                cut_guard = 'Adult|Souls|Can Cut Signs'
-            else:
-                cut_guard = 'Souls|Can Cut Signs'
-            entry.update(kind='group', ap=[], guards=list(entry.get('guards', ()))
-                         + ['Region|' + sign_region, cut_guard])
-    for entry in entries.values():
         if entry['kind'] == 'junk' and not entry['reason']:
             entry['reason'] = 'no_reliable_ap_match'
     return entries
@@ -1462,7 +1534,7 @@ def area_locations(data, logic, folder):
                   and data.location_type(l) not in ('HintStone', 'Hint', 'Drop', 'Event'))
 
 
-def collect(nup, dictionaries, members, maps):
+def collect(nup, dictionaries, members, maps, raw_cache: dict[str, bytes] | None = None):
     """All candidate entries of the local game (read-only)."""
     from oot_rando.formats.inspect_resources import Byml, decompress, sarc
     from oot_rando.formats import byml_codec
@@ -1495,7 +1567,13 @@ def collect(nup, dictionaries, members, maps):
 
     def read_event(path):
         flow = EventFlow()
-        flow.read(decompress(nup.read(members[path]), dictionaries))
+        if raw_cache is not None and path in raw_cache:
+            raw = raw_cache[path]
+        else:
+            raw = decompress(nup.read(members[path]), dictionaries)
+            if raw_cache is not None:
+                raw_cache[path] = raw
+        flow.read(raw)
         return flow
 
     entries = scan_map_sources(maps, instance_param, world_respawn)
@@ -1523,12 +1601,12 @@ def mark_underwater(nup, dictionaries, members, maps, extra):
     return marked
 
 
-def scan_world(nup, dictionaries, members, progress=None):
+def scan_world(nup, dictionaries, members, progress=None, raw_cache: dict[str, bytes] | None = None):
     """Maps, chest groups, enemies and the other reward sources."""
     from oot_rando.game.remake_world import scan_maps
     from oot_rando.game.check_names import label_entries
-    maps, groups, enemies = scan_maps(nup, dictionaries, members, progress)
-    extra = collect(nup, dictionaries, members, maps)
+    maps, groups, enemies = scan_maps(nup, dictionaries, members, progress, raw_cache=raw_cache)
+    extra = collect(nup, dictionaries, members, maps, raw_cache=raw_cache)
     label_entries(maps, groups, extra)   # readable check names (game/check_names.py)
     mark_underwater(nup, dictionaries, members, maps, extra)
     return maps, groups, enemies, extra

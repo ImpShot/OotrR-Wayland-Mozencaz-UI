@@ -32,7 +32,7 @@ def encode(settings):
     diff = {}
     for name, value in current.items():
         if name == 'full':
-            base = dict(rando_options.defaults(), spiritual_stones=rando_options.UNRECORDED['spiritual_stones'])
+            base = rando_options.legacy_form(rando_options.stored_defaults())   # what decode() fills in
             diff['full'] = {k: v for k, v in value.items() if base.get(k) != v}
         elif name == 'categories':
             changed = {k: v for k, v in value.items() if defaults['categories'].get(k) != v}
@@ -74,7 +74,6 @@ def decode(text):
         full = diff.pop('full')
         if not isinstance(full, dict):
             raise ValueError('Invalid full randomizer options.')
-        value['full'] = {**rando_options.defaults(),
-                         'spiritual_stones': rando_options.UNRECORDED['spiritual_stones'], **full}
+        value['full'] = {**rando_options.stored_defaults(), **full}
     value.update(diff)
     return Settings.from_dict(value), payload['v']

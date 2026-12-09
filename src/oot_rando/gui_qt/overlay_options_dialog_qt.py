@@ -31,13 +31,6 @@ from oot_rando.gui_qt.state import (
     normalize_hud_hex_color,
 )
 from oot_rando.gui_qt.theme_qt import COLORS, FontsQt, build_shell_stylesheet, install_wheel_guard
-
-_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
-
-
-def _rel_luma(c: QColor) -> float:
-    return (0.2126 * c.red() + 0.7152 * c.green() + 0.0722 * c.blue()) / 255.0
-
 from oot_rando.patching.item_toasts import (
     DEFAULT_TOAST_DURATION,
     TOAST_DURATION_LABELS,
@@ -45,6 +38,13 @@ from oot_rando.patching.item_toasts import (
     normalize_toast_duration,
     normalize_toast_placement,
 )
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _rel_luma(c: QColor) -> float:
+    return (0.2126 * c.red() + 0.7152 * c.green() + 0.0722 * c.blue()) / 255.0
+
 
 OVERLAY_CATEGORIES: List[Tuple[str, List[Tuple[str, str, str]]]] = [
     (
@@ -110,6 +110,13 @@ class OverlayOptionsDialog(QDialog):
         self._initial_flyout_area_only: bool = bool(getattr(self.state, "hud_flyout_current_area_only", False))
         self._initial_sticky_opacity: int = int(getattr(self.state, "hud_sticky_bg_opacity", self._initial_opacity) or 0)
         self._initial_show_sticky_notes: bool = bool(getattr(self.state, "hud_show_sticky_notes", False))
+        self._initial_smithing_opacity: int = int(getattr(self.state, "hud_smithing_bg_opacity", self._initial_opacity) or 0)
+        self._initial_show_smithing: bool = getattr(self.state, "hud_show_smithing", True) is not False
+        self._initial_in_game_toasts: bool = getattr(self.state, "in_game_toasts", True) is not False
+        self._initial_toast_placement: str = normalize_toast_placement(getattr(self.state, "toast_placement", "top_right"))
+        self._initial_toast_duration: float = normalize_toast_duration(
+            getattr(self.state, "toast_duration", DEFAULT_TOAST_DURATION)
+        )
 
         self._initial_theme_preset: str = str(getattr(self.state, "hud_theme_preset", "default") or "default").strip().lower()
         self._initial_theme_bg: str = normalize_hud_hex_color(getattr(self.state, "hud_theme_bg_color", "#11161d"), "#11161d")
@@ -117,11 +124,6 @@ class OverlayOptionsDialog(QDialog):
         self._initial_theme_accent: str = normalize_hud_hex_color(getattr(self.state, "hud_theme_accent_color", "#4fd1c5"), "#4fd1c5")
         self._initial_theme_text: str = normalize_hud_hex_color(getattr(self.state, "hud_theme_text_color", "#f3f6fa"), "#f3f6fa")
 
-        self._initial_in_game_toasts: bool = getattr(self.state, "in_game_toasts", True) is not False
-        self._initial_toast_placement: str = normalize_toast_placement(getattr(self.state, "toast_placement", "top_right"))
-        self._initial_toast_duration: float = normalize_toast_duration(
-            getattr(self.state, "toast_duration", DEFAULT_TOAST_DURATION)
-        )
         self._controls: Dict[str, Tuple[QCheckBox, QWidget, str]] = {}
         self._section_headers: List[QLabel] = []
         self._preset_btns: Dict[str, QPushButton] = {}
@@ -323,6 +325,19 @@ class OverlayOptionsDialog(QDialog):
         self.sticky_opacity_val_lbl.setFixedWidth(36)
         st_op_row.addWidget(self.sticky_opacity_val_lbl)
         io_lay.addLayout(st_op_row)
+        sm_op_row = QHBoxLayout()
+        sm_op_row.addWidget(QLabel("Smithing HUD window opacity", self._indiv_opacity_cell))
+        self.smithing_opacity_slider = QSlider(Qt.Orientation.Horizontal, self._indiv_opacity_cell)
+        self.smithing_opacity_slider.setRange(0, 90)
+        self.smithing_opacity_slider.setSingleStep(5)
+        self.smithing_opacity_slider.setValue(self._initial_smithing_opacity)
+        self.smithing_opacity_slider.valueChanged.connect(self._on_smithing_opacity_changed)
+        sm_op_row.addWidget(self.smithing_opacity_slider, 1)
+        self.smithing_opacity_val_lbl = QLabel(f"{self._initial_smithing_opacity}%", self._indiv_opacity_cell)
+        self.smithing_opacity_val_lbl.setObjectName("SmallLabel")
+        self.smithing_opacity_val_lbl.setFixedWidth(36)
+        sm_op_row.addWidget(self.smithing_opacity_val_lbl)
+        io_lay.addLayout(sm_op_row)
         self._indiv_opacity_cell.setVisible(not self._initial_sync_opacity)
         grid.addWidget(self._indiv_opacity_cell, row_i, 0, 1, 2)
         row_i += 1
@@ -538,6 +553,18 @@ class OverlayOptionsDialog(QDialog):
         self.sticky_notes_cb.toggled.connect(self._on_sticky_notes_toggled)
         sn_lay.addWidget(self.sticky_notes_cb, 1)
         grid.addWidget(self._sticky_notes_cell, row_i, 0, 1, 2)
+        row_i += 1
+
+        self._smithing_hud_cell = QWidget(page)
+        sm_lay = QHBoxLayout(self._smithing_hud_cell)
+        sm_lay.setContentsMargins(2, 4, 2, 4)
+        self.smithing_hud_cb = QCheckBox("Show Smithing HUD window (Ready / In-Progress / Forged)", self._smithing_hud_cell)
+        self.smithing_hud_cb.setChecked(self._initial_show_smithing)
+        self.smithing_hud_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.smithing_hud_cb.setToolTip("Show a dedicated overlay window when Multi-Piece Forging is active, displaying Ready-to-Forge alerts, Medigoron/Biggoron component checklists, and forged count")
+        self.smithing_hud_cb.toggled.connect(self._on_smithing_hud_toggled)
+        sm_lay.addWidget(self.smithing_hud_cb, 1)
+        grid.addWidget(self._smithing_hud_cell, row_i, 0, 1, 2)
         row_i += 1
 
         self._auto_launch_cell = QWidget(page)
@@ -826,6 +853,17 @@ class OverlayOptionsDialog(QDialog):
         if hasattr(self.state, "set_hud_window_opacity"):
             self.state.set_hud_window_opacity("sticky", val)
 
+    def _on_smithing_hud_toggled(self, checked: bool) -> None:
+        if hasattr(self.state, "set_hud_show_smithing"):
+            self.state.set_hud_show_smithing(checked)
+        self._update_summary()
+
+    def _on_smithing_opacity_changed(self, value: int) -> None:
+        val = max(0, min(90, int(value)))
+        self.smithing_opacity_val_lbl.setText(f"{val}%")
+        if hasattr(self.state, "set_hud_window_opacity"):
+            self.state.set_hud_window_opacity("smithing", val)
+
     def _on_stats_opacity_changed(self, value: int) -> None:
         val = max(0, min(90, int(value)))
         self.stats_opacity_val_lbl.setText(f"{val}%")
@@ -936,7 +974,14 @@ class OverlayOptionsDialog(QDialog):
         self.sticky_notes_cb.blockSignals(True)
         self.sticky_notes_cb.setChecked(bool(getattr(self.state, "hud_show_sticky_notes", False)))
         self.sticky_notes_cb.blockSignals(False)
-        self._sync_theme_controls()
+        smop = max(0, min(90, int(getattr(self.state, "hud_smithing_bg_opacity", op) or 0)))
+        self.smithing_opacity_slider.blockSignals(True)
+        self.smithing_opacity_slider.setValue(smop)
+        self.smithing_opacity_slider.blockSignals(False)
+        self.smithing_opacity_val_lbl.setText(f"{smop}%")
+        self.smithing_hud_cb.blockSignals(True)
+        self.smithing_hud_cb.setChecked(getattr(self.state, "hud_show_smithing", True) is not False)
+        self.smithing_hud_cb.blockSignals(False)
         igt = getattr(self.state, "in_game_toasts", True) is not False
         self.in_game_toasts_cb.blockSignals(True)
         self.in_game_toasts_cb.setChecked(igt)
@@ -955,6 +1000,7 @@ class OverlayOptionsDialog(QDialog):
             self.toast_duration_combo.blockSignals(True)
             self.toast_duration_combo.setCurrentIndex(td_idx)
             self.toast_duration_combo.blockSignals(False)
+        self._sync_theme_controls()
         self._update_summary()
 
     def _apply_filter(self, text: str) -> None:
@@ -992,11 +1038,12 @@ class OverlayOptionsDialog(QDialog):
         self._area_checks_cell.setVisible(not q or "area" in q or "check" in q or "zone" in q or "window" in q)
         self._flyout_scope_cell.hide()
         self._sticky_notes_cell.setVisible(not q or "sticky" in q or "note" in q or "save" in q or "window" in q)
-        self._sync_opacity_cell.setVisible(not q or "opacity" in q or "sync" in q)
-        self._indiv_opacity_cell.setVisible((not self.sync_opacity_cb.isChecked()) and (not q or "opacity" in q))
+        self._smithing_hud_cell.setVisible(not q or "smith" in q or "forg" in q or "craft" in q or "window" in q)
         self._toasts_cell.setVisible(
             not q or "toast" in q or "placement" in q or "duration" in q or "time" in q or "second" in q or "notification" in q or "item" in q
         )
+        self._sync_opacity_cell.setVisible(not q or "opacity" in q or "sync" in q)
+        self._indiv_opacity_cell.setVisible((not self.sync_opacity_cb.isChecked()) and (not q or "opacity" in q))
 
     def _update_summary(self) -> None:
         enabled_labels = [lbl for _k, (cb, _cell, lbl) in self._controls.items() if cb.isChecked()]
@@ -1029,6 +1076,8 @@ class OverlayOptionsDialog(QDialog):
             area_bg_opacity=self._initial_area_opacity,
             show_sticky_notes=self._initial_show_sticky_notes,
             sticky_bg_opacity=self._initial_sticky_opacity,
+            show_smithing=self._initial_show_smithing,
+            smithing_bg_opacity=self._initial_smithing_opacity,
             flyout_current_area_only=self._initial_flyout_area_only,
             theme_preset=self._initial_theme_preset,
             theme_bg_color=self._initial_theme_bg,

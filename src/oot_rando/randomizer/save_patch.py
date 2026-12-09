@@ -230,7 +230,7 @@ def _first_pickup_suppression_fix(manifest):
 
 
 SAVE_FIXES = (
-    ('0.8.8-beta.1', _first_pickup_suppression_fix),
+    ('0.12.29', _first_pickup_suppression_fix),
 )
 
 # ``saves_from`` of a seed replacing one made before 0.7.3 (no version recorded): every fix.

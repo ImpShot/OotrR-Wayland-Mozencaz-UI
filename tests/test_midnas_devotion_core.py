@@ -977,6 +977,95 @@ class BridgeAndPartyHealthTests(unittest.TestCase):
             self.assertEqual(meta["seed_id"], party["seed_id"])
             self.assertEqual(meta["merge_signature"], "deadbeef1234")
 
+    def test_adult_nabooru_mod_detector_and_elink_ice_scale(self):
+        nup_path = os.environ.get("OOT_NUP")
+        if not nup_path or not os.path.isfile(nup_path):
+            self.skipTest("OOT_NUP not set")
+        from oot_rando.formats import xlink
+        from oot_rando.formats.inspect_nup import Nup
+        from oot_rando.game.world_maps import effective_members
+        from oot_rando.patching import fake_traps as ft
+        import restbl
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td).resolve()
+            romfs_base = td_p / "base_romfs"
+            (romfs_base / "Pack").mkdir(parents=True)
+            (romfs_base / "ELink2").mkdir(parents=True)
+            (romfs_base / "System" / "Resource").mkdir(parents=True)
+            nup = Nup(nup_path)
+            try:
+                members = effective_members(nup)
+                (romfs_base / "Pack" / "ZsDic.pack.zs").write_bytes(nup.read(members["Pack/ZsDic.pack.zs"]))
+                (romfs_base / "ELink2" / "elink2.Product.110.belnk.zs").write_bytes(
+                    nup.read(members["ELink2/elink2.Product.110.belnk.zs"])
+                )
+                (romfs_base / "System" / "Resource" / "ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs").write_bytes(
+                    nup.read(members["System/Resource/ResourceSizeTable.Product.111.Nin_Ounce_NVN2.rsizetable.zs"])
+                )
+            finally:
+                nup.stream.close()
+
+            codecs = formats.CodecBundle(str(romfs_base))
+            nab_mod = td_p / "PlayableNabooru"
+            (nab_mod / "romfs").mkdir(parents=True)
+            ruto_mod = td_p / "PlayableRuto"
+            (ruto_mod / "romfs").mkdir(parents=True)
+            self.assertTrue(merger._is_adult_nabooru_mod(str(nab_mod), codecs))
+            self.assertFalse(merger._is_adult_nabooru_mod(str(ruto_mod), codecs))
+
+            # Seed with 0.75x Child ice shell -> merged with PlayableNabooru -> Child=0.75x AND Adult=1.08x
+            rando_mod = td_p / "seed_traps"
+            (rando_mod / "romfs" / "ELink2").mkdir(parents=True)
+            base_elink_raw, base_elink_cctx = formats.read_maybe_zstd(
+                str(romfs_base / "ELink2" / "elink2.Product.110.belnk.zs"), codecs
+            )
+            seed_elink_raw = ft.child_ice_shell(base_elink_raw)
+            formats.write_maybe_zstd(
+                str(rando_mod / "romfs" / "ELink2" / "elink2.Product.110.belnk.zs"),
+                seed_elink_raw,
+                base_elink_cctx,
+                codecs,
+            )
+
+            with mock.patch.object(config, "read_randomizer_state", return_value={}):
+                cfg = config.AppConfig(settings_path=str(td_p / "settings.json"))
+            cfg.romfs_dir = str(romfs_base)
+            cfg.workspace_dir = str(td_p / "ws")
+            cfg.sandbox_mode = True
+
+            merger.run_build(
+                cfg,
+                merger.BuildOptions(char_path=str(nab_mod), rando_path=str(rando_mod)),
+                lambda _m: None,
+            )
+            merged_out = Path(cfg.target_mods_dir) / "Merged_Zelda_Rando"
+            merged_elink_p = merged_out / "romfs" / "ELink2" / "elink2.Product.110.belnk.zs"
+            self.assertTrue(merged_elink_p.is_file())
+            merged_raw, _ = formats.read_maybe_zstd(str(merged_elink_p), codecs)
+            for _k, sc in xlink.leaf_scales(merged_raw, ft.CHILD_EFFECTS, ("Condition_Frozen",)):
+                self.assertAlmostEqual(sc, 0.75, places=5)
+            self.assertAlmostEqual(
+                xlink.leaf_scales(merged_raw, ft.ADULT_EFFECTS, ("Condition_Frozen_End",))[0][1],
+                1.08,
+                places=5,
+            )
+            rstb_raw, _ = formats.read_maybe_zstd(str(merged_out / config.RSTB_REL), codecs)
+            t_out = restbl.ResourceSizeTable.from_binary(rstb_raw)
+            self.assertGreaterEqual(t_out.get_size("ELink2/elink2.Product.110.belnk") or 0, len(merged_raw) + 8192)
+
+            # Merging PlayableRuto leaves Adult at 1.0x while keeping Child at 0.75x
+            merger.run_build(
+                cfg,
+                merger.BuildOptions(char_path=str(ruto_mod), rando_path=str(rando_mod)),
+                lambda _m: None,
+            )
+            ruto_elink_p = merged_out / "romfs" / "ELink2" / "elink2.Product.110.belnk.zs"
+            ruto_raw, _ = formats.read_maybe_zstd(str(ruto_elink_p), codecs)
+            for _k, sc in xlink.leaf_scales(ruto_raw, ft.CHILD_EFFECTS, ("Condition_Frozen",)):
+                self.assertAlmostEqual(sc, 0.75, places=5)
+            self.assertIsNone(xlink.leaf_scales(ruto_raw, ft.ADULT_EFFECTS, ("Condition_Frozen_End",))[0][1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -184,12 +184,13 @@ def _icon_source(filename: str) -> Optional[Path]:
 
 def _refresh_linux_desktop_caches(apps_dir: Path, icons_root: Path) -> None:
     try:
-        from oot_rando.native_dialogs import _clean_native_env
-        env = _clean_native_env()
+        from oot_rando.native_dialogs import clean_native_env
+        env = clean_native_env()
     except Exception:
         env = os.environ.copy()
 
-    udd = shutil.which("update-desktop-database")
+    clean_path = env.get("PATH")
+    udd = shutil.which("update-desktop-database", path=clean_path) or shutil.which("update-desktop-database")
     if udd and apps_dir.is_dir():
         try:
             subprocess.run(
@@ -199,11 +200,13 @@ def _refresh_linux_desktop_caches(apps_dir: Path, icons_root: Path) -> None:
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                encoding="utf-8",
+                errors="replace",
             )
         except Exception:
             pass
 
-    guic = shutil.which("gtk-update-icon-cache")
+    guic = shutil.which("gtk-update-icon-cache", path=clean_path) or shutil.which("gtk-update-icon-cache")
     if guic and (icons_root / "index.theme").is_file():
         try:
             subprocess.run(
@@ -213,6 +216,8 @@ def _refresh_linux_desktop_caches(apps_dir: Path, icons_root: Path) -> None:
                 check=False,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                encoding="utf-8",
+                errors="replace",
             )
         except Exception:
             pass
@@ -281,12 +286,14 @@ def install_start_menu_shortcut(
         env["OOTR_DESC"] = SHORTCUT_COMMENT
         env["OOTR_ICON"] = icon_loc
 
-        creationflags = 0x08000000 if os.name == "nt" else 0
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         proc = subprocess.run(
             [ps_exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             creationflags=creationflags,
         )

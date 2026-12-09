@@ -154,10 +154,15 @@ ACTOR_ITEMS = {
     'Item_Ocarina_Fairy': 'Ocarina', 'Item_Ocarina_Time': 'Ocarina',
     'Item_ZeldaLetter': 'Zeldas Letter', 'Item_Arrow_Light': 'Light Arrows',
     'Item_Bottle_Letter': 'Rutos Letter',
+    'Item_WeirdEgg': 'Weird Egg', 'Item_PocketEgg': 'Pocket Egg', 'Item_PocketCucco': 'Pocket Cucco',
+    'Item_CojiroCucco': 'Cojiro', 'Item_OddMushroom': 'Odd Mushroom', 'Item_OddPowder': 'Odd Potion',
+    'Item_PoacherSaw': 'Poachers Saw', 'Item_BrokenSword': 'Broken Sword', 'Item_Prescription': 'Prescription',
+    'Item_EyeballFrog': 'Eyeball Frog', 'Item_EyeDrop': 'Eyedrops', 'Item_ClaimCheck': 'Claim Check',
     'Obj_Armor_Goron': 'Goron Tunic', 'Obj_Armor_Zora': 'Zora Tunic',
     'Item_Sword_Biggoron': 'Biggoron Sword',
     'Weapon_Sword_Master': 'Master Sword', 'Item_Rando_MasterSword': 'Master Sword',
     'Item_Token_Gerudo': 'Gerudo Membership Card',
+    'Item_Mask_Bunny': 'Bunny Hood',
     # Songs (pouch actors given by the song cutscenes, see patching/song_adapter.py).
     'Item_Melody_ZeldaLullaby': 'Zeldas Lullaby', 'Item_Melody_EponaSong': 'Eponas Song',
     'Item_Melody_SariaSong': 'Sarias Song', 'Item_Melody_SunSong': 'Suns Song',
@@ -166,7 +171,8 @@ ACTOR_ITEMS = {
     'Item_Melody_WaterSerenade': 'Serenade of Water', 'Item_Melody_SpiritRequiem': 'Requiem of Spirit',
     'Item_Melody_ShadowNocturne': 'Nocturne of Shadow', 'Item_Melody_LightPrelude': 'Prelude of Light',
     # Remake-only items with no AP equivalent: never part of the logic.
-    'Tbox_MagicJar_Large': 'Remake: Magic Jar', 'Item_ScrubBusinessSeed': 'Remake: Scrub Seed',
+    'Tbox_MagicJar_Large': 'Remake: Magic Jar', 'Obj_MagicJar_Small': 'Remake: Small Magic Jar',
+    'Item_ScrubBusinessSeed': 'Remake: Scrub Seed', 'Item_Rando_Nothing': 'Remake: Nothing',
 }
 DUNGEON_ACTORS = {'Item_Dungeon_Map': 'Map', 'Item_Dungeon_Compass': 'Compass',
                   'Item_Dungeon_SmallKey': 'Small Key', 'Item_Dungeon_BossKey': 'Boss Key'}
@@ -205,6 +211,11 @@ def actor_item(actor, folder):
         family = token_family(actor)
         if family:
             return family
+    if actor.startswith('Item_Part_'):
+        from oot_rando.catalog.forging import component_by_actor
+        comp = component_by_actor(actor)
+        if comp is not None:
+            return comp.name
     if actor.startswith(('Item_KeyRing_', 'Item_BossKey_', 'Item_Map_', 'Item_Compass_')):
         from oot_rando.catalog.keys import key_actor_item
         item = key_actor_item(actor)
@@ -240,7 +251,8 @@ def item_actor(item, folder):
             return actor
     if item.startswith('Remake: '):
         name = item[len('Remake: '):]
-        return {'Magic Jar': 'Tbox_MagicJar_Large', 'Scrub Seed': 'Item_ScrubBusinessSeed'}.get(name, name)
+        return {'Magic Jar': 'Tbox_MagicJar_Large', 'Small Magic Jar': 'Obj_MagicJar_Small',
+                'Scrub Seed': 'Item_ScrubBusinessSeed', 'Nothing': 'Item_Rando_Nothing'}.get(name, name)
     for prefix, actor in (('Map (', 'Item_Dungeon_Map'), ('Compass (', 'Item_Dungeon_Compass'),
                           ('Small Key (', 'Item_Dungeon_SmallKey'), ('Boss Key (', 'Item_Dungeon_BossKey')):
         if item.startswith(prefix):
@@ -248,6 +260,10 @@ def item_actor(item, folder):
     if item.startswith('Soul ('):
         from oot_rando.catalog.souls import soul_actor
         return soul_actor(item)
+    from oot_rando.catalog.forging import component_by_name
+    comp = component_by_name(item)
+    if comp is not None:
+        return comp.actor
     if item in PROGRESSIVE:
         return PROGRESSIVE[item][0]   # its first level (forms the family's copies may take)
     candidates = [a for a, i in ACTOR_ITEMS.items() if i == item]
@@ -366,7 +382,7 @@ def enemy_mechanics(root):
     return result
 
 
-def scan_maps(nup, dictionaries, members, progress=None):
+def scan_maps(nup, dictionaries, members, progress=None, raw_cache: dict[str, bytes] | None = None):
     """Return decoded maps, chest groups and enemy instances (read-only)."""
     from oot_rando.formats.inspect_resources import Byml, decompress  # zstd: not needed by the logic
     report = progress or (lambda message: None)
@@ -388,7 +404,12 @@ def scan_maps(nup, dictionaries, members, progress=None):
         if index % 20 == 0:
             report(f'Reading maps: {index + 1}/{len(names)}')
         compressed = nup.read(members[path])
-        raw = decompress(compressed, dictionaries)
+        if raw_cache is not None and path in raw_cache:
+            raw = raw_cache[path]
+        else:
+            raw = decompress(compressed, dictionaries)
+            if raw_cache is not None:
+                raw_cache[path] = raw
         root = Byml(raw).root
         maps[path] = {'raw': raw, 'root': root, 'compressed': compressed}
         folder = path.split('/')[1]
@@ -848,7 +869,7 @@ BOMBS_GUARD = 'Souls|Bomb Bag'
 NEAR_GUARDS = (
     (re.compile(r'^(Obj_SongOfTime(Block|Sign)|CheckAttentionActor_TimeBlock)'), 10.0, 'Souls|Ocarina|Song of Time'),
     (re.compile(r'^Obj_(.*_)?HookShotTarget'), 10.0, 'Souls|Progressive Hookshot'),
-    (re.compile(r'^Obj_ScarecrowMarker'), 10.0, 'Souls|Progressive Hookshot|Ocarina'),
+    (re.compile(r'^Obj_ScarecrowMarker'), 10.0, 'Souls|Progressive Hookshot|Ocarina|Scarecrow Song'),
     (re.compile(r'^Obj_.*GlassTruth'), 8.0, LENS_GUARD),
     (re.compile(r'^Obj_CandleStick_TimeExtinguish'), 10.0, 'Souls|Dins Fire|Magic Meter'),
     (re.compile(r'^(Obj_.*Crack(Wall|Floor)|WallCrack_)'), 6.0, BOMBS_GUARD),

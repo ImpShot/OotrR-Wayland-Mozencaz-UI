@@ -82,6 +82,8 @@ ADULT_EFFECTS, CHILD_EFFECTS = 'Player_Adult', 'Player'
 # match no cell, so he gets its whole-body branch, the one most adult items pick.
 FROZEN_CALLS = {'Condition_Frozen': ('Condition_Frozen', '全身凍結'),
                 'Condition_Frozen_End': ('Condition_Frozen_End',)}
+CHILD_FROZEN_SCALE = 0.75
+NABOORU_ADULT_FROZEN_SCALE = 1.08
 
 TRAP_TEXTS = {
     'fr': ('Dommage, c’est un piège !', 'Brrr… Link est gelé !'),
@@ -312,16 +314,89 @@ def enable_child_freeze(raw_pack):
     return byml_codec.build_sarc(files)
 
 
-def child_ice_shell(raw_elink):
-    """ELink table where child Link shows adult Link's ice shell and its break.
+def _repair_call_hashes(data):
+    """Repair stale ``call[6]`` key CRC32s in hex-edited XLNK (``ELink2``) tables."""
+    import struct
+    import zlib
+
+    if len(data) < xlink.USER_HASHES or data[:4] != b'XLNK' or struct.unpack_from('<I', data, 8)[0] != 0x24:
+        return bytes(data)
+    buf = bytearray(data)
+    count = struct.unpack_from('<I', buf, xlink.USER_COUNT)[0]
+    offset_table = xlink._align(xlink.USER_HASHES + 4 * count, 8)
+    offsets = struct.unpack_from(f'<{count}Q', buf, offset_table)
+    _cond_pos, name_pos = struct.unpack_from('<QQ', buf, xlink.CONDITION_POS)
+    user_params = struct.unpack_from('<I', buf, offset_table + 8 * count + 4)[0]
+    changed = False
+    for start in offsets:
+        hdr = xlink.USER_HEADER.unpack_from(buf, start)
+        locals_count, calls = hdr[1], hdr[3]
+        sorted_pos = start + xlink.USER_HEADER.size + 8 * locals_count + 4 * user_params
+        call_pos = start + xlink._align(sorted_pos + 2 * calls - start, 4)
+        user_changed = False
+        names = []
+        for i in range(calls):
+            c_off = call_pos + i * xlink.CALL.size
+            name_off = struct.unpack_from('<Q', buf, c_off)[0]
+            n_start = name_pos + name_off
+            n_end = buf.index(b'\0', n_start)
+            key_bytes = bytes(buf[n_start:n_end])
+            names.append(key_bytes)
+            actual_crc = zlib.crc32(key_bytes)
+            if struct.unpack_from('<I', buf, c_off + 24)[0] != actual_crc:
+                struct.pack_into('<I', buf, c_off + 24, actual_crc)
+                user_changed = True
+                changed = True
+        if user_changed and calls:
+            cur_sorted = list(struct.unpack_from(f'<{calls}H', buf, sorted_pos))
+            resorted = sorted(cur_sorted, key=lambda idx: names[idx])
+            if resorted != cur_sorted:
+                struct.pack_into(f'<{calls}H', buf, sorted_pos, *resorted)
+    return bytes(buf) if changed else bytes(data)
+
+
+def child_ice_shell(raw_elink, scale=CHILD_FROZEN_SCALE):
+    """ELink table where child Link shows a ``0.75x`` scaled copy of adult Link's ice shell and its break.
 
     The child user's ``Condition_Frozen``/``_End`` are blank assets; the adult's are the
-    shell tree (whole/lower body, 16 poses, cap; see :data:`FROZEN_CALLS`) and the shatter (``Ply_Frozen_*_Adult``
-    emitter sets, the only ones in the game: the shell is adult-sized)."""
+    shell tree (whole/lower body, 16 poses, cap; see :data:`FROZEN_CALLS`) and the shatter
+    (``Ply_Frozen_*_Adult`` emitter sets), scaled down to ``0.75x`` so Child Link and child-sized
+    playable characters fit cleanly without altering ``Player_Adult``."""
     raw_elink = xlink.repair_call_hashes(raw_elink)
+    has_scale = True
     for key, source in FROZEN_CALLS.items():
-        if xlink.call_tree(raw_elink, CHILD_EFFECTS, (key,)) != xlink.call_tree(raw_elink, ADULT_EFFECTS, source):
+        try:
+            same = xlink.call_structure(raw_elink, CHILD_EFFECTS, (key,)) == xlink.call_structure(raw_elink, ADULT_EFFECTS, source)
+        except ValueError:
+            has_scale = False
+            same = xlink.call_tree(raw_elink, CHILD_EFFECTS, (key,)) == xlink.call_tree(raw_elink, ADULT_EFFECTS, source)
+        if not same:
             raw_elink = xlink.graft_call(raw_elink, ADULT_EFFECTS, CHILD_EFFECTS, key, source)
+    if has_scale:
+        end_scales = xlink.leaf_scales(raw_elink, CHILD_EFFECTS, ('Condition_Frozen_End',))
+        cur_scale = end_scales[0][1] if end_scales and end_scales[0][1] is not None else 1.0
+        if abs(cur_scale - scale) > 1e-5:
+            raw_elink = xlink.scale_calls(
+                raw_elink,
+                CHILD_EFFECTS,
+                tuple((key,) for key in FROZEN_CALLS),
+                scale / cur_scale,
+            )
+    return raw_elink
+
+
+def adult_nabooru_ice_shell(raw_elink, scale=NABOORU_ADULT_FROZEN_SCALE):
+    """ELink table where ``Player_Adult``'s ice shell and shatter are scaled to ``1.08x`` for Adult Nabooru."""
+    raw_elink = _repair_call_hashes(raw_elink)
+    end_scales = xlink.leaf_scales(raw_elink, ADULT_EFFECTS, ('Condition_Frozen_End',))
+    cur_scale = end_scales[0][1] if end_scales and end_scales[0][1] is not None else 1.0
+    if abs(cur_scale - scale) > 1e-5:
+        raw_elink = xlink.scale_calls(
+            raw_elink,
+            ADULT_EFFECTS,
+            (('Condition_Frozen',), ('Condition_Frozen_End',)),
+            scale / cur_scale,
+        )
     return raw_elink
 
 

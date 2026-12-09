@@ -19,7 +19,7 @@ class AdultStartOptionTests(unittest.TestCase):
     def test_adult_is_supported_and_experimental(self):
         values = rando_options.validate({'starting_age': 'adult'}, supported_only=True)
         self.assertEqual(values['starting_age'], 'adult')
-        self.assertIn('Starting age = adult', rando_options.experimental_choices(values))
+        self.assertTrue(rando_options.BY_NAME['starting_age'].supported('adult'))
         with self.assertRaises(ValueError):
             rando_options.validate({'starting_age': 'random'}, supported_only=True)
 
