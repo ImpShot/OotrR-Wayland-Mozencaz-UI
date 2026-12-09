@@ -389,22 +389,56 @@ def language_talk_entries(event_settings):
     return entries
 
 
-def language_flow_files(read_raw, members, event_settings, tribes):
-    """Patch the vanilla registered conversations, including any updated flow variants."""
-    from oot_rando.formats.evfl_tools import parse_flow
-
+def language_flow_targets(members, event_settings, tribes):
+    """Map vanilla resources (including updated flow variants) to their talk entries."""
     entries = language_talk_entries(event_settings)
-    init = parse_flow(read_raw('Event/EventFlow/InitTalk.bfevfl.zs')).flowchart
-    starter = next(a for a in init.actors if str(a.identifier) == 'Npc_EventStarter')
-    files = {}
+    targets = {}
     for path in sorted(members):
         tribe = flow_tribe_of(path)
         if tribe not in tribes:
             continue
         base = path.replace('.110.bfevfl.zs', '.bfevfl.zs')
         if base in entries:
-            files[path] = patch_npc_talk_flow(read_raw(path), tribe, entries[base], starter.params.data)
-    return files
+            targets[path] = tribe, entries[base]
+    return targets
+
+
+LANGUAGE_STARTER_FLOW = 'Event/EventFlow/InitTalk.bfevfl.zs'
+
+
+def language_starter_params(raw):
+    from oot_rando.formats.evfl_tools import parse_flow
+
+    chart = parse_flow(raw).flowchart
+    return next(a.params.data for a in chart.actors if str(a.identifier) == 'Npc_EventStarter')
+
+
+def language_flow_files(read_raw, members, event_settings, tribes):
+    targets = language_flow_targets(members, event_settings, tribes)
+    starter = language_starter_params(read_raw(LANGUAGE_STARTER_FLOW))
+    return {path: patch_npc_talk_flow(read_raw(path), tribe, entries, starter)
+            for path, (tribe, entries) in targets.items()}
+
+
+def language_talk_wiring(raw, names):
+    """Record the gate, its two continuations, and that gibberish ends the talk."""
+    from evfl.event import ActionEvent, SwitchEvent
+    from oot_rando.formats.evfl_tools import case_target, parse_flow
+
+    wiring = {}
+    for entry in parse_flow(raw).flowchart.entry_points:
+        if entry.name not in names:
+            continue
+        gate = entry.main_event.v
+        if gate is None or not isinstance(gate.data, SwitchEvent):
+            continue
+        yes, no = case_target(gate, 0), case_target(gate, 1)
+        if yes is None or no is None or not isinstance(no.data, ActionEvent):
+            continue
+        wiring[entry.name] = (gate.name, str(gate.data.actor.v.identifier), gate.data.actor_query.v.v,
+                              yes.name, no.name, str(no.data.actor.v.identifier), no.data.actor_action.v.v,
+                              no.data.nxt.v.name if no.data.nxt.v else None)
+    return wiring
 
 
 def patch_npc_talk_flow(raw, tribe, entries, starter_params):

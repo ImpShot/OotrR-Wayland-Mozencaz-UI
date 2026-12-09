@@ -169,4 +169,6 @@ class NpcLanguageNupTest(unittest.TestCase):
                     self.assertEqual(messages.get(npc.language_message_label(tribe)) is not None, active)
                     if active:
                         self.assertFalse(flags[flag]['DefaultValue'])
-                self.assertTrue(verify.verify(self.nup_path, out)['beatable'])
+                verdict = verify.verify(self.nup_path, out)
+                self.assertTrue(verdict['beatable'])
+                self.assertGreater(verdict['language_talk_entries'], 300)
