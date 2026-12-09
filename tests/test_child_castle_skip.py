@@ -72,6 +72,22 @@ class CastleTalon(unittest.TestCase):
         with self.assertRaises(ValueError):          # never patched twice
             cs.hide_awake_castle_talon(patched)
 
+    def test_npc_souls_leave_skipped_castle_talon_to_the_story_patch(self):
+        from oot_rando.patching.npc_soul_adapter import plan_npc_souls, scan_npcs
+
+        ranch = 'Banc/HyruleField/HyruleField_Child_Dynamic.bcett.byml.zs'
+        npcs = scan_npcs({
+            cs.CASTLE_TALON_MAP: {'Actors': [{'Gyaml': cs.CASTLE_TALON, 'Hash': cs.CASTLE_TALON_HASH}]},
+            ranch: {'Actors': [{'Gyaml': cs.CASTLE_TALON, 'Hash': cs.CASTLE_TALON_HASH + 1}]},
+        })
+        for mode in ('regional', 'named', 'all'):
+            with self.subTest(mode=mode):
+                ordinary = plan_npc_souls(mode, npcs)
+                self.assertEqual({edit['resource'] for edit in ordinary['edits']}, {cs.CASTLE_TALON_MAP, ranch})
+                skipped = plan_npc_souls(mode, npcs, skip_child_zelda=True)
+                self.assertEqual([edit['resource'] for edit in skipped['edits']], [ranch])
+                self.assertTrue(skipped['location_requirements']['LLR Talons Chickens'])
+
 
 class CastleLogic(unittest.TestCase):
     @classmethod
@@ -279,6 +295,31 @@ class CastleFlows(unittest.TestCase):
         from oot_rando.formats.inspect_resources import Byml
         actors = Byml(self.read(cs.CASTLE_TALON_MAP)).root['Actors']
         self.assertEqual(actors[cs.castle_talon_index(actors)]['Gyaml'], cs.CASTLE_TALON)
+
+    def test_seed_with_castle_skip_npc_souls_and_plentiful_traps_verifies(self):
+        import tempfile
+        from pathlib import Path
+
+        from oot_rando.catalog.souls import soul_item
+        from oot_rando.catalog.traps import extra_trap_item, trap_actor
+        from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION, Settings, generate
+        from oot_rando.randomizer.verify import verify
+
+        options = dict(rando_options.defaults(),
+                       skip_child_zelda=True, shuffle_npc_souls='named', fake_item_traps='plentiful',
+                       shuffle_chests=True, shuffle_pots='all', shuffle_rocks=True, shopsanity='4',
+                       shuffle_smallkeys='keysanity', key_rings='all')
+        settings = Settings(seed='plentiful-shadow-1', randomize_chests=False, open_forest=True, full=options)
+        with tempfile.TemporaryDirectory(prefix='castle-souls-') as folder:
+            output = Path(folder) / 'seed'
+            manifest = generate(NUP, output, settings)
+            self.assertEqual(manifest['skips']['story_fixes']['castle_talon']['map'], cs.CASTLE_TALON_MAP)
+            self.assertIn(soul_item('NPC:Talon'), manifest['full_randomizer']['souls'])
+            if GENERATOR_VERSION == '0.12.36':
+                # This exact seed draws the once-oversized extra Shadow Medallion.
+                shadow = trap_actor(extra_trap_item('Shadow Medallion'))
+                self.assertIn(f'Pack/Actor/{shadow}.pack.zs', manifest['files'])
+            self.assertTrue(verify(NUP, output)['beatable'])
 
     def test_zelda_met_so_link_can_sleep(self):
         # LinkSleepInBed offers sleep only once Zelda's courtyard scene has played (03/12).

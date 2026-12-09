@@ -340,7 +340,7 @@ class CowAndOcarinaFixesTest(unittest.TestCase):
         self.assertEqual(mb.windows, ['Item_Ocarina_Fairy', 'Item_Ocarina_Time', 'Item_Ocarina_Time'])
 
     def test_end_to_end_seed_with_cows_and_starting_ocarina_verifies(self):
-        from oot_rando.randomizer.randomizer_core import CATEGORIES, Settings, generate
+        from oot_rando.randomizer.randomizer_core import CATEGORIES, GENERATOR_VERSION, Settings, generate
         from oot_rando.randomizer.verify import verify
 
         settings = Settings(
@@ -367,9 +367,13 @@ class CowAndOcarinaFixesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / 'seed'
             manifest = generate(NUP, out_dir, settings)
-            self.assertGreaterEqual(manifest['patch_revision'], 4)
+            # Main versions patches via generator_version, not dev's patch_revision.
+            self.assertEqual(manifest['generator_version'], GENERATOR_VERSION)
             self.assertEqual(len(manifest['skips']['cows']), 8)
-            self.assertIn('ocarina_guards', manifest['skips']['story_fixes'])
+            self.assertEqual(manifest['skips']['story_fixes']['ocarina_guards'], {
+                path: {'event': event, 'actor': actor}
+                for path, event, actor in story_fixes.OCARINA_CUTSCENE_ADDS
+            })
             report = verify(NUP, out_dir)
             self.assertEqual(report['cows'], 8)
             self.assertTrue(report['beatable'])

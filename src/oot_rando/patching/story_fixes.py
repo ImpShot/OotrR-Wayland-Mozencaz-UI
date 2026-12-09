@@ -2047,6 +2047,105 @@ def potion_bug_tutorial_optional(raw):
     result, _ = flow.write()
     return result, {'flow': POTION_FLOW, 'started': False, 'door': 'cleared'}
 
+# --- Duplicate Ocarina Pouch protection --------------------------------------------
+# Calling ``PouchSystemActor.EventTriggerAddOrRemovePouchContent`` with ``Num = 1`` for
+# ``Item_Ocarina_Fairy`` or ``Item_Ocarina_Time`` while Link already holds an Ocarina
+# in RAM corrupts live PouchMgr UI Ocarina state (disabling the Collected Song Menu for
+# the rest of the session until save reload). Unshuffled Saria (Dm_Kokiri_0155 Event68)
+# and Zelda's Ocarina of Time cutscene (Dm_MelodyGet_Time Event70) add their Ocarina
+# unconditionally when Link started with an Ocarina (or found one earlier). Guard both
+# Pouch additions so ``Item_Ocarina_Fairy`` is skipped when either Ocarina is already in
+# the pouch, and ``Item_Ocarina_Time`` is skipped when ``Item_Ocarina_Time`` is already
+# in the pouch.
+OCARINA_CUTSCENE_ADDS = (
+    ('Event/EventFlow/Dm_Kokiri_0155.bfevfl.zs', 'Event68', 'Item_Ocarina_Fairy'),
+    ('Event/EventFlow/Dm_MelodyGet_Time.bfevfl.zs', 'Event70', 'Item_Ocarina_Time'),
+)
+OCARINA_ACTORS = ('Item_Ocarina_Fairy', 'Item_Ocarina_Time')
+
+
+def ocarina_add_actor(raw, event_name: str) -> str | None:
+    """Return the Ocarina actor added by ``event_name`` in ``raw``, or None if it adds another item."""
+    from oot_rando.formats.evfl_tools import parse_flow
+    chart = parse_flow(raw).flowchart
+    target = next((e for e in chart.events if e.name == event_name), None)
+    if target is None or type(target.data).__name__ != 'ActionEvent' or target.data.params is None:
+        return None
+    if (str(target.data.actor.v.identifier) != 'PouchSystemActor'
+            or target.data.actor_action.v.v != 'EventTriggerAddOrRemovePouchContent'
+            or target.data.params.data.get('Num') != 1):
+        return None
+    actor = target.data.params.data.get('Actor')
+    return actor if actor in OCARINA_ACTORS else None
+
+
+def guard_duplicate_ocarina(raw, event_name: str, actor: str | None = None):
+    """Wrap ``event_name`` so duplicate/lower-tier Ocarinas are never re-added to PouchMgr in RAM."""
+    from evfl.util import make_index
+    from oot_rando.formats.evfl_tools import links_to
+    from oot_rando.patching.progressive import FlowEditor
+
+    editor = FlowEditor(raw, event_name)
+    chart = editor.chart
+    events = {e.name: e for e in chart.events}
+    target = events.get(event_name)
+    if target is None or type(target.data).__name__ != 'ActionEvent' or target.data.params is None:
+        raise ValueError('Missing Ocarina Pouch add event: ' + event_name)
+    placed = actor or target.data.params.data.get('Actor')
+    if placed not in OCARINA_ACTORS:
+        raise ValueError(f'Event {event_name} does not add an Ocarina: {placed!r}')
+    guard_name = f'RandoOcarinaSkip_{event_name}'
+    if guard_name in events:
+        raise ValueError('Duplicate Ocarina guard already applied: ' + event_name)
+    incoming = links_to(chart, target)
+    if not incoming:
+        raise ValueError('Unreachable Ocarina Pouch add event: ' + event_name)
+    resume = target.data.nxt.v if getattr(target.data, 'nxt', None) is not None else None
+
+    if placed == 'Item_Ocarina_Fairy':
+        time_chk = editor.switch(
+            f'{guard_name}_Time',
+            'PouchSystemActor',
+            'EventQueryIsExistInPouch',
+            {'Actor': 'Item_Ocarina_Time', 'Num': 1},
+            resume,
+            target,
+        )
+        guard = editor.switch(
+            guard_name,
+            'PouchSystemActor',
+            'EventQueryIsExistInPouch',
+            {'Actor': 'Item_Ocarina_Fairy', 'Num': 1},
+            resume,
+            time_chk,
+        )
+    else:
+        guard = editor.switch(
+            guard_name,
+            'PouchSystemActor',
+            'EventQueryIsExistInPouch',
+            {'Actor': 'Item_Ocarina_Time', 'Num': 1},
+            resume,
+            target,
+        )
+
+    for owner, kind, key in incoming:
+        if kind == 'nxt':
+            owner.data.nxt = make_index(guard)
+        elif kind == 'case':
+            owner.data.cases[key] = make_index(guard)
+        elif kind == 'fork':
+            owner.data.forks[key] = make_index(guard)
+        else:
+            owner.main_event = make_index(guard)
+
+    result, checked = editor.write('Duplicate Ocarina guard')
+    written = {e.name: e for e in checked.flowchart.events}
+    if guard_name not in written or len(links_to(checked.flowchart, written[event_name])) != 1:
+        raise ValueError('Duplicate Ocarina guard wrongly chained: ' + event_name)
+    return result, {'event': event_name, 'actor': placed}
+
+
 def flow_fixes(stones, npc_gifts=None):
     """``(flow, report key, fix)`` of every story fix; the escape checks ask for ``stones``."""
     npc_gifts = npc_gifts or {}

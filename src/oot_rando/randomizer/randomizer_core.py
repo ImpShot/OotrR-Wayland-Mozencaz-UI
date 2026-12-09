@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.35'  # Dedicated soul, key and harp models.
+GENERATOR_VERSION = '0.12.37'  # Keep Ocarina hand-overs from re-adding an already held tier.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -469,6 +469,19 @@ def json_document(value):
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def _open_kokiri_shop_maps(raw_maps, read, dictionaries_):
+    opened = 0
+    for path in KOKIRI_SHOP_MAPS:
+        current = raw_maps.get(path)
+        if current is None:
+            current = decompress(read(path), dictionaries_)
+        patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
+        if count:
+            raw_maps[path], opened = patched, opened + count
+    if not opened:
+        raise ValueError('Kokiri shop not found in the maps.')
+
+
 def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves_from=None):
     """Publish a complete new mod directory, never install or modify a game/save.
 
@@ -562,16 +575,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         marker_name = SEED_MARKER_PREFIX + (save_seed_id or settings_identity(settings))
         if settings.full is not None:
             report('Opening the full Kokiri shop…')
-            opened = 0
-            for path in KOKIRI_SHOP_MAPS:
-                current = raw_maps.get(path)
-                if current is None:
-                    current = decompress(read(path), d)
-                patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
-                if count:
-                    raw_maps[path], opened = patched, opened + count
-            if not opened:
-                raise ValueError('Kokiri shop not found in the maps.')
+            if settings.full.get('shuffle_npc_souls', 'off') == 'off':
+                _open_kokiri_shop_maps(raw_maps, read, d)
             released = 0
             for path in KOKIRI_SHOP_PACKS:
                 current = extra_raw.get(path)
@@ -653,6 +658,16 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
+            # Preserve the cutscene and its tracking, without re-adding a held Ocarina.
+            ocarina_guards = {}
+            for path, event_name, _ in story_fixes.OCARINA_CUTSCENE_ADDS:
+                current = extra_raw.get(path) or decompress(read(path), d)
+                actor = story_fixes.ocarina_add_actor(current, event_name)
+                if actor is not None:
+                    extra_raw[path], ocarina_guards[path] = story_fixes.guard_duplicate_ocarina(
+                        current, event_name, actor)
+            if ocarina_guards:
+                story['ocarina_guards'] = ocarina_guards
             if full.get('souls', {}).get('languages'):
                 from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
                 active_lang_set = set(full['souls']['languages'])
@@ -1364,7 +1379,17 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     data = World()
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
     from oot_rando.patching.npc_soul_adapter import scan_npcs
-    npcs = scan_npcs(maps)
+    if settings.full.get('shuffle_npc_souls', 'off') != 'off':
+        # Open the shop before layering NPC souls, or the soul expression hides
+        # the native stock condition from the shop patch. Keep the same order as verify.
+        _open_kokiri_shop_maps(raw_maps, read, dictionaries_)
+        for path in KOKIRI_SHOP_MAPS:
+            if path in maps and path in raw_maps:
+                maps[path]['root'] = Byml(raw_maps[path]).root
+    # Short stock has a permanently hidden shopkeeper. The full-stock keeper
+    # still requires its soul; do not make a soul expression for the hidden copy.
+    npcs = [npc for npc in scan_npcs(maps)
+            if (npc['presence'] or {}).get('FlagName') != KOKIRI_SHORT_STOCK_HIDDEN]
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago

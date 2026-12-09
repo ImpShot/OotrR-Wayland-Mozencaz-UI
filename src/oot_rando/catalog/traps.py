@@ -7,6 +7,8 @@ once it is got. ``some``: one copy of each major progression item of the pool;
 its own actor (``Item_Trap_<code>``, ``<code>2`` for a second copy), so each freezes
 once. The actors, texts and freeze are built by ``patching/fake_traps.py``.
 """
+from oot_rando.catalog.souls import MAX_ACTOR_NAME
+
 PREFIX = 'Trap: '
 ACTOR_PREFIX = 'Item_Trap_'
 # Saved Bool set once a trap has frozen Link (each trap freezes once).
@@ -75,6 +77,19 @@ EXTRA_PREFIX = ' (Extra #'
 EXTRA_SUFFIX = ')'
 EXTRA_ACTOR_PREFIX = 'Item_Trap_X'
 MAX_EXTRA_COPIES = 99
+# Only shorten a synthetic copy when the ordinary code would overflow the game.
+# Keep the short-enough names (and every standard trap) stable for existing seeds.
+EXTRA_SHORT_CODES = {
+    'MirrorShield': 'MirrorSh',
+    'KokiriEmerald': 'KEmerald',
+    'ZoraSapphire': 'ZSapphire',
+    'ForestMedallion': 'ForestMed',
+    'FireMedallion': 'FireMed',
+    'WaterMedallion': 'WaterMed',
+    'ShadowMedallion': 'ShadowMed',
+    'SpiritMedallion': 'SpiritMed',
+    'LightMedallion': 'LightMed',
+}
 
 
 def trap_item(item, copy=1):
@@ -125,13 +140,17 @@ def trap_actor(trap):
     item, copy = _split(trap)
     code = ALL_TRAPPED[item][0]
     if isinstance(copy, tuple) and copy[0] == 'extra':
-        return f'{EXTRA_ACTOR_PREFIX}{copy[1]}_{code}'
+        prefix = f'{EXTRA_ACTOR_PREFIX}{copy[1]}_'
+        if len(prefix) + len(code) > MAX_ACTOR_NAME:
+            code = EXTRA_SHORT_CODES[code]
+        return prefix + code
     return ACTOR_PREFIX + code + ('' if copy == 1 else str(copy))
 
 
 CODE_TRAP = {trap_actor(trap)[len(ACTOR_PREFIX):]: trap
              for trap in [trap_item(i) for i in ALL_TRAPPED] + [trap_item(i, 2) for i in TRAPPED]}
 ACTOR_CODE_ITEM = {code: item for item, (code, _) in ALL_TRAPPED.items()}
+EXTRA_CODE_ITEM = ACTOR_CODE_ITEM | {short: ACTOR_CODE_ITEM[code] for code, short in EXTRA_SHORT_CODES.items()}
 
 
 def _extra_actor_trap(actor):
@@ -139,12 +158,13 @@ def _extra_actor_trap(actor):
         return None
     rest = actor[len(EXTRA_ACTOR_PREFIX):]
     idx_str, sep, code = rest.partition('_')
-    if not sep or not idx_str.isdigit() or code not in ACTOR_CODE_ITEM:
+    if not sep or not idx_str.isascii() or not idx_str.isdigit() or code not in EXTRA_CODE_ITEM:
         return None
     idx = int(idx_str)
     if not (1 <= idx <= MAX_EXTRA_COPIES) or idx_str != str(idx):
         return None
-    return extra_trap_item(ACTOR_CODE_ITEM[code], idx)
+    trap = extra_trap_item(EXTRA_CODE_ITEM[code], idx)
+    return trap if trap_actor(trap) == actor else None
 
 
 def is_trap_actor(actor):
