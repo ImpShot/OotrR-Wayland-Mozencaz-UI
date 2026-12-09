@@ -7,12 +7,12 @@ and ``IsGet.*`` flag pipeline:
   when an NPC already has a vanilla ``Presence``), exactly like Enemy Souls.
   Modes: ``off``, ``regional``, ``named``, ``all``.
 * **Languages** add progression items (``Hylian``, ``Gerudo``, ``Zora``, ``Goron``,
-  and optionally ``Kokiri``) and prepend an ``EventQueryIsGameDataBool`` check
-  onto ``Talk*`` entry points in ``Event/EventFlow/Npc_<Tribe>_*.bfevfl.zs`` so
+  and optionally ``Kokiri``) and check them at the native NPC talk entry points so
   NPCs still appear in the world but speak gibberish from
   ``EventFlowMsg/Npc_Common_Msg.msbt`` until you learn their language.
 """
 import copy
+from collections import defaultdict
 
 from oot_rando.catalog.souls import (
     FLAG_PREFIX,
@@ -91,12 +91,32 @@ TRIBE_FOLK = {
 FOLK_IDS = frozenset(TRIBE_FOLK.values())
 
 TRIBE_FLOW_PREFIX = {
-    'Hylian': 'Npc_Hylia_',
-    'Gerudo': 'Npc_Gerudo_',
-    'Zora': 'Npc_Zora_',
-    'Goron': 'Npc_Goron_',
-    'Kokiri': 'Npc_Kokiri_',
+    'Hylian': ('Npc_Hylia_', 'Npc_SkullDad', 'Npc_SkullChild_'),
+    'Gerudo': ('Npc_Gerudo_',),
+    'Zora': ('Npc_Zora_',),
+    'Goron': ('Npc_Goron_',),
+    'Kokiri': ('Npc_Kokiri_',),
 }
+
+# Only ordinary player-initiated conversations. Forced interruptions, proximity
+# balloons, doors and story scenes have their own EventSetting rows and must not
+# lose their movement, flag writes or camera cleanup when a language is missing.
+TALK_COMPONENTS = frozenset((
+    'NPCTalk', 'NPCTalkNoPause', 'NPCGatherTalkNoPause', 'NPCChaseTalkNoPause',
+    'NPCTalkForDiggingHoleTour', 'ObstacleHideEvent',
+))
+
+# The two Hylian minigame hosts also have interactions registered under the
+# minigame's flow rather than the NPC's own. Do not gate exits and give-up paths.
+HYLIAN_MINIGAME_TALKS = {
+    'MiniGame_Fishing': frozenset(('Step01_Child_Talk', 'Step01_Adult_Talk', 'Ready_Child_Talk', 'Ready_Adult_Talk')),
+    'MiniGame_HitTarget': frozenset(('Ready_Npc_Hylia_019_Shop_Child_Talk', 'Ready_Child_Talk', 'Ready_Adult_Talk')),
+}
+
+# Native Npc_Gerudo_006 opens the Wasteland gate; Npc_Gerudo_004 opens GTG.
+# Ingo starts the ranch race. Model these before placing their languages.
+LANGUAGE_EVENT_GATES = {'GF Gate Open': 'Gerudo', 'Epona': 'Hylian', 'Links Cow': 'Hylian'}
+LANGUAGE_EXIT_GATES = {('Gerudo Fortress', 'Gerudo Training Ground Lobby'): 'Gerudo'}
 
 # AP location -> (npc_family_id, language_tribe_or_None, map_folder)
 NPC_LOCATION_GATES = {
@@ -295,12 +315,16 @@ def plan_languages(mode):
     for loc, (_npc_id, tribe, _folder) in NPC_LOCATION_GATES.items():
         if tribe in tribe_set:
             loc_req.setdefault(loc, set()).add(soul_item('Lang:' + tribe))
+    for event, tribe in LANGUAGE_EVENT_GATES.items():
+        if tribe in tribe_set:
+            loc_req.setdefault(event, set()).add(soul_item('Lang:' + tribe))
     return {
         'mode': mode,
         'tribes': list(tribes),
         'items': items,
         'location_requirements': {k: sorted(v) for k, v in sorted(loc_req.items())},
-        'exit_requirements': {},
+        'exit_requirements': {edge: {soul_item('Lang:' + tribe)}
+                              for edge, tribe in LANGUAGE_EXIT_GATES.items() if tribe in tribe_set},
     }
 
 
@@ -327,50 +351,122 @@ def patch_language_messages(raw_archive, language, tribes):
 
 
 def flow_tribe_of(member_path):
-    """Return the language tribe of an ``Event/EventFlow/Npc_*.bfevfl.zs`` member, or ``None``."""
-    if not member_path.startswith('Event/EventFlow/Npc_') or not member_path.endswith('.bfevfl.zs'):
+    """Return the tribe for a flow with registered language-sensitive entries."""
+    if not member_path.startswith('Event/EventFlow/') or not member_path.endswith('.bfevfl.zs'):
         return None
     stem = member_path.split('/')[-1].split('.')[0]
+    if stem in HYLIAN_MINIGAME_TALKS:
+        return 'Hylian'
     if any(stem.startswith(p) for p in NPC_EXCLUDED_PREFIXES):
         return None
-    for tribe, prefix in TRIBE_FLOW_PREFIX.items():
-        if stem.startswith(prefix):
+    for tribe, prefixes in TRIBE_FLOW_PREFIX.items():
+        if stem.startswith(prefixes):
             return tribe
     return None
 
 
-def _is_talk_entry(name):
-    return (name == 'Talk' or name.startswith('Talk_')
-            or name in ('FirstTalk', 'FIrstTalk', 'FirstTalkCleared', 'FIrstTalkCleard'))
+def language_talk_entries(event_settings):
+    """Native talk flow -> entry names, including quest-dependent and group talks."""
+    entries = defaultdict(set)
+    for row in event_settings:
+        flow = (row.get('FlowchartFileName') or '').rsplit('/', 1)[-1]
+        if not flow.endswith('.evfc'):
+            continue
+        path = 'Event/EventFlow/' + flow.removesuffix('.evfc') + '.bfevfl.zs'
+        tribe = flow_tribe_of(path)
+        if not tribe:
+            continue
+        component = (row.get('EventSettingComponentList') or '').rsplit('/', 1)[-1].split('.', 1)[0]
+        entry = row.get('EntryPointName')
+        if component not in TALK_COMPONENTS or not entry:
+            continue
+        extras = HYLIAN_MINIGAME_TALKS.get(flow.removesuffix('.evfc'))
+        if extras is not None:
+            if entry in extras:
+                entries[path].add(entry)
+        elif row.get('__RowId', '').startswith(TRIBE_FLOW_PREFIX[tribe]) and not entry.startswith('CheckRestrictedDoor'):
+            entries[path].add(entry)
+    return entries
 
 
-def patch_npc_talk_flow(raw, tribe):
-    """Wrap Talk entry points in an NPC EventFlow with a Language ``IsGet`` check.
+def language_flow_targets(members, event_settings, tribes):
+    """Map vanilla resources (including updated flow variants) to their talk entries."""
+    entries = language_talk_entries(event_settings)
+    targets = {}
+    for path in sorted(members):
+        tribe = flow_tribe_of(path)
+        if tribe not in tribes:
+            continue
+        base = path.replace('.110.bfevfl.zs', '.bfevfl.zs')
+        if base in entries:
+            targets[path] = tribe, entries[base]
+    return targets
 
-    Returns ``(patched_bytes, count_wrapped)``; if the flow has no Talk entry
-    points or no ``EventTalk`` speaker actor, returns ``(raw, 0)``.
-    """
-    from evfl.event import ActionEvent
-    from evfl.util import make_index
+
+LANGUAGE_STARTER_FLOW = 'Event/EventFlow/InitTalk.bfevfl.zs'
+
+
+def language_starter_params(raw):
     from oot_rando.formats.evfl_tools import parse_flow
+
+    chart = parse_flow(raw).flowchart
+    return next(a.params.data for a in chart.actors if str(a.identifier) == 'Npc_EventStarter')
+
+
+def language_flow_files(read_raw, members, event_settings, tribes):
+    targets = language_flow_targets(members, event_settings, tribes)
+    starter = language_starter_params(read_raw(LANGUAGE_STARTER_FLOW))
+    return {path: patch_npc_talk_flow(read_raw(path), tribe, entries, starter)
+            for path, (tribe, entries) in targets.items()}
+
+
+def language_talk_wiring(raw, names):
+    """Record the gate, its two continuations, and that gibberish ends the talk."""
+    from evfl.event import ActionEvent, SwitchEvent
+    from oot_rando.formats.evfl_tools import case_target, parse_flow
+
+    wiring = {}
+    for entry in parse_flow(raw).flowchart.entry_points:
+        if entry.name not in names:
+            continue
+        gate = entry.main_event.v
+        if gate is None or not isinstance(gate.data, SwitchEvent):
+            continue
+        yes, no = case_target(gate, 0), case_target(gate, 1)
+        if yes is None or no is None or not isinstance(no.data, ActionEvent):
+            continue
+        wiring[entry.name] = (gate.name, str(gate.data.actor.v.identifier), gate.data.actor_query.v.v,
+                              yes.name, no.name, str(no.data.actor.v.identifier), no.data.actor_action.v.v,
+                              no.data.nxt.v.name if no.data.nxt.v else None)
+    return wiring
+
+
+def patch_npc_talk_flow(raw, tribe, entries, starter_params):
+    """A locked talk shows only gibberish; learning the language restores the native flow."""
+    from evfl.actor import Actor
+    from evfl.common import ActorIdentifier
+    from evfl.container import Container
+    from evfl.util import make_index
     from oot_rando.patching.progressive import FlowEditor
 
-    flow = parse_flow(raw)
-    talk_eps = [ep for ep in flow.flowchart.entry_points if _is_talk_entry(ep.name) and ep.main_event and ep.main_event.v]
-    if not talk_eps:
-        return raw, 0
+    editor = FlowEditor(raw, 'NPC talk')
+    talk_eps = [ep for ep in editor.chart.entry_points if ep.name in entries and ep.main_event.v is not None]
+    if {ep.name for ep in talk_eps} != set(entries):
+        raise ValueError(f'Native talk entries missing from {editor.chart.name}: '
+                         f'{sorted(set(entries) - {ep.name for ep in talk_eps})}')
 
-    # Find an existing EventTalk action in this flowchart to reuse its speaker actor.
-    speaker_name = None
-    for ev in flow.flowchart.events:
-        if isinstance(ev.data, ActionEvent) and ev.data.actor and ev.data.actor.v and ev.data.actor_action and ev.data.actor_action.v:
-            if ev.data.actor_action.v.v == 'EventTalk' and ev.data.actor.v.identifier.name.startswith('Npc_'):
-                speaker_name = str(ev.data.actor.v.identifier)
-                break
-    if speaker_name is None:
-        return raw, 0
-
-    editor = FlowEditor(raw, flow.flowchart.name)
+    # Npc_EventStarter is bound to the actual NPC that initiated this event.
+    # Some conversations only invoke subflows and never declare a local speaker.
+    speaker_name = 'Npc_EventStarter'
+    speaker = next((a for a in editor.chart.actors if str(a.identifier) == speaker_name), None)
+    if speaker is None:
+        speaker = Actor()
+        speaker.identifier = ActorIdentifier(speaker_name)
+        speaker.concurrent_clips = 1
+        editor.chart.actors.append(speaker)
+    if speaker.params is None:
+        speaker.params = Container()
+        speaker.params.data = dict(starter_params)
     flag_name = FLAG_PREFIX + soul_actor(soul_item('Lang:' + tribe))
     msg_id = 'EventFlowMsg/Npc_Common_Msg:' + language_message_label(tribe)
 
@@ -413,21 +509,17 @@ def patch_npc_talk_flow(raw, tribe):
     gib_ev = editor.action(fresh('RandoLangGibberish'), speaker_name, 'EventTalk', gibberish_params)
     gib_ev.data.nxt = make_index(None)
 
-    wrapped = 0
-    for ep in editor.chart.entry_points:
-        if not _is_talk_entry(ep.name) or not ep.main_event or not ep.main_event.v:
-            continue
+    for ep in talk_eps:
         orig = ep.main_event.v
         sw_ev = editor.switch(
             fresh('RandoLangCheck'),
             'GameDataActor',
             'EventQueryIsGameDataBool',
-            {'GameDataName': flag_name},
+            {'GameDataName': flag_name, 'Index': -1},
             true=orig,
             false=gib_ev,
         )
         ep.main_event = make_index(sw_ev)
-        wrapped += 1
 
     out, _ = editor.write('language talk gate')
-    return out, wrapped
+    return out

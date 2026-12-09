@@ -765,6 +765,16 @@ def verify(nup_path, seed_dir):
     if (ocarina_guards != ((manifest.get('skips', {}).get('story_fixes') or {}).get('ocarina_guards') or {})
             or set(ocarina_guards) - set(manifest['files'])):
         raise ValueError('Duplicate Ocarina guards differ from the actual placements.')
+    from oot_rando.patching import npc_soul_adapter
+    tribes = npc_soul_adapter.active_languages(opts.get('shuffle_languages', 'off'))
+    language_targets = {}
+    if tribes:
+        language_settings = Byml(decompress(nup.read(members[EVENT_SETTINGS_PATH]), d)).root
+        language_targets = npc_soul_adapter.language_flow_targets(members, language_settings, tribes)
+        if set(language_targets) - set(manifest['files']):
+            raise ValueError('NPC language talk flow missing.')
+        starter_path = npc_soul_adapter.LANGUAGE_STARTER_FLOW
+        language_starter = npc_soul_adapter.language_starter_params(decompress(nup.read(members[starter_path]), d))
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
@@ -1032,6 +1042,13 @@ def verify(nup_path, seed_dir):
             if hints_enabled and path == gossip_hints.GOSSIP_FLOW_PATH:
                 original = gossip_hints.patch_gossip_flow(original, expected_hint_steps, full_opts_for_hints)
             actual = out(path)
+            if path in language_targets:
+                tribe, entries = language_targets[path]
+                original = npc_soul_adapter.patch_npc_talk_flow(original, tribe, entries, language_starter)
+                if (npc_soul_adapter.language_talk_wiring(actual, entries)
+                        != npc_soul_adapter.language_talk_wiring(original, entries)):
+                    raise ValueError('Unexpected NPC language branch: ' + path)
+                report['language_talk_entries'] = report.get('language_talk_entries', 0) + len(entries)
             if path == completed_unlock_flow and actual != original:
                 raise ValueError('Unexpected completed fortress cell unlocks.')
             before = _event_snapshot(original)

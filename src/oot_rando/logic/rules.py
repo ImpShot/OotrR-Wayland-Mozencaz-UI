@@ -306,7 +306,8 @@ class Logic:
                 self.location_region.setdefault(location, name)
                 self.location_rules.setdefault(location, []).append((name, compiled_rule))
             for event, rule in dict(region.get('events', {}), **self.remake_events.get(name, {})).items():
-                compiled['events'].append((event, self.compile(rule)))
+                # NPC conversations can unlock virtual events as well as item checks.
+                compiled['events'].append((event, self.compile(rule, extra_location_requirements.get(event))))
             self.regions[name] = compiled
         self._region = None
         missing = {t for r in self.regions.values() for t, _ in r['exits']} - set(self.regions)

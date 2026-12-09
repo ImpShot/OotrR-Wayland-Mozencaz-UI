@@ -94,8 +94,11 @@ class NpcSoulTriggerNupTest(unittest.TestCase):
         from oot_rando.patching.qol_patches import LINK_HOUSE_EXIT, flow_path
         from oot_rando.randomizer import randomizer_core, verify
 
+        # This checks the native house/actor patches, not the Door of Time
+        # placement constraint (the versioned seed changes with the generator).
         opts = dict(rando_options.preset('ap_defaults'), shuffle_npc_souls='named',
-                    shuffle_song_items='any', auto_skip_cutscenes=True, skip_child_zelda=True)
+                    shuffle_song_items='any', auto_skip_cutscenes=True, skip_child_zelda=True,
+                    open_door_of_time=True)
         settings = randomizer_core.Settings('npc-trigger-regression', randomize_chests=False,
                                             skip_locked_cutscenes=True, full=opts)
         game = Path(os.environ['OOT_NUP'])
