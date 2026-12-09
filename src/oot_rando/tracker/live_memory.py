@@ -149,9 +149,10 @@ def parse_vectors(table, entries, count, entry_size=VECTOR3_ENTRY_SIZE, val_offs
 def parse_bools(table, entries, count):
     """{hash: bool} from the raw hash table and Bool entries (pure: tested without a game)."""
     result = {}
+    limit = min(int(count), len(entries) // 24)
     for slot in range(len(table) // 8):
         key, index = struct.unpack_from('<II', table, slot * 8)
-        if key and index < count:
+        if key and index < limit:
             result[key] = bool(entries[index * 24 + 22] & 1)
     return result
 
@@ -165,7 +166,8 @@ def parse_bool64(records, count):
     after the sorted ones (11657 sorted + 303 appended in a full seed, Hookshot).
     """
     keys, flags, sorted_end = [], {}, None
-    for index in range(count):
+    limit = min(int(count), len(records) // BOOL64_RECORD)
+    for index in range(limit):
         key, value = struct.unpack_from('<Q4xB', records, index * BOOL64_RECORD)
         if sorted_end is None and keys and key <= keys[-1]:
             sorted_end = index
@@ -329,17 +331,21 @@ class ProcessMemory:
             if not handle:
                 continue
             h = self._h(handle)
-            image = self._exe(h)
-            name = PureWindowsPath(image).name.lower()
-            layout = None
-            if name not in emulators and is_port_process(image) and self._probe(h):
-                layout = HOST_BASE, GAMEDATA_SLOT
-            elif name in emulators:
-                layout = emulator_layout(self._regions(h), lambda host, size, _h=h: self._read(_h, host, size))
-            if layout:
-                self.handle, self.pid, self.image = h, pid, image
-                self.base, self.slot = layout
-                return
+            try:
+                image = self._exe(h)
+                name = PureWindowsPath(image).name.lower()
+                layout = None
+                if name not in emulators and is_port_process(image) and self._probe(h):
+                    layout = HOST_BASE, GAMEDATA_SLOT
+                elif name in emulators:
+                    layout = emulator_layout(self._regions(h), lambda host, size, _h=h: self._read(_h, host, size))
+                if layout:
+                    self.handle, self.pid, self.image = h, pid, image
+                    self.base, self.slot = layout
+                    return
+            except Exception:
+                self.k32.CloseHandle(h)
+                raise
             self.k32.CloseHandle(h)
         raise LiveUnavailable('game not running')
 
@@ -348,8 +354,13 @@ class ProcessMemory:
         result, address, region = [], 0, MemoryRegion()
         h = self._h(handle)
         while self.k32.VirtualQueryEx(h, ctypes.c_void_p(address), ctypes.byref(region), ctypes.sizeof(region)):
+            if region.RegionSize <= 0:
+                break
             result.append((region.BaseAddress, region.RegionSize, region.State))
-            address = region.BaseAddress + region.RegionSize
+            next_addr = region.BaseAddress + region.RegionSize
+            if next_addr <= address:
+                break
+            address = next_addr
         return result
 
     def _read(self, handle, host, size):
@@ -569,7 +580,6 @@ def linux_game_port_pids(proc='/proc', own=None):
             continue
         pid_dir = Path(proc, str(pid))
         if not pid_dir.is_dir():
-            active.append(pid)
             continue
         exe = linux_exe_path(proc, pid)
         if self_exe and exe and exe == self_exe:
@@ -643,6 +653,20 @@ class LinuxProcessMemory:
         self.failure = 'game not running'   # the last scan's answer, repeated until the next scan
         self.image = ''   # full path of the attached game's executable
         self.windows, self.memfd, self.inode, self.next_maps = None, None, None, 0.0   # memory file only
+        self._pid_starttime = ''
+
+    def _read_pid_state_and_starttime(self, pid):
+        try:
+            stat_txt = Path(self.proc, str(pid), 'stat').read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            return None, ''
+        rparen = stat_txt.rfind(')')
+        if rparen < 0:
+            return None, ''
+        fields = stat_txt[rparen + 2:].split()
+        if len(fields) < 20:
+            return None, ''
+        return fields[0], fields[19]
 
     def _open(self, pid, flags):
         return os.open(os.path.join(self.proc, str(pid), 'mem'), flags)
@@ -708,13 +732,17 @@ class LinuxProcessMemory:
                 fd = os.open(path, os.O_RDONLY)
             except OSError:
                 continue
-            inode = os.fstat(fd).st_ino
-            mappings = [row for row in memfd_mappings(text) if row[3] == inode]
-            windows = MemfdWindows(mappings)
-            regions = [(start, size, MEM_COMMIT) for start, size, _, _ in mappings]
-            layout = self._layout(port, regions, lambda host, size: self._read_file(fd, windows, host, size))
-            if layout:
-                return fd, path, inode, windows, layout
+            try:
+                inode = os.fstat(fd).st_ino
+                mappings = [row for row in memfd_mappings(text) if row[3] == inode]
+                windows = MemfdWindows(mappings)
+                regions = [(start, size, MEM_COMMIT) for start, size, _, _ in mappings]
+                layout = self._layout(port, regions, lambda host, size: self._read_file(fd, windows, host, size))
+                if layout:
+                    return fd, path, inode, windows, layout
+            except Exception:
+                os.close(fd)
+                raise
             os.close(fd)
         return None
 
@@ -733,8 +761,11 @@ class LinuxProcessMemory:
 
     def attach(self):
         if self.fd is not None:
-            if Path(self.proc, str(self.pid)).is_dir():
-                return
+            pid_dir = Path(self.proc, str(self.pid))
+            if pid_dir.is_dir():
+                st_state, st_start = self._read_pid_state_and_starttime(self.pid)
+                if st_state is None or (st_state not in ('Z', 'X', 'x') and (not self._pid_starttime or st_start == self._pid_starttime)):
+                    return
             self.close()
         now = time.monotonic()
         if now < self.next_scan:
@@ -749,6 +780,7 @@ class LinuxProcessMemory:
             if found:
                 self.fd, self.memfd, self.inode, self.windows, (self.base, self.slot) = found
                 self.pid, self.image = pid, linux_exe_path(self.proc, pid)
+                _, self._pid_starttime = self._read_pid_state_and_starttime(pid)
                 return
             regions = self._regions(pid)
             if port and not covers(regions, HOST_BASE + GAMEDATA_SLOT):
@@ -760,11 +792,16 @@ class LinuxProcessMemory:
                 continue
             except OSError:
                 continue
-            layout = self._layout(port, regions, lambda host, size: self._read(fd, host, size))
-            if layout:
-                self.fd, self.pid, self.image = fd, pid, linux_exe_path(self.proc, pid)
-                self.base, self.slot = layout
-                return
+            try:
+                layout = self._layout(port, regions, lambda host, size: self._read(fd, host, size))
+                if layout:
+                    self.fd, self.pid, self.image = fd, pid, linux_exe_path(self.proc, pid)
+                    self.base, self.slot = layout
+                    _, self._pid_starttime = self._read_pid_state_and_starttime(pid)
+                    return
+            except Exception:
+                os.close(fd)
+                raise
             os.close(fd)
         self.failure = denied_message(ptrace_scope(self.proc)) if denied else 'game not running'
         raise LiveUnavailable(self.failure)
@@ -1057,7 +1094,7 @@ class LiveGameData:
             else:
                 raw_table, raw_entries = self._read_pair(table, size * 8, entries, count * 24)
         except LiveUnavailable as error:
-            if not (isinstance(self.memory, HosControlProcessMemory) and 'not loaded yet' in str(error)):
+            if 'not loaded yet' not in str(error):
                 self.memory.close()
             raise
         except OSError as error:
@@ -1066,6 +1103,7 @@ class LiveGameData:
         self._layout = (table, size, entries, count)
         bools = parse_bools(raw_table, raw_entries, count)
         if SEQUENCE_IS_CHILDHOOD not in bools:
+            self.memory.close()
             raise LiveUnavailable('GameData table not recognised')
         digest = hashlib.sha256(raw_entries)
         snapshot = {'bool': bools, 'bool64_complete': False}
@@ -1310,6 +1348,21 @@ class LiveEventState:
             self.memory.close()
             raise LiveUnavailable(str(error)) from error
         return event_playing_from(holder, manager, word)
+
+    def close(self):
+        if self._hos_memory is not None:
+            try:
+                self._hos_memory.close()
+            except Exception:
+                pass
+        if self._fallback_memory is not None:
+            try:
+                self._fallback_memory.close()
+            except Exception:
+                pass
+
+    def __del__(self):
+        self.close()
 
 
 def main():

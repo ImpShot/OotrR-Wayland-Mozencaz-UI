@@ -397,14 +397,44 @@ def source_reader(nup, members, sources):
     return read
 
 
+_DICT_CACHE: dict[tuple[int, bytes, bytes], zstd.ZstdCompressionDict] = {}
+_RECOMPRESS_CACHE: dict[tuple[int, int, bytes], zstd.ZstdCompressor] = {}
+_RECOMPRESS_PLAIN = zstd.ZstdCompressor(level=10)
+
+
+def _cached_compression_dict(raw_dict: bytes) -> zstd.ZstdCompressionDict:
+    key = (len(raw_dict), raw_dict[:32], raw_dict[-16:])
+    cdict = _DICT_CACHE.get(key)
+    if cdict is None:
+        cdict = zstd.ZstdCompressionDict(raw_dict)
+        if len(_DICT_CACHE) >= 64:
+            _DICT_CACHE.clear()
+        _DICT_CACHE[key] = cdict
+    return cdict
+
+
 def recompress(raw, original, dictionaries_):
     """Compress ``raw`` with the dictionary of the resource it replaces, and check the round trip."""
     ident = zstd.get_frame_parameters(original).dict_id
-    candidates = [zstd.ZstdCompressionDict(v) for v in dictionaries_.values()]
-    matched = [v for v in candidates if v.dict_id() == ident] if ident else []
-    if ident and len(matched) != 1:
-        raise ValueError('Compression dictionary ambiguous or missing.')
-    encoded = zstd.ZstdCompressor(level=10, dict_data=matched[0] if matched else None).compress(raw)
+    if not ident:
+        compressor = _RECOMPRESS_PLAIN
+    else:
+        matched_bytes = []
+        for v in dictionaries_.values():
+            cdict = _cached_compression_dict(v)
+            if cdict.dict_id() == ident:
+                matched_bytes.append((v, cdict))
+        if len(matched_bytes) != 1:
+            raise ValueError('Compression dictionary ambiguous or missing.')
+        dict_raw, cdict = matched_bytes[0]
+        cache_key = (ident, len(dict_raw), dict_raw[:32])
+        compressor = _RECOMPRESS_CACHE.get(cache_key)
+        if compressor is None:
+            compressor = zstd.ZstdCompressor(level=10, dict_data=cdict)
+            if len(_RECOMPRESS_CACHE) >= 64:
+                _RECOMPRESS_CACHE.clear()
+            _RECOMPRESS_CACHE[cache_key] = compressor
+    encoded = compressor.compress(raw)
     if decompress(encoded, dictionaries_) != raw:
         raise ValueError('Recompression check failed.')
     return encoded

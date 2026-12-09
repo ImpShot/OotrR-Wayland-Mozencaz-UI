@@ -355,7 +355,8 @@ class IconCache:
         if path.is_file():
             try:
                 from PIL import Image, ImageTk
-                picture = Image.open(path).convert('RGBA')
+                with Image.open(path) as raw_img:
+                    picture = raw_img.convert('RGBA')
                 picture.thumbnail((size, size), Image.LANCZOS)
                 if not owned:
                     grey = picture.convert('LA').convert('RGBA')
@@ -366,6 +367,12 @@ class IconCache:
             except (ImportError, OSError, ValueError):
                 image = None
         if image is not None:   # (a missing file may appear once extraction ends)
+            if len(self.images) >= 256:
+                stale = [k for k in self.images if k[1] != size]
+                for k in stale:
+                    self.images.pop(k, None)
+                if len(self.images) >= 256:
+                    self.images.clear()
             self.images[key] = image
         return image
 
@@ -382,6 +389,7 @@ class GameHud:
         self.icons = icons
         self.preview = os.environ.get('OOT_HUD_PREVIEW') == '1' if preview is None else preview
         self.enabled, self.model, self.drawn = False, None, None
+        self._model_rev, self._last_geom = 0, None
         self.game, self.game_pid, self.rescan = None, None, 0
         self.shown, self.status = False, 'Overlay hidden'
         self.win = _Win32()
@@ -462,6 +470,7 @@ class GameHud:
 
     def update(self, model):
         self.model = model   # drawn at the next tick (≤ 250 ms)
+        self._model_rev += 1
 
     def _target(self):
         """(x, y, width, height) of the game's client area when the HUD should show, else None."""
@@ -501,7 +510,10 @@ class GameHud:
                 w, h = self._draw(scale)
                 if not self.drag:   # never fight the mouse while dragging
                     left, top = self.place(target, (w, h), int(8 * scale))
-                    self.top.geometry(f'{w}x{h}+{left}+{top}')
+                    geom = (w, h, left, top)
+                    if geom != self._last_geom:
+                        self.top.geometry(f'{w}x{h}+{left}+{top}')
+                        self._last_geom = geom
                 self._apply_style()
                 u = self.win.user32
                 if not self.shown:
@@ -517,7 +529,7 @@ class GameHud:
             self.root.after(self.TICK_MS, self._tick)
 
     def _draw(self, scale):
-        key = (id(self.model), scale, self.icons.version if self.icons else 0)
+        key = (self._model_rev, scale, self.icons.version if self.icons else 0)
         if key == self.drawn:
             return self._size
         self.drawn = key
