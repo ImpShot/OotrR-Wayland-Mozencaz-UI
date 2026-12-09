@@ -735,6 +735,15 @@ def verify(nup_path, seed_dir):
             and free_scarecrow.FLOW_PATH not in manifest['files']):
         raise ValueError('Free scarecrow flow missing.')
     auto_skip_context = [None, None]
+    from oot_rando.patching import story_fixes
+    ocarina_guards = {}
+    for path, event_name, default in story_fixes.OCARINA_CUTSCENE_ADDS:
+        actor = event_edits.get(path, {}).get((event_name, 'Actor'), default)
+        if actor in story_fixes.OCARINA_ACTORS:
+            ocarina_guards[path] = {'event': event_name, 'actor': actor}
+    if (ocarina_guards != ((manifest.get('skips', {}).get('story_fixes') or {}).get('ocarina_guards') or {})
+            or set(ocarina_guards) - set(manifest['files'])):
+        raise ValueError('Duplicate Ocarina guards differ from the actual placements.')
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
@@ -836,11 +845,14 @@ def verify(nup_path, seed_dir):
                 original = owl_advice.field_step_after_escape(
                     original, challenge_steps(decompress(nup.read(members[CHALLENGES]), d)))[0]
                 report['story_fixes'] = report.get('story_fixes', 0) + 1
-            from oot_rando.patching import story_fixes
             for fixed_path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 if path == fixed_path and key in (skips.get('story_fixes') or {}):
                     original = fix(original)[0]
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
+            if path in ocarina_guards:
+                spec = ocarina_guards[path]
+                original = story_fixes.guard_duplicate_ocarina(original, spec['event'], spec['actor'])[0]
+                report['story_fixes'] = report.get('story_fixes', 0) + 1
             if path in ((skips.get('story_fixes') or {}).get('child_castle') or {}):
                 from oot_rando.patching import child_castle_skip
                 from oot_rando.patching.quest_guard import CHALLENGES, challenge_steps

@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.36'  # NPC soul gate composition and bounded synthetic trap actors.
+GENERATOR_VERSION = '0.12.37'  # Keep Ocarina hand-overs from re-adding an already held tier.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -658,6 +658,16 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
+            # Preserve the cutscene and its tracking, without re-adding a held Ocarina.
+            ocarina_guards = {}
+            for path, event_name, _ in story_fixes.OCARINA_CUTSCENE_ADDS:
+                current = extra_raw.get(path) or decompress(read(path), d)
+                actor = story_fixes.ocarina_add_actor(current, event_name)
+                if actor is not None:
+                    extra_raw[path], ocarina_guards[path] = story_fixes.guard_duplicate_ocarina(
+                        current, event_name, actor)
+            if ocarina_guards:
+                story['ocarina_guards'] = ocarina_guards
             if full.get('souls', {}).get('languages'):
                 from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
                 active_lang_set = set(full['souls']['languages'])

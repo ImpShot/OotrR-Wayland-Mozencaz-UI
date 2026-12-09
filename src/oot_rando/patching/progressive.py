@@ -51,6 +51,8 @@ ACTION_GUIDE = 'ActionGuide'
 GUIDE_ENTRIES = ('ActionGuide', 'ActionGuideForShop')
 CONVERTER_ENTRY = 'RandoProgressive'
 GIVE_CALL = ('GetPouchContent', 'GetPouchContentByActorName')
+DISPLAY_CALL = ('GetPouchContent', 'DisplayGetByActorName')
+NO_DUPLICATE_POUCH = ('Item_Ocarina_Fairy', 'Item_Ocarina_Time')
 AFTER_PREFIX = 'RandoProgAfter_'
 # Pouch names (ActorInfo.ActorName) that differ from the level's actor; checked
 # against the game by check_pouch_names.
@@ -210,14 +212,14 @@ def tier_events(name, count):
 def add_tier_chain(editor, name, tiers, give, done):
     """Events giving the level above the highest of ``tiers`` Link holds, then ``done``.
 
-    ``give(event name, actor)`` -> (first event, last event, its sub-flow events).
+    ``give(event name, actor, already_held)`` -> (first event, last event, its sub-flow events).
     Returns (first event, sub-flow events).
     """
-    otherwise, last, subflows = give(name + '_Give0', tiers[0])
+    otherwise, last, subflows = give(name + '_Give0', tiers[0], False)
     link(last, done)
     # Built from the lowest level up: each check falls back to the one below it.
     for check_name, held, given in reversed(tier_events(name, len(tiers))):
-        first, last, subs = give(f'{name}_Give{given}_From{held}', tiers[given])
+        first, last, subs = give(f'{name}_Give{given}_From{held}', tiers[given], held == given)
         link(last, done)
         subflows.extend(subs)
         otherwise = editor.switch(check_name, *held_query(tiers[held]), first, otherwise)
@@ -298,9 +300,10 @@ def _stem(token):
 
 
 def _given_by_window(event):
-    """(actor, next event) of a GetPouchContentByActorName call, else (None, None)."""
+    """(actor, next event) of a grant or display-only item call, else (None, None)."""
     data = event.data
-    if (type(data).__name__ == 'SubFlowEvent' and (data.res_flowchart_name, data.entry_point_name) == GIVE_CALL
+    if (type(data).__name__ == 'SubFlowEvent'
+            and (data.res_flowchart_name, data.entry_point_name) in (GIVE_CALL, DISPLAY_CALL)
             and data.params is not None):
         return data.params.data.get('ActorName'), data.nxt.v if data.nxt is not None else None
     return None, None
@@ -323,8 +326,9 @@ def add_converter(raw, tokens):
         raise ValueError('ActionGuide flow already converts the progressive tokens.')
     starts = {name: entries[name].main_event.v.name for name in GUIDE_ENTRIES}
 
-    def give(name, actor):
-        event = editor.subflow(name, GIVE_CALL[0], GIVE_CALL[1], {'ActorName': actor})
+    def give(name, actor, already_held):
+        call = DISPLAY_CALL if already_held and actor in NO_DUPLICATE_POUCH else GIVE_CALL
+        event = editor.subflow(name, *call, {'ActorName': actor})
         return event, event, [event]
 
     # The lift grade last, once every token is converted (starting levels too: added

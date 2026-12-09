@@ -98,6 +98,9 @@ def given_actor(event):
     params = event.data.params.data if event.data.params else {}
     if getattr(event.data, 'entry_point_name', None) == GET_ENTRY:
         return params.get('ActorName'), event.data.nxt.v
+    if (getattr(event.data, 'entry_point_name', None) == DISPLAY_ENTRY
+            and event.data.res_flowchart_name == DISPLAY_FLOW):
+        return params.get('ActorName'), event.data.nxt.v
     show = event.data.nxt.v if getattr(event.data, 'nxt', None) is not None else None
     if (show is not None and getattr(show.data, 'entry_point_name', None) == DISPLAY_ENTRY
             and show.data.res_flowchart_name == DISPLAY_FLOW
@@ -181,7 +184,7 @@ def add_entries(raw, items, dispatch=False, donor=None):
     """
     from evfl.entry_point import EntryPoint
     from evfl.util import make_index
-    from oot_rando.patching.progressive import FlowEditor, add_tier_chain, link
+    from oot_rando.patching.progressive import FlowEditor, NO_DUPLICATE_POUCH, add_tier_chain, link
     editor = FlowEditor(raw, FLOW)
     chart = editor.chart
     entries = {e.name for e in chart.entry_points}
@@ -189,8 +192,11 @@ def add_entries(raw, items, dispatch=False, donor=None):
     if GET_ENTRY not in entries:
         raise ValueError('Item get entry point missing: ' + GET_ENTRY)
 
-    def give_events(name, actor):
+    def give_events(name, actor, already_held=False):
         """(first event, last event, sub-flow events) handing ``actor`` over."""
+        if already_held and actor in NO_DUPLICATE_POUCH:
+            event = editor.subflow(name, DISPLAY_FLOW, DISPLAY_ENTRY, {'ActorName': actor})
+            return event, event, [event]
         if is_display_only(actor):
             add = editor.action(name, 'PouchSystemActor', 'EventTriggerAddOrRemovePouchContent', {
                 'Num': 1, 'IsEquipDIrect': False, 'IsSetMessageTargetActorName': True, 'Actor': actor,
