@@ -171,7 +171,8 @@ ACTOR_ITEMS = {
     'Item_Melody_WaterSerenade': 'Serenade of Water', 'Item_Melody_SpiritRequiem': 'Requiem of Spirit',
     'Item_Melody_ShadowNocturne': 'Nocturne of Shadow', 'Item_Melody_LightPrelude': 'Prelude of Light',
     # Remake-only items with no AP equivalent: never part of the logic.
-    'Tbox_MagicJar_Large': 'Remake: Magic Jar', 'Item_ScrubBusinessSeed': 'Remake: Scrub Seed',
+    'Tbox_MagicJar_Large': 'Remake: Magic Jar', 'Obj_MagicJar_Small': 'Remake: Small Magic Jar',
+    'Item_ScrubBusinessSeed': 'Remake: Scrub Seed', 'Item_Rando_Nothing': 'Remake: Nothing',
 }
 DUNGEON_ACTORS = {'Item_Dungeon_Map': 'Map', 'Item_Dungeon_Compass': 'Compass',
                   'Item_Dungeon_SmallKey': 'Small Key', 'Item_Dungeon_BossKey': 'Boss Key'}
@@ -245,7 +246,8 @@ def item_actor(item, folder):
             return actor
     if item.startswith('Remake: '):
         name = item[len('Remake: '):]
-        return {'Magic Jar': 'Tbox_MagicJar_Large', 'Scrub Seed': 'Item_ScrubBusinessSeed'}.get(name, name)
+        return {'Magic Jar': 'Tbox_MagicJar_Large', 'Small Magic Jar': 'Obj_MagicJar_Small',
+                'Scrub Seed': 'Item_ScrubBusinessSeed', 'Nothing': 'Item_Rando_Nothing'}.get(name, name)
     for prefix, actor in (('Map (', 'Item_Dungeon_Map'), ('Compass (', 'Item_Dungeon_Compass'),
                           ('Small Key (', 'Item_Dungeon_SmallKey'), ('Boss Key (', 'Item_Dungeon_BossKey')):
         if item.startswith(prefix):

@@ -27,13 +27,13 @@ VENDORED = ('__init__.py', 'paths.py',
             'randomizer/__init__.py', 'randomizer/full_randomizer.py',
             'game/__init__.py', 'game/remake_world.py', 'game/combat.py', 'game/item_forms.py', 'game/extra_sources.py',
             'game/randomizer_categories.py', 'game/check_names.py', 'game/label_overrides.json',
-            'patching/__init__.py', 'patching/soul_adapter.py', 'patching/key_adapter.py', 'patching/ap_item.py',
+            'patching/__init__.py', 'patching/soul_adapter.py', 'patching/npc_soul_adapter.py', 'patching/key_adapter.py', 'patching/ap_item.py',
             'patching/ap_mailbox.py', 'patching/song_adapter.py', 'patching/child_castle_skip.py',
             'archipelago/__init__.py', 'archipelago/bridge.py',
             'formats/__init__.py', 'formats/evfl_tools.py',
-            'catalog/__init__.py', 'catalog/ap_items.py', 'catalog/dungeons.py', 'catalog/hashing.py',
-            'catalog/keys.py', 'catalog/kokiri_chests.py', 'catalog/songs.py', 'catalog/souls.py', 'catalog/tokens.py',
-            'catalog/traps.py')
+            'catalog/__init__.py', 'catalog/ap_items.py', 'catalog/dungeons.py', 'catalog/filler_drops.py',
+            'catalog/hashing.py', 'catalog/keys.py', 'catalog/kokiri_chests.py', 'catalog/songs.py',
+            'catalog/souls.py', 'catalog/tokens.py', 'catalog/traps.py')
 # Becomes ``oot_remake/__init__.py``. Not a ``.py`` here: it imports Archipelago.
 TEMPLATE = 'archipelago/ap_world.py.in'
 OPTIONS = 'archipelago/Options.py.in'

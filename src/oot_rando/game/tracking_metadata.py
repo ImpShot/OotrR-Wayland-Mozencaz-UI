@@ -13,26 +13,46 @@ import copy
 GAMEDATA = 'GameData/GameDataList.Product.110.byml.zs'
 
 
-def add_saved_flags(raw, flags):
-    """Register exact bools in progress.sav and account for their eight-byte records."""
+def _add_saved_scalars(raw, section, values, coerce, collision_label):
     document = byml_codec.load(raw)
     data, meta = document['root']['Data'], document['root']['MetaData']
     known = {int(e['Hash']) for entries in data.values() for e in entries if 'Hash' in e}
-    template = next(e for e in data['Bool'] if e.get('SaveFileIndex') == 0 and e.get('ResetTypeValue') == 8)
-    for name, default in sorted(flags.items()):
+    template = next(e for e in data[section] if e.get('SaveFileIndex') == 0 and e.get('ResetTypeValue') == 8)
+    for name, default in sorted(values.items()):
         key = murmur3(name)
         if key in known:
-            raise ValueError('Tracking flag collision: ' + name)
+            raise ValueError(f'{collision_label} collision: {name}')
         entry = copy.deepcopy(template)
-        entry.update(Hash=byml_codec.U32(key), DefaultValue=bool(default))
-        data['Bool'].append(entry)
+        entry.update(Hash=byml_codec.U32(key), DefaultValue=coerce(default))
+        data[section].append(entry)
         known.add(key)
-    grown = 8 * len(flags)
+    grown = 8 * len(values)
     meta['SaveDataSize'][0] += grown
     meta['SaveDataOffsetPos'][0] += grown
     meta['AllDataSaveSize'] += grown
     meta['AllDataSaveOffset'] += grown
     return byml_codec.dump(document)
+
+
+def add_saved_flags(raw, flags):
+    """Register exact bools in progress.sav and account for their eight-byte records."""
+    if not flags:
+        return raw
+    return _add_saved_scalars(raw, 'Bool', flags, bool, 'Tracking flag')
+
+
+def add_saved_ints(raw, values):
+    """Register exact signed 32-bit ints in progress.sav and account for their eight-byte records."""
+    if not values:
+        return raw
+    return _add_saved_scalars(raw, 'Int', values, int, 'Saved int')
+
+
+def add_saved_floats(raw, values):
+    """Register exact 32-bit floats in progress.sav and account for their eight-byte records."""
+    if not values:
+        return raw
+    return _add_saved_scalars(raw, 'Float', values, float, 'Saved float')
 
 # Items the tracker only reads, for the logic: the trade quests, masks, beans and filled bottles.
 # They are not in ACTOR_ITEMS (the items the randomizer places), so without this list the
@@ -83,7 +103,8 @@ ITEM_LABELS = {
     'Light Arrows': 'Light Arrows', 'Ice Arrows': 'Ice Arrows',
     'Zeldas Letter': 'Zelda\'s Letter', 'Biggoron Sword': 'Biggoron\'s Sword', 'Master Sword': 'Master Sword',
     'Fire Arrows': 'Fire Arrows', 'Stone of Agony': 'Stone of Agony',
-    'Double Defense': 'Double Defense', 'Magic Jar': 'Magic Jar',
+    'Double Defense': 'Double Defense', 'Magic Jar': 'Large Magic Jar', 'Small Magic Jar': 'Small Magic Jar',
+    'Nothing': 'Nothing',
     'Deku Stick Capacity': 'Deku Stick Capacity', 'Deku Nut Capacity': 'Deku Nut Capacity',
     'Deku Stick (1)': 'Deku Stick', 'Deku Nuts (5)': 'Deku Nuts (5)', 'Deku Nuts (10)': 'Deku Nuts (10)',
     'Deku Seeds (30)': 'Deku Seeds (30)', 'Bombs (5)': 'Bombs (5)', 'Bombs (10)': 'Bombs (10)',

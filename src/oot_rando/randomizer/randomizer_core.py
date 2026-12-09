@@ -120,7 +120,7 @@ CHECKS = [{'id': str(ident), 'region': 'Kokiri Forest',
 PRUDENT_POOL = [name for name in POOL if name.startswith('TBox_Rupee_')]
 SKIP_OPTIONS = ('skip_locked_cutscenes', 'skip_auto_dialogues', 'skip_chest_cutscenes')
 # Omitted from ``to_dict`` while False (earlier seeds keep their identity).
-OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present',)
+OPTIONAL_SKIPS = SKIP_OPTIONS + ('skulltulas_always_present', 'auto_skip_cutscenes')
 # Removed options (≤ 0.7): their patches are part of the broader skips.
 LEGACY_SKIPS = {'skip_intro': 'skip_locked_cutscenes'}
 # Removed without replacement: NPC dialogue skips crashed in game (turbo A instead).
@@ -142,6 +142,8 @@ class Settings:
     skip_auto_dialogues: bool = False
     # Big chests: lid animation, Link holds the item up, no chest performance.
     skip_chest_cutscenes: bool = False
+    # Automatically bypass gameplay timeline movies and forced story/Navi dialogues.
+    auto_skip_cutscenes: bool = False
     # Night-only gold skulltulas present day and night (the logic stays unchanged).
     skulltulas_always_present: bool = False
     custom_rupee_replacements: dict[str, list[str]] = field(default_factory=dict)
@@ -306,6 +308,7 @@ def settings_from_patch(patch, skulltulas_always_present=False):
     return Settings(seed=seed, randomize_chests=False, open_forest=bool(patch['open_forest']),
                     categories=dict.fromkeys(CATEGORIES, False), full=options,
                     archipelago=patch, skulltulas_always_present=bool(skulltulas_always_present),
+                    auto_skip_cutscenes=bool(options.get('auto_skip_cutscenes', False)),
                     **dict.fromkeys(SKIP_OPTIONS, True)).validate()
 
 
@@ -650,6 +653,18 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 story['npc_gifts'] = npc_gifts
             for path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or decompress(read(path), d))
+            if full.get('souls', {}).get('languages'):
+                from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
+                active_lang_set = set(full['souls']['languages'])
+                report(f"Patching NPC talk flows for {len(active_lang_set)} languages…")
+                for m_path in sorted(members):
+                    tribe = flow_tribe_of(m_path)
+                    if tribe not in active_lang_set:
+                        continue
+                    raw_flow = extra_raw.get(m_path) or decompress(read(m_path), d)
+                    patched_flow, wrapped_count = patch_npc_talk_flow(raw_flow, tribe)
+                    if wrapped_count > 0:
+                        extra_raw[m_path] = patched_flow
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -924,6 +939,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             report('Chests without cutscene…')
             extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
             extra_raw[SMALL_CHEST_FLOW], skips['quick_small_chest'] = quick_small_chest(current_flow(SMALL_CHEST_FLOW))
+        auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        if auto_skip:
+            report('Auto-skipping cutscenes and story dialogues…')
+            from oot_rando.patching.auto_skip_cutscenes import auto_skip_files
+            all_flow_paths = [p for p in members if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')]
+            auto_flows, skips['auto_skip_cutscenes'] = auto_skip_files(
+                current_flow, all_flow_paths, decompress(read(EVENT_SETTINGS), d))
+            extra_raw.update(auto_flows)
         if settings.skip_locked_cutscenes:
             # Flow-driven cutscenes: native skip windows up to each
             # event, with idempotent state writes replayed when skipped. Analysed on
@@ -1085,6 +1108,62 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for record in records:
                 full['matches'][record['id']]['tracking_flag'] = record['flag']
             skips['chest_flags'] = {'records': records, 'skipped': skipped, 'analyzed_rows': analyzed}
+            if full.get('cows'):
+                from oot_rando.patching import cow_adapter
+                from oot_rando.patching.event_info import flow_path as cow_flow_path
+                cow_records = full['cows']
+                for path, flow_records in sorted(cow_adapter.by_flow(cow_records).items()):
+                    extra_raw[path] = cow_adapter.add_entries(current_raw(path), flow_records)
+                cow_flows = lambda name: (current_raw(cow_flow_path(name)) if cow_flow_path(name) in members else None)
+                extra_raw[chest_flags.EVENT_SETTINGS] = chest_flags.add_rows(
+                    current_raw(chest_flags.EVENT_SETTINGS), cow_records)
+                extra_raw[chest_flags.ANALYZED], _ = cow_adapter.add_analyzed_rows(
+                    current_raw(chest_flags.ANALYZED), cow_records, cow_flows)
+                extra_raw[GAMEDATA] = add_saved_flags(
+                    extra_raw[GAMEDATA], {r['flag']: False for r in cow_records})
+                skips['cows'] = cow_records
+            from oot_rando.patching import gossip_hints
+            if gossip_hints.enabled(settings.full):
+                report('Dynamic Gossip Stone stall hints…')
+                hint_cfg = gossip_hints.config_from_options(settings.full)
+                hint_flags_by_id = {
+                    gid: entry['tracking_flag']
+                    for gid, entry in full['matches'].items()
+                    if entry.get('tracking_flag')
+                }
+                hint_steps = gossip_hints.plan_hint_steps(
+                    full['spoiler'],
+                    full['checks'],
+                    full['playthrough'],
+                    hint_flags_by_id,
+                    full['progressive']['tokens'],
+                    full['required_trials'],
+                    settings.full,
+                    settings.open_forest,
+                )
+                extra_raw[GAMEDATA] = gossip_hints.register_gamedata(extra_raw[GAMEDATA], hint_steps)
+                gossip_raw = current_raw(gossip_hints.GOSSIP_FLOW_PATH)
+                extra_raw[gossip_hints.GOSSIP_FLOW_PATH] = gossip_hints.patch_gossip_flow(
+                    gossip_raw, hint_steps, settings.full
+                )
+                hint_main = plain_raw.get(gossip_hints.MAIN_UPDATE) or read(gossip_hints.MAIN_UPDATE)
+                plain_raw[gossip_hints.MAIN_UPDATE] = gossip_hints.patch_main_update_stall_timer(
+                    hint_main, hint_steps
+                )
+                mals_archives = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+                for mpath in mals_archives:
+                    lang = mpath.split('/', 1)[1].split('.', 1)[0]
+                    extra_raw[mpath] = gossip_hints.patch_mals_archive(
+                        current_raw(mpath), lang, hint_steps, hint_cfg
+                    )
+                skips['gossip_hints'] = {
+                    'mode': hint_cfg['mode'],
+                    'max_stage': hint_cfg['max_stage'],
+                    'minutes': hint_cfg['minutes'],
+                    'followup': hint_cfg['followup'],
+                    'mask': hint_cfg['mask'],
+                    'steps': len(hint_steps),
+                }
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
@@ -1146,7 +1225,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             headroom = max(0x40000, len(raw) // 8) if custom_model else 0x1000
             new_sizes[path] = max((len(raw) + headroom + 4095) & ~4095, allocation(rest_raw, template) or 0)
         allocations = grow_resource_table(files, growths, new_sizes, read, d)
-        if settings.skip_locked_cutscenes:
+        if settings.skip_locked_cutscenes or auto_skip:
             report('Skippable cutscenes…')
             cutscenes, skips['cutscenes'] = cutscene_files(read)
             files.update(cutscenes)
@@ -1267,6 +1346,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     report('Reading the remake logic…')
     data = World()
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
+    from oot_rando.patching.npc_soul_adapter import scan_npcs
+    npcs = scan_npcs(maps)
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
@@ -1278,7 +1359,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         plan = full_randomizer.plan_assigned(data, settings.full, groups, enemies, patch['seed_key'],
                                              bridge.assigned_items(patch), settings.open_forest, report,
                                              extra=extra, labels=bridge.foreign_labels(patch),
-                                             starting=patch.get('precollected', ()))
+                                             starting=patch.get('precollected', ()), npcs=npcs)
         plan['archipelago'] = {'starting': plan['starting'], 'seed_name': patch.get('seed_name'), 'slot_name': patch.get('slot_name'),
                                'player': patch.get('player'), 'location_ids': patch.get('location_ids', {}),
                                'remote': patch['remote'], 'spheres': bridge.patch_spheres(patch)}
@@ -1289,7 +1370,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         cycle = item_replacements.ReplacementCycle(rules) if rules else None
         plan = full_randomizer.plan(data, settings.full, groups, enemies, settings_identity(settings),
                                     settings.open_forest, report, extra=extra,
-                                    substitute=cycle.next_target if cycle else None)
+                                    substitute=cycle.next_target if cycle else None, npcs=npcs)
         if rules:
             plan['economy_owned'] = item_replacements.owned_sources(plan, maps)
     from oot_rando.game import map_places
@@ -1339,9 +1420,11 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     for resource, edits in presence_changes(plan['souls']['edits'] + plan['souls'].get('door_edits', []),
                                             {path: maps[path]['root'] for path in maps}).items():
         changes[resource].extend(edits)
+    from oot_rando.catalog.filler_drops import NOTHING_ACTOR
     actors = {p['after'] for p in plan['placements'] + natives} - {p['before'] for p in plan['placements']}
     for actor in sorted(actors):
-        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or is_derived(actor) or actor in repeatable_actors
+        if (actor.startswith(('Item_Soul_', 'Item_AP_', 'Item_Trap_')) or actor == NOTHING_ACTOR
+                or is_derived(actor) or actor in repeatable_actors
                 or _is_key_actor(actor) or is_token(actor)
                 or (settings.full.get('shuffle_master_sword') and actor == MASTER_SWORD_ACTOR)):
             continue
@@ -1385,6 +1468,16 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         from oot_rando.patching.soul_adapter import GAMEDATA as _GAMEDATA, add_soul_expressions
         modified[_GAMEDATA] = add_soul_expressions(
             modified.get(_GAMEDATA) or decompress(read(_GAMEDATA), dictionaries_), plan['souls']['edits'])
+        if plan['souls'].get('languages'):
+            from oot_rando.patching.npc_soul_adapter import patch_language_messages
+            lang_tribes = tuple(plan['souls']['languages'])
+            for m_path in messages:
+                lang_code = m_path.split('/', 1)[1].split('.', 1)[0]
+                modified[m_path] = patch_language_messages(
+                    modified.get(m_path) or decompress(read(m_path), dictionaries_),
+                    lang_code,
+                    lang_tribes,
+                )
     # Dungeon-specific keys (key rings, boss keys found outside their dungeon).
     from oot_rando.patching.key_adapter import (build_key_files, check_dungeon_data, check_got_flags, is_key_actor,
                                                key_records)
@@ -1436,6 +1529,21 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             ap_modified, ap_new = build_ap_files(ap_read, ap_items, messages)
             modified.update(ap_modified)
             new.update(ap_new)
+    has_nothing = (
+        any(_reward(p) == NOTHING_ACTOR for p in plan['placements'])
+        or any(r.get('actor') == NOTHING_ACTOR for r in ap_records(settings))
+    )
+    if has_nothing:
+        from oot_rando.patching.nothing_item import build_nothing_files
+        report('Building Nothing dummy reward actor…')
+        messages = sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m)
+
+        def nothing_read(path):
+            return modified[path] if path in modified else decompress(read(path), dictionaries_)
+
+        nothing_modified, nothing_new = build_nothing_files(nothing_read, messages)
+        modified.update(nothing_modified)
+        new.update(nothing_new)
     # Fake item traps: the imitation items, their freeze sensor and texts (patching/fake_traps.py).
     from oot_rando.patching.fake_traps import build_trap_files, placed_traps, trap_records
     traps = placed_traps(plan['placements'])
@@ -1599,8 +1707,27 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     effect_users = item_effects.apply_pouch_effects(
         lambda path: modified[path] if path in modified else decompress(read(path), dictionaries_),
         modified, new, pouch_effect_actors)
+    # Tier 4: Cow shuffle adapter (per-cow cloned actor packs, ReplaceEventParam & banc Gyaml swaps;
+    # EventSetting/EventFlow/GameAnalyzedEventInfo/flags are finalized right after complete_event_info).
+    from oot_rando.patching import cow_adapter
+    from oot_rando.patching import chest_flags as _cow_rows
+    cow_settings_raw = (modified[_cow_rows.EVENT_SETTINGS] if _cow_rows.EVENT_SETTINGS in modified
+                        else decompress(read(_cow_rows.EVENT_SETTINGS), dictionaries_))
+    cow_settings_rows = {row['__RowId']: row for row in Byml(cow_settings_raw).root}
+    cow_records = cow_adapter.plan_records(
+        plan['placements'], extra, lambda p: maps[p]['root'], settings_identity(settings), cow_settings_rows
+    )
+    if cow_records:
+        report(f'Building {len(cow_records)} shuffled cows…')
+        for resource, edits in sorted(cow_adapter.map_edits(cow_records).items()):
+            if resource not in raw_maps:
+                sources[resource] = sha256(maps[resource]['compressed'])
+            raw_maps[resource] = patch_strings(raw_maps.get(resource, maps[resource]['raw']), edits)
+        for r in cow_records:
+            plan['matches'][r['id']]['tracking_flag'] = r['flag']
+        plan['cows'] = cow_records
     derived = derived_actors(p['after'] for p in plan['placements'] + natives)
-    if derived or repeatables:
+    if derived or repeatables or cow_records:
         report(f'Building {len(derived)} derived actors (freestanding and shop items)…')
         packs = {}
 
@@ -1632,6 +1759,8 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
             new, tables['ActorInfo'], derived, repeatables)
         report('Building unchecked source textures…')
         new.update(build_source_texture_files(repeatables, maps, raw_maps, read_pack, repeat_read_raw, tables))
+        if cow_records:
+            new.update(cow_adapter.build_cow_packs(cow_records, read_pack, tables))
         for name, path in RSDB_FILES.items():
             modified[path] = byml_codec.dump(documents[name])
     if effect_users:

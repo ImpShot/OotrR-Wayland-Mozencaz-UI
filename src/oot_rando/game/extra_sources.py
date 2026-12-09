@@ -49,6 +49,29 @@ ENV_DROPS = FREESTANDING_JUNK
 # Drop__DropActor per instance). Pots/crates with a random drop table stay vanilla.
 EMPTY_SOURCES = ('rocks', 'pots', 'crates', 'trees')
 EMPTY_VANILLA = 'Rupee (1)'
+# Tier 4: physical cow spots in the 2026 remake (8 distinct cows across 14 banc instances).
+# Each entry: (cow_name, folder, (x, y, z), radius, ap_location_or_None, guards)
+COW_SPOTS = (
+    ('DMT Cow Grotto Cow', 'DeathMountainTrail', (-25.3, 63.7, -13.9), 4.0, 'DMT Cow Grotto Cow', ()),
+    ('HF Cow Grotto Cow', 'HyruleField', (-257.6, 120.3, 129.3), 4.0, 'HF Cow Grotto Cow', ()),
+    ('LLR Stables Left Cow', 'HyruleField', (-85.3, 150.7, 205.0), 1.6, 'LLR Stables Left Cow', ()),
+    ('LLR Stables Right Cow', 'HyruleField', (-86.0, 150.7, 208.2), 1.6, 'LLR Stables Right Cow', ()),
+    ('Kak Impas House Cow', 'KakarikoVillage', (-46.7, 104.6, 114.6), 4.0, 'Kak Impas House Cow', ()),
+    ('GV Cow', 'GerudoValley', (-7.9, 47.2, -15.2), 4.0, 'GV Cow', ()),
+    ('KF Links House Cow', 'KokiriForest', (-44.5, 118.4, 16.6), 4.0, 'KF Links House Cow', ()),
+    ('GF Cow', 'GerudoFortress', (58.2, 115.0, 56.3), 4.0, None,
+     ('Region|Gerudo Fortress', 'Souls|Can Play Eponas Song')),
+)
+
+
+def _match_cow_spot(folder, position):
+    if not isinstance(position, (list, tuple)) or len(position) != 3:
+        return None
+    for spec in COW_SPOTS:
+        name, s_folder, center, radius, ap_loc, guards = spec
+        if s_folder == folder and math.dist(position, center) <= radius:
+            return spec
+    return None
 # The logic region a tree of each area stands in: rolling into it is all it asks. (The remake's
 # Lake Hylia and Lon Lon Ranch trees are in the Hyrule Field maps, reached whenever the field is.)
 TREE_REGIONS = {'KokiriForest': 'Kokiri Forest', 'HyruleField': 'Hyrule Field', 'LakeHylia': 'Lake Hylia',
@@ -522,6 +545,19 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
             dynamic = actor.get('Dynamic') if isinstance(actor.get('Dynamic'), dict) else {}
             ident = str(ident)
             position = actor.get('Translate')
+            if name.startswith('Animal_Cow'):
+                spec = _match_cow_spot(folder, position)
+                if spec is None:
+                    continue
+                cow_name, _, _, _, ap_loc, cow_guards = spec
+                gid = f'cow#{cow_name}'
+                add('cow', 'event', gid, folder, 'Item_Bottle_Milk', 'Rupees (5)',
+                    {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}, ident)
+                if ap_loc:
+                    entries[gid].update(kind='exact', ap=[ap_loc], guards=list(cow_guards))
+                else:
+                    entries[gid].update(kind='group', ap=[], guards=list(cow_guards))
+                continue
             if name == 'Enemy_Skulltula_Gold':
                 before = dynamic.get('Drop__DropActor')
                 add('skulltula', 'world', f'{folder}#gs#{ident}', folder, 'Obj_Token_Gold', 'Gold Skulltula Token',
@@ -880,7 +916,7 @@ def match_sources(entries, data, logic, used=()):
             continue
         by_type[data.location_type(location)].append((location, data.vanilla_item(location), areas))
     for entry in entries.values():
-        if entry['source'] in EVENT_SOURCES:
+        if entry['source'] in EVENT_SOURCES or entry['source'] == 'cow':
             used.update(entry['ap'])
 
     def candidates(types, folder, item=None):
@@ -895,7 +931,7 @@ def match_sources(entries, data, logic, used=()):
             entry.update(kind='exact', ap=[location])
             used.add(location)
     for entry in entries.values():
-        if entry['source'] in EVENT_SOURCES or entry['reason']:
+        if entry['source'] in EVENT_SOURCES or entry['source'] == 'cow' or entry['reason']:
             continue
         if entry['id'] in KNOWN_SOURCE_LOCATIONS and entry['kind'] == 'exact':
             continue

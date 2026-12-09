@@ -52,7 +52,8 @@ GAME_OPTIONS = [('randomize_chests', 'Randomize the four Kokiri chests (child an
                 ('skulltulas_always_present', 'Night-only gold skulltulas present day and night')]
 SKIP_OPTIONS = [('skip_locked_cutscenes', 'Skippable cutscenes: intro, title screen demo and end credits'),
                 ('skip_auto_dialogues', 'Automatic dialogues skippable with + (minigames, Navi: 12 sequences)'),
-                ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained')]
+                ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained'),
+                ('auto_skip_cutscenes', 'Auto-skip all cutscenes and story dialogues (zero mashing)')]
 OPTIONS = GAME_OPTIONS + SKIP_OPTIONS
 ARCHIVE = data_dir() / 'seeds-uninstalled'
 TRACKER_KINDS = {
@@ -186,6 +187,7 @@ OPTION_TIPS = {
                       'shuffled item. The scrub still announces its vanilla item; you get the placed one. '
                       'Low price: 10 rupees. Remake price: 40 and 100 rupees (100 needs the Adult\'s Wallet). '
                       'Refill scrubs and Dream World scrubs are not included. To be confirmed in game.',
+    'shuffle_cows': 'Playing Epona\'s Song for a cow grants a randomized item the first time, then refills milk.',
     'shopsanity': 'Up to 8 slots of each shop sell shuffled items for 10 rupees (the Market bazaar, potion '
                   'shop and bombchu shop count as three shops). One copy of every purchase required by '
                   'the logic stays on sale, except with "Whole shops": every slot is shuffled and refills '
@@ -245,6 +247,10 @@ OPTION_TIPS = {
     'shuffle_enemy_spawns': 'Enemies only appear once you have found their soul. Bosses only: one soul per boss. '
                             'One soul per region: all enemies of a region at once. One soul per enemy type: '
                             'every kind of enemy has its own soul. A new game is required.',
+    'shuffle_npc_souls': 'NPCs only appear once you have found their NPC Soul. One soul per region, Key NPCs, '
+                         'or All NPCs (named NPCs plus townsfolk). A new game is required.',
+    'shuffle_languages': 'NPCs speak gibberish until you find their tribe\'s Language item (Hylian, Gerudo, '
+                         'Zora, Goron, and optionally Kokiri). A new game is required.',
     'ganon_trials': 'Skip: every trial starts completed, the tower barrier is gone and you can climb to Ganon\'s '
                     'Boss Key chest at once. Set number: choose how many trials to complete below (6 is the '
                     'vanilla game); which ones is drawn at random. Random number: the generator draws how many '
@@ -284,6 +290,11 @@ OPTION_TIPS = {
                         'are shuffled elsewhere. The child castle grounds become optional: their shuffled checks hold '
                         'green rupees, except the Great Fairy. Later events keep their conditions (Kokiri '
                         'Forest exit after the Deku Tree...). New save required. To be confirmed in game.',
+    'gossip_stall_hints': 'When enabled, talking to any Gossip Stone after going without progression for the stall timer '
+                          'guides you toward the next reachable story trigger or key item (1, 2, or 3 escalating stages).',
+    'gossip_stall_minutes': 'Minutes of active unpaused gameplay without progression before a Gossip Stone unlocks the next hint (20 to 60).',
+    'gossip_stall_followup': 'How long you wait on the same stuck step to escalate from Stage 1 to Stage 2 or Stage 3 (half or full stall timer).',
+    'gossip_stall_mask': 'Choose whether Gossip Stones speak directly to Child and Adult Link without a mask, or require wearing the Mask of Truth.',
 }
 # Settings page layout: (card title, card note, [option names]). "game:" names are the
 # general settings of the application (Settings fields), the others complete-mode options.
@@ -307,17 +318,19 @@ SETTING_GROUPS = (
      ['shuffle_chests', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'chest_matching', 'tokensanity', 'shuffle_freestanding_items', 'shuffle_npc_gifts',
       'shuffle_child_trade', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
       'shuffle_quest_rewards', 'shuffle_boss_rewards', 'shuffle_great_fairies', 'shuffle_song_items',
-      'shopsanity', 'shuffle_scrubs']),
+      'shopsanity', 'shuffle_scrubs', 'shuffle_cows']),
     ('Pots, crates and scenery', 'The first item of each source is shuffled, then the vanilla loot.',
      ['shuffle_pots', 'shuffle_crates', 'shuffle_beehives', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
       'keep_minor_when_full']),
     ('Dungeon contents', '',
      ['shuffle_mapcompass', 'shuffle_smallkeys', 'key_rings', 'key_rings_list', 'shuffle_bosskeys']),
-    ('Enemy souls', '', ['shuffle_enemy_spawns']),
+    ('Souls & languages', '', ['shuffle_enemy_spawns', 'shuffle_npc_souls', 'shuffle_languages']),
     ('Minigames', '', ['big_poe_first_count', 'big_poe_count', 'chicken_count']),
+    ('Gossip Stone hints', 'Dynamic progression hints when your run stalls.',
+     ['gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask']),
 )
 # Kept in settings files (older seeds, AP YAML), but never shown.
-HIDDEN_OPTIONS = ('progressive_order', 'progressive_strict', 'fast_chests')
+HIDDEN_OPTIONS = ('progressive_order', 'progressive_strict', 'fast_chests', 'auto_skip_cutscenes')
 GAME_OPTION_COPY = {'open_forest': 'Open the way from Kokiri Forest to Hyrule Field',
                     'economy': 'Economy replacement preset',
                     'economy_preset': 'Economy replacement preset',
@@ -442,6 +455,7 @@ class Application(PartiesPage):
         self.options = {name: tk.BooleanVar(value=True) for name, _ in OPTIONS}
         self.options['randomize_chests'].set(False)
         self.options['skulltulas_always_present'].set(False)
+        self.options['auto_skip_cutscenes'].set(False)
         self.pool = {name: tk.BooleanVar(value=name.startswith('TBox_Rupee_')) for name in POOL}
         self.categories = {name: tk.BooleanVar(value=False) for name in CATEGORIES}
         self.excluded = {check['id']: tk.BooleanVar(value=False) for check in CHECKS}
@@ -1544,7 +1558,7 @@ class Application(PartiesPage):
         base = rando_options.validate(rando_options.preset(self.base_preset))
         counts = {}
         for name, record in self.setting_rows.items():
-            if name not in base or name == 'fast_chests':
+            if name not in base or name in ('fast_chests', 'auto_skip_cutscenes'):
                 continue
             try:
                 changed = self.full_value(rando_options.BY_NAME[name]) != base[name]
@@ -1578,7 +1592,8 @@ class Application(PartiesPage):
             return
         current = next((key for key in self.preset_cards
                         if dict(rando_options.validate(rando_options.preset(key)),
-                                fast_chests=values['fast_chests']) == values), None)
+                                fast_chests=values['fast_chests'],
+                                auto_skip_cutscenes=values['auto_skip_cutscenes']) == values), None)
         self.current_preset = current
         if current:
             self.base_preset = current
@@ -2518,6 +2533,8 @@ class Application(PartiesPage):
                   if option.name in self.full_vars}
         if 'fast_chests' in values:
             values['fast_chests'] = self.options['skip_chest_cutscenes'].get()
+        if 'auto_skip_cutscenes' in values and 'auto_skip_cutscenes' in self.options:
+            values['auto_skip_cutscenes'] = self.options['auto_skip_cutscenes'].get()
         return values
 
     def apply_full(self, values, enable=None):
@@ -2552,6 +2569,8 @@ class Application(PartiesPage):
                 supported = {k: (v if rando_options.BY_NAME[k].supported(v) else rando_options.BY_NAME[k].default)
                              for k, v in values.items()}
                 self.options['skip_chest_cutscenes'].set(supported['fast_chests'])
+                if 'auto_skip_cutscenes' in supported:
+                    self.options['auto_skip_cutscenes'].set(supported['auto_skip_cutscenes'])
                 self.apply_full(supported, enable=True)
                 if ignored:
                     self.show_notice('info', 'YAML imported. Some values were ignored or replaced by the supported value',
@@ -2674,6 +2693,8 @@ class Application(PartiesPage):
         # The old complete-mode alias and the general setting share one control.
         self.options['skip_chest_cutscenes'].set(
             settings.skip_chest_cutscenes or bool((settings.full or {}).get('fast_chests')))
+        self.options['auto_skip_cutscenes'].set(
+            settings.auto_skip_cutscenes or bool((settings.full or {}).get('auto_skip_cutscenes')))
         for name, variable in self.pool.items():
             variable.set(name in settings.pool and name.startswith('TBox_Rupee_'))
         for name, variable in self.excluded.items():
@@ -2930,7 +2951,7 @@ class Application(PartiesPage):
     # ------------------------------------------------------------ spoiler
     MINOR_ITEMS = ('Green Rupee', 'Blue Rupee', 'Red Rupee', 'Purple Rupee', 'Gold Rupee', 'Recovery Heart',
                    'Gold Skulltula Token', 'Bombs (', 'Bombchus (', 'Arrows (', 'Deku Nuts', 'Deku Seeds',
-                   'Business Scrub Seed', 'Magic Jar')
+                   'Business Scrub Seed', 'Magic Jar', 'Large Magic Jar', 'Small Magic Jar', 'Nothing')
 
     def spoiler_roots(self):
         return [seeds_dir(), ARCHIVE]
