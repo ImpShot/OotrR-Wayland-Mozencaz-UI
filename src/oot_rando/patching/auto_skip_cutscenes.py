@@ -191,6 +191,27 @@ COSMETIC_FAST_ACTIONS = frozenset((
     'EventSetAdvancedDoFForFlowchart',
 ))
 
+# One-time map-triggered scenes whose trigger never arms when these saved flags are already set at
+# the start of a new game (written by the opening, like the area presentation pre-marks):
+#
+# * Child Master Sword discovery (``DoorOfTime/DoorOfTime_DiscoverySword``, map logic
+#   ``Logic/Market_Child_Prefab_0fe5``): its sensor area exists only while
+#   ``Market_Child_FoundMasterSword`` is false and the request only while ``Dm_TimeTemple_0020``
+#   is unplayed. A child back from the pedestal (adult start, or any return trip before the first
+#   child visit) was stopped mid-walk, faded out and warped back in front of the pedestal (09/12).
+#   The scene's own writes are kept: the first-time light shaft flag. Nothing else in the game
+#   reads the three flags (scan of 1.1.1, 09/12).
+START_VALUES = {
+    'HavePlayedEvent.Dm_TimeTemple_0020': True,
+    'Market_Child_FoundMasterSword': True,
+    'Market_Child_TimeTemple_DeleteLightShaft_FirstTime_00': True,
+}
+
+
+def start_values():
+    """GameData values the new-game opening writes when auto-skip is on (full mode)."""
+    return dict(START_VALUES)
+
 
 def flow_path(name: str) -> str:
     return FLOW_PREFIX + name + FLOW_SUFFIX

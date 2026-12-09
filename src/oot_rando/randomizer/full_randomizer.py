@@ -1987,6 +1987,8 @@ SOURCE_LABELS = {'chest': 'chest', 'skulltula': 'skulltula', 'shop': 'shop', 'fr
 
 def _patches(entry):
     """Write targets of an entry: BYML map paths or event parameters."""
+    if entry.get('source') == 'cow':
+        return []
     result = []
     for variant in entry['variants']:
         if 'event' in variant:

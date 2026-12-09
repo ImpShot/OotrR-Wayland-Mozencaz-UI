@@ -768,8 +768,13 @@ def verify(nup_path, seed_dir):
                              if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')}
                     window_context[:] = skip_window_context(lambda p: decompress(nup.read(members[p]), d), names)
                 name = path[len('Event/EventFlow/'):-len('.bfevfl.zs')]
-                original, windows = add_skip_windows_with_replay(original, window_context[0],
-                                                                 window_context[1].get(name, ()))
+                base_win_name = name[:-4] if name.endswith('.110') else name
+                original, windows = add_skip_windows_with_replay(
+                    original,
+                    window_context[0],
+                    window_context[1].get(base_win_name, ()),
+                    allow_dialogue=base_win_name.startswith('Dm_'),
+                )
                 if windows != skips['cutscene_windows'][name]:
                     raise ValueError('Different skip windows: ' + path)
                 report['comfort_flows'] = report.get('comfort_flows', 0) + 1
@@ -1032,10 +1037,16 @@ def verify(nup_path, seed_dir):
                     values = dict(values, **story_start_values())
                 presentation_flags = manifest.get('skips', {}).get('presentation_flags') or {}
                 if presentation_flags:
-                    from oot_rando.patching.area_presentations import start_values as presentation_start_values
-                    if presentation_flags != presentation_start_values():
+                    from oot_rando.patching.area_presentations import accepted_start_values
+                    if presentation_flags not in accepted_start_values(auto_skip_enabled):
                         raise ValueError('Area presentation flags differ from the spoiler.')
                     values = dict(values, **presentation_flags)
+                auto_skip_start = (skips.get('story_fixes') or {}).get('auto_skip_start')
+                if auto_skip_start:   # (auto-skip seeds from 09/12 on)
+                    from oot_rando.patching.auto_skip_cutscenes import start_values as auto_skip_start_values
+                    if not auto_skip_enabled or auto_skip_start != sorted(auto_skip_start_values()):
+                        raise ValueError('Auto-skip start flags differ from the settings.')
+                    values = dict(values, **auto_skip_start_values())
                 values = dict(values, **ganon_trials.start_values(required_trials))
                 from oot_rando.patching import adult_start, child_castle_skip
                 if adult_start.enabled((manifest.get('settings') or {}).get('full')):

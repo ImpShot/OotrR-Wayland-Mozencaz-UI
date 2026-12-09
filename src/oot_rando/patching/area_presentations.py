@@ -32,6 +32,11 @@ Always on. Two mechanisms, chosen per presentation from what its first visit doe
     Temple inside, Gerudo Valley, Temple of Time x2, Water Temple) or inside a quest
     flow (Jabu-Jabu, Hyrule Field, Ganon's tower collapse): no flag gates them.
 
+With **Auto-skip all cutscenes**, five of those ``EventRequestActor`` presentations are
+pre-marked too (:data:`AUTO_SKIP_PREMARKED`): their map logic only arms the trigger while
+``HavePlayedEvent.<name>`` is false (:data:`LOGIC_GATED`), the flag drives nothing else, and
+the scene itself is only camera, Navi, music and the name frame.
+
 Not validated in game.
 """
 from oot_rando.patching.qol_patches import AREA_PRESENTATIONS, SKIP_FADE_OUT_ACTIONS, add_skip_window, flow_path, skip_action_class
@@ -51,6 +56,25 @@ PREMARKED = {
     # (the entrance's flag keeps the game's own spelling)
     'Goto_SpiritTemple': ('HavePlayedEvent.Goto_SpritTemple', 'IsVisitLocation.SpiritTemple'),
     'Goto_ZoraRiver': ('HavePlayedEvent.Goto_ZoraRiver', 'IsVisitLocation.ZoraRiver'),
+}
+# Pre-marked only when **Auto-skip all cutscenes** is on (else auto-skipped as before): their
+# ``EventRequestActor`` is armed by a map logic module only while the flag is false, and the flag
+# drives nothing else in the world (scan of 1.1.1, 09/12). A child back from the pedestal no longer
+# walks into a black screen and a name card at the Temple of Time door.
+AUTO_SKIP_PREMARKED = {
+    'Dm_TimeTemple_0000': ('HavePlayedEvent.Dm_TimeTemple_0000', 'IsVisitLocation.TimeTemple'),
+    'Dm_TimeTemple_0065': ('HavePlayedEvent.Dm_TimeTemple_0065', 'IsVisitLocation.Market'),
+    'Dm_DodongoCave_0000': ('HavePlayedEvent.Dm_DodongoCave_0000', 'IsVisitLocation.DodongoCavern'),
+    'Dm_GerudoValley_0000': ('HavePlayedEvent.Dm_GerudoValley_0000', 'IsVisitLocation.GerudoValley'),
+    'Goto_WaterTemple': ('HavePlayedEvent.Goto_WaterTemple', 'IsVisitLocation.WaterTemple'),
+}
+# The logic module gating each one (``HoldGameDataHavePlayedEvent`` / ``HoldGameDataGetBoolSimple``).
+LOGIC_GATED = {
+    'Dm_TimeTemple_0000': 'Logic/Market_Child_Prefab_ea67.logic.module.ainb',
+    'Dm_TimeTemple_0065': 'Logic/Market_Adult_Prefab_50e3.logic.module.ainb',
+    'Dm_DodongoCave_0000': 'Logic/Gimmick_DodongoCavern_FirstDemo_5e49.logic.module.ainb',
+    'Dm_GerudoValley_0000': 'Logic/GerudoValley_Common_c3b5.logic.module.ainb',
+    'Goto_WaterTemple': 'Logic/WaterTemple_Level_Room_00_Prefab_907f.logic.module.ainb',
 }
 AUTO_SKIPPED = tuple(name for name in AREA_PRESENTATIONS if name not in PREMARKED)
 # Inside a window, these still run when it is left at once (in the window's order).
@@ -87,13 +111,26 @@ LOCATION_FRAMES = {
 }
 
 
-def start_values():
+def premarked_names(auto_skip=False):
+    """Presentations pre-marked at the start: always :data:`PREMARKED`, plus
+    :data:`AUTO_SKIP_PREMARKED` with **Auto-skip all cutscenes**."""
+    return dict(PREMARKED, **AUTO_SKIP_PREMARKED) if auto_skip else dict(PREMARKED)
+
+
+def start_values(auto_skip=False):
     """GameData values written at the end of the new-game opening (full mode)."""
     values = {}
-    for played, visit in PREMARKED.values():
+    for played, visit in premarked_names(auto_skip).values():
         values[played] = True
         values[visit] = True
     return values
+
+
+def accepted_start_values(auto_skip=False):
+    """Presentation flag sets a seed's spoiler may record for these settings, current first.
+
+    Auto-skip seeds made before :data:`AUTO_SKIP_PREMARKED` (09/12) recorded only :data:`PREMARKED`."""
+    return [start_values(True), start_values(False)] if auto_skip else [start_values(False)]
 
 
 def with_area_visits(values):
@@ -277,15 +314,16 @@ def add_loading_wait(raw, records):
     return result, records
 
 
-def presentation_files(read_flow, premarked=True):
+def presentation_files(read_flow, premarked=True, auto_skip=False):
     """``read_flow(path)`` returns a decompressed flow. Returns ({path: bytes}, report).
 
-    ``premarked``: the :data:`PREMARKED` flags are written at the start (full mode);
+    ``premarked``: the :func:`premarked_names` flags are written at the start (full mode);
     those presentations keep a plain **+** window. Otherwise every one is auto-skipped."""
+    marked = premarked_names(auto_skip) if premarked else ()
     files, report = {}, {}
     for name in AREA_PRESENTATIONS:
         raw = read_flow(flow_path(name))
-        if premarked and name in PREMARKED:
+        if name in marked:
             patched, records = add_skip_window(raw)
         else:
             patched, records = auto_skip_presentation(raw)
