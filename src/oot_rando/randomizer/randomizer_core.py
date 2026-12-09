@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.38'  # Preserve the opening door and gate NPC proximity rewards.
+GENERATOR_VERSION = '0.12.39'  # Native NPC language gates and soul get-demo framing.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -683,18 +683,6 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                         current, event_name, actor)
             if ocarina_guards:
                 story['ocarina_guards'] = ocarina_guards
-            if full.get('souls', {}).get('languages'):
-                from oot_rando.patching.npc_soul_adapter import flow_tribe_of, patch_npc_talk_flow
-                active_lang_set = set(full['souls']['languages'])
-                report(f"Patching NPC talk flows for {len(active_lang_set)} languages…")
-                for m_path in sorted(members):
-                    tribe = flow_tribe_of(m_path)
-                    if tribe not in active_lang_set:
-                        continue
-                    raw_flow = extra_raw.get(m_path) or decompress(read(m_path), d)
-                    patched_flow, wrapped_count = patch_npc_talk_flow(raw_flow, tribe)
-                    if wrapped_count > 0:
-                        extra_raw[m_path] = patched_flow
             # Kaepora's first field arrival never plays (its effects are set at the start):
             # its quest step follows the Deku Tree escape instead (patching/owl_advice.py).
             from oot_rando.patching import owl_advice
@@ -1011,6 +999,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     candidates.append(n + '.110')
             flows, skips['cutscene_windows'] = cutscene_window_files(original_flow, flow_names, candidates)
             extra_raw.update(flows)
+        if full is not None and full['souls'].get('languages'):
+            from oot_rando.patching.npc_soul_adapter import language_flow_files
+            tribes = set(full['souls']['languages'])
+            report(f'Patching NPC talk flows for {len(tribes)} languages.')
+            extra_raw.update(language_flow_files(
+                current_flow, members, Byml(current_flow(EVENT_SETTINGS)).root, tribes))
         report('Analyzing event flow dependencies…')
         skips.update(complete_event_info(extra_raw, nup, members, d, read))
         # In place on the vanilla table (same size); chest rows are added after. The

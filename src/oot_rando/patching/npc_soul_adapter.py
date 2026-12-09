@@ -7,12 +7,12 @@ and ``IsGet.*`` flag pipeline:
   when an NPC already has a vanilla ``Presence``), exactly like Enemy Souls.
   Modes: ``off``, ``regional``, ``named``, ``all``.
 * **Languages** add progression items (``Hylian``, ``Gerudo``, ``Zora``, ``Goron``,
-  and optionally ``Kokiri``) and prepend an ``EventQueryIsGameDataBool`` check
-  onto ``Talk*`` entry points in ``Event/EventFlow/Npc_<Tribe>_*.bfevfl.zs`` so
+  and optionally ``Kokiri``) and check them at the native NPC talk entry points so
   NPCs still appear in the world but speak gibberish from
   ``EventFlowMsg/Npc_Common_Msg.msbt`` until you learn their language.
 """
 import copy
+from collections import defaultdict
 
 from oot_rando.catalog.souls import (
     FLAG_PREFIX,
@@ -97,6 +97,14 @@ TRIBE_FLOW_PREFIX = {
     'Goron': 'Npc_Goron_',
     'Kokiri': 'Npc_Kokiri_',
 }
+
+# Only ordinary player-initiated conversations. Forced interruptions, proximity
+# balloons, doors and story scenes have their own EventSetting rows and must not
+# lose their movement, flag writes or camera cleanup when a language is missing.
+TALK_COMPONENTS = frozenset((
+    'NPCTalk', 'NPCTalkNoPause', 'NPCGatherTalkNoPause', 'NPCChaseTalkNoPause',
+    'NPCTalkForDiggingHoleTour', 'ObstacleHideEvent',
+))
 
 # AP location -> (npc_family_id, language_tribe_or_None, map_folder)
 NPC_LOCATION_GATES = {
@@ -339,38 +347,68 @@ def flow_tribe_of(member_path):
     return None
 
 
-def _is_talk_entry(name):
-    return (name == 'Talk' or name.startswith('Talk_')
-            or name in ('FirstTalk', 'FIrstTalk', 'FirstTalkCleared', 'FIrstTalkCleard'))
+def language_talk_entries(event_settings):
+    """Native talk flow -> entry names, including quest-dependent and group talks."""
+    entries = defaultdict(set)
+    for row in event_settings:
+        flow = (row.get('FlowchartFileName') or '').rsplit('/', 1)[-1]
+        if not flow.endswith('.evfc'):
+            continue
+        path = 'Event/EventFlow/' + flow.removesuffix('.evfc') + '.bfevfl.zs'
+        tribe = flow_tribe_of(path)
+        if not tribe or not row.get('__RowId', '').startswith(TRIBE_FLOW_PREFIX[tribe]):
+            continue
+        component = (row.get('EventSettingComponentList') or '').rsplit('/', 1)[-1].split('.', 1)[0]
+        entry = row.get('EntryPointName')
+        if component in TALK_COMPONENTS and entry and not entry.startswith('CheckRestrictedDoor'):
+            entries[path].add(entry)
+    return entries
 
 
-def patch_npc_talk_flow(raw, tribe):
-    """Wrap Talk entry points in an NPC EventFlow with a Language ``IsGet`` check.
-
-    Returns ``(patched_bytes, count_wrapped)``; if the flow has no Talk entry
-    points or no ``EventTalk`` speaker actor, returns ``(raw, 0)``.
-    """
-    from evfl.event import ActionEvent
-    from evfl.util import make_index
+def language_flow_files(read_raw, members, event_settings, tribes):
+    """Patch the vanilla registered conversations, including any updated flow variants."""
     from oot_rando.formats.evfl_tools import parse_flow
+
+    entries = language_talk_entries(event_settings)
+    init = parse_flow(read_raw('Event/EventFlow/InitTalk.bfevfl.zs')).flowchart
+    starter = next(a for a in init.actors if str(a.identifier) == 'Npc_EventStarter')
+    files = {}
+    for path in sorted(members):
+        tribe = flow_tribe_of(path)
+        if tribe not in tribes:
+            continue
+        base = path.replace('.110.bfevfl.zs', '.bfevfl.zs')
+        if base in entries:
+            files[path] = patch_npc_talk_flow(read_raw(path), tribe, entries[base], starter.params.data)
+    return files
+
+
+def patch_npc_talk_flow(raw, tribe, entries, starter_params):
+    """A locked talk shows only gibberish; learning the language restores the native flow."""
+    from evfl.actor import Actor
+    from evfl.common import ActorIdentifier
+    from evfl.container import Container
+    from evfl.util import make_index
     from oot_rando.patching.progressive import FlowEditor
 
-    flow = parse_flow(raw)
-    talk_eps = [ep for ep in flow.flowchart.entry_points if _is_talk_entry(ep.name) and ep.main_event and ep.main_event.v]
-    if not talk_eps:
-        return raw, 0
+    editor = FlowEditor(raw, 'NPC talk')
+    talk_eps = [ep for ep in editor.chart.entry_points if ep.name in entries and ep.main_event.v is not None]
+    if {ep.name for ep in talk_eps} != set(entries):
+        raise ValueError(f'Native talk entries missing from {editor.chart.name}: '
+                         f'{sorted(set(entries) - {ep.name for ep in talk_eps})}')
 
-    # Find an existing EventTalk action in this flowchart to reuse its speaker actor.
-    speaker_name = None
-    for ev in flow.flowchart.events:
-        if isinstance(ev.data, ActionEvent) and ev.data.actor and ev.data.actor.v and ev.data.actor_action and ev.data.actor_action.v:
-            if ev.data.actor_action.v.v == 'EventTalk' and ev.data.actor.v.identifier.name.startswith('Npc_'):
-                speaker_name = str(ev.data.actor.v.identifier)
-                break
-    if speaker_name is None:
-        return raw, 0
-
-    editor = FlowEditor(raw, flow.flowchart.name)
+    # Npc_EventStarter is bound to the actual NPC that initiated this event.
+    # Some conversations only invoke subflows and never declare a local speaker.
+    speaker_name = 'Npc_EventStarter'
+    speaker = next((a for a in editor.chart.actors if str(a.identifier) == speaker_name), None)
+    if speaker is None:
+        speaker = Actor()
+        speaker.identifier = ActorIdentifier(speaker_name)
+        speaker.concurrent_clips = 1
+        editor.chart.actors.append(speaker)
+    if speaker.params is None:
+        speaker.params = Container()
+        speaker.params.data = dict(starter_params)
     flag_name = FLAG_PREFIX + soul_actor(soul_item('Lang:' + tribe))
     msg_id = 'EventFlowMsg/Npc_Common_Msg:' + language_message_label(tribe)
 
@@ -413,21 +451,17 @@ def patch_npc_talk_flow(raw, tribe):
     gib_ev = editor.action(fresh('RandoLangGibberish'), speaker_name, 'EventTalk', gibberish_params)
     gib_ev.data.nxt = make_index(None)
 
-    wrapped = 0
-    for ep in editor.chart.entry_points:
-        if not _is_talk_entry(ep.name) or not ep.main_event or not ep.main_event.v:
-            continue
+    for ep in talk_eps:
         orig = ep.main_event.v
         sw_ev = editor.switch(
             fresh('RandoLangCheck'),
             'GameDataActor',
             'EventQueryIsGameDataBool',
-            {'GameDataName': flag_name},
+            {'GameDataName': flag_name, 'Index': -1},
             true=orig,
             false=gib_ev,
         )
         ep.main_event = make_index(sw_ev)
-        wrapped += 1
 
     out, _ = editor.write('language talk gate')
-    return out, wrapped
+    return out

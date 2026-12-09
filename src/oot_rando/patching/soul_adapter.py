@@ -310,12 +310,29 @@ def build_soul_files(read_raw, soul_items, message_archives=()):
     ``modified`` replaces existing resources; ``new`` maps a new resource path to
     ``(raw, template_path)`` where the template gives the compression dictionary.
     """
+    from oot_rando.formats import byml_codec
+    from oot_rando.formats.inspect_resources import sarc
+
     specs = []
+    pose_pouch = None
     for item in soul_items:
         actor = soul_actor(item)
-        specs.append({'actor': actor, 'model': MODEL, 'event_name': soul_event_name(actor),
-                      'event_member': soul_event_member(actor), 'event_ain': soul_event_ain(actor),
-                      'texts': (lambda lang, item=item: soul_messages(item, lang))})
+        spec = {'actor': actor, 'model': MODEL, 'event_name': soul_event_name(actor),
+                'event_member': soul_event_member(actor), 'event_ain': soul_event_ain(actor),
+                'texts': (lambda lang, item=item: soul_messages(item, lang))}
+        if not item.startswith('Soul (Lang:'):
+            if pose_pouch is None:
+                template = sarc(read_raw(f'Pack/Actor/{TEMPLATE}.pack.zs'))
+                actor_param = f'Actor/{TEMPLATE}.engine__actor__ActorParam.bgyml'
+                pouch_ref = byml_codec.load(template[actor_param])['root']['Components']['PouchContentRef']
+                pouch = byml_codec.load(template[pouch_ref[1:]])
+                # Reduce the medallion's native 0.20 m lift by 0.10 m only
+                # during Link's get-item demo; don't move the ground model.
+                pouch['root']['GetDemoOffsetPos']['Y'] -= 0.10
+                pose_pouch = byml_codec.dump(pouch)
+            path = f'Component/PouchContentParam/{actor}.game__component__PouchContentParam.bgyml'
+            spec.update(files={path: pose_pouch}, components={'PouchContentRef': '?' + path})
+        specs.append(spec)
     return build_item_files(read_raw, specs, message_archives)
 
 
