@@ -33,7 +33,10 @@ oot_rando = ["logic/world/*.json", "logic/world/*.txt", "logic/world/regions/*.j
              "patching/song_textures/*.zstd", "patching/key_assets/*.zstd",
              "patching/soul_assets/*.zstd",
              "tracker/map_pins.json", "tracker/check_twins.json",
-             "tracker/placeholder_maps.json"]
+             "tracker/placeholder_maps.json",
+             "companion_mod/mod.toml", "companion_mod/tsconfig.json", "companion_mod/README.md",
+             "companion_mod/app/*.ts", "companion_mod/app/*.tsx",
+             "companion_mod/images/*.png", "companion_mod/src/*.json"]
 
 [tool.ruff]
 line-length = 120

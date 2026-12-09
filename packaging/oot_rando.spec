@@ -24,6 +24,7 @@ datas = [
     (str(PKG / 'patching' / 'song_textures'), 'oot_rando/patching/song_textures'),
     (str(PKG / 'patching' / 'key_assets'), 'oot_rando/patching/key_assets'),
     (str(PKG / 'patching' / 'soul_assets'), 'oot_rando/patching/soul_assets'),
+    (str(PKG / 'companion_mod'), 'oot_rando/companion_mod'),
     # Icon extraction: in process (Pillow and texture2ddecoder are bundled), or by path with
     # HookshotBuilder's Python.
     (str(PKG / 'tracker' / 'icon_extract.py'), 'oot_rando/tracker'),

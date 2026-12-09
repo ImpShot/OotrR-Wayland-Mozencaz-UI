@@ -391,16 +391,22 @@ class ArchiveHandle:
         for tool_name, cmd in candidates:
             for entry in os.listdir(dst_dir):
                 _remove_path(os.path.join(dst_dir, entry))
-            proc = subprocess.run(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                env=clean_env,
-            )
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    env=clean_env,
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired:
+                errors.append(f"{tool_name}: timed out after 120s")
+                continue
             if proc.returncode == 0:
                 return
             err_msg = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
@@ -1262,6 +1268,7 @@ def install_archive_to_dir(
 
     os.makedirs(fs_path(parent_dir), exist_ok=True)
     stage_root = tempfile.mkdtemp(prefix=f".{safe_name}.stage-", dir=fs_path(parent_dir))
+    backup_root: Optional[str] = None
     try:
         os.makedirs(fs_path(os.path.join(stage_root, "romfs")), exist_ok=True)
         for norm, target in planned_writes:
@@ -1270,9 +1277,19 @@ def install_archive_to_dir(
             os.makedirs(fs_path(os.path.dirname(staged_target)), exist_ok=True)
             with open(fs_path(staged_target), "wb") as f_out:
                 f_out.write(archive.read_bytes(norm))
-        _rmtree_safe(dst_root)
+        if os.path.exists(fs_path(dst_root)):
+            backup_root = os.path.join(parent_dir, f".{safe_name}.bak-{os.getpid()}-{id(stage_root)}")
+            _rmtree_safe(backup_root, ignore_errors=True)
+            _atomic_replace(dst_root, backup_root)
         _atomic_replace(stage_root, dst_root)
+        if backup_root is not None:
+            _rmtree_safe(backup_root, ignore_errors=True)
     except Exception:
+        if backup_root is not None and os.path.exists(fs_path(backup_root)) and not os.path.exists(fs_path(dst_root)):
+            try:
+                _atomic_replace(backup_root, dst_root)
+            except OSError:
+                pass
         _rmtree_safe(stage_root, ignore_errors=True)
         raise
     return dst_root

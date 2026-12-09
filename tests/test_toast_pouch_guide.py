@@ -85,17 +85,9 @@ class TestToastPouchGuide(unittest.TestCase):
         entries = {e.name: e for e in chart.entry_points}
         events = {e.name: e for e in chart.events}
 
-        # GetPouchContent: Event11 -> Toast -> Banner -> SetHavePlayedGetEvent -> Event82 -> Event0 -> Event83 -> Event67 -> Event68
-        toast_get = events['Event11'].data.nxt.v
-        banner_get = toast_get.data.nxt.v
-        played_get = banner_get.data.nxt.v
-        self.assertEqual(toast_get.name, 'RandoToast_GetPouchContent')
-        self.assertEqual(toast_get.data.actor.v.identifier.name, 'UISystemActor')
-        self.assertEqual(toast_get.data.actor_action.v.v, 'EventTriggerRequestOpenPickUpWindow')
-        self.assertEqual(event_params_of(toast_get), {'ActorName': Argument('ActorName')})
-        self.assertEqual(banner_get.name, 'RandoBanner_GetPouchContent')
-        self.assertEqual(banner_get.data.actor_action.v.v, 'EventTriggerRequestOpenSimpleInfo')
-        self.assertEqual(event_params_of(banner_get), {'Type': 27})
+        # GetPouchContent: Event11 -> SetHavePlayedGetEvent -> Event82 -> Event0 -> Event83 -> Event67 -> Event68
+        # (Zero native PickUpWindow or SimpleInfo banners; companion mod renders custom HUD toasts.)
+        played_get = events['Event11'].data.nxt.v
         self.assertEqual(played_get.name, 'RandoPlayed_GetPouchContent')
         self.assertEqual(played_get.data.actor_action.v.v, 'EventTriggerSetHavePlayedGetEvent')
         self.assertIsNone(played_get.data.params)
@@ -107,39 +99,25 @@ class TestToastPouchGuide(unittest.TestCase):
         self.assertIs(case_target(events['Event67'], 0), events['Event68'])
         self.assertEqual(events['Event68'].data.actor_action.v.v, 'EventTriggerRequestAutoSave')
 
-        # DisplayGetByActorName & DisplayRutoGetByActorName: toast + banner + played -> None
-        for ep_name, head_name, toast_name, banner_name, played_name in (
-            ('DisplayGetByActorName', 'Event15', 'RandoToast_DisplayGet', 'RandoBanner_DisplayGet', 'RandoPlayed_DisplayGet'),
-            ('DisplayRutoGetByActorName', 'Event31', 'RandoToast_DisplayRuto', 'RandoBanner_DisplayRuto', 'RandoPlayed_DisplayRuto'),
+        # DisplayGetByActorName & DisplayRutoGetByActorName: played only -> None
+        for ep_name, head_name, played_name in (
+            ('DisplayGetByActorName', 'Event15', 'RandoPlayed_DisplayGet'),
+            ('DisplayRutoGetByActorName', 'Event31', 'RandoPlayed_DisplayRuto'),
         ):
             self.assertIs(entries[ep_name].main_event.v, events[head_name])
-            toast_ev = events[head_name].data.nxt.v
-            banner_ev = toast_ev.data.nxt.v
-            played_ev = banner_ev.data.nxt.v
-            self.assertEqual((toast_ev.name, banner_ev.name, played_ev.name), (toast_name, banner_name, played_name))
-            self.assertEqual(toast_ev.data.actor_action.v.v, 'EventTriggerRequestOpenPickUpWindow')
-            self.assertEqual(event_params_of(toast_ev), {'ActorName': Argument('ActorName')})
-            self.assertEqual(banner_ev.data.actor_action.v.v, 'EventTriggerRequestOpenSimpleInfo')
-            self.assertEqual(event_params_of(banner_ev), {'Type': 27})
+            played_ev = events[head_name].data.nxt.v
+            self.assertEqual(played_ev.name, played_name)
             self.assertEqual(played_ev.data.actor_action.v.v, 'EventTriggerSetHavePlayedGetEvent')
             self.assertIsNone(played_ev.data.nxt.v)
 
-        # Bottle refills: Event12/20 set bottle target -> SimpleInfo(27) + Played -> Event3 / None!
-        banner_empty = events['Event12'].data.nxt.v
-        played_empty = banner_empty.data.nxt.v
-        self.assertEqual(banner_empty.name, 'RandoBanner_PushEmptyBottle')
-        self.assertEqual(banner_empty.data.actor_action.v.v, 'EventTriggerRequestOpenSimpleInfo')
-        self.assertEqual(event_params_of(banner_empty), {'Type': 27})
+        # Bottle refills: Event12/20 set bottle target -> Played -> Event3 / None (zero native banners)
+        played_empty = events['Event12'].data.nxt.v
         self.assertEqual(played_empty.name, 'RandoPlayed_PushEmptyBottle')
         self.assertEqual(played_empty.data.actor_action.v.v, 'EventTriggerSetHavePlayedGetEvent')
         self.assertIs(played_empty.data.nxt.v, events['Event3'])
         self.assertEqual(events['Event3'].data.actor_action.v.v, 'EventTriggerPushToEmptyBottle')
 
-        banner_sel = events['Event20'].data.nxt.v
-        played_sel = banner_sel.data.nxt.v
-        self.assertEqual(banner_sel.name, 'RandoBanner_PushSelectedBottle')
-        self.assertEqual(banner_sel.data.actor_action.v.v, 'EventTriggerRequestOpenSimpleInfo')
-        self.assertEqual(event_params_of(banner_sel), {'Type': 27})
+        played_sel = events['Event20'].data.nxt.v
         self.assertEqual(played_sel.name, 'RandoPlayed_PushSelectedBottle')
         self.assertEqual(played_sel.data.actor_action.v.v, 'EventTriggerSetHavePlayedGetEvent')
         self.assertIsNone(played_sel.data.nxt.v)

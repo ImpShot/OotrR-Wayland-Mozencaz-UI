@@ -80,6 +80,42 @@ def _norm_path_key(path: str) -> str:
     return os.path.normcase(os.path.abspath(os.path.expanduser(path)))
 
 
+_NUP_ROMFS_INDEX_CACHE: Dict[Tuple[str, int, int], frozenset] = {}
+
+
+def _get_nup_romfs_rels(nup_abs: str) -> Optional[frozenset]:
+    try:
+        st = os.stat(nup_abs)
+        sig = (nup_abs, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+    cached = _NUP_ROMFS_INDEX_CACHE.get(sig)
+    if cached is not None:
+        return cached
+    try:
+        from oot_rando.formats.inspect_nup import Nup
+
+        nup = Nup(nup_abs)
+        try:
+            rels = set()
+            for key in nup.entries.keys():
+                stripped = key.split("/", 1)[1] if "/" in key else key
+                if stripped.startswith("romfs/"):
+                    rels.add(stripped[len("romfs/") :])
+            frozen = frozenset(rels)
+            if len(_NUP_ROMFS_INDEX_CACHE) >= 8:
+                _NUP_ROMFS_INDEX_CACHE.clear()
+            _NUP_ROMFS_INDEX_CACHE[sig] = frozen
+            return frozen
+        finally:
+            try:
+                nup.stream.close()
+            except Exception:
+                pass
+    except Exception:
+        return None
+
+
 def _is_within_dir(parent_dir: str, child_path: str) -> bool:
     """Return True when ``child_path`` resides inside ``parent_dir`` (safe across Windows drive letters)."""
     parent_key = _norm_path_key(parent_dir)
@@ -694,31 +730,37 @@ class AppConfig:
         cache_dir = os.path.abspath(os.path.expanduser(self.base_romfs_cache_dir)) if self.workspace_dir else ""
 
         wanted: List[str] = ["Pack/ZsDic.pack.zs"]
+        wanted_set = {"Pack/ZsDic.pack.zs"}
         combined_rels = list(rel_paths) + list(extra_rel_paths)
         for rel in combined_rels:
             clean = str(rel or "").replace("\\", "/").lstrip("/")
             if clean.lower().startswith("romfs/"):
                 clean = clean[len("romfs/") :]
-            if clean and clean not in wanted:
+            if clean and clean not in wanted_set:
+                wanted_set.add(clean)
                 wanted.append(clean)
             if clean.startswith("Mals/") and ".Product.100" in clean:
                 alt_110 = clean.replace(".Product.100", ".Product.110", 1)
-                if alt_110 not in wanted:
+                if alt_110 not in wanted_set:
+                    wanted_set.add(alt_110)
                     wanted.append(alt_110)
 
-        def _dir_has_all_wanted(root_p: str) -> bool:
+        def _dir_has_base_core(root_p: str) -> bool:
             if not root_p or not os.path.isfile(os.path.join(root_p, "Pack", "ZsDic.pack.zs")):
                 return False
             r_dir = os.path.join(root_p, "System", "Resource")
-            has_rstb = os.path.isdir(r_dir) and any(
+            return os.path.isdir(r_dir) and any(
                 fn.startswith("ResourceSizeTable") and fn.endswith(".rsizetable.zs")
                 for fn in os.listdir(r_dir)
             )
-            if not has_rstb:
+
+        def _dir_has_all_wanted(root_p: str) -> bool:
+            if not _dir_has_base_core(root_p):
                 return False
             return all(os.path.isfile(os.path.join(root_p, *w.split("/"))) for w in wanted)
 
         ex_abs = os.path.abspath(os.path.expanduser(existing)) if existing else ""
+        ex_has_base = bool(ex_abs and _dir_has_base_core(ex_abs))
         if ex_abs and _dir_has_all_wanted(ex_abs):
             return existing
 
@@ -736,6 +778,17 @@ class AppConfig:
                     return cache_dir
             return existing
 
+        # If existing romfs already has ZsDic + RSTB and every missing path is mod-added (absent from NUP),
+        # keep existing romfs intact instead of clobbering self.romfs_dir with sparse cache_dir.
+        nup_rels = _get_nup_romfs_rels(nup_abs)
+        if ex_has_base and nup_rels is not None:
+            missing_from_ex_in_nup = [
+                rel for rel in wanted
+                if rel in nup_rels and not os.path.isfile(os.path.join(ex_abs, *rel.split("/")))
+            ]
+            if not missing_from_ex_in_nup:
+                return existing
+
         os.makedirs(cache_dir, exist_ok=True)
         # Seed ZsDic.pack.zs from existing sparse Longshot romfs/ if already present on disk
         cache_zsdic = os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")
@@ -747,7 +800,12 @@ class AppConfig:
             except OSError:
                 pass
 
-        missing = [rel for rel in wanted if not os.path.isfile(os.path.join(cache_dir, *rel.split("/")))]
+        missing = [
+            rel for rel in wanted
+            if (nup_rels is None or rel in nup_rels)
+            and not os.path.isfile(os.path.join(cache_dir, *rel.split("/")))
+        ]
+        missing_set = set(missing)
         rstb_dir = os.path.join(cache_dir, "System", "Resource")
         need_rstb = not (
             os.path.isdir(rstb_dir)
@@ -757,6 +815,7 @@ class AppConfig:
             )
         )
 
+        extracted_any = False
         if missing or need_rstb:
             try:
                 from oot_rando.formats.inspect_nup import Nup
@@ -771,7 +830,8 @@ class AppConfig:
                                 and stripped.endswith(".rsizetable.zs")
                             ):
                                 rel = stripped[len("romfs/") :]
-                                if rel not in missing:
+                                if rel not in missing_set:
+                                    missing_set.add(rel)
                                     missing.append(rel)
                     for rel in missing:
                         nup_key = f"romfs/{rel}"
@@ -787,6 +847,7 @@ class AppConfig:
                             with os.fdopen(fd, "wb") as fh:
                                 fh.write(data)
                             os.replace(tmp_p, dst)
+                            extracted_any = True
                         except Exception:
                             try:
                                 if os.path.exists(tmp_p):
@@ -802,7 +863,7 @@ class AppConfig:
             except Exception:
                 _LOG.debug("On-demand NUP romfs provisioning skipped/failed for %s", nup_abs, exc_info=True)
 
-        if os.path.isfile(os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")):
+        if os.path.isfile(os.path.join(cache_dir, "Pack", "ZsDic.pack.zs")) and (not ex_has_base or extracted_any):
             self.romfs_dir = cache_dir
             return cache_dir
         return existing
@@ -1025,7 +1086,7 @@ class AppConfig:
 
         # Update UserModLibrary when blank/missing OR when switching Longshot port versions.
         det_bkp = detected.get("backup_dir") or ""
-        bkp_in_prev_port = bool(prev_port and self.backup_dir and _is_within_dir(self.backup_dir, prev_port))
+        bkp_in_prev_port = bool(prev_port and self.backup_dir and _is_within_dir(prev_port, self.backup_dir))
         if not bkp_in_prev_port and self.backup_dir and new_port:
             try:
                 from oot_rando.pc_port import longshot_layout_root
@@ -1477,6 +1538,8 @@ class AppConfig:
                                 unpacked.append(mod_name)
                     except Exception:
                         _LOG.debug("Skipping auto-unpack for %s", full_p, exc_info=True)
+                        seen_sigs[norm_k] = sig
+                        dirty = True
                         continue
 
                     if kind == "live" and self.backup_dir:

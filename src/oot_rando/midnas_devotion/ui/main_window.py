@@ -3339,6 +3339,14 @@ class MainWindow(QMainWindow):
                 profile_dir=target_prof,
                 nup_path=self.cfg.nup_path or None,
             )
+            if plan.profile_dir:
+                try:
+                    from oot_rando.longshot_v4 import ensure_companion_mod_staged
+
+                    seed_cand = getattr(self.cfg, "selected_seed_path", "") or None
+                    ensure_companion_mod_staged(plan.profile_dir, seed_dir=seed_cand)
+                except Exception:
+                    pass
             subprocess.Popen(plan.argv, cwd=str(plan.cwd), env=clean_subprocess_env(), close_fds=True)
         except (OSError, FileNotFoundError) as exc:
             QMessageBox.critical(

@@ -802,12 +802,31 @@ class QtAppState(QObject):
         self.write_app_state(hud_show_smithing=val)
         self.hud_sections_changed.emit()
 
+    def _sync_companion_toasts(self) -> None:
+        try:
+            from oot_rando.longshot_v4 import ensure_companion_mod_staged, profile_dir_for_mods
+
+            pdir = profile_dir_for_mods(self.mods_dir)
+            if pdir is not None:
+                seed_dir = self.active_seed_dir() if hasattr(self, "active_seed_dir") else None
+                ensure_companion_mod_staged(
+                    pdir,
+                    seed_dir=seed_dir,
+                    toasts_enabled=self.in_game_toasts,
+                    toast_placement=self.toast_placement,
+                    toast_duration=self.toast_duration,
+                    notify_live=True,
+                )
+        except Exception:
+            pass
+
     def set_in_game_toasts(self, enabled: bool) -> None:
         val = bool(enabled)
         if val == self.in_game_toasts:
             return
         self.in_game_toasts = val
         self.write_app_state(in_game_toasts=val)
+        self._sync_companion_toasts()
         self.hud_sections_changed.emit()
         self.state_changed.emit()
 
@@ -817,6 +836,7 @@ class QtAppState(QObject):
             return
         self.toast_placement = val
         self.write_app_state(toast_placement=val)
+        self._sync_companion_toasts()
         self.hud_sections_changed.emit()
         self.state_changed.emit()
 
@@ -826,6 +846,7 @@ class QtAppState(QObject):
             return
         self.toast_duration = val
         self.write_app_state(toast_duration=val)
+        self._sync_companion_toasts()
         self.hud_sections_changed.emit()
         self.state_changed.emit()
 

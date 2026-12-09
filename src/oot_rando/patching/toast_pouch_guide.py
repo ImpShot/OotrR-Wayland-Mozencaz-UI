@@ -41,8 +41,7 @@ def _next_of(event):
 
 
 def patch_get_pouch_content(raw: bytes) -> tuple[bytes, dict]:
-    """Replace modal ``OpenGetWindow*`` dialogs in ``GetPouchContent`` with HUD toasts."""
-    from evfl.common import Argument
+    """Replace modal ``OpenGetWindow*`` dialogs in ``GetPouchContent`` with silent non-blocking hooks."""
     from evfl.util import make_index
 
     editor = FlowEditor(raw, 'GetPouchContent')
@@ -69,36 +68,25 @@ def patch_get_pouch_content(raw: bytes) -> tuple[bytes, dict]:
                 or _next_of(win) is not tail):
             raise ValueError(f'Unexpected GetPouchContent chain in {ep_name}.')
 
-    def add_toast_and_played(tag: str, after):
-        toast = editor.action(f'RandoToast_{tag}', 'UISystemActor', 'EventTriggerRequestOpenPickUpWindow',
-                              {'ActorName': Argument('ActorName')})
-        banner = editor.action(f'RandoBanner_{tag}', 'UISystemActor', 'EventTriggerRequestOpenSimpleInfo',
-                               {'Type': SIMPLE_INFO_TOAST_TYPE})
+    def add_played_only(tag: str, after):
         played = editor.action(f'RandoPlayed_{tag}', 'PouchSystemActor', 'EventTriggerSetHavePlayedGetEvent', None)
-        link(toast, banner)
-        link(banner, played)
         link(played, after)
-        return toast
+        return played
 
-    # Actor-named gets/displays: Event11/15/31 already set UI_MessageTargetActorName -> PickUpWindow + SimpleInfo + Played.
-    link(events['Event11'], add_toast_and_played('GetPouchContent', events['Event82']))
-    link(events['Event15'], add_toast_and_played('DisplayGet', None))
-    link(events['Event31'], add_toast_and_played('DisplayRuto', None))
+    # Actor-named gets/displays: Event11/15/31 already set UI_MessageTargetActorName -> Played only
+    # (no native PickUpWindow/SimpleInfo banner; custom HUD toasts are rendered by the companion mod).
+    link(events['Event11'], add_played_only('GetPouchContent', events['Event82']))
+    link(events['Event15'], add_played_only('DisplayGet', None))
+    link(events['Event31'], add_played_only('DisplayRuto', None))
 
-    # Bottle refills: Event12/20 already ran EventTriggerSetBottleForGetWindow -> SimpleInfo + Played -> Event3 / None.
-    banner_empty = editor.action('RandoBanner_PushEmptyBottle', 'UISystemActor',
-                                 'EventTriggerRequestOpenSimpleInfo', {'Type': SIMPLE_INFO_TOAST_TYPE})
+    # Bottle refills: Event12/20 already ran EventTriggerSetBottleForGetWindow -> Played -> Event3 / None.
     played_empty = editor.action('RandoPlayed_PushEmptyBottle', 'PouchSystemActor',
                                  'EventTriggerSetHavePlayedGetEvent', None)
-    link(events['Event12'], banner_empty)
-    link(banner_empty, played_empty)
+    link(events['Event12'], played_empty)
     link(played_empty, events['Event3'])
-    banner_sel = editor.action('RandoBanner_PushSelectedBottle', 'UISystemActor',
-                               'EventTriggerRequestOpenSimpleInfo', {'Type': SIMPLE_INFO_TOAST_TYPE})
     played_sel = editor.action('RandoPlayed_PushSelectedBottle', 'PouchSystemActor',
                                'EventTriggerSetHavePlayedGetEvent', None)
-    link(events['Event20'], banner_sel)
-    link(banner_sel, played_sel)
+    link(events['Event20'], played_sel)
 
     # CloseRupeeUIIfNeed: bypass 60-frame Event100 wait to the existing 1-frame Event61 -> Event81.
     rupee_sw, wait_60, wait_1 = events.get('Event99'), events.get('Event100'), events.get('Event61')

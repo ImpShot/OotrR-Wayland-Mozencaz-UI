@@ -26,6 +26,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -374,7 +375,7 @@ def _old_style_lock_held(text: str, now_epoch: int) -> bool:
         at = int(parts[1])
     except ValueError:
         return False
-    if pid <= 0:
+    if pid <= 0 or pid == os.getpid():
         return False
     age = now_epoch - at
     return 0 <= age <= OLD_LOCK_HELD_SECS
@@ -1410,3 +1411,259 @@ def describe_save_slot(slot_name: str) -> Dict[str, Any]:
         "is_master_quest": is_mq,
         "label": label,
     }
+
+
+# ---------------------------------------------------------------------------
+# Companion Mod (`impshot/companion`) Staging & Custom HUD Toast Sync
+# ---------------------------------------------------------------------------
+
+COMPANION_MOD_FOLDER = "impshot-companion"
+COMPANION_MOD_ID = "impshot/companion"
+COMPANION_PERMISSIONS: Tuple[str, ...] = (
+    "state.read",
+    "items.read",
+    "items.grant",
+    "ui.hud",
+    "storage",
+)
+
+
+def bundled_companion_mod_dir() -> Optional[Path]:
+    """Return the bundled Longshot 4.0.0 companion HUD toast mod directory, if present."""
+    cand = Path(__file__).resolve().parent / "companion_mod"
+    if (cand / "mod.toml").is_file() and (cand / "app" / "main.tsx").is_file():
+        return cand
+    return None
+
+
+def _companion_tree_digest(root_dir: Path, exclude_rels: Sequence[str] = ()) -> str:
+    skip = set(exclude_rels)
+    h = hashlib.sha256()
+    if not root_dir.is_dir():
+        return ""
+    for fp in sorted(root_dir.rglob("*")):
+        if not fp.is_file():
+            continue
+        rel = fp.relative_to(root_dir).as_posix()
+        if rel in skip or rel.startswith("."):
+            continue
+        h.update(rel.encode("utf-8"))
+        h.update(b"\x00")
+        with contextlib.suppress(OSError):
+            h.update(fp.read_bytes())
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def build_seed_actors_map(seed_dir: Path | str) -> Dict[str, Dict[str, str]]:
+    """Extract derived/hashed actor lookup ``{actor: {actor, label}}`` for companion HUD toasts."""
+    sdir = Path(seed_dir)
+    out: Dict[str, Dict[str, str]] = {}
+    spoiler_p = sdir / "spoiler.json"
+    if spoiler_p.is_file():
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+            doc = json.loads(spoiler_p.read_text(encoding="utf-8"))
+            for row in doc.get("placements") or ():
+                if not isinstance(row, dict):
+                    continue
+                actor = str(row.get("actor") or "").strip()
+                if not actor:
+                    continue
+                reward = str(row.get("reward_actor") or actor).strip()
+                label = str(row.get("item") or row.get("ap_item") or "").strip()
+                if (
+                    actor != reward
+                    or actor.startswith(("Obj_RandoOnce_", "Shop_RandoOnce_", "Item_AP_"))
+                    or reward.startswith("Item_AP_")
+                ):
+                    entry: Dict[str, str] = {"actor": reward}
+                    if label:
+                        entry["label"] = label
+                    out[actor] = entry
+                    if reward.startswith("Item_AP_") and reward not in out and label:
+                        out[reward] = {"actor": reward, "label": label}
+
+    manifest_p = sdir / "manifest.json"
+    if manifest_p.is_file():
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+            mdoc = json.loads(manifest_p.read_text(encoding="utf-8"))
+            ap_sec = mdoc.get("archipelago")
+            if isinstance(ap_sec, dict):
+                from oot_rando.catalog import ap_items
+
+                for loc_row in (ap_sec.get("locations") or {}).values():
+                    if not isinstance(loc_row, dict):
+                        continue
+                    it_name = str(loc_row.get("item") or "").strip()
+                    player = str(loc_row.get("player") or "").strip()
+                    if it_name and player and loc_row.get("foreign"):
+                        lbl = f"{it_name} ({player})"
+                        ap_act = ap_items.ap_actor(ap_items.ap_item(lbl))
+                        out.setdefault(ap_act, {"actor": ap_act, "label": lbl})
+    return out
+
+
+def write_companion_seed_actors(profile_dir: Path | str, seed_dir: Path | str) -> int:
+    """Atomically write ``<profile>/mods/impshot-companion/src/seed_actors.json``."""
+    pdir = Path(profile_dir)
+    comp_dir = pdir / "mods" / COMPANION_MOD_FOLDER
+    if not comp_dir.is_dir():
+        return 0
+    sdir = Path(seed_dir)
+    actor_map = build_seed_actors_map(sdir) if sdir.is_dir() else {}
+    src_dir = comp_dir / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    dst_file = src_dir / "seed_actors.json"
+    encoded = json.dumps(actor_map, ensure_ascii=False, separators=(",", ":"), sort_keys=True) + "\n"
+    if dst_file.is_file():
+        with contextlib.suppress(OSError):
+            if dst_file.read_text(encoding="utf-8") == encoded:
+                return len(actor_map)
+    write_settings_file_atomic(dst_file, encoded)
+    return len(actor_map)
+
+
+def sync_companion_toast_settings(
+    profile_dir: Path | str,
+    *,
+    enabled: Optional[bool] = None,
+    placement: Optional[str] = None,
+    duration: Optional[float] = None,
+    notify_live: bool = True,
+) -> Dict[str, Any]:
+    """Sync custom HUD toast settings into ``settings.toml``, ``bridge_state.json``, and live HOS_CONTROL."""
+    from oot_rando.patching.item_toasts import (
+        TOAST_DURATIONS,
+        TOAST_PLACEMENTS,
+        normalize_toast_duration,
+        normalize_toast_placement,
+    )
+
+    pdir = Path(profile_dir)
+    toml_updates: Dict[str, Any] = {}
+    bridge_patch: Dict[str, Any] = {}
+
+    if enabled is not None:
+        bval = bool(enabled)
+        toml_updates["toasts_enabled"] = bval
+        bridge_patch["toasts_enabled"] = bval
+    if placement is not None:
+        slug = normalize_toast_placement(placement)
+        pidx = TOAST_PLACEMENTS.index(slug)
+        toml_updates["toast_placement"] = pidx
+        bridge_patch["toast_placement"] = pidx
+    if duration is not None:
+        dval = normalize_toast_duration(duration)
+        didx = TOAST_DURATIONS.index(dval)
+        toml_updates["toast_duration"] = didx
+        bridge_patch["toast_duration"] = dval
+        bridge_patch["toast_duration_index"] = didx
+
+    if toml_updates:
+        settings_toml = pdir / "settings" / "settings.toml"
+        existing = ""
+        if settings_toml.is_file():
+            with contextlib.suppress(OSError):
+                existing = settings_toml.read_text(encoding="utf-8")
+        updated = update_settings_toml_values(existing, toml_updates, table_name=COMPANION_MOD_ID)
+        if updated != existing or not settings_toml.is_file():
+            write_settings_file_atomic(settings_toml, updated)
+
+    if bridge_patch and (pdir / "mods" / COMPANION_MOD_FOLDER).is_dir():
+        with contextlib.suppress(Exception):
+            from oot_rando.tracker.hos_control import write_companion_bridge_state
+
+            write_companion_bridge_state(pdir, bridge_patch)
+
+    return {"toml": toml_updates, "bridge": bridge_patch}
+
+
+def ensure_companion_mod_staged(
+    profile_dir: Path | str,
+    *,
+    seed_dir: Optional[Path | str] = None,
+    toasts_enabled: Optional[bool] = None,
+    toast_placement: Optional[str] = None,
+    toast_duration: Optional[float] = None,
+    notify_live: bool = False,
+) -> Optional[Path]:
+    """Stage & register the bundled custom HUD toast companion mod into a Longshot 4.0.0 profile."""
+    src = bundled_companion_mod_dir()
+    if src is None:
+        return None
+    pdir = Path(profile_dir)
+    if not (pdir / "profile.json").is_file() and not (pdir / "mods").is_dir():
+        return None
+    mods_root = pdir / "mods"
+    dst = mods_root / COMPANION_MOD_FOLDER
+    runtime_rels = ("src/bridge_state.json", "src/seed_actors.json")
+    expected_digest = _companion_tree_digest(src, exclude_rels=runtime_rels)
+    cur_digest = _companion_tree_digest(dst, exclude_rels=runtime_rels) if (dst / "mod.toml").is_file() else ""
+    if not (dst / "mod.toml").is_file() or (expected_digest and cur_digest != expected_digest):
+        mods_root.mkdir(parents=True, exist_ok=True)
+        preserved: Dict[str, bytes] = {}
+        for rel in runtime_rels:
+            cand = dst / rel
+            if cand.is_file():
+                with contextlib.suppress(OSError):
+                    preserved[rel] = cand.read_bytes()
+        for sub in ("app", "images"):
+            sub_dst = dst / sub
+            if sub_dst.is_dir():
+                shutil.rmtree(sub_dst, ignore_errors=True)
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+        for rel, data in preserved.items():
+            out_p = dst / rel
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            with contextlib.suppress(OSError):
+                out_p.write_bytes(data)
+
+    # Register & enable `impshot/companion` with its HUD permissions in profile.json
+    if (pdir / "profile.json").is_file():
+        def _register_companion(data: Dict[str, Any]) -> None:
+            raw_mods = data.get("mods")
+            entries: List[Dict[str, Any]] = [dict(m) for m in raw_mods if isinstance(m, dict)] if isinstance(raw_mods, list) else []
+            found = False
+            for entry in entries:
+                eid = str(entry.get("id") or "").strip().lower()
+                epath = str(entry.get("path") or "").replace("\\", "/").strip().lower()
+                if eid == COMPANION_MOD_ID or epath == f"mods/{COMPANION_MOD_FOLDER}":
+                    entry["id"] = COMPANION_MOD_ID
+                    entry["path"] = f"mods/{COMPANION_MOD_FOLDER}"
+                    entry["on"] = True
+                    granted = list(entry.get("granted") or []) if isinstance(entry.get("granted"), list) else []
+                    for perm in COMPANION_PERMISSIONS:
+                        if perm not in granted:
+                            granted.append(perm)
+                    entry["granted"] = granted
+                    found = True
+                    break
+            if not found:
+                entries.insert(
+                    0,
+                    {
+                        "id": COMPANION_MOD_ID,
+                        "path": f"mods/{COMPANION_MOD_FOLDER}",
+                        "on": True,
+                        "granted": list(COMPANION_PERMISSIONS),
+                    },
+                )
+            data["mods"] = entries
+
+        with contextlib.suppress(Exception):
+            update_profile_json(pdir, _register_companion)
+
+    if seed_dir is not None:
+        with contextlib.suppress(Exception):
+            write_companion_seed_actors(pdir, seed_dir)
+
+    if toasts_enabled is not None or toast_placement is not None or toast_duration is not None:
+        with contextlib.suppress(Exception):
+            sync_companion_toast_settings(
+                pdir,
+                enabled=toasts_enabled,
+                placement=toast_placement,
+                duration=toast_duration,
+                notify_live=notify_live,
+            )
+    return dst

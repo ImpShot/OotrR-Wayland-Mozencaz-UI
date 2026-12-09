@@ -138,7 +138,12 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     report('Writing the mod…')
     if destination.exists():
         shutil.rmtree(destination)
-    from oot_rando.longshot_v4 import format_mod_toml, profile_dir_for_mods, register_single_mod_in_profile
+    from oot_rando.longshot_v4 import (
+        ensure_companion_mod_staged,
+        format_mod_toml,
+        profile_dir_for_mods,
+        register_single_mod_in_profile,
+    )
     qol_toml = format_mod_toml(
         mod_id='local/oot_qol',
         name='OoT Quality of Life',
@@ -148,7 +153,8 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     ).encode('utf-8')
     publish_mod(destination, files, {'manifest.json': json_document(manifest), 'mod.toml': qol_toml})
     try:
-        if profile_dir_for_mods(title_directory) is not None:
+        pdir = profile_dir_for_mods(title_directory)
+        if pdir is not None:
             register_single_mod_in_profile(
                 title_directory,
                 QOL_FOLDER,
@@ -158,6 +164,7 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
                 enabled=True,
                 nup_path=str(nup_path),
             )
+            ensure_companion_mod_staged(pdir, toasts_enabled=bool(in_game_toasts))
     except Exception:
         pass
     report('Installed: ' + str(destination))

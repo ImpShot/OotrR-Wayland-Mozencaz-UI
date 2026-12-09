@@ -205,6 +205,21 @@ class _UnixSocketTransport:
             raise HosControlError(f"Cannot connect to HOS_CONTROL socket {path}: {exc}", code="connect_failed") from exc
         self._sock: Optional[socket.socket] = sock
 
+    @property
+    def is_open(self) -> bool:
+        return self._sock is not None
+
+    @staticmethod
+    def _wait_ready(sock: socket.socket, *, want_write: bool, timeout: float) -> bool:
+        wait = max(0.0, float(timeout))
+        if hasattr(select, "poll"):
+            poller = select.poll()
+            poller.register(sock.fileno(), select.POLLOUT if want_write else select.POLLIN)
+            return bool(poller.poll(int(wait * 1000)))
+        rlist, wlist = ([], [sock]) if want_write else ([sock], [])
+        r, w, _ = select.select(rlist, wlist, [], wait)
+        return bool(w if want_write else r)
+
     def send_all(self, data: bytes, timeout: float) -> None:
         if self._sock is None:
             raise HosControlError("HOS_CONTROL socket is closed", code="closed")
@@ -214,9 +229,10 @@ class _UnixSocketTransport:
         while sent < len(data):
             rem = deadline - time.monotonic()
             if rem <= 0:
+                if sent > 0:
+                    self.close()
                 raise HosControlError("Timed out writing to HOS_CONTROL socket", code="timeout")
-            _, writable, _ = select.select([], [self._sock], [], min(0.25, rem))
-            if not writable:
+            if not self._wait_ready(self._sock, want_write=True, timeout=min(0.25, rem)):
                 continue
             try:
                 n = self._sock.send(view[sent:])
@@ -233,9 +249,7 @@ class _UnixSocketTransport:
     def recv_some(self, timeout: float) -> bytes:
         if self._sock is None:
             raise HosControlError("HOS_CONTROL socket is closed", code="closed")
-        wait = max(0.0, float(timeout))
-        readable, _, _ = select.select([self._sock], [], [], wait)
-        if not readable:
+        if not self._wait_ready(self._sock, want_write=False, timeout=timeout):
             return b""
         try:
             chunk = self._sock.recv(65536)
@@ -358,6 +372,10 @@ class _WinNamedPipeTransport:
                 return b""
             time.sleep(0.004)
 
+    @property
+    def is_open(self) -> bool:
+        return self._handle is not None
+
     def close(self) -> None:
         h, self._handle = self._handle, None
         if h is not None:
@@ -388,6 +406,7 @@ class HosControlClient:
         self._connected_endpoint: str = ""
         self._rx_buf = bytearray()
         self._next_id = 1
+        self._active_req_ids: set[Any] = set()
         self._pending_replies: Dict[Any, Dict[str, Any]] = {}
         self._events: Deque[Dict[str, Any]] = deque(maxlen=max_buffered_events)
         self._companion_events: Deque[Dict[str, Any]] = deque(maxlen=max_buffered_events)
@@ -399,7 +418,8 @@ class HosControlClient:
 
     @property
     def is_connected(self) -> bool:
-        return self._transport is not None
+        tr = self._transport
+        return bool(tr is not None and getattr(tr, "is_open", True))
 
     def add_event_listener(self, callback: Callable[[Dict[str, Any]], None]) -> None:
         with self._lock:
@@ -411,7 +431,7 @@ class HosControlClient:
             ep = self.endpoint
             if not ep:
                 raise HosControlError("HOS_CONTROL is not set", code="not_configured")
-            if self._transport is not None and self._connected_endpoint == ep:
+            if self.is_connected and self._connected_endpoint == ep:
                 return
             self.close()
             if os.name == "nt" and ep.startswith("\\\\.\\pipe\\"):
@@ -425,6 +445,7 @@ class HosControlClient:
             tr, self._transport = self._transport, None
             self._connected_endpoint = ""
             self._rx_buf.clear()
+            self._active_req_ids.clear()
             self._pending_replies.clear()
             if tr is not None:
                 tr.close()
@@ -436,7 +457,7 @@ class HosControlClient:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
 
-    def _ingest_line(self, raw_line: bytes) -> None:
+    def _ingest_line(self, raw_line: bytes, dispatched: Optional[List[Dict[str, Any]]] = None) -> None:
         line_str = raw_line.decode("utf-8", errors="replace").strip()
         if not line_str:
             return
@@ -455,18 +476,32 @@ class HosControlClient:
                     msg["impshot_event"] = imp_ev
                     self._companion_events.append(imp_ev)
             self._events.append(msg)
-            listeners = list(self._listeners)
+            if dispatched is not None:
+                dispatched.append(msg)
+            else:
+                for cb in list(self._listeners):
+                    with contextlib.suppress(Exception):
+                        cb(msg)
+            return
+        if "id" in msg and msg["id"] in self._active_req_ids:
+            self._pending_replies[msg["id"]] = msg
+
+    def _dispatch_events(self, events: List[Dict[str, Any]], listeners: List[Callable[[Dict[str, Any]], None]]) -> None:
+        for msg in events:
             for cb in listeners:
                 with contextlib.suppress(Exception):
                     cb(msg)
-            return
-        if "id" in msg:
-            self._pending_replies[msg["id"]] = msg
 
-    def _pump_once(self, wait_timeout: float) -> None:
-        if self._transport is None:
+    def _pump_once(self, wait_timeout: float, dispatched: Optional[List[Dict[str, Any]]] = None) -> None:
+        if not self.is_connected or self._transport is None:
+            self.close()
             raise HosControlError("HOS_CONTROL is not connected", code="closed")
-        chunk = self._transport.recv_some(wait_timeout)
+        try:
+            chunk = self._transport.recv_some(wait_timeout)
+        except HosControlError as exc:
+            if exc.code in ("closed", "eof", "io_error"):
+                self.close()
+            raise
         if not chunk:
             return
         self._rx_buf.extend(chunk)
@@ -476,58 +511,85 @@ class HosControlClient:
                 break
             raw_line = bytes(self._rx_buf[:nl])
             del self._rx_buf[: nl + 1]
-            self._ingest_line(raw_line)
+            self._ingest_line(raw_line, dispatched=dispatched)
 
     def request(self, cmd: str, *, timeout: Optional[float] = None, **params: Any) -> Dict[str, Any]:
         """Send one NDJSON command and return its matching reply dict (raising `HosControlError` on `ok: false`)."""
         eff_timeout = float(self.default_timeout if timeout is None else timeout)
-        with self._lock:
-            self.connect()
-            assert self._transport is not None
-            req_id = self._next_id
-            self._next_id += 1
-            payload: Dict[str, Any] = {"id": req_id, "cmd": cmd}
-            for k, v in params.items():
-                if v is not None:
-                    payload[k] = v
-            wire = (json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
-            self._transport.send_all(wire, eff_timeout)
+        dispatched: List[Dict[str, Any]] = []
+        listeners: List[Callable[[Dict[str, Any]], None]] = []
+        try:
+            with self._lock:
+                self.connect()
+                assert self._transport is not None
+                req_id = self._next_id
+                self._next_id += 1
+                self._active_req_ids.add(req_id)
+                try:
+                    payload: Dict[str, Any] = {"id": req_id, "cmd": cmd}
+                    for k, v in params.items():
+                        if v is not None:
+                            payload[k] = v
+                    wire = (json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+                    try:
+                        self._transport.send_all(wire, eff_timeout)
+                    except HosControlError as exc:
+                        if exc.code in ("closed", "eof", "io_error", "timeout"):
+                            self.close()
+                        raise
 
-            deadline = time.monotonic() + max(0.05, eff_timeout)
-            while req_id not in self._pending_replies:
-                rem = deadline - time.monotonic()
-                if rem <= 0:
-                    raise HosControlError(f"Timed out waiting for HOS_CONTROL '{cmd}' reply", code="timeout")
-                self._pump_once(min(0.1, rem))
+                    deadline = time.monotonic() + max(0.05, eff_timeout)
+                    while req_id not in self._pending_replies:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0:
+                            raise HosControlError(f"Timed out waiting for HOS_CONTROL '{cmd}' reply", code="timeout")
+                        self._pump_once(min(0.1, rem), dispatched=dispatched)
 
-            reply = self._pending_replies.pop(req_id)
+                    reply = self._pending_replies.pop(req_id)
+                finally:
+                    self._active_req_ids.discard(req_id)
+                    self._pending_replies.pop(req_id, None)
+                    listeners = list(self._listeners)
+            if dispatched and listeners:
+                self._dispatch_events(dispatched, listeners)
             if not reply.get("ok", False):
                 err_code = str(reply.get("error") or "command_failed")
                 err_msg = str(reply.get("message") or f"{cmd} failed ({err_code})")
                 raise HosControlError(err_msg, code=err_code, frame=reply.get("frame"))
             return reply
+        finally:
+            if dispatched and listeners:
+                pass
 
     def poll_events(self, *, wait: float = 0.0, max_events: Optional[int] = None) -> List[Dict[str, Any]]:
         """Drain buffered subscription events (pumping the socket briefly if connected)."""
+        dispatched: List[Dict[str, Any]] = []
         with self._lock:
-            if self._transport is not None:
+            if self.is_connected:
                 with contextlib.suppress(HosControlError):
-                    self._pump_once(max(0.0, float(wait)))
+                    self._pump_once(max(0.0, float(wait)), dispatched=dispatched)
+            listeners = list(self._listeners)
             out: List[Dict[str, Any]] = []
             limit = len(self._events) if max_events is None else max(0, int(max_events))
             while self._events and len(out) < limit:
                 out.append(self._events.popleft())
-            return out
+        if dispatched and listeners:
+            self._dispatch_events(dispatched, listeners)
+        return out
 
     def pop_companion_events(self) -> List[Dict[str, Any]]:
         """Drain parsed `[IMPSHOT_EVENT]` dicts emitted by the `impshot/companion` mod."""
+        dispatched: List[Dict[str, Any]] = []
         with self._lock:
-            if self._transport is not None:
+            if self.is_connected:
                 with contextlib.suppress(HosControlError):
-                    self._pump_once(0.0)
+                    self._pump_once(0.0, dispatched=dispatched)
+            listeners = list(self._listeners)
             out = list(self._companion_events)
             self._companion_events.clear()
-            return out
+        if dispatched and listeners:
+            self._dispatch_events(dispatched, listeners)
+        return out
 
     # --- High-level commands ---
 

@@ -83,4 +83,8 @@ ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$CACHE/appimagetool-$APPIMAGETOOL_VERSIO
     "$APPDIR" "$TMP_APPIMAGE"
 chmod +x "$TMP_APPIMAGE"
 mv -f "$TMP_APPIMAGE" "$OUT_APPIMAGE"
+if [[ -x "$ROOT/packaging/publish_to_impshot.sh" ]]; then
+    "$ROOT/packaging/publish_to_impshot.sh" "$OUT_APPIMAGE" \
+        "OoTR-Logic-Debugger-x86_64.AppImage"
+fi
 echo "Built Linux AppImage: $OUT_APPIMAGE"

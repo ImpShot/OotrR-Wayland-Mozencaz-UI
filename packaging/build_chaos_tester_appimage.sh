@@ -124,7 +124,8 @@ ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$CACHE/appimagetool-$APPIMAGETOOL_VERSIO
     "$APPDIR" "$TMP_APPIMAGE"
 chmod +x "$TMP_APPIMAGE"
 mv -f "$TMP_APPIMAGE" "$OUT_APPIMAGE"
-if [[ -d "/run/media/araragi/Storage 2/ImpShot/tools/chaos-studio" ]]; then
-    cp -f "$OUT_APPIMAGE" "/run/media/araragi/Storage 2/ImpShot/tools/chaos-studio/OoTR-Chaos-Studio-x86_64.AppImage"
+if [[ -x "$ROOT/packaging/publish_to_impshot.sh" ]]; then
+    "$ROOT/packaging/publish_to_impshot.sh" "$OUT_APPIMAGE" \
+        "OoTR-Chaos-Studio-x86_64.AppImage"
 fi
 echo "Built Linux AppImage: $OUT_APPIMAGE"
