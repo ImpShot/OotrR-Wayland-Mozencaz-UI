@@ -55,6 +55,12 @@ SKIP_OPTIONS = [('skip_locked_cutscenes', 'Skippable cutscenes: intro, title scr
                 ('skip_chest_cutscenes', 'Chests (big and small) without cutscene: the lid opens and the item is obtained'),
                 ('auto_skip_cutscenes', 'Auto-skip all cutscenes and story dialogues (zero mashing)')]
 OPTIONS = GAME_OPTIONS + SKIP_OPTIONS
+# What the Quality of life card shows: one + toggle drives both manual skip settings
+# (they stay separate Settings fields because they are part of seed identity).
+MANUAL_SKIP_KEYS = ('skip_locked_cutscenes', 'skip_auto_dialogues')
+SKIP_ROWS = [('auto_skip_cutscenes', 'Auto-skip all cutscenes and story dialogues (one-time scenes never trigger)'),
+             ('manual_skip', 'Skip cutscenes and dialogue with + (story scenes, intro, credits, owl, Navi, minigames)'),
+             ('skip_chest_cutscenes', SKIP_OPTIONS[2][1])]
 ARCHIVE = data_dir() / 'seeds-uninstalled'
 TRACKER_KINDS = {
     'full_chests': 'Chest', 'full_skulltula': 'Gold Skulltula', 'full_freestanding': 'Freestanding item',
@@ -456,6 +462,8 @@ class Application(PartiesPage):
         self.options['randomize_chests'].set(False)
         self.options['skulltulas_always_present'].set(False)
         self.options['auto_skip_cutscenes'].set(False)
+        self.manual_skip = tk.BooleanVar(value=True)
+        self.bind_manual_skip()
         self.pool = {name: tk.BooleanVar(value=name.startswith('TBox_Rupee_')) for name in POOL}
         self.categories = {name: tk.BooleanVar(value=False) for name in CATEGORIES}
         self.excluded = {check['id']: tk.BooleanVar(value=False) for check in CHECKS}
@@ -1439,10 +1447,11 @@ class Application(PartiesPage):
         rows.pack(fill='x')
         rows.columnconfigure(0, weight=1)
         self.setting_group = title
-        for index, (name, text) in enumerate(SKIP_OPTIONS):
-            self.switch_row(rows, index, text, self.options[name],
+        for index, (name, text) in enumerate(SKIP_ROWS):
+            variable = self.manual_skip if name == 'manual_skip' else self.options[name]
+            self.switch_row(rows, index, text, variable,
                             tip=text + '\nApplies when you generate a game. Turn off to keep the original behaviour.')
-        self.switch_row(rows, len(SKIP_OPTIONS), 'Turbo A: hold A in a dialogue', self.turbo_enabled,
+        self.switch_row(rows, len(SKIP_ROWS), 'Turbo A: hold A in a dialogue', self.turbo_enabled,
                         command=self.turbo_toggled,
                         tip='Turbo A\nPC port: repeat A while held in a dialogue. Remembered between app starts; takes effect immediately.')
         title = 'Share these settings'
@@ -2651,6 +2660,36 @@ class Application(PartiesPage):
             self.start_generation(nup, mods, settings)
         except Exception as error:
             self.error(error)
+
+    def bind_manual_skip(self):
+        """Keep the single + skip switch and its two Settings fields in step.
+
+        Flipping the switch sets both fields; loading a seed whose fields differ shows
+        the switch off but leaves the exact pair alone until the user flips it."""
+        locked, auto = (self.options[key] for key in MANUAL_SKIP_KEYS)
+        syncing = [False]
+
+        def from_switch(*_):
+            if syncing[0]:
+                return
+            value = self.manual_skip.get()
+            for variable in (locked, auto):
+                if variable.get() != value:
+                    variable.set(value)
+
+        def from_fields(*_):
+            value = locked.get() and auto.get()
+            if self.manual_skip.get() != value:
+                syncing[0] = True
+                try:
+                    self.manual_skip.set(value)
+                finally:
+                    syncing[0] = False
+
+        self.manual_skip.set(locked.get() and auto.get())
+        self.manual_skip.trace_add('write', from_switch)
+        locked.trace_add('write', from_fields)
+        auto.trace_add('write', from_fields)
 
     def get_settings(self):
         full = self.full_values() if self.full_enabled.get() else None

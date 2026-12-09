@@ -835,7 +835,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 # Before the castle requests: they are chained after the same anchor, ahead of it.
                 extra_raw[opening], story['adult_start'] = adult_start.patch_opening(extra_raw[opening])
             start_values = dict(start_dungeon_values(settings.full), **story_fixes.story_start_values())
-            start_values.update(area_presentations.start_values())
+            opening_auto_skip = bool(settings.auto_skip_cutscenes or settings.full.get('auto_skip_cutscenes'))
+            start_values.update(area_presentations.start_values(opening_auto_skip))
+            if opening_auto_skip:
+                # One-time map scenes that never arm once their flags are set (auto_skip_cutscenes).
+                from oot_rando.patching import auto_skip_cutscenes as _auto_skip
+                start_values.update(_auto_skip.start_values())
+                story['auto_skip_start'] = sorted(_auto_skip.start_values())
             # Ganon's Castle trials not required start completed (patching/ganon_trials.py).
             from oot_rando.patching import ganon_trials
             start_values.update(ganon_trials.start_values(full['required_trials']))
@@ -930,11 +936,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # pre-marked at the start in full mode, else left on their first frame.
         report('Area presentations skipped…')
         from oot_rando.patching.area_presentations import presentation_files
-        flows, skips['area_presentations'] = presentation_files(current_flow, premarked=settings.full is not None)
+        presentation_auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        flows, skips['area_presentations'] = presentation_files(
+            current_flow, premarked=settings.full is not None, auto_skip=presentation_auto_skip)
         extra_raw.update(flows)
         if settings.full is not None:
             from oot_rando.patching.area_presentations import start_values as presentation_start_values
-            skips['presentation_flags'] = presentation_start_values()
+            skips['presentation_flags'] = presentation_start_values(presentation_auto_skip)
         if settings.skip_chest_cutscenes or (settings.full or {}).get('fast_chests'):
             report('Chests without cutscene…')
             extra_raw[CHEST_FLOW], skips['quick_chest'] = quick_chest(current_flow(CHEST_FLOW))
@@ -956,8 +964,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             flow_names = {p[len('Event/EventFlow/'):-len('.bfevfl.zs')] for p in members
                           if p.startswith('Event/EventFlow/') and p.endswith('.bfevfl.zs')}
             original_flow = lambda path: decompress(nup.read(members[path]), d)
-            candidates = [n for n in skip_window_candidates(decompress(read(EVENT_SETTINGS), d))
-                          if 'Event/EventFlow/' + n + '.bfevfl.zs' not in extra_raw]
+            base_candidates = skip_window_candidates(decompress(read(EVENT_SETTINGS), d))
+            candidates = []
+            for n in base_candidates:
+                if 'Event/EventFlow/' + n + '.bfevfl.zs' not in extra_raw:
+                    candidates.append(n)
+                if n + '.110' in flow_names and 'Event/EventFlow/' + n + '.110.bfevfl.zs' not in extra_raw:
+                    candidates.append(n + '.110')
             flows, skips['cutscene_windows'] = cutscene_window_files(original_flow, flow_names, candidates)
             extra_raw.update(flows)
         report('Analyzing event flow dependencies…')
@@ -966,7 +979,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # area presentation rows always pause like the fountains (their skip windows).
         report('Dialogues and area presentations skippable with + …')
         extra_raw[EVENT_SETTINGS], skips['dialogues'] = patch_dialogues(
-            decompress(read(EVENT_SETTINGS), d), settings.skip_auto_dialogues, True)
+            decompress(read(EVENT_SETTINGS), d),
+            settings.skip_auto_dialogues,
+            True,
+            tuple(skips.get('cutscene_windows', ())),
+        )
         plain_raw = {}
         mailbox_items = ap_records(settings)
         if mailbox_items:
