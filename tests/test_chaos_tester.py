@@ -113,10 +113,21 @@ class ChaosTesterSuite(unittest.TestCase):
             cuda_seeds_per_archetype=64,
             base_seed="coord-unit",
         )
+        def stop_coordinator():
+            if coord.is_running:
+                coord.stop()
+                coord.wait(timeout=30.0)
+
+        self.addCleanup(stop_coordinator)
         coord.start_run(cfg)
-        coord.wait(timeout=60.0)
+        # This is a parity test, not a throughput benchmark. CPU workers may
+        # share the host with the NUP suite and golden-seed verification.
+        deadline = 240.0
+        coord.wait(timeout=deadline)
         snap = coord.get_snapshot()
-        self.assertFalse(snap["running"])
+        completed = snap["stats"]["completed_seeds"]
+        self.assertFalse(snap["running"], f"{cfg.backend} still running after {deadline:g}s "
+                        f"({completed}/{cfg.target_seeds} seeds completed)")
         self.assertGreaterEqual(snap["stats"]["completed_seeds"], cfg.target_seeds)
         self.assertEqual(snap["stats"]["hard_failures"], 0)
         if hw.gpu_available and nup:

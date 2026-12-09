@@ -1097,8 +1097,6 @@ def verify(nup_path, seed_dir):
             from oot_rando.patching import quest_guard, world_openings
             if path == gerudo_fortress.SPIRIT_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
                 original = gerudo_fortress.free_remaining_carpenters(original)[0]
-            if path == gerudo_fortress.UNLOCK_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
-                original = gerudo_fortress.skip_completed_unlocks(original)[0]
             for option, quest, floor, flows in (
                     ('zora_fountain', world_openings.ZORA_QUEST, world_openings.ZORA_FLOOR,
                      world_openings.ZORA_FLOWS),
