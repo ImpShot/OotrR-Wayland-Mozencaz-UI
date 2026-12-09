@@ -643,14 +643,15 @@ def verify(nup_path, seed_dir):
         if out(lost_dog.CHALLENGES) != expected or gerudo_story['lost_dog_quest'] != details:
             raise ValueError('Unexpected lost dog quest dependency.')
         report['story_fixes'] = report.get('story_fixes', 0) + 1
+    completed_unlock_flow = None
     if 'freed' in openings.get('gerudo_fortress', {}):
         path = gerudo_fortress.CELL_MODULE
         if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.open_completed_cells(nup.read(members[path])):
             raise ValueError('Unexpected completed fortress cell locks.')
-        path = gerudo_fortress.UNLOCK_FLOW
-        if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.skip_completed_unlocks(
-                decompress(nup.read(members[path]), d))[0]:
-            raise ValueError('Unexpected completed fortress cell unlocks.')
+        completed_unlock_flow = gerudo_fortress.UNLOCK_FLOW
+        if (openings['gerudo_fortress'].get('unlock_flow') != completed_unlock_flow
+                or completed_unlock_flow not in manifest['files']):
+            raise ValueError('Missing completed fortress cell unlocks.')
     for option, details in openings.items():
         defaults = details.get('defaults') or {}
         if game_defaults.read_defaults(out(GAMEDATA), defaults) != defaults:
@@ -747,6 +748,8 @@ def verify(nup_path, seed_dir):
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
+            if path == completed_unlock_flow:
+                original = gerudo_fortress.skip_completed_unlocks(original)[0]
             if path in master_flows:
                 original, details = special_item_shuffle.patch_flow(path, original)
                 if details != manifest['skips']['master_sword_flows'][path]:
@@ -1008,8 +1011,11 @@ def verify(nup_path, seed_dir):
                 original = cow_adapter.add_entries(original, cow_flows[path])
             if hints_enabled and path == gossip_hints.GOSSIP_FLOW_PATH:
                 original = gossip_hints.patch_gossip_flow(original, expected_hint_steps, full_opts_for_hints)
+            actual = out(path)
+            if path == completed_unlock_flow and actual != original:
+                raise ValueError('Unexpected completed fortress cell unlocks.')
             before = _event_snapshot(original)
-            after = _event_snapshot(out(path))
+            after = _event_snapshot(actual)
             _undo_replaced_events(after, replaced_events.get(path, ()), path)
             for (name, param), actor in event_edits.get(path, {}).items():
                 before[name][param] = actor
