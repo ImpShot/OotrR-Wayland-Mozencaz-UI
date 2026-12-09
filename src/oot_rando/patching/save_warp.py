@@ -2,10 +2,16 @@
 then sends Link to the dungeon entrance, else to Link's house (child) or the Temple of
 Time (adult).
 
-* Layout: the System tab (``PaSystemMenu_00.buil`` in the Common layout archive) gets a
-  sixth ``PaCommonBtnThin_00`` button, ``Pa_Button_05``, under "Title Screen"
-  (:func:`add_system_button`). Its text is the ``PlusMenu_00.msbt`` label
-  ``Pa_System_00-Pa_Button_05-T_Btn_00``.
+* Layout: the System tab (``PaSystemMenu_00.buil`` in the Common layout archive) gets two
+  ``PaCommonBtnThin_00`` buttons under "Title Screen" (:func:`add_system_button`):
+  ``Pa_Button_05`` at pane index 13 (initially hidden, positioned two steps below "Title
+  Screen" at ``y = -892``) reserved for Longshot 4.0.0's built-in "Longshot Options"
+  button (``game_core::pause_buttons`` slot 0), and ``Pa_Button_06`` at pane index 14
+  (visible, positioned directly below "Title Screen" at ``y = -704``) for "Save Warp".
+  Its text is the ``PlusMenu_00.msbt`` label ``Pa_System_00-Pa_Button_06-T_Btn_00``.
+  On Longshot 4.0.0, both "Save Warp" and "Longshot Options" coexist cleanly; on Switch,
+  emulators, Longshot 3.x, or with ``pause_menu_button = false``, ``Pa_Button_05`` stays
+  hidden at the bottom with no visual gap.
 * Plus menu (``PlusMenu.module``): the button sets ``RandoSaveWarp``, then opens the
   usual save screen (``Save.module``).
 * Save screen: with the flag, "Save" clears it (the save never holds it), saves as Save
@@ -63,10 +69,11 @@ SYSTEM_BUTTONS = 51            # PlusMenu: StringSelector on the System tab butt
 SYSTEM_BUTTONS_OTHER = 65      # PlusMenu: the same choice, other state (every button but the last -> 52)
 LAYOUT_ARCHIVE = 'UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs'
 SYSTEM_LAYOUT = 'PaSystemMenu_00.buil'
-NEW_BUTTON = 'Pa_Button_05'
+LONGSHOT_SLOT_BUTTON = 'Pa_Button_05'
+NEW_BUTTON = 'Pa_Button_06'
 BUTTON_PATH = 'Pa_System_00/' + NEW_BUTTON
 MENU_TEXT = 'LayoutMsg/PlusMenu_00.msbt'
-BUTTON_LABEL = 'Pa_System_00-Pa_Button_05-T_Btn_00'
+BUTTON_LABEL = 'Pa_System_00-' + NEW_BUTTON + '-T_Btn_00'
 BUTTON_TEXT = 'Save Warp'          # every language
 LOAD_MARKER = 'SavePos'
 CHILD_HOME = 'KokiriForest_Child'                  # Link's house: the banc's start position
@@ -252,9 +259,11 @@ def _set_string64(document, key, name, value):
 _PANES, _PARTS = 0x118, 0x1b8
 _POOL_OFFSET, _POOL_SIZE, _DEFAULT_SIZE = 0xd4, 0xd8, 0xb0
 _PANE_SIZE, _PART_SIZE = 0x44, 0x48
+_PANE_FLAGS = 0x38
 BUTTON_STEP = -188.0      # between the last buttons (y: -140, -328, -516)
-# The name hash's algorithm is not known; the new name only gets a distinct value.
-NEW_BUTTON_HASH = 0x5361766557617270
+# The name hash's algorithm is not known; new names only get distinct values.
+LONGSHOT_SLOT_HASH = 0x4c6f6e6773686f74   # 'Longshot'
+NEW_BUTTON_HASH = 0x5361766557617270      # 'SaveWarp'
 
 
 def _dictionary(raw, at):
@@ -277,7 +286,9 @@ def read_layout_dictionaries(raw):
 
 
 def add_system_button(raw):
-    """``PaSystemMenu_00.buil`` with ``Pa_Button_05`` under ``Pa_Button_04``."""
+    """``PaSystemMenu_00.buil`` with hidden ``Pa_Button_05`` (pane 13, ``y = y4 + 2*step``,
+    reserved for Longshot 4.0.0's "Longshot Options" slot 0) and visible ``Pa_Button_06``
+    (pane 14, ``y = y4 + step``, directly under ``Pa_Button_04``) for "Save Warp"."""
     if raw[:4] != b'BFFH' or struct.unpack_from('<I', raw, 8)[0] != len(raw):
         raise ValueError('Unexpected System menu layout.')
     pool = struct.unpack_from('<I', raw, _POOL_OFFSET)[0]
@@ -287,19 +298,24 @@ def add_system_button(raw):
     pane_names, pane_values, pane_hashes = _dictionary(raw, _PANES)
     part_names, part_values, part_hashes = _dictionary(raw, _PARTS)
     buttons = [f'Pa_Button_0{i}' for i in range(5)]
-    if pane_names[-5:] != buttons or part_names[1:] != buttons or NEW_BUTTON in pane_names \
-            or NEW_BUTTON_HASH in pane_hashes:
+    added_specs = (
+        (LONGSHOT_SLOT_BUTTON, LONGSHOT_SLOT_HASH, 2, False),
+        (NEW_BUTTON, NEW_BUTTON_HASH, 1, True),
+    )
+    if pane_names[-5:] != buttons or part_names[1:] != buttons \
+            or any(name in pane_names for name, _, _, _ in added_specs) \
+            or any(digest in pane_hashes for _, digest, _, _ in added_specs):
         raise ValueError('Unexpected System menu panes.')
     last = pane_values[-1]
     index = len(pane_names)
-    record = bytearray(raw[last:last + _PANE_SIZE])
-    parent, subtree_end = struct.unpack_from('<II', record, 0x28)[0], struct.unpack_from('<I', record, 0x34)[0]
-    part_index = struct.unpack_from('<H', record, 0x42)[0]
+    base_record = raw[last:last + _PANE_SIZE]
+    parent, subtree_end = struct.unpack_from('<II', base_record, 0x28)[0], struct.unpack_from('<I', base_record, 0x34)[0]
+    part_index = struct.unpack_from('<H', base_record, 0x42)[0]
     if subtree_end != index or part_index != len(part_names) - 1:
         raise ValueError('Unexpected System menu button record.')
     template = part_values[part_names.index('Pa_Button_03')]
-    part = bytearray(raw[template:template + _PART_SIZE])
-    if any(part[8:0x38]) or struct.unpack_from('<Q', raw, struct.unpack_from('<Q', part, 0x38)[0] + 8)[0] != 0:
+    base_part = raw[template:template + _PART_SIZE]
+    if any(base_part[8:0x38]) or struct.unpack_from('<Q', raw, struct.unpack_from('<Q', base_part, 0x38)[0] + 8)[0] != 0:
         raise ValueError('Unexpected System menu button part.')
 
     # New block, inserted where the string pool starts (8-aligned objects inside). Its
@@ -313,32 +329,52 @@ def add_system_button(raw):
         strings.extend(len(block) + offset for offset in string_at)
         block.extend(data)
         return at
-    y = struct.unpack_from('<f', record, 0x20)[0] + BUTTON_STEP
-    struct.pack_into('<f', record, 0x20, y)
-    struct.pack_into('<I', record, 0x34, index + 1)
-    struct.pack_into('<H', record, 0x42, len(part_names))
-    new_record = place(bytes(record))
-    empty = place(bytes(16))
-    struct.pack_into('<Q', part, 0x38, empty)
-    struct.pack_into('<I', part, 0x40, index)
-    new_part = place(bytes(part), string_at=(0,))
-    # Dictionaries: (names, values, hashes) arrays, one entry longer. The new name's
-    # offset is filled once the pool has moved.
+
+    y4 = struct.unpack_from('<f', base_record, 0x20)[0]
+    extra_records, extra_parts, extra_hashes = [], [], []
+    for slot_offset, (_name, digest, step_mult, visible) in enumerate(added_specs):
+        pane_idx = index + slot_offset
+        part_idx = len(part_names) + slot_offset
+        record = bytearray(base_record)
+        struct.pack_into('<f', record, 0x20, y4 + step_mult * BUTTON_STEP)
+        struct.pack_into('<I', record, 0x34, pane_idx + 1)
+        if not visible:
+            record[_PANE_FLAGS] &= ~1
+        struct.pack_into('<H', record, 0x42, part_idx)
+        extra_records.append(place(bytes(record)))
+        part = bytearray(base_part)
+        empty = place(bytes(16))
+        struct.pack_into('<Q', part, 0x38, empty)
+        struct.pack_into('<I', part, 0x40, pane_idx)
+        extra_parts.append(place(bytes(part), string_at=(0,)))
+        extra_hashes.append(digest)
+
+    # Dictionaries: (names, values, hashes) arrays, two entries longer. The new names'
+    # offsets are filled once the pool has moved.
+    added_count = len(added_specs)
     tables = {}
-    for key, values, hashes, extra in (('panes', pane_values, pane_hashes, new_record),
-                                       ('parts', part_values, part_hashes, new_part)):
+    for key, values, hashes, extra in (('panes', pane_values, pane_hashes, extra_records),
+                                       ('parts', part_values, part_hashes, extra_parts)):
         at = _PANES if key == 'panes' else _PARTS
         names_at = struct.unpack_from('<Q', raw, at)[0]
         names = [struct.unpack_from('<Q', raw, names_at + 8 * i)[0] for i in range(len(values))]
-        tables[key] = (place(struct.pack(f'<{len(names) + 1}Q', *names, 0), string_at=range(0, 8 * len(names), 8)),
-                       place(struct.pack(f'<{len(values) + 1}Q', *values, extra)),
-                       place(struct.pack(f'<{len(hashes) + 1}Q', *hashes, NEW_BUTTON_HASH)), len(values) + 1)
+        tables[key] = (
+            place(struct.pack(f'<{len(names) + added_count}Q', *names, *([0] * added_count)),
+                  string_at=range(0, 8 * len(names), 8)),
+            place(struct.pack(f'<{len(values) + added_count}Q', *values, *extra)),
+            place(struct.pack(f'<{len(hashes) + added_count}Q', *hashes, *extra_hashes)),
+            len(values) + added_count,
+        )
     block.extend(b'\0' * (-len(block) % 8))
     shift = len(block)
     for at in strings:
         struct.pack_into('<Q', block, at, struct.unpack_from('<Q', block, at)[0] + shift)
-    name = NEW_BUTTON.encode() + b'\0'
-    out = bytearray(raw[:pool]) + block + raw[pool:] + name
+    extra_name_bytes = bytearray()
+    new_name_offsets = []
+    for name, _, _, _ in added_specs:
+        new_name_offsets.append(len(raw) + shift + len(extra_name_bytes))
+        extra_name_bytes.extend(name.encode() + b'\0')
+    out = bytearray(raw[:pool]) + block + raw[pool:] + extra_name_bytes
     # Every string offset before the pool moves with it (all are aligned u64 at string
     # starts; the BFSI header's u32 offset is set below).
     starts = {pool} | {i + 1 for i in range(pool, len(raw) - 1) if raw[i] == 0}
@@ -348,21 +384,21 @@ def add_system_button(raw):
             if value not in starts:
                 raise ValueError('Unexpected pointer into the System menu string pool.')
             struct.pack_into('<Q', out, at, value + shift)
-    new_name = len(raw) + shift
     for key, at in (('panes', _PANES), ('parts', _PARTS)):
         names_at, values_at, hashes_at, count = tables[key]
-        struct.pack_into('<Q', out, names_at + 8 * (count - 1), new_name)
+        for slot_offset, name_off in enumerate(new_name_offsets):
+            struct.pack_into('<Q', out, names_at + 8 * (count - added_count + slot_offset), name_off)
         struct.pack_into('<QQQI', out, at, names_at, values_at, hashes_at, count)
-    # The new pane closes the subtrees of its ancestors.
+    # The new panes close the subtrees of their ancestors.
     ancestor = parent
     while ancestor != 0xffffffff:
         rec = pane_values[ancestor]
         if struct.unpack_from('<I', out, rec + 0x34)[0] != index:
             raise ValueError('Unexpected System menu pane tree.')
-        struct.pack_into('<I', out, rec + 0x34, index + 1)
+        struct.pack_into('<I', out, rec + 0x34, index + added_count)
         ancestor = struct.unpack_from('<I', out, rec + 0x28)[0]
     struct.pack_into('<I', out, _POOL_OFFSET, pool + shift)
-    struct.pack_into('<I', out, _POOL_SIZE, pool_size + len(name))
+    struct.pack_into('<I', out, _POOL_SIZE, pool_size + len(extra_name_bytes))
     struct.pack_into('<I', out, _DEFAULT_SIZE, struct.unpack_from('<I', raw, _DEFAULT_SIZE)[0] + shift)
     struct.pack_into('<I', out, 8, len(out))
     return bytes(out)

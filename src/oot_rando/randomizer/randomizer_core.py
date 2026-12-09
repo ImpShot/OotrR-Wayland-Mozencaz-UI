@@ -1378,7 +1378,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             # Human-readable spoiler next to spoiler.json (not part of the manifest).
             from oot_rando.randomizer.spoiler_report import SPOILER_TEXT, load_report, write_text
             write_text(load_report(staging), staging / SPOILER_TEXT)
-        publish_mod(output, files, {'manifest.json': json_document(manifest), 'checks.json': json_document(checks),
+        from oot_rando.longshot_v4 import mod_document
+        publish_mod(output, files, {'mod.toml': mod_document(output, manifest['seed_id']),
+                                    'manifest.json': json_document(manifest), 'checks.json': json_document(checks),
                                     'spoiler.json': json_document(spoiler), 'tracking.json': tracking_bytes},
                     write_spoiler_text)
         report('Generation done.')

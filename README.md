@@ -26,7 +26,8 @@ the quality-of-life options below. Details of the full mode and in-game pilots:
    From the sources: **`run_from_source.cmd`** (or `python -m oot_rando` with `src` on `PYTHONPATH`).
    Dependencies: Python with Tkinter, then `python -m pip install -r requirements.txt`.
 2. In **Setup**, choose the NUP file and the mods folder (both are remembered).
-   Choose a preset and the options in **New seed**. JSON and YAML import/export are available.
+   Choose a preset and the options in **New seed**. Use **Saved presets** to save
+   and reuse your own settings without changing the seed name. JSON and YAML import/export are also available.
 3. With the game and emulator closed, name the party and click **Generate and install** in **New seed**.
    The seed is written to `OoT_Randomizer_<identity>` inside the title's mods folder.
    The previous managed seed and its saves are stored in **My Games** before switching;
@@ -84,11 +85,14 @@ or to the Temple of Time as an adult. Cancel or B leaves the game where it was.
 The game file must hold the base game **and** update v131072 in one `.nup`; the
 order of the packages inside it does not matter.
 
-For a **PC port** (Hookshot, its successor Longshot — on Windows, or Longshot's native
-Linux build — or any fork with the same layout), keep the NUP as the source and choose
-the `mods` folder next to `image.bin` and `romfs` (create it if needed). Longshot's Linux
-build keeps its saves in `~/.local/share/longshot/save`; the tracker finds them. The
-seed is installed in its own sub-folder, without replacing the original resources.
+For **Longshot 4 and Launcher 2**, keep the NUP as the source. In the launcher,
+select your profile and use **Mods → Open mods folder**. Select that folder in
+OotrR's **Setup**, then use the launcher to play. Each seed is installed as a
+Longshot mod in that profile. Don't pick the build's game folder.
+
+For **Longshot 3, Hookshot and similar legacy PC ports**, choose the `mods`
+folder next to `image.bin` and `romfs` (create it if needed). In both layouts,
+the seed is installed separately without replacing the original game resources.
 
 ## Tracking
 
