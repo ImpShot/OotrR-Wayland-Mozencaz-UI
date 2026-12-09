@@ -1320,7 +1320,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                      for loc in sphere if loc.startswith('Remake|')}
         return {'beatable': state.has('Triforce') and not child_missing and not soul_missing,
                 'before_adult_missing': child_missing, 'spheres': sphere_of, 'sphere_count': len(spheres),
-                'unreachable_souls': soul_missing,
+                'unreachable_souls': soul_missing, 'souls': souls,
                 'unreachable': sorted(g for g in logic_locations if vname(g) not in collected),
                 'progressive': progressive_plan(forced, c.natives),
                 # Read by verify: the chests left in place get their opening flag too.
@@ -2012,9 +2012,9 @@ def _patches(entry):
     return result
 
 
-def replay(data, options, groups, enemies, placements, open_forest=True, extra=None, seed_key='replay'):
+def replay(data, options, groups, enemies, placements, open_forest=True, extra=None, seed_key='replay', npcs=None):
     """Independent re-check of finished placements (used by verify_full).
 
     ``seed_key``: the generation's, when an option is drawn from it (random key rings).
     """
-    return plan(data, options, groups, enemies, seed_key, open_forest, forced=placements, extra=extra)
+    return plan(data, options, groups, enemies, seed_key, open_forest, forced=placements, extra=extra, npcs=npcs)

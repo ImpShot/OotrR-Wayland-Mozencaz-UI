@@ -88,6 +88,22 @@ class AutoSkipCutscenesNupTest(unittest.TestCase):
         self.assertEqual(events['Event5'].data.nxt.v.name, 'Event25')
         self.assertEqual(links_to(chart, events['Event23']), [])
 
+    def test_link_house_door_keeps_native_opening_and_fade(self):
+        # The real house door starts this flow. Event67 releases the physical door;
+        # Event81 must yield while polling, and Event77's timeline owns the fade-in.
+        name = qol_patches.LINK_HOUSE_EXIT
+        original = self._raw_flow(name)
+        for flow_name in (name, name + '.110'):
+            patched, report = auto_skip_cutscenes.patch_flow(flow_name, original, self.tl_ids, self.mixed)
+            self.assertIsNone(report)
+            self.assertEqual(patched, original)
+        self.assertNotIn(name, qol_patches.skip_window_candidates(self.ev_raw))
+        e = {ev.name: ev for ev in parse_flow(original).flowchart.events}
+        self.assertEqual(e['Event67'].data.params.data['GameDataName'], 'KokiriForest_LinkHouseDoor_Open')
+        self.assertTrue(e['Event81'].data.params.data['IsWaitEnd'])
+        self.assertEqual(e['Event77'].data.params.data['EventName'], 'Dm_Kokiri_0050')
+        self.assertEqual(e['Event58'].data.actor_action.v.v, 'EventPlayerWarpToStarterLinkAnchor')
+
     def test_boss_intro_keeps_pre_battle_setup_and_runs_boss_appear_skip(self):
         for fname, tl_ev, skip_sw, skip_target in (
             ('Get_StoneOfFire', 'Event6', 'Event245', 'Event75'),

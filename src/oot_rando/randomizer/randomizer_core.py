@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.37'  # Keep Ocarina hand-overs from re-adding an already held tier.
+GENERATOR_VERSION = '0.12.38'  # Preserve the opening door and gate NPC proximity rewards.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -482,6 +482,21 @@ def _open_kokiri_shop_maps(raw_maps, read, dictionaries_):
         raise ValueError('Kokiri shop not found in the maps.')
 
 
+def scan_seed_npcs(maps, options, raw_maps, read, dictionaries_):
+    """Live NPC soul carriers, after opening the full Kokiri stock."""
+    if options.get('shuffle_npc_souls', 'off') == 'off':
+        return []
+    from oot_rando.patching.npc_soul_adapter import scan_npcs
+    # Open the shop before layering NPC souls; the short-stock keeper is
+    # permanently hidden, but the normal keeper still requires its soul.
+    _open_kokiri_shop_maps(raw_maps, read, dictionaries_)
+    for path in KOKIRI_SHOP_MAPS:
+        if path in maps and path in raw_maps:
+            maps[path]['root'] = Byml(raw_maps[path]).root
+    return [npc for npc in scan_npcs(maps)
+            if (npc['presence'] or {}).get('FlagName') != KOKIRI_SHORT_STOCK_HIDDEN]
+
+
 def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves_from=None):
     """Publish a complete new mod directory, never install or modify a game/save.
 
@@ -764,9 +779,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw.get(story_fixes.LIGHT_ARROWS_MODULE) or read(story_fixes.LIGHT_ARROWS_MODULE))
             extra_raw[story_fixes.PRELUDE_MODULE], story['prelude_medallion'] = story_fixes.prelude_on_forest_medallion(
                 extra_raw.get(story_fixes.PRELUDE_MODULE) or read(story_fixes.PRELUDE_MODULE))
-            # Sheik in Kakariko: the burning scene on the three medallions, not the three sages.
+            # Sheik in Kakariko: keep ordinary arrivals without the NPC soul.
+            from oot_rando.patching import npc_soul_triggers
+            nocturne_soul = npc_soul_triggers.nocturne_flag(settings.full, full['souls']['items'])
             extra_raw[GAMEDATA], story['kakariko_burning_medallions'] = story_fixes.kakariko_burning_on_medallions(
-                extra_raw.get(GAMEDATA) or decompress(read(GAMEDATA), d))
+                extra_raw.get(GAMEDATA) or decompress(read(GAMEDATA), d), nocturne_soul)
             # The temple Sheik no longer stands in front of the pedestal between his scenes.
             extra_raw[GAMEDATA], story['sheik_temple'] = story_fixes.sheik_temple_expression(extra_raw[GAMEDATA])
             extra_raw[story_fixes.SHEIK_TEMPLE_MODULE], _ = story_fixes.sheik_leaves_the_pedestal(
@@ -784,6 +801,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw[GAMEDATA], rando_options.stored_value(settings.full, 'door_of_time_requirement'))
             for path, key, fix in story_fixes.scene_module_fixes():
                 extra_raw[path], story[key] = fix(extra_raw.get(path) or read(path))
+            # World sensors can request NPC scenes even when their NPC is absent.
+            npc_triggers = npc_soul_triggers.trigger_plan(settings.full, full['souls']['items'])
+            if npc_triggers:
+                for path, flag in npc_triggers.items():
+                    extra_raw[path] = npc_soul_triggers.patch_trigger(extra_raw.get(path) or read(path), path, flag)
+                story['npc_soul_triggers'] = npc_triggers
             # Zelda's escape on the stones held, checked at every item get.
             extra_raw[ACTION_GUIDE_FLOW], story['zelda_escape_item_get'] = story_fixes.zelda_escape_on_item_get(
                 extra_raw[ACTION_GUIDE_FLOW], stones)
@@ -1378,18 +1401,7 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     report('Reading the remake logic…')
     data = World()
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
-    from oot_rando.patching.npc_soul_adapter import scan_npcs
-    if settings.full.get('shuffle_npc_souls', 'off') != 'off':
-        # Open the shop before layering NPC souls, or the soul expression hides
-        # the native stock condition from the shop patch. Keep the same order as verify.
-        _open_kokiri_shop_maps(raw_maps, read, dictionaries_)
-        for path in KOKIRI_SHOP_MAPS:
-            if path in maps and path in raw_maps:
-                maps[path]['root'] = Byml(raw_maps[path]).root
-    # Short stock has a permanently hidden shopkeeper. The full-stock keeper
-    # still requires its soul; do not make a soul expression for the hidden copy.
-    npcs = [npc for npc in scan_npcs(maps)
-            if (npc['presence'] or {}).get('FlagName') != KOKIRI_SHORT_STOCK_HIDDEN]
+    npcs = scan_seed_npcs(maps, settings.full, raw_maps, read, dictionaries_)
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago

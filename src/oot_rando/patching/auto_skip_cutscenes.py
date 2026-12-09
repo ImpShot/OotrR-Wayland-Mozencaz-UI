@@ -36,7 +36,7 @@ from typing import Iterable
 from oot_rando.formats.evfl_tools import links_to, next_events, params_by_event, parse_flow
 from oot_rando.formats.inspect_resources import Byml
 from oot_rando.patching.event_patch import GAMEDATA_ACTOR_PARAMS
-from oot_rando.patching.qol_patches import AREA_PRESENTATIONS, DIALOGUE_ACTIONS, SKIP_FADE_IN_PARAMS
+from oot_rando.patching.qol_patches import AREA_PRESENTATIONS, DIALOGUE_ACTIONS, LINK_HOUSE_EXIT, SKIP_FADE_IN_PARAMS
 
 FLOW_PREFIX = 'Event/EventFlow/'
 FLOW_SUFFIX = '.bfevfl.zs'
@@ -394,6 +394,12 @@ def patch_flow(
     from evfl.event import ActionEvent, Event, SwitchEvent
     from evfl.util import make_index, make_rindex
 
+    base_name = name.removesuffix('.110')
+    # The real door requests this flow on interaction. Keep its blocking animation,
+    # the door-flag polling loop and the Dm_Kokiri_0050 handoff (with its own fade).
+    if base_name == LINK_HOUSE_EXIT:
+        return raw, None
+
     try:
         flow = parse_flow(raw)
     except ValueError:
@@ -432,8 +438,6 @@ def patch_flow(
     neutralized_dialogues = 0
     resolved_choices: list[str] = []
     fast_forwarded = 0
-
-    base_name = name[:-4] if name.endswith('.110') else name
 
     # ------------------------------------------------------------------ Pass A: TimelineEvent bypass
     tl_events = []
