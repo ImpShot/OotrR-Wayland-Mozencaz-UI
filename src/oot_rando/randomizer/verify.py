@@ -1102,6 +1102,13 @@ def verify(nup_path, seed_dir):
                     if not auto_skip_enabled or auto_skip_start != sorted(auto_skip_start_values()):
                         raise ValueError('Auto-skip start flags differ from the settings.')
                     values = dict(values, **auto_skip_start_values())
+                if 'link_house_open' in skips:
+                    from oot_rando.patching.auto_skip_cutscenes import LINK_HOUSE_START_VALUES
+                    recorded = manifest.get('start_values') or {}
+                    if (not auto_skip_enabled or skips['link_house_open'] is not True
+                            or any(recorded.get(name) is not value for name, value in LINK_HOUSE_START_VALUES.items())):
+                        raise ValueError('Link house start flags differ from the settings.')
+                    values.update(LINK_HOUSE_START_VALUES)
                 values = dict(values, **ganon_trials.start_values(required_trials))
                 from oot_rando.patching import adult_start, child_castle_skip
                 if adult_start.enabled((manifest.get('settings') or {}).get('full')):

@@ -845,6 +845,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[GOAL_FLOW], goal_markers = add_collection_markers(
                 extra_raw.get(GOAL_FLOW) or decompress(read(GOAL_FLOW), d), {GOAL_EVENT: goal_name})
         start_values = {}   # GameData written at the end of the opening (manifest: save migration)
+        opening_auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        from oot_rando.patching.event_patch import add_start_values
+        from oot_rando.patching.key_adapter import check_start_values
+        if opening_auto_skip:
+            from oot_rando.patching.auto_skip_cutscenes import LINK_HOUSE_START_VALUES
+            start_values.update(LINK_HOUSE_START_VALUES)
         if settings.full is not None:
             # Seed bag and quiver (level 1) from the start: the slingshot and the
             # bow can come from any source (a shop slot never grants the bag).
@@ -852,16 +858,15 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[opening] = add_pouch_items(extra_raw[opening], 'RandoCollected_Event3',
                                                  starting_pouch_items(full))
             # Maps/compasses "start with", keys "removed": dungeon data written at the start.
-            from oot_rando.patching.event_patch import add_start_values
-            from oot_rando.patching.key_adapter import start_dungeon_values, check_start_values
+            from oot_rando.patching.key_adapter import start_dungeon_values
             from oot_rando.patching import area_presentations, child_castle_skip
             castle_skip = child_castle_skip.enabled(settings.full)
             from oot_rando.patching import adult_start
             if adult_start.enabled(settings.full):
                 # Before the castle requests: they are chained after the same anchor, ahead of it.
                 extra_raw[opening], story['adult_start'] = adult_start.patch_opening(extra_raw[opening])
-            start_values = dict(start_dungeon_values(settings.full), **story_fixes.story_start_values())
-            opening_auto_skip = bool(settings.auto_skip_cutscenes or settings.full.get('auto_skip_cutscenes'))
+            start_values.update(start_dungeon_values(settings.full))
+            start_values.update(story_fixes.story_start_values())
             start_values.update(area_presentations.start_values(opening_auto_skip))
             if opening_auto_skip:
                 # One-time map scenes that never arm once their flags are set (auto_skip_cutscenes).
@@ -931,7 +936,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             grave_map = raw_maps[dampe_exit.MAP] if dampe_exit.MAP in raw_maps else decompress(read(dampe_exit.MAP), d)
             raw_maps[dampe_exit.MAP], story['dampe_exit'] = dampe_exit.add_block(
                 grave_map, decompress(read(dampe_exit.TEMPLATE_MAP), d))
+        elif start_values:
+            check_start_values(extra_raw[GAMEDATA], start_values)
+            extra_raw[opening] = add_start_values(extra_raw[opening], 'RandoCollected_Event3', start_values)
         skips = {'title_badge': title_badge}
+        if opening_auto_skip:
+            skips['link_house_open'] = True
         if settings.full is not None:
             skips['ocarina_guide'] = ocarina_guide
             skips['dc_boulder_bombs'] = dc_boulder
