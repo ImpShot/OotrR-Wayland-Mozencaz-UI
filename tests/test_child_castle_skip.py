@@ -296,21 +296,29 @@ class CastleFlows(unittest.TestCase):
         actors = Byml(self.read(cs.CASTLE_TALON_MAP)).root['Actors']
         self.assertEqual(actors[cs.castle_talon_index(actors)]['Gyaml'], cs.CASTLE_TALON)
 
-    def test_seed_with_castle_skip_and_npc_souls_generates_and_verifies(self):
+    def test_seed_with_castle_skip_npc_souls_and_plentiful_traps_verifies(self):
         import tempfile
         from pathlib import Path
 
         from oot_rando.catalog.souls import soul_item
-        from oot_rando.randomizer.randomizer_core import Settings, generate
+        from oot_rando.catalog.traps import extra_trap_item, trap_actor
+        from oot_rando.randomizer.randomizer_core import GENERATOR_VERSION, Settings, generate
         from oot_rando.randomizer.verify import verify
 
-        options = dict(rando_options.preset('ap_defaults'), skip_child_zelda=True, shuffle_npc_souls='named')
-        settings = Settings.from_dict({'seed': 'castle-talon-composition', 'randomize_chests': False, 'full': options})
+        options = dict(rando_options.defaults(),
+                       skip_child_zelda=True, shuffle_npc_souls='named', fake_item_traps='plentiful',
+                       shuffle_chests=True, shuffle_pots='all', shuffle_rocks=True, shopsanity='4',
+                       shuffle_smallkeys='keysanity', key_rings='all')
+        settings = Settings(seed='plentiful-shadow-1', randomize_chests=False, open_forest=True, full=options)
         with tempfile.TemporaryDirectory(prefix='castle-souls-') as folder:
             output = Path(folder) / 'seed'
             manifest = generate(NUP, output, settings)
             self.assertEqual(manifest['skips']['story_fixes']['castle_talon']['map'], cs.CASTLE_TALON_MAP)
             self.assertIn(soul_item('NPC:Talon'), manifest['full_randomizer']['souls'])
+            if GENERATOR_VERSION == '0.12.36':
+                # This exact seed draws the once-oversized extra Shadow Medallion.
+                shadow = trap_actor(extra_trap_item('Shadow Medallion'))
+                self.assertIn(f'Pack/Actor/{shadow}.pack.zs', manifest['files'])
             self.assertTrue(verify(NUP, output)['beatable'])
 
     def test_zelda_met_so_link_can_sleep(self):
