@@ -296,6 +296,23 @@ class CastleFlows(unittest.TestCase):
         actors = Byml(self.read(cs.CASTLE_TALON_MAP)).root['Actors']
         self.assertEqual(actors[cs.castle_talon_index(actors)]['Gyaml'], cs.CASTLE_TALON)
 
+    def test_seed_with_castle_skip_and_npc_souls_generates_and_verifies(self):
+        import tempfile
+        from pathlib import Path
+
+        from oot_rando.catalog.souls import soul_item
+        from oot_rando.randomizer.randomizer_core import Settings, generate
+        from oot_rando.randomizer.verify import verify
+
+        options = dict(rando_options.preset('ap_defaults'), skip_child_zelda=True, shuffle_npc_souls='named')
+        settings = Settings.from_dict({'seed': 'castle-talon-composition', 'randomize_chests': False, 'full': options})
+        with tempfile.TemporaryDirectory(prefix='castle-souls-') as folder:
+            output = Path(folder) / 'seed'
+            manifest = generate(NUP, output, settings)
+            self.assertEqual(manifest['skips']['story_fixes']['castle_talon']['map'], cs.CASTLE_TALON_MAP)
+            self.assertIn(soul_item('NPC:Talon'), manifest['full_randomizer']['souls'])
+            self.assertTrue(verify(NUP, output)['beatable'])
+
     def test_zelda_met_so_link_can_sleep(self):
         # LinkSleepInBed offers sleep only once Zelda's courtyard scene has played (03/12).
         self.assertIs(cs.START_VALUES['HavePlayedEvent.HyruleCastle_Goto_HyruleCastle_MeetZelda'], True)

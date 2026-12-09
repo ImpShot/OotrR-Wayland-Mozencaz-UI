@@ -469,6 +469,19 @@ def json_document(value):
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def _open_kokiri_shop_maps(raw_maps, read, dictionaries_):
+    opened = 0
+    for path in KOKIRI_SHOP_MAPS:
+        current = raw_maps.get(path)
+        if current is None:
+            current = decompress(read(path), dictionaries_)
+        patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
+        if count:
+            raw_maps[path], opened = patched, opened + count
+    if not opened:
+        raise ValueError('Kokiri shop not found in the maps.')
+
+
 def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves_from=None):
     """Publish a complete new mod directory, never install or modify a game/save.
 
@@ -562,16 +575,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         marker_name = SEED_MARKER_PREFIX + (save_seed_id or settings_identity(settings))
         if settings.full is not None:
             report('Opening the full Kokiri shop…')
-            opened = 0
-            for path in KOKIRI_SHOP_MAPS:
-                current = raw_maps.get(path)
-                if current is None:
-                    current = decompress(read(path), d)
-                patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
-                if count:
-                    raw_maps[path], opened = patched, opened + count
-            if not opened:
-                raise ValueError('Kokiri shop not found in the maps.')
+            if settings.full.get('shuffle_npc_souls', 'off') == 'off':
+                _open_kokiri_shop_maps(raw_maps, read, d)
             released = 0
             for path in KOKIRI_SHOP_PACKS:
                 current = extra_raw.get(path)
@@ -1364,7 +1369,17 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     data = World()
     maps, groups, enemies, extra = scan_world(nup, dictionaries_, members, report, raw_cache=raw_cache)
     from oot_rando.patching.npc_soul_adapter import scan_npcs
-    npcs = scan_npcs(maps)
+    if settings.full.get('shuffle_npc_souls', 'off') != 'off':
+        # Open the shop before layering NPC souls, or the soul expression hides
+        # the native stock condition from the shop patch. Keep the same order as verify.
+        _open_kokiri_shop_maps(raw_maps, read, dictionaries_)
+        for path in KOKIRI_SHOP_MAPS:
+            if path in maps and path in raw_maps:
+                maps[path]['root'] = Byml(raw_maps[path]).root
+    # Short stock has a permanently hidden shopkeeper. The full-stock keeper
+    # still requires its soul; do not make a soul expression for the hidden copy.
+    npcs = [npc for npc in scan_npcs(maps)
+            if (npc['presence'] or {}).get('FlagName') != KOKIRI_SHORT_STOCK_HIDDEN]
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
