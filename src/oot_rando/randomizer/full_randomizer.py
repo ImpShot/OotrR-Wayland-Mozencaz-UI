@@ -1833,30 +1833,111 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
             solver_failures += 1
             continue
         if impact is not None:
-            ordered = (rng.shuffle([i for i in progression if i in restricted_dungeon])
-                       + rng.shuffle([i for i in progression if i not in restricted_dungeon]))
-            # The items the world depends on most go first: placed first, they see the
-            # widest choice and end up the deepest. The noise keeps the order random.
-            noisy = [impact.get(item, 0) * (500 + rng.below(1000)) for item in ordered]
-            fixed = sum(1 for item in ordered if item in restricted_dungeon)
-            body = sorted(range(fixed, len(ordered)), key=lambda index: -noisy[index])
-            ordered = ordered[:fixed] + [ordered[index] for index in body]
-            remaining = Counter(ordered)
-            for item in ordered:
+            # Place tightly restricted items before unrestricted high-impact items,
+            # tightest eligibility first, so wide dungeon items or unrestricted items
+            # cannot starve narrow pools (e.g. dungeon boss rewards or shuffled songs).
+            tight_cutoff = max(24, max_elig // 4)
+            tier0_buckets = defaultdict(list)
+            tier1_buckets = defaultdict(list)
+            unrestricted = []
+            for item in progression:
+                e_len = len(elig_sets[item])
+                if item in restricted_dungeon:
+                    tier0_buckets[e_len // 4].append(item)
+                elif e_len <= tight_cutoff:
+                    tier1_buckets[e_len // 8].append(item)
+                else:
+                    unrestricted.append(item)
+            ordered = []
+            for bkey in sorted(tier0_buckets):
+                ordered.extend(rng.shuffle(tier0_buckets[bkey]))
+            for bkey in sorted(tier1_buckets):
+                ordered.extend(rng.shuffle(tier1_buckets[bkey]))
+            unrestricted = rng.shuffle(unrestricted)
+            # The unrestricted items the world depends on most go first: placed first,
+            # they see the widest choice and end up the deepest. The noise keeps the
+            # order random.
+            noisy = [impact.get(item, 0) * (500 + rng.below(1000)) for item in unrestricted]
+            body = sorted(range(len(unrestricted)), key=lambda index: -noisy[index])
+            ordered.extend(unrestricted[index] for index in body)
+            todo = deque(ordered)
+            remaining = Counter(todo)
+            swaps = 0
+            max_swaps = max(60, len(progression))
+            last_evicted_gid = None
+            exponent, free_level = FILL_HARDNESS[hardness]
+            while todo:
+                item = todo.popleft()
                 remaining[item] -= 1
                 state, collected, _ = sweep(placed, +remaining)
-                options_here = [g for g in logic_locations if g not in placed and allowed(item, g)
+                options_here = [g for g in logic_locations if g not in placed and g in elig_sets[item]
                                 and vname(g) in collected]
+                if total_traps and options_here and not (elig_sets[item] <= trap_locs):
+                    free_tl = sum(1 for g in trap_locs if g not in placed)
+                    rem_tl_only = sum(cnt for it, cnt in remaining.items() if elig_sets[it] <= trap_locs)
+                    if free_tl <= total_traps + rem_tl_only:
+                        non_trap = [g for g in options_here if g not in trap_locs]
+                        if non_trap:
+                            options_here = non_trap
                 if not options_here:
+                    if swaps < max_swaps:
+                        cands = rng.shuffle([
+                            g for g in logic_locations
+                            if g in placed and g not in castle_junk_set and g != last_evicted_gid
+                            and placed[g] in relevant and placed[g] != item
+                            and g in elig_sets[item] and vname(g) in collected
+                        ])
+                        cands.sort(key=lambda g: -len(witness_sets.get(placed[g], ())))
+                        augmented = False
+                        for g_swap in cands[:6]:
+                            evicted = placed[g_swap]
+                            placed[g_swap] = item
+                            _, col2, _ = sweep(placed, +remaining)
+                            oh_ev = [g2 for g2 in logic_locations if g2 not in placed and g2 in elig_sets[evicted]
+                                     and vname(g2) in col2]
+                            if oh_ev:
+                                placed[rng.choice(oh_ev)] = evicted
+                                swaps += 1
+                                last_evicted_gid = g_swap
+                                augmented = True
+                                break
+                            placed[g_swap] = evicted
+                        if augmented:
+                            continue
+                        if not cands:
+                            reloc = rng.shuffle([
+                                g for g in logic_locations
+                                if g in placed and g not in castle_junk_set and g != last_evicted_gid
+                                and placed[g] in relevant and vname(g) not in collected
+                            ])
+                            reloc.sort(key=lambda g: len(witness_sets.get(placed[g], ())))
+                            if reloc:
+                                g_rel = reloc[0]
+                                ev = placed.pop(g_rel)
+                                remaining[item] += 1
+                                remaining[ev] += 1
+                                todo.appendleft(ev)
+                                todo.append(item)
+                                last_evicted_gid = g_rel
+                                swaps += 1
+                                continue
+                        if cands:
+                            g_swap = rng.choice(cands[:4])
+                            evicted = placed[g_swap]
+                            placed[g_swap] = item
+                            remaining[evicted] += 1
+                            todo.append(evicted)
+                            last_evicted_gid = g_swap
+                            swaps += 1
+                            continue
                     failed, last_error = True, f'no reachable chest for {item}'
                     break
-                if attempt % 4 != 3 and sum(remaining.values()):
+                if attempt % 4 != 3 and swaps == 0 and sum(remaining.values()):
                     _, early, _ = sweep(placed)
                     deep = [g for g in options_here if vname(g) not in early]
                     if deep:
                         options_here = deep
-                exponent, free_level = FILL_HARDNESS[hardness]
-                if item in major:
+                if item in major and swaps == 0:
                     # Major items stay out of the shallow locations whenever the logic allows it.
                     options_here = [g for g in options_here if requires[g] > free_level] or options_here
                 placed[rng.weighted(options_here, [(1 + requires[g]) ** exponent for g in options_here])] = item
