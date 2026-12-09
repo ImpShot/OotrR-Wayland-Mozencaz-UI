@@ -21,7 +21,7 @@ from oot_rando.patching.qol_patches import (STATIC, STATIC_SOURCE_SHA256, DYNAMI
                          patch_forest, patch_baked_wall, sha256, cutscene_files, patch_dialogues,
                          quick_chest, CHEST_FLOW,
                          quick_small_chest, SMALL_CHEST_FLOW,
-                         KOKIRI_SHOP_MAPS, KOKIRI_SHOP_PACKS, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop,
+                         KOKIRI_SHOP_PACKS, KOKIRI_SHORT_STOCK_HIDDEN, open_kokiri_shop_maps, scan_seed_npcs,
                          release_kokiri_shop_goods, BOMB_LIFT_PACKS, free_bomb_lift,
                          DC_BOULDER_MODULE, let_bombs_break_dc_boulder, SCRUB_FLOW, keep_one_scrub_good,
                          ACTION_GUIDE_FLOW, ocarina_guide_on_get,
@@ -469,34 +469,6 @@ def json_document(value):
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
-def _open_kokiri_shop_maps(raw_maps, read, dictionaries_):
-    opened = 0
-    for path in KOKIRI_SHOP_MAPS:
-        current = raw_maps.get(path)
-        if current is None:
-            current = decompress(read(path), dictionaries_)
-        patched, count = open_kokiri_shop(current, KOKIRI_SHORT_STOCK_HIDDEN)
-        if count:
-            raw_maps[path], opened = patched, opened + count
-    if not opened:
-        raise ValueError('Kokiri shop not found in the maps.')
-
-
-def scan_seed_npcs(maps, options, raw_maps, read, dictionaries_):
-    """Live NPC soul carriers, after opening the full Kokiri stock."""
-    if options.get('shuffle_npc_souls', 'off') == 'off':
-        return []
-    from oot_rando.patching.npc_soul_adapter import scan_npcs
-    # Open the shop before layering NPC souls; the short-stock keeper is
-    # permanently hidden, but the normal keeper still requires its soul.
-    _open_kokiri_shop_maps(raw_maps, read, dictionaries_)
-    for path in KOKIRI_SHOP_MAPS:
-        if path in maps and path in raw_maps:
-            maps[path]['root'] = Byml(raw_maps[path]).root
-    return [npc for npc in scan_npcs(maps)
-            if (npc['presence'] or {}).get('FlagName') != KOKIRI_SHORT_STOCK_HIDDEN]
-
-
 def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves_from=None):
     """Publish a complete new mod directory, never install or modify a game/save.
 
@@ -591,7 +563,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         if settings.full is not None:
             report('Opening the full Kokiri shop…')
             if settings.full.get('shuffle_npc_souls', 'off') == 'off':
-                _open_kokiri_shop_maps(raw_maps, read, d)
+                open_kokiri_shop_maps(raw_maps, read, d)
             released = 0
             for path in KOKIRI_SHOP_PACKS:
                 current = extra_raw.get(path)
@@ -1411,8 +1383,12 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
     if settings.archipelago is not None:
         from oot_rando.archipelago import bridge
         patch = settings.archipelago
-        if (patch['game_build'] != BUILD or patch['world'] != data.fingerprint()
-                or patch['scan'] != bridge.scan_fingerprint(groups, enemies, extra)):
+        needs_npcs = settings.full.get('shuffle_npc_souls', 'off') != 'off'
+        scan = bridge.scan_fingerprint(groups, enemies, extra, npcs if needs_npcs else None)
+        if needs_npcs and patch['scan'] == bridge.scan_fingerprint(groups, enemies, extra):
+            raise ValueError('This Archipelago patch predates the native NPC soul catalog: '
+                             'rebuild the apworld and generate again.')
+        if patch['game_build'] != BUILD or patch['world'] != data.fingerprint() or patch['scan'] != scan:
             raise ValueError('This Archipelago patch was generated with an apworld built from another game '
                              'or another version of the application: rebuild the apworld and generate again.')
         report('Applying the Archipelago placements…')

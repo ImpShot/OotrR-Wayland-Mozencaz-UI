@@ -177,8 +177,8 @@ class WithGame(unittest.TestCase):
     def setUpClass(cls):
         from oot_rando.archipelago.apworld_build import scan_game
         from oot_rando.logic.world import World
-        cls.build, cls.groups, cls.enemies, cls.extra = scan_game(NUP)
-        cls.catalog = bridge.build_catalog(World(), cls.groups, cls.enemies, cls.extra, cls.build)
+        cls.build, cls.groups, cls.enemies, cls.extra, cls.npcs = scan_game(NUP)
+        cls.catalog = bridge.build_catalog(World(), cls.groups, cls.enemies, cls.extra, cls.build, npcs=cls.npcs)
         cls.values = {'open_forest': True, 'tokensanity': 'all', 'shuffle_enemy_spawns': 'regional',
                       'shuffle_npc_gifts': True}
 
@@ -192,6 +192,48 @@ class WithGame(unittest.TestCase):
         self.assertEqual(len(world.pool), len(world.names))   # one item per location
         self.assertEqual(len(set(bridge.location_ids(self.catalog).values())), len(self.catalog['locations']))
         self.assertEqual(self.catalog['scan'], bridge.scan_fingerprint(self.groups, self.enemies, self.extra))
+
+    def test_catalog_covers_cows_languages_and_big_poe_rewards(self):
+        for opts in ({'shuffle_cows': True}, {'shuffle_languages': 'four'}, {'shuffle_languages': 'all'},
+                     {'shuffle_npc_gifts': True, 'big_poe_count': 6},
+                     {'shuffle_npc_gifts': True, 'big_poe_count': 'random'}):
+            with self.subTest(opts=opts):
+                world = bridge.PlayerWorld(self.catalog, opts, 'archipelago|test|1')
+                if opts.get('shuffle_cows'):
+                    self.assertEqual(sum(g.startswith('cow#') for g in world.names), 8)
+                if (mode := opts.get('shuffle_languages')):
+                    self.assertEqual(sum(i.startswith('Soul (Lang:') for i in world.pool), 4 if mode == 'four' else 5)
+                if opts.get('big_poe_count'):
+                    self.assertIn('Remake: Obj_Rupee_Gold', world.pool)
+
+    def test_npc_soul_catalog_matches_native_world_and_rejects_stale_catalog(self):
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer.full_randomizer import prepare
+        key = 'archipelago|test|1'
+        old_catalog = {k: v for k, v in self.catalog.items() if k not in ('npcs', 'npc_scan')}
+        self.assertTrue(self.npcs)
+        self.assertNotEqual(self.catalog['scan'], self.catalog['npc_scan'])
+        self.assertEqual(self.catalog['npc_scan'], bridge.scan_fingerprint(self.groups, self.enemies, self.extra,
+                                                                         self.npcs))
+        for mode in ('regional', 'named', 'all'):
+            with self.subTest(mode=mode):
+                opts = {'shuffle_npc_souls': mode, 'chest_matching': 'scene'}
+                world = bridge.PlayerWorld(self.catalog, opts, key)
+                native = prepare(World(), world.options, copy.deepcopy(self.groups), copy.deepcopy(self.enemies),
+                                 key, True, extra=copy.deepcopy(self.extra), npcs=self.npcs)
+                self.assertEqual(world.c.souls, native.souls)
+                self.assertTrue(native.souls['location_requirements'])
+                npc_items = {i for i in native.souls['items'] if i.startswith('Soul (NPC:')}
+                self.assertTrue(npc_items)
+                self.assertLessEqual(npc_items, set(world.pool))
+                self.assertLessEqual(npc_items, world.progression)
+                placements = {gid: {'item': 'Rupee (1)', 'own': True, 'sphere': None} for gid in world.c.shuffled}
+                patch = world.patch(placements, [], '1', 'Moi', 1, self.build)
+                self.assertEqual(patch['scan'], self.catalog['npc_scan'])
+                with self.assertRaisesRegex(ValueError, 'lacks the native NPC catalog'):
+                    bridge.PlayerWorld(old_catalog, opts, key)
+        legacy = bridge.PlayerWorld(old_catalog, {}, key)
+        self.assertEqual(legacy.scan, self.catalog['scan'])
 
     def test_catalog_covers_song_shuffle(self):
         # The beta's song shuffle adds the song locations; an apworld without them refused to generate.
@@ -439,6 +481,21 @@ class WithGame(unittest.TestCase):
                 "oot_remake.RemakePatch(target, 1, 'Moi', data={'x': 1}).write()\n"
                 'import zipfile, json\n'
                 "assert json.loads(zipfile.ZipFile(target).read(bridge.PATCH_MEMBER)) == {'x': 1}\n"
+                'from types import SimpleNamespace\n'
+                'world = oot_remake.OoTRemakeWorld()\n'
+                'world.player = 1\n'
+                'rupee = oot_remake.CASTLE_JUNK\n'
+                "world.remake = SimpleNamespace(pool=[rupee, 'Bow', rupee], "
+                "names={'pocket': 'Rauru', 'letter': 'Zelda'}, "
+                "c=SimpleNamespace(castle_junk=['pocket', 'letter']))\n"
+                'world.create_item = lambda name: name\n'
+                'locked = []\n'
+                'world.multiworld = SimpleNamespace(itempool=[], get_location=lambda name, player: '
+                'SimpleNamespace(place_locked_item=lambda item: locked.append((name, player, item))))\n'
+                'world.create_items()\n'
+                "assert locked == [('Rauru', 1, rupee), ('Zelda', 1, rupee)]\n"
+                "assert world.multiworld.itempool == ['Bow']\n"
+                "assert world.remake.pool == [rupee, 'Bow', rupee]\n"
                 'print(len(oot_remake.OoTRemakeWorld.location_name_to_id))\n')
             done = subprocess.run([sys.executable, '-I', '-c', script], capture_output=True, text=True,
                                   timeout=300, cwd=folder)

@@ -31,6 +31,20 @@ def _option_class(spec):
         attrs['alias_false'] = spec['values'].index(legacy[False])
         attrs['alias_true'] = spec['values'].index(legacy[True])
     attrs['default'] = spec['values'].index(spec['default'])
+    if spec['name'] in bridge.rando_options.GOAL_COUNTS['tokens'][:2]:
+        # Old application-exported YAMLs quote 99/100 even when the goal
+        # is inactive. Keep reading them without offering them as choices.
+        maximum = bridge.rando_options.MAX_GOAL_TOKENS
+
+        @classmethod
+        def from_text(cls, text):
+            if text in ('99', '100'):
+                option = cls.from_text(str(maximum))
+                option.legacy_token_count = int(text)
+                return option
+            return Choice.from_text.__func__(cls, text)
+
+        attrs['from_text'] = from_text
     return type(name, (Choice,), attrs)
 
 
