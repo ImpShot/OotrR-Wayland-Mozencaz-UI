@@ -398,14 +398,44 @@ def source_reader(nup, members, sources):
     return read
 
 
+_DICT_CACHE: dict[tuple[int, bytes, bytes], zstd.ZstdCompressionDict] = {}
+_RECOMPRESS_CACHE: dict[tuple[int, int, bytes], zstd.ZstdCompressor] = {}
+_RECOMPRESS_PLAIN = zstd.ZstdCompressor(level=10)
+
+
+def _cached_compression_dict(raw_dict: bytes) -> zstd.ZstdCompressionDict:
+    key = (len(raw_dict), raw_dict[:32], raw_dict[-16:])
+    cdict = _DICT_CACHE.get(key)
+    if cdict is None:
+        cdict = zstd.ZstdCompressionDict(raw_dict)
+        if len(_DICT_CACHE) >= 64:
+            _DICT_CACHE.clear()
+        _DICT_CACHE[key] = cdict
+    return cdict
+
+
 def recompress(raw, original, dictionaries_):
     """Compress ``raw`` with the dictionary of the resource it replaces, and check the round trip."""
     ident = zstd.get_frame_parameters(original).dict_id
-    candidates = [zstd.ZstdCompressionDict(v) for v in dictionaries_.values()]
-    matched = [v for v in candidates if v.dict_id() == ident] if ident else []
-    if ident and len(matched) != 1:
-        raise ValueError('Compression dictionary ambiguous or missing.')
-    encoded = zstd.ZstdCompressor(level=10, dict_data=matched[0] if matched else None).compress(raw)
+    if not ident:
+        compressor = _RECOMPRESS_PLAIN
+    else:
+        matched_bytes = []
+        for v in dictionaries_.values():
+            cdict = _cached_compression_dict(v)
+            if cdict.dict_id() == ident:
+                matched_bytes.append((v, cdict))
+        if len(matched_bytes) != 1:
+            raise ValueError('Compression dictionary ambiguous or missing.')
+        dict_raw, cdict = matched_bytes[0]
+        cache_key = (ident, len(dict_raw), dict_raw[:32])
+        compressor = _RECOMPRESS_CACHE.get(cache_key)
+        if compressor is None:
+            compressor = zstd.ZstdCompressor(level=10, dict_data=cdict)
+            if len(_RECOMPRESS_CACHE) >= 64:
+                _RECOMPRESS_CACHE.clear()
+            _RECOMPRESS_CACHE[cache_key] = compressor
+    encoded = compressor.compress(raw)
     if decompress(encoded, dictionaries_) != raw:
         raise ValueError('Recompression check failed.')
     return encoded
@@ -895,7 +925,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 # Before the castle requests: they are chained after the same anchor, ahead of it.
                 extra_raw[opening], story['adult_start'] = adult_start.patch_opening(extra_raw[opening])
             start_values = dict(start_dungeon_values(settings.full), **story_fixes.story_start_values())
-            start_values.update(area_presentations.start_values())
+            opening_auto_skip = bool(settings.auto_skip_cutscenes or settings.full.get('auto_skip_cutscenes'))
+            start_values.update(area_presentations.start_values(opening_auto_skip))
+            if opening_auto_skip:
+                # One-time map scenes that never arm once their flags are set (auto_skip_cutscenes).
+                from oot_rando.patching import auto_skip_cutscenes as _auto_skip
+                start_values.update(_auto_skip.start_values())
+                story['auto_skip_start'] = sorted(_auto_skip.start_values())
             start_values.update(starting_heart_values(full))
             # Ganon's Castle trials not required start completed (patching/ganon_trials.py).
             from oot_rando.patching import ganon_trials
@@ -972,11 +1008,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # pre-marked at the start in full mode, else left on their first frame.
         report('Area presentations skipped…')
         from oot_rando.patching.area_presentations import presentation_files
-        flows, skips['area_presentations'] = presentation_files(current_flow, premarked=settings.full is not None)
+        presentation_auto_skip = bool(settings.auto_skip_cutscenes or (settings.full or {}).get('auto_skip_cutscenes'))
+        flows, skips['area_presentations'] = presentation_files(
+            current_flow, premarked=settings.full is not None, auto_skip=presentation_auto_skip)
         extra_raw.update(flows)
         if settings.full is not None:
             from oot_rando.patching.area_presentations import start_values as presentation_start_values
-            skips['presentation_flags'] = presentation_start_values()
+            skips['presentation_flags'] = presentation_start_values(presentation_auto_skip)
         if settings.in_game_toasts:
             report('Non-blocking HUD item toasts…')
             from oot_rando.patching.item_toasts import (
@@ -1075,7 +1113,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[ap_mailbox.FLOW_PATH] = ap_mailbox.add_entries(
                 current_raw(ap_mailbox.FLOW_PATH),
                 mailbox_items,
-                toasts=bool(settings.in_game_toasts),
+                toasts=False,
             )
             mailbox_flows = lambda name: (extra_raw[ap_mailbox.FLOW_PATH] if name == ap_mailbox.FLOW
                                           else current_raw(mailbox_flow_path(name))
@@ -1092,7 +1130,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 'items': mailbox_items,
                 'row': mailbox_row,
                 'signal': ap_mailbox.SIGNAL,
-                'toasts': bool(settings.in_game_toasts),
+                'toasts': False,
             }
         if full is not None and full['progressive']['actors']:
             # Safety net of the progressive tokens: the global sequence converts any token
@@ -1240,12 +1278,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             for path, fix in blue_fire_arrows.resource_fixes():
                 extra_raw[path] = fix(extra_raw.get(path) or decompress(read(path), d))
             skips['blue_fire_arrows'] = True
-        if settings.full is not None:
+        if (settings.full or {}).get('multi_piece_forging'):
             from oot_rando.patching import golden_scale_speed
-            adult_bunny_hood = bool(
-                settings.full.get('multi_piece_forging')
-                and settings.full.get('forging_core_items', True)
-            )
+            adult_bunny_hood = bool(settings.full.get('forging_core_items', True))
             skips['golden_scale_speed'] = golden_scale_speed.apply(
                 extra_raw,
                 lambda path: decompress(read(path), d),
@@ -1397,8 +1432,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                                     'spoiler.json': json_document(spoiler), 'tracking.json': tracking_bytes},
                     write_spoiler_text)
         try:
-            from oot_rando.longshot_v4 import make_mod_id, profile_dir_for_mods, register_single_mod_in_profile
-            if profile_dir_for_mods(output.parent) is not None:
+            from oot_rando.longshot_v4 import (
+                ensure_companion_mod_staged,
+                make_mod_id,
+                profile_dir_for_mods,
+                register_single_mod_in_profile,
+            )
+            pdir = profile_dir_for_mods(output.parent)
+            if pdir is not None:
                 seed_mod_id = (
                     'impshot/seed'
                     if output.name.lower() == 'impshot_seed'
@@ -1413,6 +1454,11 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                     enabled=True,
                     disable_other_seeds=True,
                     nup_path=str(nup_path),
+                )
+                ensure_companion_mod_staged(
+                    pdir,
+                    seed_dir=output,
+                    toasts_enabled=bool(settings.in_game_toasts),
                 )
         except Exception:
             pass

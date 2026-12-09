@@ -20,6 +20,25 @@ class Tables(unittest.TestCase):
         self.assertFalse(set(ap.PREMARKED) & set(ap.AUTO_SKIPPED))
         self.assertEqual(len(ap.PREMARKED), 11)
 
+    def test_auto_skip_premarks_the_logic_gated_presentations(self):
+        # A child back from the pedestal walked into a black screen + name card at the door (08/12).
+        self.assertEqual(set(ap.AUTO_SKIP_PREMARKED), set(ap.LOGIC_GATED))
+        self.assertFalse(set(ap.AUTO_SKIP_PREMARKED) & set(ap.PREMARKED))
+        self.assertTrue(set(ap.AUTO_SKIP_PREMARKED) <= set(ap.AUTO_SKIPPED))
+        off, on = ap.start_values(False), ap.start_values(True)
+        self.assertEqual(off, ap.start_values())
+        self.assertEqual(len(on), 2 * (len(ap.PREMARKED) + len(ap.AUTO_SKIP_PREMARKED)))
+        for name, (played, visit) in ap.AUTO_SKIP_PREMARKED.items():
+            self.assertNotIn(played, off)
+            self.assertIs(on[played], True)
+            self.assertIs(on[visit], True)
+            self.assertEqual(visit, 'IsVisitLocation.' + ap.LOCATION_FRAMES[name])
+        self.assertIs(on['HavePlayedEvent.Dm_TimeTemple_0000'], True)
+
+    def test_older_auto_skip_seeds_presentation_flags_still_verify(self):
+        self.assertEqual(ap.accepted_start_values(False), [ap.start_values(False)])
+        self.assertEqual(ap.accepted_start_values(True), [ap.start_values(True), ap.start_values(False)])
+
     def test_quest_arrivals_are_never_premarked(self):
         for name in QUEST_ARRIVALS:
             self.assertIn(name, ap.AUTO_SKIPPED)
@@ -118,15 +137,49 @@ class NativePresentations(unittest.TestCase):
             self.assertEqual({r['location_ui']['visit'] for r in records if 'location_ui' in r}, {visit}, name)
 
     def test_premarked_flags_gate_an_entrance_or_an_arrival_switch(self):
+        import ainb
         from oot_rando.patching.qol_patches import flow_path
         from evfl.event import SwitchEvent
         entrances = self.banc_entrances()
         arrive = parse_flow(self.read(flow_path('Dm_SY_BancChangeArrive'))).flowchart
         switches = {e.data.params.data.get('EventName') for e in arrive.events if isinstance(e.data, SwitchEvent)
                     and e.data.actor_query.v.v == 'EventQueryHavePlayedEvent' and e.data.params is not None}
-        for name, (played, _) in ap.PREMARKED.items():
+
+        def logic_gates(module):
+            gates = set()
+            for node in ainb.AINB.from_binary(self.nup.read(self.members[module])).as_dict()['Nodes']:
+                for entry in node.get('Parameters', {}).get('Inputs', {}).get('String', []):
+                    if node['Name'] == 'HoldGameDataHavePlayedEvent' and entry['Name'] == 'EventName':
+                        gates.add('HavePlayedEvent.' + entry['Default Value'])
+                    elif node['Name'] == 'HoldGameDataGetBoolSimple' and entry['Name'] == 'GameDataNameBool':
+                        gates.add(entry['Default Value'])
+            return gates
+
+        for name, (played, _) in ap.premarked_names(auto_skip=True).items():
+            if name in ap.LOGIC_GATED:
+                self.assertIn(played, logic_gates(ap.LOGIC_GATED[name]), name)
+                continue
             gated = played in entrances or played[len('HavePlayedEvent.'):] in switches
             self.assertTrue(gated, name)
+
+    def test_auto_skip_start_flags_disarm_the_sword_discovery(self):
+        # Child back from the pedestal: stopped, faded out and warped to the pedestal (09/12).
+        import ainb
+        from oot_rando.formats.inspect_resources import Byml
+        from oot_rando.patching import auto_skip_cutscenes
+        from oot_rando.patching.soul_adapter import GAMEDATA, murmur3
+        values = auto_skip_cutscenes.start_values()
+        entries = {e['Hash']: e for e in Byml(self.read(GAMEDATA)).root['Data']['Bool']}
+        for name in values:
+            self.assertGreaterEqual(entries[murmur3(name)]['SaveFileIndex'], 0, name)
+        nodes = ainb.AINB.from_binary(self.nup.read(self.members['Logic/Market_Child_Prefab_0fe5.logic.module.ainb'])).as_dict()['Nodes']
+        gate = [n for n in nodes if n['Name'] == 'HoldGameDataHavePlayedEvent']
+        self.assertEqual([e['Default Value'] for n in gate for e in n['Parameters']['Inputs']['String']],
+                         ['Dm_TimeTemple_0020'])
+        sensor = [a for a in Byml(self.read('Banc/Market/Market_Child_Static.bcett.byml.zs')).root['Actors']
+                  if (a.get('Presence') or {}).get('FlagName') == 'Market_Child_FoundMasterSword']
+        self.assertEqual(len(sensor), 1)
+        self.assertIs(sensor[0]['Presence']['IsNegation'], True)
 
     def test_auto_skip_jumps_to_the_window_end(self):
         from oot_rando.patching.qol_patches import flow_path
@@ -182,6 +235,16 @@ class NativePresentations(unittest.TestCase):
     def test_without_start_flags_everything_is_auto_skipped(self):
         _, report = ap.presentation_files(self.read, premarked=False)
         self.assertTrue(all(r.get('auto') for records in report.values() for r in records))
+
+    def test_auto_skip_premarked_presentations_keep_a_plain_window(self):
+        from oot_rando.patching.qol_patches import flow_path
+        files, report = ap.presentation_files(self.read, auto_skip=True)
+        _, report_off = ap.presentation_files(self.read)
+        for name in ap.AUTO_SKIP_PREMARKED:
+            self.assertFalse(any(r.get('auto') for r in report[name]), name)
+            self.assertTrue(any(r.get('auto') for r in report_off[name]), name)
+            self.assertEqual(ap.expected_flow(name, self.read(flow_path(name)), report[name]),
+                             files[flow_path(name)])
 
     def test_expected_flow_rebuilds_the_patch(self):
         from oot_rando.patching.qol_patches import flow_path

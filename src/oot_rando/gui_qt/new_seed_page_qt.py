@@ -105,12 +105,18 @@ GAME_OPTION_TIPS = {
 }
 
 SKIP_OPTIONS = [
-    ("skip_locked_cutscenes", "Skippable cutscenes with + (story scenes, intro, and end credits)"),
-    ("skip_auto_dialogues", "Skippable automatic dialogues with + (owl, Navi, and minigames)"),
+    (
+        "auto_skip_cutscenes",
+        "Auto-skip all cutscenes and story dialogues (one-time scenes never trigger)",
+    ),
+    ("manual_skip", "Skip cutscenes and dialogue with + (story scenes, intro, credits, owl, Navi, minigames)"),
     ("skip_chest_cutscenes", "Fast chest animations (items granted immediately)"),
-    ("auto_skip_cutscenes", "Auto-skip all cutscenes and story dialogues (zero mashing)"),
     ("in_game_toasts", "In-game item toasts (non-blocking HUD notifications offline & online)"),
 ]
+
+# The single "manual_skip" checkbox drives both generator settings below. They stay
+# separate Settings fields because they are part of seed identity.
+MANUAL_SKIP_KEYS = ("skip_locked_cutscenes", "skip_auto_dialogues")
 
 QT_OPTION_LABELS = {
     "accessibility": "Accessibility goal",
@@ -673,6 +679,9 @@ class NewSeedPageQt(QWidget):
         self._group_order: List[str] = []
         self._game_cbs: Dict[str, QCheckBox] = {}
         self._skip_cbs: Dict[str, QCheckBox] = {}
+        # Exact (locked, auto) pair from a loaded seed/loadout whose two manual skips
+        # differ; kept until the user touches the checkbox so seed identity survives.
+        self._manual_skip_split: Optional[Tuple[bool, bool]] = None
         self._key_ring_cbs: Dict[str, QCheckBox] = {}
         self._key_rings_container: Optional[QWidget] = None
         self._start_tags_host: Optional[QWidget] = None
@@ -1059,6 +1068,8 @@ class NewSeedPageQt(QWidget):
                 cb.toggled.connect(self.state.set_in_game_toasts)
             else:
                 cb.setChecked(key != "auto_skip_cutscenes")
+            if key == "manual_skip":
+                cb.toggled.connect(self._clear_manual_skip_split)
             self._skip_cbs[key] = cb
             q_row.bind_checkbox(cb, q_lbl)
             qr_lay.addWidget(q_lbl)
@@ -1726,8 +1737,8 @@ class NewSeedPageQt(QWidget):
             randomize_chests=False,
             avoid_vanilla=True,
             open_forest=self._game_cbs["open_forest"].isChecked() if "open_forest" in self._game_cbs else True,
-            skip_locked_cutscenes=self._skip_cbs["skip_locked_cutscenes"].isChecked(),
-            skip_auto_dialogues=self._skip_cbs["skip_auto_dialogues"].isChecked(),
+            skip_locked_cutscenes=self._manual_skip_values()[0],
+            skip_auto_dialogues=self._manual_skip_values()[1],
             skip_chest_cutscenes=self._skip_cbs["skip_chest_cutscenes"].isChecked(),
             auto_skip_cutscenes=bool(auto_skip_cb),
             skulltulas_always_present=self._game_cbs["skulltulas_always_present"].isChecked() if "skulltulas_always_present" in self._game_cbs else False,
@@ -1854,8 +1865,8 @@ class NewSeedPageQt(QWidget):
         return {
             "open_forest": self._game_cbs["open_forest"].isChecked() if "open_forest" in self._game_cbs else True,
             "skulltulas_always_present": self._game_cbs["skulltulas_always_present"].isChecked() if "skulltulas_always_present" in self._game_cbs else False,
-            "skip_locked_cutscenes": self._skip_cbs["skip_locked_cutscenes"].isChecked(),
-            "skip_auto_dialogues": self._skip_cbs["skip_auto_dialogues"].isChecked(),
+            "skip_locked_cutscenes": self._manual_skip_values()[0],
+            "skip_auto_dialogues": self._manual_skip_values()[1],
             "skip_chest_cutscenes": self._skip_cbs["skip_chest_cutscenes"].isChecked(),
             "auto_skip_cutscenes": self._skip_cbs["auto_skip_cutscenes"].isChecked() if "auto_skip_cutscenes" in self._skip_cbs else False,
             "in_game_toasts": self._skip_cbs["in_game_toasts"].isChecked() if "in_game_toasts" in self._skip_cbs else True,
@@ -1908,7 +1919,11 @@ class NewSeedPageQt(QWidget):
             self._game_cbs["open_forest"].setChecked(bool(payload["open_forest"]))
         if "skulltulas_always_present" in self._game_cbs:
             self._game_cbs["skulltulas_always_present"].setChecked(bool(payload["skulltulas_always_present"]))
-        for k in ("skip_locked_cutscenes", "skip_auto_dialogues", "skip_chest_cutscenes", "auto_skip_cutscenes", "in_game_toasts"):
+        self._set_manual_skip(
+            bool(payload.get("skip_locked_cutscenes", True)),
+            bool(payload.get("skip_auto_dialogues", True)),
+        )
+        for k in ("skip_chest_cutscenes", "auto_skip_cutscenes", "in_game_toasts"):
             if k in self._skip_cbs:
                 self._skip_cbs[k].setChecked(bool(payload.get(k, k != "auto_skip_cutscenes")))
         self._apply_full_dict(payload["full"])
@@ -2105,6 +2120,23 @@ class NewSeedPageQt(QWidget):
         except Exception as exc:
             QMessageBox.warning(self, "Export settings", str(exc))
 
+    def _manual_skip_values(self) -> Tuple[bool, bool]:
+        """(skip_locked_cutscenes, skip_auto_dialogues) for the single + skip toggle."""
+        if self._manual_skip_split is not None:
+            return self._manual_skip_split
+        cb = self._skip_cbs.get("manual_skip")
+        on = cb.isChecked() if cb is not None else True
+        return on, on
+
+    def _set_manual_skip(self, locked: bool, auto: bool) -> None:
+        cb = self._skip_cbs.get("manual_skip")
+        if cb is not None:
+            cb.setChecked(locked and auto)
+        self._manual_skip_split = None if locked == auto else (locked, auto)
+
+    def _clear_manual_skip_split(self, _checked: bool = False) -> None:
+        self._manual_skip_split = None
+
     def apply_settings(self, settings: Settings) -> None:
         self.seed_edit.setText(settings.seed)
         if "open_forest" in self._game_cbs:
@@ -2112,7 +2144,10 @@ class NewSeedPageQt(QWidget):
         if "skulltulas_always_present" in self._game_cbs:
             self._game_cbs["skulltulas_always_present"].setChecked(bool(settings.skulltulas_always_present))
         for key, cb in self._skip_cbs.items():
+            if key == "manual_skip":
+                continue
             cb.setChecked(bool(getattr(settings, key, False)))
+        self._set_manual_skip(bool(settings.skip_locked_cutscenes), bool(settings.skip_auto_dialogues))
         if "auto_skip_cutscenes" in self._skip_cbs:
             self._skip_cbs["auto_skip_cutscenes"].setChecked(
                 bool(settings.auto_skip_cutscenes or (settings.full or {}).get("auto_skip_cutscenes"))

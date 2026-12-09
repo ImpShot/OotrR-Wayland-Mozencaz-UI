@@ -1146,10 +1146,16 @@ def verify(nup_path, seed_dir):
                     values = dict(values, **story_start_values())
                 presentation_flags = manifest.get('skips', {}).get('presentation_flags') or {}
                 if presentation_flags:
-                    from oot_rando.patching.area_presentations import start_values as presentation_start_values
-                    if presentation_flags != presentation_start_values():
+                    from oot_rando.patching.area_presentations import accepted_start_values
+                    if presentation_flags not in accepted_start_values(auto_skip_enabled):
                         raise ValueError('Area presentation flags differ from the spoiler.')
                     values = dict(values, **presentation_flags)
+                auto_skip_start = (skips.get('story_fixes') or {}).get('auto_skip_start')
+                if auto_skip_start:   # (auto-skip seeds from 09/12 on)
+                    from oot_rando.patching.auto_skip_cutscenes import start_values as auto_skip_start_values
+                    if not auto_skip_enabled or auto_skip_start != sorted(auto_skip_start_values()):
+                        raise ValueError('Auto-skip start flags differ from the settings.')
+                    values = dict(values, **auto_skip_start_values())
                 values = dict(values, **ganon_trials.start_values(required_trials))
                 from oot_rando.patching import adult_start, child_castle_skip
                 if adult_start.enabled((manifest.get('settings') or {}).get('full')):
@@ -1494,7 +1500,11 @@ def verify(nup_path, seed_dir):
             rflag = forging_adapter.forge_flag(r)
             if murmur3(rflag) not in flags:
                 raise ValueError('Missing RandoCraft saved flag: ' + rflag)
-    if 'golden_scale_speed' in manifest.get('skips', {}) or manifest.get('patch_revision', 0) >= 14:
+    has_golden_scale_speed = (
+        'golden_scale_speed' in manifest.get('skips', {})
+        or (forging_enabled and manifest.get('patch_revision', 0) >= 14)
+    )
+    if has_golden_scale_speed:
         gold_scale_romfs = seed_dir / 'romfs' / golden_scale_speed.GOLD_SCALE_PACK
         gold_scale_raw = (
             decompress(gold_scale_romfs.read_bytes(), d)
@@ -1526,7 +1536,7 @@ def verify(nup_path, seed_dir):
         if placed_trap_items:
             # Fake item traps freeze child Link too (vanilla: adult only).
             expected_child = enable_child_freeze(decompress(nup.read(members[CHILD_PACK]), d))
-            if 'golden_scale_speed' in manifest.get('skips', {}) or manifest.get('patch_revision', 0) >= 14:
+            if has_golden_scale_speed:
                 expected_child = golden_scale_speed.patch_player_pack(expected_child, swim=True, adult_walk=False)
             if out(CHILD_PACK) != expected_child:
                 raise ValueError('Child Link cannot be frozen by the fake item traps.')

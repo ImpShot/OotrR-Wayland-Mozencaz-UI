@@ -55,6 +55,26 @@ class QtShellParityBatch1BTests(unittest.TestCase):
                 preview_lbl = page._option_widgets["start_inventory_from_pool"][1]
                 self.assertNotEqual(preview_lbl.text(), "None")
 
+    def test_one_manual_skip_toggle_drives_both_generator_skips(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("oot_rando.gui_qt.state.STATE", Path(tmp) / "state"):
+                page = NewSeedPageQt(QtAppState())
+                self.assertNotIn("skip_locked_cutscenes", page._skip_cbs)
+                self.assertNotIn("skip_auto_dialogues", page._skip_cbs)
+                manual = page._skip_cbs["manual_skip"]
+                for on in (False, True):
+                    manual.setChecked(on)
+                    built = page.build_settings()
+                    self.assertEqual((built.skip_locked_cutscenes, built.skip_auto_dialogues), (on, on))
+                # A seed whose two skips differ keeps its exact pair until the user flips the toggle.
+                page.apply_settings(Settings(seed="mixed", skip_locked_cutscenes=True, skip_auto_dialogues=False))
+                self.assertFalse(manual.isChecked())
+                built = page.build_settings()
+                self.assertEqual((built.skip_locked_cutscenes, built.skip_auto_dialogues), (True, False))
+                manual.setChecked(True)
+                built = page.build_settings()
+                self.assertEqual((built.skip_locked_cutscenes, built.skip_auto_dialogues), (True, True))
+
     def test_setup_page_qol_callback_and_persistence(self):
         with tempfile.TemporaryDirectory() as tmp:
             st_dir = Path(tmp) / "state"

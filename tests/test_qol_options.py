@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 import _src_path  # noqa: F401
 from oot_rando.archipelago.bridge import to_ap_yaml
-from oot_rando.gui.randomizer_gui import Application, OPTIONS, SKIP_OPTIONS
+from oot_rando.gui.randomizer_gui import Application, MANUAL_SKIP_KEYS, OPTIONS, SKIP_OPTIONS, SKIP_ROWS
 from oot_rando.logic import rando_options
 from oot_rando.randomizer.randomizer_core import Settings
 from oot_rando.randomizer import settings_string
@@ -39,6 +39,21 @@ class QolOptionsTests(unittest.TestCase):
             for (name, _), flag in zip(SKIP_OPTIONS, flags):
                 self.assertEqual(self.app.options[name].get(), flag)
                 self.assertEqual(getattr(self.app.get_settings(), name), flag)
+
+    def test_one_manual_skip_switch_drives_both_skip_settings(self):
+        self.app.manual_skip = tk.BooleanVar(self.tcl, True)
+        self.app.bind_manual_skip()
+        for on in (False, True):
+            self.app.manual_skip.set(on)
+            settings = self.app.get_settings()
+            self.assertEqual((settings.skip_locked_cutscenes, settings.skip_auto_dialogues), (on, on))
+        # A mixed pair (older seed) shows the switch off without rewriting the pair.
+        self.app.options['skip_auto_dialogues'].set(False)
+        self.assertFalse(self.app.manual_skip.get())
+        self.assertTrue(self.app.options['skip_locked_cutscenes'].get())
+        self.app.manual_skip.set(True)
+        self.assertTrue(self.app.options['skip_auto_dialogues'].get())
+        self.assertEqual({name for name, _ in SKIP_ROWS} & set(MANUAL_SKIP_KEYS), set())
 
     def test_old_fast_chests_import_can_be_turned_off(self):
         self.app.apply_full = Mock()
