@@ -324,7 +324,22 @@ class ArchiveHandle:
         for tool_name, cmd in candidates:
             for entry in os.listdir(dst_dir):
                 _remove_path(os.path.join(dst_dir, entry))
-            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=clean_env)
+            try:
+                proc = subprocess.run(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    env=clean_env,
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired:
+                errors.append(f"{tool_name}: timed out after 120s")
+                continue
             if proc.returncode == 0:
                 return
             err_msg = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or ["unknown error"]
@@ -1184,12 +1199,32 @@ def install_archive_to_dir(
         validate_file_path(target, label="Extracted mod file", enforce_win_classic=enforce_classic)
         planned_writes.append((norm, target))
 
-    _remove_path(dst_root)
-    os.makedirs(fs_path(os.path.join(dst_root, "romfs")), exist_ok=True)
-    for norm, target in planned_writes:
-        os.makedirs(fs_path(os.path.dirname(target)), exist_ok=True)
-        with open(fs_path(target), "wb") as f_out:
-            f_out.write(archive.read_bytes(norm))
+    os.makedirs(fs_path(parent_dir), exist_ok=True)
+    stage_root = tempfile.mkdtemp(prefix=f".{safe_name}.stage-", dir=fs_path(parent_dir))
+    backup_root: Optional[str] = None
+    try:
+        os.makedirs(fs_path(os.path.join(stage_root, "romfs")), exist_ok=True)
+        for norm, target in planned_writes:
+            rel_to_dst = os.path.relpath(target, dst_root)
+            staged_target = os.path.join(stage_root, rel_to_dst)
+            os.makedirs(fs_path(os.path.dirname(staged_target)), exist_ok=True)
+            with open(fs_path(staged_target), "wb") as f_out:
+                f_out.write(archive.read_bytes(norm))
+        if os.path.exists(fs_path(dst_root)):
+            backup_root = os.path.join(parent_dir, f".{safe_name}.bak-{os.getpid()}-{id(stage_root)}")
+            _remove_path(backup_root)
+            os.replace(fs_path(dst_root), fs_path(backup_root))
+        os.replace(fs_path(stage_root), fs_path(dst_root))
+        if backup_root is not None:
+            _remove_path(backup_root)
+    except Exception:
+        if backup_root is not None and os.path.exists(fs_path(backup_root)) and not os.path.exists(fs_path(dst_root)):
+            try:
+                os.replace(fs_path(backup_root), fs_path(dst_root))
+            except OSError:
+                pass
+        _remove_path(stage_root)
+        raise
     return dst_root
 
 

@@ -446,9 +446,26 @@ class TurboA:
         if self.game_running is not None:
             return self.game_running()
         if sys.platform.startswith("linux"):
+            now = time.monotonic()
+            cached_pid = getattr(self, "_cached_linux_game_pid", None)
+            if cached_pid is not None:
+                try:
+                    stat_txt = Path("/proc", str(cached_pid), "stat").read_text(encoding="utf-8", errors="replace")
+                    rparen = stat_txt.rfind(")")
+                    if rparen >= 0 and stat_txt[rparen + 2 : rparen + 3] not in ("Z", "X", "x"):
+                        return True
+                except OSError:
+                    pass
+                self._cached_linux_game_pid = None
+            last_scan = getattr(self, "_last_linux_proc_scan", 0.0)
+            if now - last_scan < 2.0:
+                return False
+            self._last_linux_proc_scan = now
             try:
                 from oot_rando.tracker.live_memory import linux_game_port_pids
-                return bool(linux_game_port_pids(own=os.getpid()))
+                pids = linux_game_port_pids(own=os.getpid())
+                self._cached_linux_game_pid = pids[0] if pids else None
+                return bool(pids)
             except Exception:
                 return False
         if os.name != 'nt':
@@ -595,7 +612,8 @@ class TurboA:
         self.player, self.binds, self.plus = player, binds, plus
         if self.playing is None:
             from oot_rando.tracker.live_memory import LiveEventState
-            self.playing = LiveEventState().playing
+            self._live_event_state = LiveEventState()
+            self.playing = self._live_event_state.playing
         self.gate = EventGate(self.playing)
         self.running = True
         self.status = (('Turbo A on: hold A in a dialogue (events only)' if self.enabled else 'Turbo A off')
@@ -607,8 +625,15 @@ class TurboA:
 
     def stop(self):
         self.running = False
+        les = getattr(self, '_live_event_state', None)
+        if les is not None:
+            try:
+                les.close()
+            except Exception:
+                pass
+            self._live_event_state = None
         if self.thread:
-            self.thread.join(timeout=1)
+            self.thread.join(timeout=1.5)
             self.thread = None
         self.restore()
         self.status = 'Turbo A off'
@@ -790,6 +815,7 @@ class _LinuxInputHub:
     def __init__(self):
         self.uinput_fd = None
         self.devices = {}
+        self._ignored_devices = set()
         self.last_scan = 0.0
 
     def open_uinput(self, keycodes):
@@ -828,7 +854,7 @@ class _LinuxInputHub:
         for ev_path in sorted(dev_dir.glob("event*")):
             p_str = str(ev_path)
             seen.add(p_str)
-            if p_str in self.devices:
+            if p_str in self.devices or p_str in self._ignored_devices:
                 continue
             if not os.access(ev_path, os.R_OK):
                 continue
@@ -841,6 +867,7 @@ class _LinuxInputHub:
                 dev_name = raw_name.split(bytes([0]), 1)[0].decode("utf-8", errors="ignore")
                 if dev_name == "OoT-Randomizer-TurboA" or "ydotoold" in dev_name.lower():
                     os.close(fd)
+                    self._ignored_devices.add(p_str)
                     continue
                 key_bits = bytearray(96)
                 try:
@@ -856,6 +883,7 @@ class _LinuxInputHub:
                 is_kbd = _test_bit(key_bits, 18) and _test_bit(key_bits, 57) and _test_bit(key_bits, 30)
                 if not is_pad and not is_kbd:
                     os.close(fd)
+                    self._ignored_devices.add(p_str)
                     continue
                 abs_bounds = {}
                 if is_pad:
@@ -883,6 +911,7 @@ class _LinuxInputHub:
 
         for dead in [p for p in self.devices if p not in seen]:
             self._close_dev(dead)
+        self._ignored_devices.intersection_update(seen)
         return self.capabilities()
 
     def capabilities(self):
@@ -1051,7 +1080,8 @@ def _turbo_start_linux(self):
 
     if self.playing is None:
         from oot_rando.tracker.live_memory import LiveEventState
-        self.playing = LiveEventState().playing
+        self._live_event_state = LiveEventState()
+        self.playing = self._live_event_state.playing
     self.gate = EventGate(self.playing)
     self.running = True
 
@@ -1070,6 +1100,8 @@ def _turbo_start_linux(self):
 
 
 def _turbo_apply_linux_remap(self, has_kbd):
+    if not self.running:
+        return False
     running_before = self.game_is_running()
     try:
         text = self.ini.read_text(encoding="utf-8", errors="replace")
@@ -1129,6 +1161,12 @@ def _turbo_run_linux(self):
                     self.status = "Turbo A waiting for controller"
 
             if not self.remapped:
+                if a_down:
+                    hub.send_evkey(self._linux_ev, False)
+                    a_down = False
+                if plus_down and self._linux_plus_ev:
+                    hub.send_evkey(self._linux_plus_ev, False)
+                    plus_down = False
                 time.sleep(0.1)
                 continue
 

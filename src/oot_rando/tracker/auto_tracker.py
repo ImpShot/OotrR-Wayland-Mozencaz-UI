@@ -1830,10 +1830,16 @@ class TrackerSession:
         events |= {name for names in (getattr(data, 'remake', {}) or {}).get('events', {}).values() for name in names}
         return frozenset(events | set(fixed.values()))
 
-    def _availability(self, snapshot, metadata):
-        self._soul_reasons = {}
+    def _availability(self, snapshot, metadata, *, automatic=None):
+        soul_reasons = {}
         logic = self._get_logic()
+        lock = getattr(self, '_lock', None)
         if logic is None:
+            if lock is not None:
+                with lock:
+                    self._soul_reasons = {}
+            else:
+                self._soul_reasons = {}
             return {}
         counts, known = self.observed_inventory(snapshot, metadata)
         bools_map = snapshot.get("bool") if isinstance(snapshot, dict) else None
@@ -1864,10 +1870,17 @@ class TrackerSession:
         # Observed, completed sources can confirm cumulative counts (e.g. keys already spent).
         # They must never add rewards from unchecked locations.
         observed_counts = Counter()
-        for gid, row in metadata['checks'].items():
-            ref = row.get('collection')
-            if ref and self._collected(ref, snapshot, metadata) is True and row.get('item'):
-                observed_counts[row['item']] += 1
+        if automatic is not None:
+            checks_map = metadata['checks']
+            for gid in automatic:
+                row = checks_map.get(gid)
+                if isinstance(row, dict) and row.get('item'):
+                    observed_counts[row['item']] += 1
+        else:
+            for gid, row in metadata['checks'].items():
+                ref = row.get('collection')
+                if ref and self._collected(ref, snapshot, metadata) is True and row.get('item'):
+                    observed_counts[row['item']] += 1
         mf = getattr(self, "manifest", None)
         start_hc, start_hp = count_starting_hearts(mf)
         for item, amount in observed_counts.items():
@@ -1950,10 +1963,10 @@ class TrackerSession:
             if row.get('collection') and self._collected(row['collection'], snapshot, metadata) is True
         }
         manual_done_ids = set(getattr(getattr(self, 'manual', None), 'completed', ()) or ())
-        self._group_caps = compute_group_cardinality_caps(
+        group_caps = compute_group_cardinality_caps(
             logic, state, best, metadata, auto_done_ids | manual_done_ids, result
         )
-        self._soul_reasons = self._missing_souls(logic, placements, counts, known, metadata, result)
+        soul_reasons = self._missing_souls(logic, placements, counts, known, metadata, result)
         bools = (snapshot.get('bool') or {}) if isinstance(snapshot, dict) else {}
         enums = (snapshot.get('enum') or {}) if isinstance(snapshot, dict) else {}
         if enums or bools:
@@ -1972,8 +1985,18 @@ class TrackerSession:
                         result[bf_gid] = 'blocked'
         reachable_gids = {gid for gid, val in result.items() if val in ('available', 'partial')}
         ages_by_gid = self._ages_in_state(logic, state, metadata, only_gids=reachable_gids)
-        self._latest_avail_ages = {gid: tuple(sorted(ages)) for gid, ages in ages_by_gid.items()}
-        self._available_ages = dict(self._latest_avail_ages)
+        latest_avail_ages = {gid: tuple(sorted(ages)) for gid, ages in ages_by_gid.items()}
+        if lock is not None:
+            with lock:
+                self._group_caps = group_caps
+                self._soul_reasons = soul_reasons
+                self._latest_avail_ages = latest_avail_ages
+                self._available_ages = dict(latest_avail_ages)
+        else:
+            self._group_caps = group_caps
+            self._soul_reasons = soul_reasons
+            self._latest_avail_ages = latest_avail_ages
+            self._available_ages = dict(latest_avail_ages)
         return result
 
     def _ages_in_state(self, logic, state, metadata, only_gids=None):
@@ -2322,18 +2345,37 @@ class TrackerSession:
             dungeon_items=dungeons,
         )
 
+    def _load_disk_snapshot_cached(self, path):
+        """Read ``progress.sav`` from disk only when its ``(resolved_path, mtime_ns, size, ino)`` changes."""
+        p = Path(path)
+        try:
+            st = p.stat()
+        except OSError:
+            self._disk_snapshot_cache = None
+            return load_snapshot(path)
+        key = (str(p.resolve()), st.st_mtime_ns, st.st_size, getattr(st, 'st_ino', 0), id(load_snapshot))
+        cached = getattr(self, '_disk_snapshot_cache', None)
+        if cached is not None and cached[0] == key:
+            return _clone_snapshot(cached[1])
+        snap = load_snapshot(path)
+        self._disk_snapshot_cache = (key, _clone_snapshot(snap))
+        return snap
+
     def refresh(self):
         """Called off the UI thread. Invalid reads retain the last good display."""
         path = str(self.save_path).strip()
-        self.live_connected = False
         if not self.metadata:
+            with self._lock:
+                self.live_connected = False
             return self._failure('This old seed has no tracking data. Generate a new seed.')
         marker = self.metadata.get('seed_marker')
         live_digest, self.live_status = None, ''
+        live_now = False
         retained_end_of_run = False
         try:
             if not path:
                 snapshot, live_digest = self._live_only_snapshot(marker)
+                live_now = bool(live_digest)
                 if snapshot is None:
                     prev_lo = getattr(self, "_last_live_only", None)
                     if prev_lo and marker and prev_lo[0] == int(marker):
@@ -2342,6 +2384,7 @@ class TrackerSession:
                         token = ("live-only", snapshot["sha256"], "retained")
                     else:
                         with self._lock:
+                            self.live_connected = False
                             self._link = 'none'
                         return self._failure('Choose the progress.sav file of the game to track.')
                 else:
@@ -2350,19 +2393,23 @@ class TrackerSession:
                 resolved_path = ""
             else:
                 missing_disk_save = False
+                disk_save_error = None
                 try:
-                    snapshot = load_snapshot(path)
-                except FileNotFoundError:
+                    snapshot = self._load_disk_snapshot_cached(path)
+                except (FileNotFoundError, OSError, ValueError) as exc:
                     if self.live is None:
                         raise
                     snapshot = {'bool': {}}
                     missing_disk_save = True
+                    disk_save_error = exc
                 if not marker or snapshot['bool'].get(int(marker)) is not True:
                     live_snap, live_digest = self._live_only_snapshot(marker)
+                    live_now = bool(live_digest)
                     if live_snap is None:
                         if missing_disk_save:
-                            raise FileNotFoundError(path)
+                            raise disk_save_error
                         with self._lock:
+                            self.live_connected = False
                             self._link = 'other'
                         return self._failure('This save is not linked to this seed. Start a new game with this seed.', reset=True)
                     snapshot = live_snap
@@ -2375,6 +2422,7 @@ class TrackerSession:
                     disk_sha = f"{snapshot['sha256']}{disk_extra}" if disk_extra else snapshot["sha256"]
                     if self.live is not None:
                         live_digest = self._merge_live(snapshot, int(marker))
+                        live_now = bool(live_digest)
                     if live_digest:
                         self._last_live_run = (resolved_path, disk_sha, _clone_snapshot(snapshot), live_digest)
                         token = (resolved_path, disk_sha, live_digest)
@@ -2388,6 +2436,7 @@ class TrackerSession:
                             self._last_live_run = None
                             token = (resolved_path, disk_sha, None)
             with self._lock:
+                self.live_connected = live_now
                 prev_area = getattr(self, "_current_area", "")
             area_label, raw_banc = resolve_current_area(
                 snapshot.get('strings') or {},
@@ -2398,19 +2447,20 @@ class TrackerSession:
                 self._current_banc = raw_banc
                 self._current_area = area_label
                 self.game_age = played_age(snapshot) or self.game_age
-                from oot_rando.tracker.dream_trophies import evaluate_dream_trophies
-                self._dream_trophies = evaluate_dream_trophies(snapshot)
             manual_ids = self._manual_checked_ids()
             full_token = (token, tuple(sorted(manual_ids)))
-            if full_token == self._fingerprint:
-                if self._good_summary:
-                    self._summary = dict(self._good_summary)
-                return dict(self._summary)
+            with self._lock:
+                if full_token == self._fingerprint:
+                    if self._good_summary:
+                        self._summary = dict(self._good_summary)
+                    return dict(self._summary)
+            from oot_rando.tracker.dream_trophies import evaluate_dream_trophies
+            dream_trophies = evaluate_dream_trophies(snapshot)
             automatic = {gid for gid, row in self.metadata['checks'].items()
                          if row.get('collection') and self._collected(row['collection'], snapshot, self.metadata) is True}
             goal_key = self.metadata.get('goal_marker')
             goal = bool(goal_key) and snapshot['bool'].get(int(goal_key)) is True
-            access = self._availability(snapshot, self.metadata)
+            access = self._availability(snapshot, self.metadata, automatic=automatic)
             inv_counts, inv_known, _done_total = resolve_snapshot_inventory(
                 snapshot,
                 self.metadata,
@@ -2445,6 +2495,7 @@ class TrackerSession:
             with self._lock:
                 self._automatic, self._access = automatic, access
                 self._goal = self._goal or goal
+                self._dream_trophies = dream_trophies
                 self._inventory = inventory
                 self._keys = keys
                 self._dungeon_items = dungeons
@@ -2480,7 +2531,6 @@ class TrackerSession:
         if live['bool'].get(marker) is not True:
             self.live_status = "the running game is not this seed" + chr(39) + "s"
             return None
-        self._promote_minor_repeatables(snapshot)
         snapshot['bool'] = {**snapshot['bool'], **live['bool']}
         self.live_bool64 = live.get('bool64_complete', False)
         if self.live_bool64:
@@ -2489,6 +2539,10 @@ class TrackerSession:
             snapshot['int'] = {**(snapshot.get('int') or {}), **live['int']}
         if isinstance(live.get('enum'), dict):
             snapshot['enum'] = {**(snapshot.get('enum') or {}), **live['enum']}
+        if live.get('strings'):
+            snapshot.setdefault('strings', {}).update(live['strings'])
+        if isinstance(live.get('vectors'), dict):
+            snapshot['vectors'] = {**(snapshot.get('vectors') or {}), **live['vectors']}
         if isinstance(live.get('hos_game'), dict):
             hos_g = live['hos_game']
             snapshot['hos_game'] = dict(hos_g)
@@ -2497,10 +2551,6 @@ class TrackerSession:
             if isinstance(hos_g.get('pos'), (list, tuple)) and len(hos_g['pos']) == 3 and not (snapshot.get('vectors') or {}).get(PLAYER_CURRENT_POS_VEC_HASH):
                 snapshot.setdefault('vectors', {})[PLAYER_CURRENT_POS_VEC_HASH] = tuple(float(x) for x in hos_g['pos'])
         self.live_connected = True
-        if live.get('strings'):
-            snapshot.setdefault('strings', {}).update(live['strings'])
-        if isinstance(live.get('vectors'), dict):
-            snapshot['vectors'] = {**(snapshot.get('vectors') or {}), **live['vectors']}
         extra = self._promote_minor_repeatables(snapshot)
         digest = live['sha256']
         return f"{digest}{extra}" if extra else digest
@@ -2514,6 +2564,13 @@ class TrackerSession:
                 self._available_ages = {}
                 self._dream_trophies = None
                 self._inventory = (Counter(), set())
+                self._keys = {}
+                self._dungeon_items = []
+                self._current_area = ''
+                self._current_banc = ''
+                self.game_age = ''
+                self.game_map = ''
+                self._last_snapshot = None
                 self._goal = False
                 self._last_live_run = None
                 self._last_live_only = None
