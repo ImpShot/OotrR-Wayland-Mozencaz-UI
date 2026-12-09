@@ -224,7 +224,10 @@ def verify(nup_path, seed_dir):
                               'flag': 'RandoCheck.' + manifest['seed_id'][:16] + '.' + gid}
     if npc_gifts != (manifest.get('skips', {}).get('story_fixes') or {}).get('npc_gifts', {}):
         raise ValueError('Alternate NPC gifts differ from their shuffled rewards.')
-    _, groups, enemies, extra = scan_world(nup, d, members)
+    maps, groups, enemies, extra = scan_world(nup, d, members)
+    opts = manifest['settings']['full']
+    from oot_rando.randomizer.randomizer_core import scan_seed_npcs
+    npcs = scan_seed_npcs(maps, opts, {}, lambda path: nup.read(members[path]), d)
     # Fresh logic sweep from the spoiler; it also names the progressive tokens.
     from oot_rando.randomizer import full_randomizer
     plan = full_randomizer.replay(World(), manifest['settings']['full'], copy.deepcopy(groups),
@@ -232,7 +235,7 @@ def verify(nup_path, seed_dir):
                                   manifest['settings']['open_forest'], extra=copy.deepcopy(extra),
                                   # options drawn from the seed key (random key rings) must match
                                   seed_key=(manifest['settings'].get('archipelago') or {}).get('seed_key')
-                                  or manifest['seed_id'])
+                                  or manifest['seed_id'], npcs=npcs)
     tokens, natives = plan['progressive']['tokens'], plan['progressive']['natives']
     # The options as drawn for the seed (a random bridge), from the settings and the seed key alone.
     from oot_rando.logic import rando_options as _options
@@ -656,17 +659,34 @@ def verify(nup_path, seed_dir):
         defaults = details.get('defaults') or {}
         if game_defaults.read_defaults(out(GAMEDATA), defaults) != defaults:
             raise ValueError('World opening defaults differ from the spoiler: ' + option)
+    from oot_rando.patching import child_castle_skip, npc_soul_triggers
+    npc_triggers = npc_soul_triggers.trigger_plan(opts, plan['souls']['items'])
+    if npc_triggers != gerudo_story.get('npc_soul_triggers', {}):
+        raise ValueError('NPC proximity gates differ from the seed rules.')
+    for module, flag in npc_triggers.items():
+        expected = nup.read(members[module])
+        if module == story_fixes.PRELUDE_MODULE:
+            expected, _ = story_fixes.prelude_on_forest_medallion(expected)
+        if module == child_castle_skip.SARIA_MODULE and child_castle_skip.enabled(opts):
+            expected, _ = child_castle_skip.saria_waits_for_deku_tree(expected)
+        expected = npc_soul_triggers.patch_trigger(expected, module, flag)
+        if module not in manifest['files'] or (seed_dir / 'romfs' / module).read_bytes() != expected:
+            raise ValueError('Unexpected NPC proximity gate: ' + module)
+    if npc_triggers:
+        report['npc_soul_triggers'] = len(npc_triggers)
     for key, module, fix in (
             ('light_arrows_medallions', story_fixes.LIGHT_ARROWS_MODULE, story_fixes.light_arrows_on_medallions),
             ('prelude_medallion', story_fixes.PRELUDE_MODULE, story_fixes.prelude_on_forest_medallion)):
         details = (manifest.get('skips', {}).get('story_fixes') or {}).get(key)
         if details is not None:
             expected, report_expected = fix(nup.read(members[module]))
-            if details != report_expected or (seed_dir / 'romfs' / module).read_bytes() != expected:
+            if (details != report_expected or (module not in npc_triggers
+                    and (seed_dir / 'romfs' / module).read_bytes() != expected)):
                 raise ValueError('Unexpected medallion cutscene trigger: ' + module)
             report['story_fixes'] = report.get('story_fixes', 0) + 1
     if (manifest.get('skips', {}).get('story_fixes') or {}).get('kakariko_burning_medallions') is not None:
-        if not story_fixes.kakariko_burning_applied(out(GAMEDATA)):
+        nocturne_soul = npc_soul_triggers.nocturne_flag(opts, plan['souls']['items'])
+        if not story_fixes.kakariko_burning_applied(out(GAMEDATA), nocturne_soul):
             raise ValueError('Unexpected Kakariko burning condition in the game data.')
         report['story_fixes'] = report.get('story_fixes', 0) + 1
     # Cuccos to bring back: the pen's logic module and her lines (the flow is also checked below).

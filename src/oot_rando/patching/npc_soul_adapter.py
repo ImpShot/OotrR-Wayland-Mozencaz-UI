@@ -39,6 +39,22 @@ NPC_EXCLUDED_PREFIXES = (
     'Npc_Hylia_021_Shop_Child',
 )
 NPC_EXCLUDED_FOLDERS = frozenset(('DreamWorld', 'GanonCastle', 'InsideGanonCastle'))
+# Dm_Kokiri_0045 binds this existing actor as part of opening Link's front door.
+# Keep that cast member; her separate reward and proximity triggers are gated.
+INTRO_SARIA_MAP = 'Banc/KokiriForest/KokiriForest_Child_Static.bcett.byml.zs'
+INTRO_SARIA_HASH = '16097077748091123349'
+# Ocarina points start a reward or minigame without interacting with the NPC.
+NPC_REWARD_PROXIES = {
+    ('Banc/GoronCity/GoronCity_Child_Dynamic.bcett.byml.zs',
+     '4860297480044542359', 'OcarinaPoint_GoronCity_SariaSong'): 'Darunia',
+    ('Banc/LostWood/LostWood_Child_Static.bcett.byml.zs',
+     '15112038347036838307', 'OcarinaPoint_SkullKidSession'): 'SkullKid',
+    ('Banc/LostWood/LostWood_Child_Static.bcett.byml.zs',
+     '15642209195443265682', 'OcarinaPoint_SkullKidEvent'): 'SkullKid',
+}
+# These two regional souls are needed even without a visible actor in their
+# Banc: the native sensor creates/binds the encounter when the scene starts.
+PROXIMITY_ONLY_REGIONS = ('DeathMountainCrater', 'DesertColossus')
 
 # (npc_family_id, Gyaml prefixes) — matched most-specific first.
 NPC_NAMED_PREFIXES = (
@@ -84,7 +100,7 @@ TRIBE_FLOW_PREFIX = {
 
 # AP location -> (npc_family_id, language_tribe_or_None, map_folder)
 NPC_LOCATION_GATES = {
-    'LW Gift from Saria': ('Saria', 'Kokiri', 'LostWood'),
+    'LW Gift from Saria': ('Saria', 'Kokiri', 'KokiriForest'),
     'Song from Saria': ('Saria', 'Kokiri', 'SacredForestMeadow'),
     'HC Malon Egg': ('Malon', 'Hylian', 'HyruleCastle'),
     'Song from Malon': ('Malon', 'Hylian', 'HyruleField'),
@@ -96,7 +112,7 @@ NPC_LOCATION_GATES = {
     'Sheik in Ice Cavern': ('Sheik', 'Hylian', 'IceCavern'),
     'Sheik in Kakariko': ('Sheik', 'Hylian', 'KakarikoVillage'),
     'Sheik at Colossus': ('Sheik', 'Hylian', 'DesertColossus'),
-    'Sheik at Temple': ('Sheik', 'Hylian', 'TempleOfTime'),
+    'Sheik at Temple': ('Sheik', 'Hylian', 'Market'),
     'GC Darunias Joy': ('Darunia', 'Goron', 'GoronCity'),
     'GC Rolling Goron as Adult': ('DaruniaJr', 'Goron', 'GoronCity'),
     'GC Rolling Goron as Child': ('GoronFolk', 'Goron', 'GoronCity'),
@@ -189,14 +205,16 @@ def scan_npcs(maps):
         root = doc.get('root', doc) if isinstance(doc, dict) else {}
         for index, actor in enumerate(root.get('Actors', ())):
             gyaml = actor.get('Gyaml', '')
-            if not gyaml.startswith('Npc_') or npc_excluded(gyaml, folder):
+            actor_hash = str(actor.get('Hash'))
+            is_proxy = (resource, actor_hash, gyaml) in NPC_REWARD_PROXIES
+            if not is_proxy and (not gyaml.startswith('Npc_') or npc_excluded(gyaml, folder)):
                 continue
             npcs.append({
                 'resource': resource,
                 'index': index,
                 'folder': folder,
                 'actor': gyaml,
-                'hash': str(actor.get('Hash')),
+                'hash': actor_hash,
                 'presence': copy.deepcopy(actor.get('Presence')),
             })
     return npcs
@@ -210,8 +228,10 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
     if mode not in ('regional', 'named', 'all') or not npcs:
         return empty
     edits = []
-    keys = set()
+    keys = {'NPC:Region:' + folder for folder in PROXIMITY_ONLY_REGIONS} if mode == 'regional' else set()
     for npc in npcs:
+        if npc['resource'] == INTRO_SARIA_MAP and npc['hash'] == INTRO_SARIA_HASH:
+            continue
         # The castle skip already hides the sleeping Talon copy. Leave its
         # Presence to that story patch; the separate ranch Talon stays gated.
         if (skip_child_zelda and npc['resource'] == child_castle_skip.CASTLE_TALON_MAP
@@ -220,7 +240,8 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
         if mode == 'regional':
             key = 'NPC:Region:' + npc['folder']
         else:
-            family = npc_family_of(npc['actor'], include_folk=(mode == 'all'))
+            family = NPC_REWARD_PROXIES.get((npc['resource'], npc['hash'], npc['actor']))
+            family = family or npc_family_of(npc['actor'], include_folk=(mode == 'all'))
             if family is None:
                 continue
             key = 'NPC:' + family

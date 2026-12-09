@@ -1036,6 +1036,9 @@ def add_skip_windows_with_replay(raw, load_flow=None, external_entries=(), allow
 
 
 # System flows (item get, chests, guides, boot/title, mini-games) keep their timing.
+# This is the door actor's opening event, not a cosmetic area presentation.
+# Its parallel branches synchronize on a saved door flag and animate the exit.
+LINK_HOUSE_EXIT = 'Dm_Kokiri_0045'
 SKIP_WINDOW_EXCLUDED_PREFIXES = ('Dm_SY_', 'DmF_', 'ActionGuide', 'GetPouchContent', 'Default', 'OpeningEvent',
                                  'TitleEvent', 'ShieldHylianNaviHintBootEvent', 'MiniGame', 'Minigame')
 
@@ -1048,7 +1051,7 @@ def skip_window_candidates(event_settings_raw):
         if not flow.startswith('Work/' + FLOWS) or not flow.endswith('.evfc'):
             continue
         name = flow[len('Work/' + FLOWS):-len('.evfc')]
-        if name in AREA_PRESENTATIONS or name.startswith(SKIP_WINDOW_EXCLUDED_PREFIXES):
+        if name == LINK_HOUSE_EXIT or name in AREA_PRESENTATIONS or name.startswith(SKIP_WINDOW_EXCLUDED_PREFIXES):
             continue
         if not name.startswith('Npc_'):
             names.add(name)
