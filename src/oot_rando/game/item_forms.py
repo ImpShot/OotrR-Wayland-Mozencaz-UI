@@ -234,6 +234,7 @@ BORROWED_EFFECTS = ('Item_Medal_Forest',)
 # pieces, rupees...) and the spiritual stones. Any other own effect (a spell's, a
 # menu's) shows nothing on a pickup: under water such an item takes the glow too.
 GLOWING_PREFIXES = ('Item_Stone_',)
+RANDO_GLOW_USERS = ('Rando_Soul_Poe', 'Rando_Soul_Boss', 'Rando_Forge_Poe', 'Rando_Item_Glow')
 
 
 def own_effect(canonical, user):
@@ -243,7 +244,9 @@ def own_effect(canonical, user):
 
 def glows_by_itself(canonical, user):
     """Whether ``canonical``'s own effect (ELink user ``user``) already glows on the ground."""
-    return own_effect(canonical, user) and (canonical in NATIVE_WORLD or canonical.startswith(GLOWING_PREFIXES))
+    return own_effect(canonical, user) and (
+        user in RANDO_GLOW_USERS or canonical in NATIVE_WORLD or canonical.startswith(GLOWING_PREFIXES)
+    )
 
 
 def keeps_own_effect(derived, canonical, user):
