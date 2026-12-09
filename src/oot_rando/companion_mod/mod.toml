@@ -1,0 +1,73 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "impshot/companion"
+name = "ImpShot Companion"
+version = "0.2.0"
+license = "GPL-3.0-or-later"
+author = "ImpShot"
+description = "Headless Longshot 4.0 companion for ImpShot & OoTR: native item-icon HUD toasts and slot-bound Archipelago item grant bridge."
+api = "0.1"
+runtime = "js"
+entry = "app/main.tsx"
+multiplayer = "all"
+permissions = [
+  "state.read",
+  "items.read",
+  "items.grant",
+  "ui.hud",
+  "storage",
+]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "toasts_enabled"
+type = "toggle"
+store = "options"
+label = "In-Game Item & AP Toasts"
+help = "Shows non-blocking HUD item pickup and Archipelago notifications with item icons offline and online."
+default = true
+place = { tab = "gameplay", order = 902 }
+
+[[settings]]
+id = "toast_placement"
+type = "choice"
+store = "options"
+label = "Toast Placement"
+help = "Where item pickup and Archipelago notifications appear on the HUD."
+options = ["Top Right", "Top Center", "Top Left", "Bottom Right", "Bottom Center", "Bottom Left"]
+default = 0
+shownIf = "toasts_enabled"
+place = { tab = "gameplay", order = 903 }
+
+[[settings]]
+id = "toast_duration"
+type = "choice"
+store = "options"
+label = "Toast Duration"
+help = "How long item pickup and Archipelago notifications stay visible on the HUD."
+options = ["2s", "3s", "4s", "5s", "6s", "8s", "10s"]
+default = 2
+shownIf = "toasts_enabled"
+place = { tab = "gameplay", order = 904 }
+
+[[settings]]
+id = "impshot_bridge_seq"
+type = "number"
+label = "ImpShot Bridge Sequence"
+help = "Internal sequence counter incremented by ImpShot over HOS_CONTROL option_set when bridge_state.json updates."
+store = "run"
+min = 0
+max = 1000000000
+step = 1
+default = 0
+place = { tab = "debug", section = "developer" }
+
+[[settings]]
+id = "impshot_bridge_inline"
+type = "text"
+label = "ImpShot Inline Bridge Payload"
+help = "Optional run-scoped inline JSON bridge payload for headless and FakeGame testing."
+store = "run"
+maxLength = 4096
+default = ""
