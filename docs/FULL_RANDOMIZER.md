@@ -209,6 +209,16 @@ The world clock continues normally. Tracker and Archipelago entrance rules match
 the new hours; regenerate the seed and use the updated apworld to apply this.
 **Not validated in game.**
 
+## Biggoron's sword without the three-day wait (`biggoron_forge.py`)
+
+Always on, as in the original randomizer: Biggoron no longer forges his sword for
+three days after the Claim Check. His four "72 hours passed?" checks
+(`GetSwordBigGoron_ElapsedTime`: showing the Claim Check, the Broken Giant's Knife
+or the Giant's Knife, and a plain talk) take their "passed" branch at once, so
+showing the Claim Check gives the sword (or the random item in its place) right
+away. The logic already expected this ("DMT Biggoron": adult with the Claim Check).
+**Not validated in game.**
+
 ## Market lost dog from the start (`lost_dog.py`)
 
 The quest's `DependFlagName`, both Kakariko gate readers in the Market dog/chase

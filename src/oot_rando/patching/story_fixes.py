@@ -2194,9 +2194,10 @@ def flow_fixes(stones, npc_gifts=None):
     from oot_rando.patching.minigame_rewards import FIXES as MINIGAME_FIXES
     from oot_rando.patching import gerudo_fortress as gerudo
     from oot_rando.patching import link_goron
-    from oot_rando.patching import lost_dog, shop_hours
+    from oot_rando.patching import biggoron_forge, lost_dog, shop_hours
     return (
         *shop_hours.flow_fixes(),
+        *biggoron_forge.flow_fixes(),
         *(((POTION_FLOW, 'potion_bug_tutorial', potion_bug_tutorial_optional),)
           if npc_gifts.get('potion_bottle') else ()),
         (lost_dog.FLOW, 'lost_dog_reward', lost_dog.reward_until_received),
