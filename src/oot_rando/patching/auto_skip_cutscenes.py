@@ -223,9 +223,14 @@ START_VALUES = {
     'HavePlayedEvent.Dm_Kakariko_0000': True,
     'IsVisitLocation.KakarikoVillage': True,
     # Kokiri Forest first-time Z-target / basic tutorial prompts (prevents phantom camera pan
-    # to the missing Kokiri NPC when NPC Souls are active).
+    # to the missing Kokiri NPC when NPC Souls are active; Node 7 of Kokiri_011_Child_20f6 reads
+    # HavePlayedEvent.KokiriForest_Kokiri_011_StopInFrontOfShop_00).
     'KokiriForest_Kokiri_011_NaviAttentionFirstZL': True,
     'KokiriForest_Kokiri_011_StopInFrontOfShop_00': True,
+    'HavePlayedEvent.KokiriForest_Kokiri_011_StopInFrontOfShop_00': True,
+    'HavePlayedEvent.SubEvent_Kokiri_011_FocusOnNPC': True,
+    'KokiriForest_Npc_Kokiri_011_Child_LockOnAttentionFlag': True,
+    'Area_InterestDisplay_01': True,
     'KokiriForest_Tutorial_BasicGuide': True,
 }
 

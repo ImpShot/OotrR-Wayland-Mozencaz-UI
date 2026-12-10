@@ -42,14 +42,20 @@ class AmmoRefillUnitTests(unittest.TestCase):
                 {'__RowId': 'Item_Arrow_Normal', 'SmallBagActor': 'Work/Actor/Item_Quiver_Small.engine__actor__ActorParam.gyml'},
                 {'__RowId': 'Item_Bomb', 'SmallBagActor': 'Work/Actor/Item_BombBag_Small.engine__actor__ActorParam.gyml'},
                 {'__RowId': 'Item_DekuNut', 'SmallBagActor': 'Work/Actor/Item_NutBag_Small.engine__actor__ActorParam.gyml'},
+                {'__RowId': 'Item_DekuStickBundle_Small', 'SmallBagActor': '', 'IsAbleToGetBagIfGet': False},
+                {'__RowId': 'TBox_DekuNutBundle', 'SmallBagActor': '', 'IsAbleToGetBagIfGet': False},
             ],
         })
         patched = ammo_refills.patch_table(raw)
-        rows = {r['__RowId']: r['SmallBagActor'] for r in byml_codec.load(patched)['root']}
-        self.assertEqual(rows['Item_DekuSeed'], '')
-        self.assertEqual(rows['Item_Arrow_Normal'], '')
-        self.assertIn('Item_BombBag_Small', rows['Item_Bomb'])
-        self.assertIn('Item_NutBag_Small', rows['Item_DekuNut'])
+        rows = {r['__RowId']: r for r in byml_codec.load(patched)['root']}
+        self.assertEqual(rows['Item_DekuSeed']['SmallBagActor'], '')
+        self.assertEqual(rows['Item_Arrow_Normal']['SmallBagActor'], '')
+        self.assertIn('Item_BombBag_Small', rows['Item_Bomb']['SmallBagActor'])
+        self.assertIn('Item_NutBag_Small', rows['Item_DekuNut']['SmallBagActor'])
+        self.assertEqual(rows['Item_DekuStickBundle_Small']['SmallBagActor'], ammo_refills.STICK_BAG_ACTOR)
+        self.assertIs(rows['Item_DekuStickBundle_Small']['IsAbleToGetBagIfGet'], True)
+        self.assertEqual(rows['TBox_DekuNutBundle']['SmallBagActor'], ammo_refills.NUT_BAG_ACTOR)
+        self.assertIs(rows['TBox_DekuNutBundle']['IsAbleToGetBagIfGet'], True)
         self.assertEqual(ammo_refills.patch_table(patched), patched)
 
 
@@ -75,7 +81,10 @@ class AmmoRefillNupTests(unittest.TestCase):
                         continue
                     if byml_codec.load(raw)['root'].get('SmallBagActor', '') in ammo_refills.BAG_ACTORS:
                         found.add(path)
-            self.assertEqual(found, set(ammo_refills.NATIVE_PACKS))
+            self.assertEqual(
+                found,
+                set(ammo_refills.NATIVE_PACKS) - set(ammo_refills.BUNDLE_BAG_NATIVE_PACKS),
+            )
 
             existing, generated = {}, {}
             records = ammo_refills.apply(existing, generated, read)
@@ -83,6 +92,13 @@ class AmmoRefillNupTests(unittest.TestCase):
             self.assertIn(ammo_refills.TABLE, records)
             for path in ammo_refills.NATIVE_PACKS:
                 self.assertEqual(ammo_refills.patch_pack(existing[path])[1], [])
+            for path in ammo_refills.BUNDLE_BAG_NATIVE_PACKS:
+                files = sarc(existing[path])
+                for inner, want_bag in ammo_refills.BUNDLE_BAG_POUCH_PATHS.items():
+                    if inner in files:
+                        root = byml_codec.load(files[inner])['root']
+                        self.assertEqual(root.get('SmallBagActor'), want_bag)
+                        self.assertIs(root.get('IsAbleToGetBagIfGet'), True)
             self.assertEqual(ammo_refills.patch_table(existing[ammo_refills.TABLE]), existing[ammo_refills.TABLE])
         finally:
             nup.stream.close()
