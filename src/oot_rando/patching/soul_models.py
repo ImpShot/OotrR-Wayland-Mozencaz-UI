@@ -1,7 +1,7 @@
 """Custom 3D monster and boss head/core models for enemy soul items.
 
-Each modeled soul family (46 of the 47 families in ``catalog.souls.FAMILIES``;
-``IronKnuckle`` and regional souls keep ``Obj_Spirit_Poe``) gets its own model
+Each modeled soul family (all 47 families in ``catalog.souls.FAMILIES``;
+regional souls keep ``Obj_Spirit_Poe``) gets its own model
 project ``Soul_<mesh>`` built at generation time as a native Ounce BFRES 10.4.0
 file (``Model/Soul_<mesh>.Obj_Spirit_Poe.bfres.zs``):
 
@@ -68,6 +68,7 @@ MESH_DONORS = {
     'Guay': ('Enemy_Guay.Enemy_Guay.bfres.zs', ()),
     'JabuTentacle': ('Enemy_Tentacle_Red.Enemy_Tentacle_Red.bfres.zs', ()),
     'DarkLink': ('Player_Adult_Dark.Player_Adult_Dark.bfres.zs', ()),
+    'IronKnuckle': ('Enemy_IronKnuckle_Silver.Enemy_IronKnuckle_Silver.bfres.zs', ()),
     'Gohma': ('Enemy_DungeonBoss_Gohma.Enemy_DungeonBoss_Gohma.bfres.zs',
               (('Mt_Eyeball_Enemy_DungeonBoss_Gohma_Alb', 'Soul_Gohma_Eye_v4_Alb_________________'),)),
     'KingDodongo': ('Enemy_DungeonBoss_Dodongo.Enemy_DungeonBoss_Dodongo.bfres.zs', ()),

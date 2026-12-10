@@ -23,8 +23,8 @@ class SoulAssetUnitTests(unittest.TestCase):
         self.assertEqual(len(all_families), 47)
         modeled = [f for f in all_families if soul_models.mesh_for_soul_item(f'Soul ({f})') is not None]
         unmodeled = [f for f in all_families if soul_models.mesh_for_soul_item(f'Soul ({f})') is None]
-        self.assertEqual(len(modeled), 46)
-        self.assertEqual(unmodeled, ['IronKnuckle'])
+        self.assertEqual(len(modeled), 47)
+        self.assertEqual(unmodeled, [])
         self.assertEqual(soul_models.mesh_for_soul_item('Soul (Wallmaster)'), 'Floormaster')
         self.assertEqual(soul_models.mesh_for_soul_item('Soul (BabyDodongo)'), 'Dodongo')
         self.assertIsNone(soul_models.mesh_for_soul_item('Soul (Region:DekuTree)'))
@@ -78,7 +78,7 @@ class SoulModelGameTests(unittest.TestCase):
     def read_raw(self, path):
         return decompress(self.nup.read(self.members[path]), self.dicts)
 
-    def test_all_46_modeled_families_build_valid_native_bfres_and_leave_fallbacks_vanilla(self):
+    def test_all_47_modeled_families_build_valid_native_bfres_and_leave_fallbacks_vanilla(self):
         items = [f'Soul ({row[0]})' for row in soul_catalog.FAMILIES] + ['Soul (Region:DekuTree)']
         base_mod, base_new = soul_adapter.build_soul_files(self.read_raw, items, ())
         smod_mod, smod_packs, smod_res = soul_models.build_files(
@@ -86,12 +86,12 @@ class SoulModelGameTests(unittest.TestCase):
             lambda a: base_new[f'Pack/Actor/{a}.pack.zs'][0],
             items,
         )
-        # 44 unique BFRES models + 2 custom boss eye BNTXs = 46 new resource files.
+        # 45 unique BFRES models + 2 custom boss eye BNTXs = 47 new resource files.
         model_files = {p for p in smod_res if p.startswith('Model/')}
         tex_files = {p for p in smod_res if p.startswith('Tex/')}
-        self.assertEqual(len(model_files), 44)
+        self.assertEqual(len(model_files), 45)
         self.assertEqual(len(tex_files), 2)
-        self.assertEqual(len(smod_packs), 46)
+        self.assertEqual(len(smod_packs), 47)
 
         ext_strings = self.read_raw(song_models.SHADER_NAMES)
         for mesh_id, (_, remaps) in soul_models.MESH_DONORS.items():
@@ -140,8 +140,13 @@ class SoulModelGameTests(unittest.TestCase):
         self.assertNotIn('ModelVariationAnims', wall_minfo)
         self.assertEqual(wall_minfo['ModelProjectName'], 'Soul_Floormaster')
 
-        # IronKnuckle and regional souls stay on vanilla Obj_Spirit_Poe with variation FMAB intact.
-        for fallback in ('Soul (IronKnuckle)', 'Soul (Region:DekuTree)'):
+        # IronKnuckle now uses its dedicated 3D helmet model.
+        ik_actor = soul_catalog.soul_actor('Soul (IronKnuckle)')
+        self.assertIn(f'Pack/Actor/{ik_actor}.pack.zs', smod_packs)
+        self.assertEqual(rows[ik_actor]['ModelProjectName'], 'Soul_IronKnuckle')
+
+        # Regional souls stay on vanilla Obj_Spirit_Poe with variation FMAB intact.
+        for fallback in ('Soul (Region:DekuTree)',):
             actor = soul_catalog.soul_actor(fallback)
             self.assertNotIn(f'Pack/Actor/{actor}.pack.zs', smod_packs)
             self.assertEqual(rows[actor]['ModelProjectName'], soul_models.POE_FMDB)

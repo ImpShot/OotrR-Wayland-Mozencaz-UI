@@ -38,6 +38,8 @@ REMAPS = {
     'Obj_SmallFarm_A_01_Soils_B_Alb': 'random_bean_soil_00000001_Alb',
     'Wood_SignBoard_A_Alb': 'random_signboard_Alb',
     'Wood_SignBoard_Zora_A_Alb': 'random_signboard_zora_Alb',
+    'Wood_GuidePost_A_Alb': 'random_guidepost_Alb',
+    'Zora_GuidePost_A_Alb': 'rando_zora_guide_Alb',
 }
 
 
@@ -492,6 +494,28 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                         bb_ref = f'Component/Blackboard/BlackboardInfo/{actor}.engine__component__BlackboardInfo.bgyml'
                         cloned[bb_ref] = codec.dump({'endian': '<', 'version': 7, 'root': bb_info})
                         override['BlackboardRef'] = '?' + bb_ref
+                elif source.startswith(('Obj_Tree', 'Land_Tree')) and record.get('gs_hash') and not drop_actor:
+                    # Skulltula bonk trees must never roll DropTable_ResourceSupply_00 and drop
+                    # a bonus rupee alongside the Gold Skulltula; point both the default "" table
+                    # and "None" table at DropTable_None (Items: []).
+                    none_sub = 'Work/Drop/DropSubTable/DropTable_None.game__drop__DropSubTable.gyml'
+                    empty_tbl = f'Work/Drop/DropTable/{actor}_Empty.game__drop__DropTable.gyml'
+                    drop_param_path = f'Component/DropParam/{actor}.game__component__DropParam.bgyml'
+                    if pack_path(none_sub) not in cloned:
+                        cloned[pack_path(none_sub)] = codec.dump({
+                            'endian': '<', 'version': 7, 'root': {'Items': []},
+                        })
+                    cloned[pack_path(empty_tbl)] = codec.dump({
+                        'endian': '<', 'version': 7, 'root': {'DropTableName': '', 'SubTableList': [none_sub]},
+                    })
+                    drop_tables = [empty_tbl]
+                    if 'Drop/DropTable/Obj_Tree_None.game__drop__DropTable.bgyml' in cloned:
+                        drop_tables.append('Work/Drop/DropTable/Obj_Tree_None.game__drop__DropTable.gyml')
+                    cloned[drop_param_path] = codec.dump({
+                        'endian': '<', 'version': 7,
+                        'root': {'$parent': DROP_PARAM_DEFAULT, 'DropTableResourceList': drop_tables},
+                    })
+                    override['DropRef'] = '?' + drop_param_path
                 cloned[f'Actor/{actor}.engine__actor__ActorParam.bgyml'] = codec.dump({
                     'endian': '<', 'version': 7, 'root': {
                         '$parent': f'Work/Actor/{source}.engine__actor__ActorParam.gyml', 'Components': override}})

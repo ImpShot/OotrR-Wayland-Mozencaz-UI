@@ -65,6 +65,13 @@ EXACT_GROUP_LABEL_ALIASES: dict[str, str] = {
     "spt after armos switch hidden chest 1": "Spirit Temple Hallway Left Invisible Chest",
     "spt after armos switch hidden chest 2": "Spirit Temple Hallway Right Invisible Chest",
     "spt topmost sun chest": "Spirit Temple Topmost Chest",
+    "llr gs tower": "LLR GS Back Wall",
+    "llr gs tree behind house": "LLR GS Tree",
+    "lh gs big tree": "LH GS Tree",
+    "shadow gs falling spikes": "Shadow Temple GS Falling Spikes Room",
+    "shadow gs invisible blade room": "Shadow Temple GS Invisible Blades Room",
+    "shadow gs wind tunnel": "Shadow Temple GS Single Giant Pot",
+    "wt gs upper central pillar": "Water Temple GS Central Pillar",
 }
 
 _AGE_SCOPABLE_EVENTS: frozenset[str] = frozenset({

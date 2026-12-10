@@ -169,6 +169,7 @@ class QtAppState(QObject):
         self.hud_show_sticky_notes: bool = bool(self.app_state.get("hud_show_sticky_notes", False))
         self.hud_smithing_bg_opacity: int = max(0, min(90, int(self.app_state.get("hud_smithing_bg_opacity", self.hud_bg_opacity) or 0)))
         self.hud_show_smithing: bool = self.app_state.get("hud_show_smithing", True) is not False
+        self.hud_smithing_vertical: bool = bool(self.app_state.get("hud_smithing_vertical", False))
         _sp = str(self.app_state.get("hud_stats_placement", "embedded") or "embedded")
         self.hud_stats_placement: str = _sp if _sp in ("embedded", "separate") else "embedded"
         _so = str(self.app_state.get("hud_stats_orientation", "vertical") or "vertical")
@@ -496,6 +497,7 @@ class QtAppState(QObject):
         sticky_bg_opacity: Optional[int] = None,
         show_smithing: Optional[bool] = None,
         smithing_bg_opacity: Optional[int] = None,
+        smithing_vertical: Optional[bool] = None,
         flyout_current_area_only: Optional[bool] = None,
         theme_preset: Optional[str] = None,
         theme_bg_color: Optional[str] = None,
@@ -584,6 +586,11 @@ class QtAppState(QObject):
             if smop != self.hud_smithing_bg_opacity:
                 self.hud_smithing_bg_opacity = smop
                 updates["hud_smithing_bg_opacity"] = smop
+        if smithing_vertical is not None:
+            smv = bool(smithing_vertical)
+            if smv != self.hud_smithing_vertical:
+                self.hud_smithing_vertical = smv
+                updates["hud_smithing_vertical"] = smv
         if flyout_current_area_only is not None:
             fcao = bool(flyout_current_area_only)
             if fcao != self.hud_flyout_current_area_only:
@@ -800,6 +807,14 @@ class QtAppState(QObject):
             return
         self.hud_show_smithing = val
         self.write_app_state(hud_show_smithing=val)
+        self.hud_sections_changed.emit()
+
+    def set_hud_smithing_vertical(self, vertical: bool) -> None:
+        val = bool(vertical)
+        if val == self.hud_smithing_vertical:
+            return
+        self.hud_smithing_vertical = val
+        self.write_app_state(hud_smithing_vertical=val)
         self.hud_sections_changed.emit()
 
     def _sync_companion_toasts(self) -> None:

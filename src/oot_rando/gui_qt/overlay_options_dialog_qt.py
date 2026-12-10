@@ -112,6 +112,7 @@ class OverlayOptionsDialog(QDialog):
         self._initial_show_sticky_notes: bool = bool(getattr(self.state, "hud_show_sticky_notes", False))
         self._initial_smithing_opacity: int = int(getattr(self.state, "hud_smithing_bg_opacity", self._initial_opacity) or 0)
         self._initial_show_smithing: bool = getattr(self.state, "hud_show_smithing", True) is not False
+        self._initial_smithing_vertical: bool = bool(getattr(self.state, "hud_smithing_vertical", False))
         self._initial_in_game_toasts: bool = getattr(self.state, "in_game_toasts", True) is not False
         self._initial_toast_placement: str = normalize_toast_placement(getattr(self.state, "toast_placement", "top_right"))
         self._initial_toast_duration: float = normalize_toast_duration(
@@ -558,12 +559,21 @@ class OverlayOptionsDialog(QDialog):
         self._smithing_hud_cell = QWidget(page)
         sm_lay = QHBoxLayout(self._smithing_hud_cell)
         sm_lay.setContentsMargins(2, 4, 2, 4)
+        sm_lay.setSpacing(12)
         self.smithing_hud_cb = QCheckBox("Show Smithing HUD window (Ready / In-Progress / Forged)", self._smithing_hud_cell)
         self.smithing_hud_cb.setChecked(self._initial_show_smithing)
         self.smithing_hud_cb.setCursor(Qt.CursorShape.PointingHandCursor)
         self.smithing_hud_cb.setToolTip("Show a dedicated overlay window when Multi-Piece Forging is active, displaying Ready-to-Forge alerts, Medigoron/Biggoron component checklists, and forged count")
         self.smithing_hud_cb.toggled.connect(self._on_smithing_hud_toggled)
         sm_lay.addWidget(self.smithing_hud_cb, 1)
+        sm_lay.addWidget(QLabel("Layout", self._smithing_hud_cell))
+        self.smithing_layout_combo = QComboBox(self._smithing_hud_cell)
+        self.smithing_layout_combo.addItem("Grid (auto columns)", "grid")
+        self.smithing_layout_combo.addItem("Vertical strip (1 column)", "vertical")
+        self.smithing_layout_combo.setCurrentIndex(1 if self._initial_smithing_vertical else 0)
+        self.smithing_layout_combo.setToolTip("Choose between a multi-column grid or a slim 1-column vertical strip for the floating Smithing HUD")
+        self.smithing_layout_combo.currentIndexChanged.connect(self._on_smithing_layout_changed)
+        sm_lay.addWidget(self.smithing_layout_combo)
         grid.addWidget(self._smithing_hud_cell, row_i, 0, 1, 2)
         row_i += 1
 
@@ -858,6 +868,12 @@ class OverlayOptionsDialog(QDialog):
             self.state.set_hud_show_smithing(checked)
         self._update_summary()
 
+    def _on_smithing_layout_changed(self, _idx: int) -> None:
+        vertical = str(self.smithing_layout_combo.currentData() or "grid") == "vertical"
+        if hasattr(self.state, "set_hud_smithing_vertical"):
+            self.state.set_hud_smithing_vertical(vertical)
+        self._update_summary()
+
     def _on_smithing_opacity_changed(self, value: int) -> None:
         val = max(0, min(90, int(value)))
         self.smithing_opacity_val_lbl.setText(f"{val}%")
@@ -982,6 +998,9 @@ class OverlayOptionsDialog(QDialog):
         self.smithing_hud_cb.blockSignals(True)
         self.smithing_hud_cb.setChecked(getattr(self.state, "hud_show_smithing", True) is not False)
         self.smithing_hud_cb.blockSignals(False)
+        self.smithing_layout_combo.blockSignals(True)
+        self.smithing_layout_combo.setCurrentIndex(1 if bool(getattr(self.state, "hud_smithing_vertical", False)) else 0)
+        self.smithing_layout_combo.blockSignals(False)
         igt = getattr(self.state, "in_game_toasts", True) is not False
         self.in_game_toasts_cb.blockSignals(True)
         self.in_game_toasts_cb.setChecked(igt)
@@ -1038,7 +1057,7 @@ class OverlayOptionsDialog(QDialog):
         self._area_checks_cell.setVisible(not q or "area" in q or "check" in q or "zone" in q or "window" in q)
         self._flyout_scope_cell.hide()
         self._sticky_notes_cell.setVisible(not q or "sticky" in q or "note" in q or "save" in q or "window" in q)
-        self._smithing_hud_cell.setVisible(not q or "smith" in q or "forg" in q or "craft" in q or "window" in q)
+        self._smithing_hud_cell.setVisible(not q or "smith" in q or "forg" in q or "craft" in q or "window" in q or "vertical" in q or "layout" in q)
         self._toasts_cell.setVisible(
             not q or "toast" in q or "placement" in q or "duration" in q or "time" in q or "second" in q or "notification" in q or "item" in q
         )
@@ -1078,6 +1097,7 @@ class OverlayOptionsDialog(QDialog):
             sticky_bg_opacity=self._initial_sticky_opacity,
             show_smithing=self._initial_show_smithing,
             smithing_bg_opacity=self._initial_smithing_opacity,
+            smithing_vertical=self._initial_smithing_vertical,
             flyout_current_area_only=self._initial_flyout_area_only,
             theme_preset=self._initial_theme_preset,
             theme_bg_color=self._initial_theme_bg,

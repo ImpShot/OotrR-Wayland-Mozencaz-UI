@@ -207,6 +207,129 @@ function showWalletFullRupeeToast(rawActor: string, canonical: string, seedActor
   });
 }
 
+function ownsAnyActor(actors: readonly string[]): boolean {
+  const counts = getSnapshot().heldCounts;
+  for (const a of actors) {
+    if ((counts[a] ?? 0) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function minorPickupBlockedReason(canonical: string): string | null {
+  if (
+    canonical === "Item_Bomb" ||
+    canonical === "Obj_Bomb" ||
+    canonical.startsWith("Item_BombBundle_") ||
+    canonical.startsWith("TBox_Bomb") ||
+    canonical === "Item_Bombchu" ||
+    canonical === "Obj_Bombchu" ||
+    canonical.startsWith("Item_BombchuBundle_")
+  ) {
+    if (!ownsAnyActor(["Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"])) {
+      return "No Bomb Bag";
+    }
+    return null;
+  }
+  if (canonical === "Item_DekuNut" || canonical === "Obj_DekuNut" || canonical === "TBox_DekuNutBundle") {
+    if (!ownsAnyActor(["Item_NutBag_Small", "Item_NutBag_Medium", "Item_NutBag_Large"])) {
+      return "No Deku Nut Bag";
+    }
+    return null;
+  }
+  if (
+    canonical === "Item_DekuStick" ||
+    canonical === "Obj_DekuStick" ||
+    canonical.startsWith("Item_DekuStickBundle_")
+  ) {
+    if (!ownsAnyActor(["Item_StickBag_Small", "Item_StickBag_Medium", "Item_StickBag_Large"])) {
+      return "No Deku Stick Bag";
+    }
+    return null;
+  }
+  if (
+    canonical === "Item_Arrow_Normal" ||
+    canonical.startsWith("TBox_ArrowBundle_") ||
+    canonical.startsWith("Obj_ArrowBundle_")
+  ) {
+    if (!ownsFairyBow()) {
+      return "No Fairy Bow";
+    }
+    return null;
+  }
+  if (canonical === "Item_DekuSeed" || canonical === "Obj_DekuSeed" || canonical === "TBox_DekuSeedBundle") {
+    if (!ownsAnyActor(["Weapon_Range_SlingShot", "Item_Range_SlingShot"])) {
+      return "No Fairy Slingshot";
+    }
+    return null;
+  }
+  if (
+    canonical === "Obj_MagicJar_Small" ||
+    canonical === "Obj_MagicJar_Large" ||
+    canonical === "Tbox_MagicJar_Large" ||
+    canonical.startsWith("Item_MagicJar_")
+  ) {
+    if (!ownsAnyActor(["Item_FairyBless_MP", "Item_FairyBless_MPDouble"])) {
+      return "No Magic Meter";
+    }
+    if (has("player.state")) {
+      const p = readPlayerState();
+      if (p) {
+        const magic = typeof p.magic === "number" ? p.magic : 0;
+        const maxMagic = typeof p.maxMagic === "number" ? p.maxMagic : 0;
+        if (maxMagic <= 0) {
+          return "No Magic Meter";
+        }
+        if (magic >= maxMagic) {
+          return "Magic full";
+        }
+      }
+    }
+    return null;
+  }
+  if (canonical === "Obj_Heart" || canonical === "Item_Heart") {
+    if (has("player.state")) {
+      const p = readPlayerState();
+      if (p) {
+        const hearts = typeof p.hearts === "number" ? p.hearts : 0;
+        const maxHearts = typeof p.maxHearts === "number" ? p.maxHearts : 0;
+        if (maxHearts > 0 && hearts >= maxHearts) {
+          return "Health full";
+        }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+function showBlockedMinorPickupToast(
+  rawActor: string,
+  canonical: string,
+  reason: string,
+  seedActors: SeedActorMap,
+  present: number,
+): void {
+  const dedupKey = resolveCanonicalDedupKey(canonical);
+  const recent = recentInGameToastByActor.get(canonical) ?? recentInGameToastByActor.get(dedupKey);
+  if (recent && present - recent.atMs <= BUNDLE_DEDUPE_WINDOW_MS) {
+    return;
+  }
+  const group = resolveCoalesceGroup(canonical);
+  const title = resolveItemLabel(rawActor, 1, seedActors);
+  const visual = resolveItemVisual(rawActor, seedActors);
+  const key = group ? `pickup:${group.family}` : `blocked:${dedupKey}`;
+  showRichToast({
+    key,
+    title,
+    subtitle: reason,
+    visual,
+    coalescedTotal: 0,
+  });
+  recordRecentInGameToast(canonical, { key, title, visual, atMs: present });
+}
+
 const NON_STACKABLE_POLL_SET: ReadonlySet<string> = new Set(
   POLL_TOAST_ACTORS.filter(
     (a) => a !== "Item_Bottle" && a !== "Item_Token_Gold" && a !== "Obj_Token_Gold" && a !== "Item_MagicBean",
@@ -479,8 +602,14 @@ function handleInventoryDeltas(deltas: readonly InventoryDelta[]): void {
         showWalletFullRupeeToast(rawActor, actor, seedActors);
         continue;
       }
-      if (resolveCoalesceGroup(actor) !== null) {
-        // Non-rupee minor ammo/heart check: handled by items.granted when pouch has room.
+      if (resolveCoalesceGroup(actor) !== null || minorPickupBlockedReason(actor) !== null) {
+        // Non-rupee minor ammo/magic/heart check: when Link lacks the required bag/meter
+        // (e.g. Forge Quest without a Deku Nut Bag or Bomb Bag) or is already full, PouchMgr::add
+        // never fires items.granted — toast clearly with the reason so the pickup isn't silent.
+        const blocked = minorPickupBlockedReason(actor);
+        if (blocked !== null) {
+          showBlockedMinorPickupToast(rawActor, actor, blocked, seedActors, present);
+        }
         continue;
       }
     }
@@ -1045,12 +1174,16 @@ export function startBridge(): void {
       });
 
       // If seed_actors.json maps this chest/placement location (e.g. "GerudoValley_Child/<hex>" or "<hex>"),
-      // toast full-wallet rupees or non-granted items like Enemy Souls that PouchMgr::add suppresses.
+      // toast full-wallet rupees, Ice Traps, no-bag/no-magic minor items, Enemy Souls, and Forging Parts
+      // when PouchMgr::add suppresses items.granted (or when an opening/ladder cutscene races the grant).
       if (toastsEnabled() && !syncTitleTransition(now())) {
         const seedActors = getSeedActors();
         const slashIdx = e.location.lastIndexOf("/");
         const shortHash = slashIdx >= 0 ? e.location.slice(slashIdx + 1) : e.location;
-        const mapped = seedActors[e.location] ?? seedActors[shortHash];
+        const mapped =
+          seedActors[e.location] ??
+          seedActors[shortHash] ??
+          seedActors[shortHash.toLowerCase()];
         if (mapped?.actor) {
           const unwrapped = unwrapDerivedActor(mapped.actor, seedActors);
           const canonical = unwrapped.canonical;
@@ -1060,7 +1193,16 @@ export function startBridge(): void {
             if (!recentBase || present - recentBase.atMs > BUNDLE_DEDUPE_WINDOW_MS) {
               showWalletFullRupeeToast(mapped.actor, canonical, seedActors);
             }
-          } else if (canonical.startsWith("Item_Soul_")) {
+          } else if (canonical.startsWith("Item_Trap_")) {
+            const recentTrap = recentInGameToastByActor.get(canonical);
+            if (!recentTrap || present - recentTrap.atMs > 1000) {
+              const title = resolveItemLabel(mapped.actor, 1, seedActors);
+              const visual = resolveItemVisual(mapped.actor, seedActors);
+              const toastKey = `trap:${canonical}:${Math.floor(present / 1000)}`;
+              showRichToast({ key: toastKey, title, subtitle: "Fake item trap", visual });
+              recordRecentInGameToast(canonical, { key: toastKey, title, visual, atMs: present });
+            }
+          } else if (canonical.startsWith("Item_Soul_") || canonical.startsWith("Item_Part_")) {
             const dedupKey = resolveCanonicalDedupKey(canonical);
             const recent = recentInGameToastByActor.get(canonical) ?? recentInGameToastByActor.get(dedupKey);
             if (!recent || present - recent.atMs > activeDedupeWindowMs()) {
@@ -1069,6 +1211,11 @@ export function startBridge(): void {
               const toastKey = `grant:${dedupKey}`;
               showRichToast({ key: toastKey, title, visual });
               recordRecentInGameToast(canonical, { key: toastKey, title, visual, atMs: present });
+            }
+          } else {
+            const blocked = minorPickupBlockedReason(canonical);
+            if (blocked !== null) {
+              showBlockedMinorPickupToast(mapped.actor, canonical, blocked, seedActors, present);
             }
           }
         }

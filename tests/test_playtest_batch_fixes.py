@@ -1,0 +1,258 @@
+"""Regression tests for the playtest bug batch: logic pins, GV Waterfall PoH,
+Market Guard House pots/crates, forging rupee scaling, LLR GS bonk trees,
+NPC souls/languages/horses, wooden signs & mipmaps, auto-skip flags,
+companion seed_actors hash export, Iron Knuckle soul model, and Smithing HUD layout.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import _src_path  # noqa: F401
+
+
+class PlaytestBatchUnitTests(unittest.TestCase):
+    def test_llr_tower_gs_and_water_rupee_logic_rules(self):
+        from oot_rando.game import extra_sources
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+
+        self.assertEqual(
+            extra_sources.KNOWN_SOURCE_LOCATIONS['HyruleField#gs#2730878115209290675'],
+            'LLR GS Back Wall',
+        )
+        self.assertEqual(
+            extra_sources.KNOWN_SOURCE_LOCATIONS['GerudoValley#free#16129198288828948135'],
+            'GV Waterfall Freestanding PoH',
+        )
+        lh_rule = next(ev for pat, _reg, ev in extra_sources.LABEL_RULES if 'LH Outside ZD Rupee' in pat)
+        self.assertEqual(lh_rule, 'LH Outside ZD Rupees Reach')
+
+        logic = Logic(World(), {})
+        # LLR GS Back Wall (LLR GS Tower) must NOT be available without Boomerang or Hookshot.
+        llr_rule = dict(logic.regions['Lon Lon Ranch']['locations'])['LLR GS Back Wall']
+        s_child = logic.new_state({'Kokiri Sword': 1})
+        s_child.tod['child'] = True
+        self.assertFalse(llr_rule(s_child, s_child.counts, 'child'))
+        self.assertTrue(llr_rule(s_child, {**s_child.counts, 'Boomerang': 1}, 'child'))
+        s_adult = logic.new_state({'Master Sword': 1})
+        s_adult.tod['adult'] = True
+        self.assertFalse(llr_rule(s_adult, s_adult.counts, 'adult'))
+        self.assertTrue(llr_rule(s_adult, {**s_adult.counts, 'Progressive Hookshot': 1}, 'adult'))
+
+        # KF Underwater Rupee Reach no longer requires Silver Scale as Child.
+        kf_water = dict(logic.regions['Kokiri Forest']['events'])['KF Underwater Rupee Reach']
+        self.assertTrue(kf_water(s_child, s_child.counts, 'child'))
+
+        # LH Outside ZD Rupees Reach strictly requires diving (Scale) as Child.
+        lh_water = dict(logic.regions['Lake Hylia']['events'])['LH Outside ZD Rupees Reach']
+        self.assertFalse(lh_water(s_child, s_child.counts, 'child'))
+        self.assertTrue(lh_water(s_child, {**s_child.counts, 'Progressive Scale': 1}, 'child'))
+
+    def test_forging_rupees_scale_with_cost_tier_and_keep_low_rupees(self):
+        from oot_rando.randomizer.full_randomizer import _RUPEE_VALUES, _upgrade_forging_rupees
+
+        base_pool = ['Rupee (1)'] * 220 + ['Rupees (5)'] * 120 + ['Rupees (20)'] * 20
+        totals = {}
+        for tier in ('low', 'normal', 'high'):
+            opts = {
+                'multi_piece_forging': True,
+                'forging_cost_tier': tier,
+                'forging_bag_upgrades': True,
+                'forging_scales': True,
+                'forging_core_items': True,
+                'forging_fairy_spells': True,
+                'forging_elemental_arrows': True,
+            }
+            out = _upgrade_forging_rupees(base_pool, opts, 'seed-rupee-budget')
+            self.assertEqual(len(out), len(base_pool))
+            totals[tier] = sum(_RUPEE_VALUES.get(x, 0) for x in out)
+            if tier == 'low':
+                # Must keep low-tier rupees in pool and not flood with Gold Rupees.
+                self.assertGreater(out.count('Rupees (5)') + out.count('Rupee (1)'), 80)
+                self.assertLess(out.count('Rupees (200)'), 25)
+                self.assertLess(totals[tier], 7500)
+        self.assertLess(totals['low'], totals['normal'])
+        self.assertLess(totals['normal'], totals['high'])
+
+    def test_gv_heart_piece_and_model_variation_fmab_frame(self):
+        from oot_rando.game import check_names, item_forms
+
+        self.assertIn('ModelVariationFmabFrame', item_forms.MODEL_KEYS)
+        self.assertEqual(item_forms.WORLD_CANONICAL['Obj_GerudoValley_Heart_Piece'], 'Obj_Heart_Piece')
+        self.assertEqual(check_names.FREESTANDING_KINDS['Obj_GerudoValley_Heart_Piece'], 'heart_piece')
+
+    def test_sign_actors_remaps_and_upright_mipmaps(self):
+        from oot_rando.formats.inspect_resources import decompress
+        from oot_rando.game.randomizer_categories import SIGN_ACTORS
+        from oot_rando.patching import ap_item, source_textures
+
+        for actor in ('Obj_GuidePost_A_01', 'Obj_GuidePost_A_02', 'Obj_Zora_GuidePost_A_01', 'Obj_Zora_GuidePost_A_02'):
+            self.assertIn(actor, SIGN_ACTORS)
+        for old_tex, new_tex in (
+            ('Wood_GuidePost_A_Alb', 'random_guidepost_Alb'),
+            ('Zora_GuidePost_A_Alb', 'rando_zora_guide_Alb'),
+        ):
+            self.assertEqual(source_textures.REMAPS.get(old_tex), new_tex)
+            self.assertLessEqual(len(new_tex), len(old_tex))
+            raw = decompress((source_textures.ASSETS / f'{new_tex}.bntx.zstd').read_bytes(), {})
+            self.assertEqual(raw[:4], b'BNTX')
+            self.assertIn(new_tex.encode('ascii'), raw)
+
+        # Verify mip 1 of random_signboard_Alb is no longer upside-down compared to mip 0.
+        import texture2ddecoder
+        from PIL import Image
+
+        for fname in ('random_signboard_Alb.bntx.zstd', 'random_signboard_zora_Alb.bntx.zstd'):
+            raw = decompress((source_textures.ASSETS / fname).read_bytes(), {})
+            info = ap_item.bntx_info(raw)
+
+            def decode_lv(lv):
+                w, h = max(1, info['width'] >> lv), max(1, info['height'] >> lv)
+                wb, hb = -(-w // 4), -(-h // 4)
+                wg = -(-wb * 8 // 64)
+                st = info['levels'][lv]
+                lin = bytearray(wb * hb * 8)
+                for y in range(hb):
+                    for x in range(wb):
+                        a = st + ap_item.block_address(x, y, info['gob_height'], wg, 8)
+                        d = (y * wb + x) * 8
+                        lin[d:d + 8] = raw[a:a + 8]
+                bgra = texture2ddecoder.decode_bc1(bytes(lin), wb * 4, hb * 4)
+                return Image.frombytes('RGBA', (wb * 4, hb * 4), bgra, 'raw', 'BGRA').crop((0, 0, w, h))
+
+            m0 = decode_lv(0).resize((85, 85), Image.Resampling.LANCZOS)
+            m1 = decode_lv(1).resize((85, 85), Image.Resampling.LANCZOS)
+            m1_flip = m1.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+
+            # Focus on the banner region (left half, lower 60%) where the Triforce sits.
+            def l1(a, b):
+                pa, pb = a.load(), b.load()
+                return sum(
+                    abs(pa[x, y][c] - pb[x, y][c])
+                    for y in range(32, 82)
+                    for x in range(3, 44)
+                    for c in range(3)
+                )
+
+            self.assertLess(l1(m0, m1), l1(m0, m1_flip), f'{fname} mip1 appears vertically flipped')
+
+    def test_npc_souls_bombchu_mido_and_llr_horses_never_hide_cows(self):
+        from oot_rando.patching import npc_soul_adapter as npc
+
+        self.assertFalse(npc.npc_excluded('Npc_Hylia_021_Shop_Child', 'Market'))
+        self.assertTrue(npc.npc_excluded('Npc_Kokiri_Mido_Child', 'KokiriForest'))
+        self.assertEqual(npc.flow_tribe_of('Event/EventFlow/Npc_Kokiri_Mido_Child.bfevfl.zs'), 'Kokiri')
+        self.assertEqual(npc.flow_tribe_of('Event/EventFlow/Npc_Hylia_021_Shop_Child.bfevfl.zs'), 'Hylian')
+        self.assertEqual(npc.LANGUAGE_EVENT_GATES.get('Showed Mido Sword & Shield'), 'Kokiri')
+
+        fake_maps = {
+            'Banc/HyruleField/HyruleField_Child_Static.bcett.byml.zs': {
+                'root': {
+                    'Actors': [
+                        {'Gyaml': 'Npc_Hylia_Malon_Child', 'Hash': 1},
+                        {'Gyaml': 'Animal_Horse', 'Hash': 2},
+                        {'Gyaml': 'Animal_Horse_For_Ingo', 'Hash': 3},
+                        {'Gyaml': 'Animal_Horse_Archery', 'Hash': 4},
+                        {'Gyaml': 'Animal_Cow', 'Hash': 5},
+                        {'Gyaml': 'Animal_Epona_Child', 'Hash': 6},
+                        {'Gyaml': 'Animal_Epona_Adult', 'Hash': 7},
+                    ],
+                },
+            },
+            'Banc/Market/Market_Child_Static.bcett.byml.zs': {
+                'root': {
+                    'Actors': [
+                        {
+                            'Gyaml': 'Npc_Hylia_021_Shop_Child',
+                            'Hash': 13279196239484838949,
+                            'Presence': {
+                                'FlagName': 'Get_StoneOfFire_IsCompleted_Exp',
+                                'IsCheckLazy': False,
+                                'IsNegation': False,
+                            },
+                        },
+                    ],
+                },
+            },
+        }
+        scanned = npc.scan_npcs(fake_maps)
+        scanned_gyamls = {n['actor'] for n in scanned}
+        self.assertIn('Npc_Hylia_021_Shop_Child', scanned_gyamls)
+        self.assertIn('Animal_Horse', scanned_gyamls)
+        self.assertIn('Animal_Horse_For_Ingo', scanned_gyamls)
+        self.assertIn('Animal_Horse_Archery', scanned_gyamls)
+        self.assertNotIn('Animal_Cow', scanned_gyamls)
+        self.assertNotIn('Animal_Epona_Child', scanned_gyamls)
+        self.assertNotIn('Animal_Epona_Adult', scanned_gyamls)
+
+        plan = npc.plan_npc_souls('named', scanned)
+        by_actor = {e['actor']: e for e in plan['edits']}
+        self.assertEqual(by_actor['Animal_Horse']['soul'], 'NPC:Malon')
+        self.assertEqual(by_actor['Animal_Horse_Archery']['soul'], 'NPC:Malon')
+        self.assertEqual(by_actor['Animal_Horse_For_Ingo']['soul'], 'NPC:Ingo')
+        self.assertEqual(by_actor['Npc_Hylia_021_Shop_Child']['soul'], 'NPC:Shopkeepers')
+        self.assertEqual(
+            by_actor['Npc_Hylia_021_Shop_Child']['effective_vanilla']['FlagName'],
+            'Sequence_IsChildhood',
+        )
+
+    def test_seed_actors_map_exports_chest_and_freestanding_hashes(self):
+        from oot_rando.longshot_v4 import build_seed_actors_map
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sdir = Path(tmp)
+            spoiler = {
+                'placements': [
+                    {
+                        'id': 'GerudoValley#1234567890123456789',
+                        'actor': 'Item_Trap_Ice',
+                        'item': 'Ice Trap',
+                        'source': 'chest',
+                    },
+                    {
+                        'id': 'KokiriForest#free#9876543210',
+                        'actor': 'Obj_Rupee_Purple',
+                        'item': 'Rupees (50)',
+                        'source': 'freestanding',
+                    },
+                ],
+            }
+            (sdir / 'spoiler.json').write_text(json.dumps(spoiler), encoding='utf-8')
+            amap = build_seed_actors_map(sdir)
+            h_hex = f'{1234567890123456789:016x}'
+            self.assertEqual(amap[h_hex]['actor'], 'Item_Trap_Ice')
+            self.assertEqual(amap['1234567890123456789']['label'], 'Ice Trap')
+            self.assertEqual(amap[f'{9876543210:016x}']['actor'], 'Obj_Rupee_Purple')
+
+    def test_auto_skip_start_values_cover_llr_lh_deku_and_kokiri_tutorial(self):
+        from oot_rando.patching import auto_skip_cutscenes
+
+        vals = auto_skip_cutscenes.start_values()
+        for flag in (
+            'HavePlayedEvent.Dm_LonLon_0010',
+            'LonLonRanch_IsVisited_Child',
+            'IsVisitLocation.LonLonRanch',
+            'HavePlayedEvent.Dm_LakeHrl_0000',
+            'HavePlayedEvent.Dm_LakeHrl_0003',
+            'HavePlayedEvent.Dm_LakeHrl_0005',
+            'IsVisitLocation.LakeHylia',
+            'HavePlayedEvent.Dm_Deku_0000',
+            'IsVisitLocation.InsideTheDekuTree',
+            'KokiriForest_Kokiri_011_NaviAttentionFirstZL',
+            'KokiriForest_Tutorial_BasicGuide',
+        ):
+            self.assertIs(vals.get(flag), True, flag)
+
+    def test_iron_knuckle_soul_registered(self):
+        from oot_rando.patching import soul_models
+
+        self.assertIn('IronKnuckle', soul_models.MESH_DONORS)
+        self.assertEqual(soul_models.mesh_for_soul_item('Soul (IronKnuckle)'), 'IronKnuckle')
+        self.assertTrue((soul_models.ASSETS / 'IronKnuckle.mesh.zstd').is_file())
+
+
+if __name__ == '__main__':
+    unittest.main()

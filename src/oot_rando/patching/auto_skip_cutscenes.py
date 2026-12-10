@@ -205,6 +205,22 @@ START_VALUES = {
     'HavePlayedEvent.Dm_TimeTemple_0020': True,
     'Market_Child_FoundMasterSword': True,
     'Market_Child_TimeTemple_DeleteLightShaft_FirstTime_00': True,
+    # First-visit area mini-cutscenes / name cards (Lon Lon Ranch, Lake Hylia, Inside Deku Tree):
+    # none advance quest steps; pre-marking their HavePlayedEvent + IsVisitLocation flags skips
+    # the unskippable camera pan / name frame while keeping map locations revealed.
+    'HavePlayedEvent.Dm_LonLon_0010': True,
+    'LonLonRanch_IsVisited_Child': True,
+    'IsVisitLocation.LonLonRanch': True,
+    'HavePlayedEvent.Dm_LakeHrl_0000': True,
+    'HavePlayedEvent.Dm_LakeHrl_0003': True,
+    'HavePlayedEvent.Dm_LakeHrl_0005': True,
+    'IsVisitLocation.LakeHylia': True,
+    'HavePlayedEvent.Dm_Deku_0000': True,
+    'IsVisitLocation.InsideTheDekuTree': True,
+    # Kokiri Forest first-time Z-target / basic tutorial prompts (prevents phantom camera pan
+    # to the missing Kokiri NPC when NPC Souls are active).
+    'KokiriForest_Kokiri_011_NaviAttentionFirstZL': True,
+    'KokiriForest_Tutorial_BasicGuide': True,
 }
 
 # The house already has a static open door. Its map logic creates it once

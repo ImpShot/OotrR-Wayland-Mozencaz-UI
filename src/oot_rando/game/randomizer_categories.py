@@ -33,6 +33,10 @@ SIGN_ACTORS = frozenset((
     'Obj_Kokiri_Signboard_GuideAction_A_03',
     'Obj_Kokiri_Signboard_GuideAction_A_04',
     'Obj_Zora_SignBoard_A_01',
+    'Obj_GuidePost_A_01',
+    'Obj_GuidePost_A_02',
+    'Obj_Zora_GuidePost_A_01',
+    'Obj_Zora_GuidePost_A_02',
 ))
 
 

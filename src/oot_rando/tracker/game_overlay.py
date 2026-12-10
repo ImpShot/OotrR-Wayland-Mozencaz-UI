@@ -114,6 +114,8 @@ def icon_name(item, level):
 
 FORGING_ROMFS_ICONS = (
     'Item_ClaimCheck',
+    'Weapon_Range_Bow',
+    'Weapon_Range_SlingShot',
     'Item_StickBag_Medium',
     'Item_StickBag_Large',
     'Item_NutBag_Medium',

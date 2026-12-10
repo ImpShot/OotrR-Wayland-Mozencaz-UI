@@ -371,31 +371,91 @@ def set_active_sphere_tuning(tuning) -> None:
     _ACTIVE_SPHERE_TUNING = tuning if (tuning is not None and getattr(tuning, 'enabled', False)) else None
 
 
+_RUPEE_VALUES = {
+    'Rupee (1)': 1,
+    'Rupees (5)': 5,
+    'Rupees (20)': 20,
+    'Rupees (50)': 50,
+    'Rupees (200)': 200,
+}
+
+
 def _upgrade_forging_rupees(pool, options, seed_key, keep_green=0):
-    """Upgrade remaining low-value 1r/5r Rupee filler slots when Multi-Piece Forging is active."""
+    """Upgrade low-value 1r/5r Rupee filler slots proportionally to the active forging cost tier.
+
+    Instead of converting 100% of 1r/5r slots into Red/Purple/Gold rupees (which floods
+    early 200r-wallet checks with wasted 50r/200r drops), compute the active forging recipe
+    budget and upgrade only enough slots to comfortably fund it, keeping Blue (5r) and Red
+    (20r) rupees plentiful while making Gold (200r) rare on low/normal tiers.
+    """
     if not options.get('multi_piece_forging') or rando_options.is_standalone_forging(options):
         return pool
-    rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v1').encode('utf-8')).digest())
+    rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v2').encode('utf-8')).digest())
     dt = getattr(_filler_drops, '_ACTIVE_DROP_TUNING', None)
-    if options.get('item_pool_value') in ('scarce', 'minimal'):
-        table = ('Rupees (20)',) * 4 + ('Rupees (50)',)
-    elif dt is not None and getattr(dt, 'enabled', False):
+    tier = str(options.get('forging_cost_tier', 'normal') or 'normal').strip().lower()
+    if tier not in ('low', 'normal', 'high'):
+        tier = 'normal'
+    if dt is not None and getattr(dt, 'enabled', False):
         w20 = max(0, int(getattr(dt, 'forging_20r_weight', 11)))
         w50 = max(0, int(getattr(dt, 'forging_50r_weight', 7)))
         w200 = max(0, int(getattr(dt, 'forging_200r_weight', 2)))
         table = (('Rupees (20)',) * w20 + ('Rupees (50)',) * w50 + ('Rupees (200)',) * w200) or ('Rupees (20)',)
+        reserved = keep_green
+        upgraded = []
+        for item in pool:
+            if item == GREEN_RUPEE and reserved > 0:
+                reserved -= 1
+                upgraded.append(item)
+            elif item in (GREEN_RUPEE, 'Rupees (5)'):
+                upgraded.append(rng.choice(table))
+            else:
+                upgraded.append(item)
+        return upgraded
+
+    from oot_rando.catalog.forging import active_recipes, recipe_cost
+    forging_cost = sum(recipe_cost(r, tier) for r in active_recipes(options))
+    if forging_cost <= 0:
+        return pool
+
+    scarce = options.get('item_pool_value') in ('scarce', 'minimal')
+    if scarce:
+        target_mult = {'low': 0.90, 'normal': 1.00, 'high': 1.10}[tier]
+        table = ('Rupees (5)',) * 4 + ('Rupees (20)',) * 5 + ('Rupees (50)',)
     else:
-        table = ('Rupees (20)',) * 11 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 2
+        target_mult = {'low': 1.15, 'normal': 1.25, 'high': 1.35}[tier]
+        tables = {
+            'low': ('Rupees (5)',) * 6 + ('Rupees (20)',) * 10 + ('Rupees (50)',) * 3 + ('Rupees (200)',),
+            'normal': ('Rupees (5)',) * 3 + ('Rupees (20)',) * 11 + ('Rupees (50)',) * 5 + ('Rupees (200)',),
+            'high': ('Rupees (20)',) * 10 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 3,
+        }
+        table = tables[tier]
+
+    target_rupees = int(round(forging_cost * target_mult))
+    current_rupees = sum(_RUPEE_VALUES.get(item, 0) for item in pool)
+    if current_rupees >= target_rupees:
+        return list(pool)
+
+    upgraded = list(pool)
     reserved = keep_green
-    upgraded = []
-    for item in pool:
+    candidates = []
+    for idx, item in enumerate(upgraded):
         if item == GREEN_RUPEE and reserved > 0:
             reserved -= 1
-            upgraded.append(item)
-        elif item in (GREEN_RUPEE, 'Rupees (5)'):
-            upgraded.append(rng.choice(table))
-        else:
-            upgraded.append(item)
+            continue
+        if item in (GREEN_RUPEE, 'Rupees (5)'):
+            candidates.append(idx)
+    rng.shuffle(candidates)
+    for idx in candidates:
+        if current_rupees >= target_rupees:
+            break
+        old_val = _RUPEE_VALUES[upgraded[idx]]
+        replacement = rng.choice(table)
+        new_val = _RUPEE_VALUES[replacement]
+        if new_val <= old_val:
+            replacement = 'Rupees (20)'
+            new_val = 20
+        upgraded[idx] = replacement
+        current_rupees += new_val - old_val
     return upgraded
 
 
