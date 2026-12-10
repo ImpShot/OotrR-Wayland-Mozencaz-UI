@@ -3654,8 +3654,9 @@ class Application(PartiesPage):
         if states is None:
             states = {check['id']: self.tracker.check_state(check['id']) for check in self.current_checks}
         inventory, readable, tracked = self.tracker.inventory()
+        dpad = self.tracker.dpad_state() if hasattr(self.tracker, 'dpad_state') else None
         self.hud.update(game_overlay.overlay_model(inventory, readable, tracked, self.current_checks, states,
-                                                   self.tracker.keys()))
+                                                   self.tracker.keys(), dpad=dpad))
 
     def toggle_hud(self):
         if os.name != 'nt':

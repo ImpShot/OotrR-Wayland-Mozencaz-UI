@@ -37,7 +37,7 @@ class OverlayModelTests(unittest.TestCase):
         self.assertEqual((model['done'], model['total']), (2, 4))
 
     def test_model_holds_only_the_grid_and_the_two_counts(self):
-        self.assertEqual(set(overlay_model({}, set(), set(), [], {})), {'cells', 'keys', 'souls', 'done', 'total'})
+        self.assertEqual(set(overlay_model({}, set(), set(), [], {})), {'cells', 'keys', 'souls', 'done', 'total', 'dpad'})
 
     def test_key_cells(self):
         keys = [('Forest Temple', (3, 5), True), ('Fire Temple', (8, 8), True),

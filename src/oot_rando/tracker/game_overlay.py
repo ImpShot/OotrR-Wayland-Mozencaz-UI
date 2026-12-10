@@ -76,10 +76,12 @@ def icon_name(item, level):
 
 
 def all_icon_names():
-    return sorted({name for names in ICONS.values() for name in names} | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'})
+    from oot_rando.tracker.dpad_state import DPAD_ICON_NAMES
+    return sorted({name for names in ICONS.values() for name in names} | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'} | set(DPAD_ICON_NAMES))
 
 
-def overlay_model(inventory, readable, tracked, checks, states, keys=()):
+def overlay_model(inventory, readable, tracked, checks, states, keys=(), *, dpad=None):
+    from oot_rando.tracker.dpad_state import default_dpad_state
     """Everything the HUD draws, from the tracker's observations only.
 
     inventory: {item: level} observed in the save; readable: items whose flag the save holds;
@@ -109,7 +111,8 @@ def overlay_model(inventory, readable, tracked, checks, states, keys=()):
     key_cells = [{'dungeon': dungeon, 'abbr': KEY_ABBR.get(dungeon, dungeon[:2]), 'small': small, 'boss': boss,
                   'complete': (small is None or small[0] >= small[1]) and boss is not False}
                  for dungeon, small, boss in keys or ()]
-    return {'cells': cells, 'keys': key_cells, 'souls': soul_count, 'done': done, 'total': len(checks)}
+    return {'cells': cells, 'keys': key_cells, 'souls': soul_count, 'done': done, 'total': len(checks),
+            'dpad': dict(dpad) if isinstance(dpad, dict) else default_dpad_state('child')}
 
 
 # ---------------------------------------------------------------- Windows window
@@ -470,7 +473,10 @@ class GameHud:
         width = 2 * pad + cols * cell + (cols - 1) * gap
         text_lines = 1 + bool(m['souls'])   # only the soul and check counts are written
         rows = len(m['cells']) + bool(m.get('keys'))
-        height = 2 * pad + rows * (cell + gap) + s(4) + text_lines * line
+        dpad_tile = s(18)
+        dpad_gap = s(2)
+        dpad_h = 3 * dpad_tile + 2 * dpad_gap + line + s(6)
+        height = 2 * pad + rows * (cell + gap) + s(4) + text_lines * line + dpad_h
         abbr_font = ('Segoe UI', -s(9), 'bold')
         level_font = ('Segoe UI', -s(8), 'bold')
         bold = ('Segoe UI', -s(10), 'bold')
@@ -541,6 +547,56 @@ class GameHud:
         if m['souls']:
             count('Souls', *m['souls'])
         count('Checks', m['done'], m['total'])
+        dpad = m.get('dpad') or {}
+        dpad_y = y + s(4)
+        dpad_w = 3 * dpad_tile + 2 * dpad_gap
+        dpad_x = max(pad, (width - dpad_w) // 2)
+        tiny_font = ('Segoe UI', -max(6, s(6.5)), 'bold')
+        cx0 = dpad_x + dpad_tile + dpad_gap
+        cy0 = dpad_y + dpad_tile + dpad_gap
+        c.create_rectangle(cx0, cy0, cx0 + dpad_tile, cy0 + dpad_tile, fill='#1b222c', outline='#38465a')
+        label(cx0 + dpad_tile / 2, cy0 + dpad_tile / 2, '2x', MISSING_FG, tiny_font, 'center')
+        slots = (
+            ('up', cx0, dpad_y, '↑', 'Mk'),
+            ('down', cx0, dpad_y + 2 * (dpad_tile + dpad_gap), '↓', 'Bt'),
+            ('left', dpad_x, cy0, '←', 'Oc'),
+            ('right', dpad_x + 2 * (dpad_tile + dpad_gap), cy0, '→', 'Tr'),
+        )
+        for side, sx, sy, arrow, fallback in slots:
+            info = dpad.get(side) if isinstance(dpad.get(side), dict) else {}
+            owned = int(info.get('owned') or 0)
+            active = bool(info.get('active'))
+            actor = str(info.get('actor') or '')
+            border = ACCENT if active else ('#64748b' if owned > 0 else '#2b3748')
+            fill_bg = '#162830' if active else '#11161d'
+            c.create_rectangle(sx, sy, sx + dpad_tile, sy + dpad_tile, fill=fill_bg, outline=border, width=max(1, s(1.2 if active else 1)))
+            pic = self.icons.get(actor, dpad_tile - s(2), owned > 0) if (self.icons and actor) else None
+            if pic:
+                c.create_image(sx + dpad_tile / 2, sy + dpad_tile / 2, image=pic)
+            else:
+                fg_c = TEXT if owned > 0 else MISSING_FG
+                label(sx + dpad_tile / 2, sy + dpad_tile / 2, arrow if not owned else fallback, fg_c, tiny_font, 'center')
+            if info.get('dual'):
+                badge_c = '#fcd34d' if owned >= 2 or (side == 'right' and owned >= 1) else MISSING_FG
+                label(sx + dpad_tile - s(1), sy + s(1), '2x', badge_c, tiny_font, 'ne')
+            if side == 'right' and owned > 0:
+                idx_v = int(info.get('index') or 0)
+                cnt_txt = f'{idx_v}/{owned}' if idx_v > 0 else f'{owned}'
+                label(sx + dpad_tile - s(1), sy + dpad_tile, cnt_txt, ACCENT if active else TEXT, tiny_font, 'se')
+        right_info = dpad.get('right') if isinstance(dpad.get('right'), dict) else {}
+        r_lbl = str(right_info.get('label') or 'Trade')
+        r_owned = int(right_info.get('owned') or 0)
+        r_idx = int(right_info.get('index') or 0)
+        if right_info.get('active') and r_owned > 0:
+            cap = f'→ {r_lbl} ({r_idx}/{r_owned})' if r_owned > 1 else f'→ {r_lbl}'
+            cap_c = ACCENT
+        elif r_owned > 0:
+            cap = f'→ 2x: {r_lbl} ({r_owned})'
+            cap_c = TEXT
+        else:
+            cap = '↑↓→ 2x swap'
+            cap_c = MISSING_FG
+        label(width / 2, dpad_y + 3 * dpad_tile + 2 * dpad_gap + s(2), cap, cap_c, tiny_font, 'n')
         self._size = (width, height)
         return self._size
 
