@@ -600,6 +600,10 @@ def verify(nup_path, seed_dir):
             for pouch in bomb_refills.POUCH_PATHS:
                 if pouch in pack and byml_codec.load(pack[pouch])['root'].get('SmallBagActor'):
                     raise ValueError('Bomb refill still awards a bag: ' + path)
+        if bomb_refills.TABLE in manifest['files']:
+            raw = out(bomb_refills.TABLE)
+            if bomb_refills.patch_table(raw) != raw:
+                raise ValueError('Pouch database still awards a bomb bag on refill.')
         report['bomb_refill_packs'] = len(recorded)
     if 'magic_capacity' in manifest.get('skips', {}):
         recorded = manifest['skips']['magic_capacity']
@@ -908,6 +912,11 @@ def verify(nup_path, seed_dir):
                 report['story_fixes'] = report.get('story_fixes', 0) + 1
             # Opening floors are applied after the general story repairs by the
             # generator. Rebuild them too before comparing the event snapshot.
+            from oot_rando.patching import adult_start as _adult_start
+            if (path == _adult_start.ARRIVAL_FLOW
+                    and ((skips.get('story_fixes') or {}).get('adult_start') or {}).get('arrival')):
+                original = _adult_start.patch_arrival(original)[0]
+                report['story_fixes'] = report.get('story_fixes', 0) + 1
             from oot_rando.patching import quest_guard, world_openings
             if path == gerudo_fortress.SPIRIT_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
                 original = gerudo_fortress.free_remaining_carpenters(original)[0]
