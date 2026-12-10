@@ -953,6 +953,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             if adult_start.enabled(settings.full):
                 # Before the castle requests: they are chained after the same anchor, ahead of it.
                 extra_raw[opening], story['adult_start'] = adult_start.patch_opening(extra_raw[opening])
+                arrival = adult_start.ARRIVAL_FLOW
+                arrival_raw = extra_raw[arrival] if arrival in extra_raw else decompress(read(arrival), d)
+                extra_raw[arrival], story['adult_start']['arrival'] = adult_start.patch_arrival(arrival_raw)
             start_values.update(start_dungeon_values(settings.full))
             start_values.update(story_fixes.story_start_values())
             start_values.update(area_presentations.start_values(opening_auto_skip))

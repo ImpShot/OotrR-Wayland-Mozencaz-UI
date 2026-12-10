@@ -82,6 +82,7 @@ class AdultStartFlowTests(unittest.TestCase):
         cls.nup = Nup(NUP)
         cls.d = dictionaries(cls.nup)
         cls.raw = decompress(cls.nup.read(cls.nup.latest('romfs/' + OPENING)), cls.d)
+        cls.arrival_raw = decompress(cls.nup.read(cls.nup.latest('romfs/' + adult_start.ARRIVAL_FLOW)), cls.d)
 
     def test_opening_leaves_for_the_temple_of_time(self):
         raw, report = adult_start.patch_opening(self.raw)
@@ -95,9 +96,23 @@ class AdultStartFlowTests(unittest.TestCase):
         self.assertEqual(wait.data.actor.v.identifier.name, 'EventSystemActor')
         self.assertEqual(wait.data.actor_action.v.v, 'EventWait')
         self.assertEqual(wait.data.nxt.v.name, adult_start.ARRIVAL_EVENTS[0])
-        self.assertIsNone(events[adult_start.WARP_EVENT].data.nxt.v)
+        self.assertEqual(events[adult_start.WARP_EVENT].data.nxt.v.name, adult_start.AUTOSAVE_EVENT)
+        self.assertIsNone(events[adult_start.AUTOSAVE_EVENT].data.nxt.v)
         with self.assertRaises(ValueError):
             adult_start.patch_opening(raw)    # never twice
+
+    def test_arrival_requests_autosave(self):
+        raw, report = adult_start.patch_arrival(self.arrival_raw)
+        self.assertEqual(report, {'after': adult_start.ARRIVAL_ANCHOR, 'event': adult_start.ARRIVAL_AUTOSAVE_EVENT})
+        chart = parse_flow(raw).flowchart
+        events = {e.name: e for e in chart.events}
+        self.assertEqual(events[adult_start.ARRIVAL_ANCHOR].data.nxt.v.name, adult_start.ARRIVAL_AUTOSAVE_EVENT)
+        autosave = events[adult_start.ARRIVAL_AUTOSAVE_EVENT]
+        self.assertEqual(autosave.data.actor.v.identifier.name, 'GameSystemActor')
+        self.assertEqual(autosave.data.actor_action.v.v, 'EventTriggerRequestAutoSave')
+        self.assertIsNone(autosave.data.nxt.v)
+        with self.assertRaises(ValueError):
+            adult_start.patch_arrival(raw)
 
     def test_castle_skip_requests_stay_in_the_chain(self):
         from oot_rando.patching import child_castle_skip as cs
@@ -111,7 +126,17 @@ class AdultStartFlowTests(unittest.TestCase):
         while event is not None:
             chain.append(event.name)
             event = getattr(event.data, 'nxt', None) and event.data.nxt.v
-        self.assertEqual(chain, names + [adult_start.WAIT_EVENT, *adult_start.ARRIVAL_EVENTS, adult_start.ERA_EVENT, adult_start.WARP_EVENT])
+        self.assertEqual(
+            chain,
+            names + [
+                adult_start.WAIT_EVENT,
+                *adult_start.ARRIVAL_EVENTS,
+                adult_start.KOKIRI_INTRO_EVENT,
+                adult_start.ERA_EVENT,
+                adult_start.WARP_EVENT,
+                adult_start.AUTOSAVE_EVENT,
+            ],
+        )
 
 
 if __name__ == '__main__':
