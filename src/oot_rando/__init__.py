@@ -1,2 +1,2 @@
 """Randomizer for the Ocarina of Time remake (Hookshot / emulator RomFS mods)."""
-__version__ = "0.8.8-beta.1-tier4"
+__version__ = "0.8.9-beta.1"

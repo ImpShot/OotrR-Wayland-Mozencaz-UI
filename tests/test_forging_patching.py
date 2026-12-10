@@ -8,10 +8,12 @@ from pathlib import Path
 
 from oot_rando.catalog import forging
 from oot_rando.formats import byml_codec, msbt
-from oot_rando.formats.evfl_tools import parse_flow
+from oot_rando.formats.evfl_tools import case_target, parse_flow
+from oot_rando.formats.inspect_resources import Byml
 from oot_rando.game import item_forms, tracking_metadata
 from oot_rando.logic import rando_options
 from oot_rando.patching import ap_mailbox, forging_adapter, npc_soul_adapter, progressive
+from oot_rando.patching.qol_patches import EVENT_SETTINGS
 from oot_rando.patching.soul_adapter import GAMEDATA, MESSAGE_FILE, RSDB_FILES, murmur3
 
 NUP = os.environ.get('OOT_NUP')
@@ -240,14 +242,31 @@ class ForgingPatchingGameTests(unittest.TestCase):
             for d in excl_events
         ))
 
-        # Wrapping with Goron Language AFTER smithy patching keeps RandoLangCheck outermost on Talk
-        wrapped_raw, wrapped_cnt = npc_soul_adapter.patch_npc_talk_flow(big_raw, 'Goron')
-        self.assertGreater(wrapped_cnt, 0)
-        wrapped = parse_flow(wrapped_raw).flowchart
-        talk_ep = next(ep for ep in wrapped.entry_points if ep.name == 'Talk')
-        self.assertTrue(talk_ep.main_event.v.name.startswith('RandoLangCheck_'))
-        # True branch of RandoLangCheck still reaches original vanilla Talk start (Event30)
-        self.assertEqual(talk_ep.main_event.v.data.cases[0].v.name, 'Event30')
+        # Native EventSetting rows gate each smithy's Talk, not its internal Forge entry or
+        # quest-specific item trade. Learning Goron restores exactly the composed Talk.
+        rows = Byml(self.read_raw(EVENT_SETTINGS)).root
+        wrapped = npc_soul_adapter.language_flow_files(
+            lambda path: extra[path] if path in extra else self.read_raw(path),
+            report['flows'], rows, {'Goron'},
+        )
+        self.assertEqual(set(wrapped), set(report['flows']))
+        for path, raw in wrapped.items():
+            with self.subTest(path=path):
+                before = {ep.name: ep.main_event.v for ep in parse_flow(extra[path]).flowchart.entry_points}
+                after = {ep.name: ep.main_event.v for ep in parse_flow(raw).flowchart.entry_points}
+                self.assertEqual(set(after), set(before))
+                gate = after['Talk']
+                self.assertTrue(gate.name.startswith('RandoLangCheck_'))
+                self.assertEqual(case_target(gate, 0).name, before['Talk'].name)
+                denied = case_target(gate, 1)
+                self.assertEqual(denied.data.params.data['MessageId'],
+                                 'EventFlowMsg/Npc_Common_Msg:RandoLang_Goron')
+                self.assertIsNone(denied.data.nxt.v)
+                self.assertIn(forging_adapter.FORGE_ENTRY, before)
+                self.assertEqual(
+                    {name: event.name if event else None for name, event in after.items() if name != 'Talk'},
+                    {name: event.name if event else None for name, event in before.items() if name != 'Talk'},
+                )
 
     def _run_seed_and_verify(
         self, name: str, full_opts: dict, *, randomize_chests: bool, categories: dict, check_extra=None,

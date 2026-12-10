@@ -58,6 +58,28 @@ class PartyTests(unittest.TestCase):
         (path.parent / 'screenshot.bin').write_bytes(b'picture-' + content)
         return path
 
+    def test_switch_longshot4_profile_updates_only_managed_seed_rows(self):
+        profile = self.base / 'Longshot' / 'data' / 'profiles' / 'default'
+        mods = profile / 'mods'
+        mods.mkdir(parents=True)
+        state_file = profile / 'profile.json'
+        unrelated = {'id': 'other/mod', 'version': '2.0.0', 'on': False}
+        state_file.write_text(json.dumps({'v': 1, 'future': [1], 'mods': [unrelated]}), encoding='utf-8')
+        saves = profile / 'saves' / 'save' / 'account'
+        a = self.create('A', self.seed_a, mods, saves)
+        b = self.create('B', self.seed_b, mods, saves)
+        self.library.activate(a['id'])
+        self.write_save(b'A-progress', saves)
+        self.library.activate(b['id'])
+        state = json.loads(state_file.read_text(encoding='utf-8'))
+        self.assertEqual(state['future'], [1])
+        self.assertEqual(state['mods'][0], unrelated)
+        self.assertEqual([row['path'] for row in state['mods'][1:]], ['mods/' + b['mod_name']])
+        self.assertTrue(state['mods'][1]['on'])
+        self.assertTrue((mods / b['mod_name'] / 'mod.toml').is_file())
+        self.library.activate(a['id'])
+        self.assertEqual((saves / 'slot_00/progress.sav').read_bytes(), b'A-progress')
+
     def test_round_trip_keeps_latest_save_and_ancillary_files(self):
         a = self.create('Aventure tranquille')
         b = self.create('Les amis', self.seed_b)

@@ -45,15 +45,26 @@ class SyntheticFillerRollUnitTests(unittest.TestCase):
             self.assertTrue(can_take('Obj_MagicJar_Small', form), form)
 
     def test_extra_trap_actors_round_trip_without_touching_base_limits(self):
-        extra = trap_cat.extra_trap_item('Shadow Medallion', 42)
-        actor = trap_cat.trap_actor(extra)
-        self.assertEqual(actor, 'Item_Trap_X42_ShadowMed')
-        self.assertLessEqual(len(actor), 31)
-        self.assertTrue(trap_cat.is_trap_item(extra))
-        self.assertTrue(trap_cat.is_trap_actor(actor))
-        self.assertEqual(trap_cat.actor_trap(actor), extra)
-        self.assertEqual(trap_cat.trapped_item(extra), 'Shadow Medallion')
-        self.assertEqual(trap_cat.model_actor(extra), 'Item_Medal_Shadow')
+        from oot_rando.catalog.souls import MAX_ACTOR_NAME
+
+        actors = {trap_cat.trap_actor(trap_cat.trap_item(item)) for item in trap_cat.ALL_TRAPPED}
+        actors.update(trap_cat.trap_actor(trap_cat.trap_item(item, 2)) for item in trap_cat.TRAPPED)
+        for item in trap_cat.ALL_TRAPPED:
+            for index in range(1, trap_cat.MAX_EXTRA_COPIES + 1):
+                extra = trap_cat.extra_trap_item(item, index)
+                actor = trap_cat.trap_actor(extra)
+                self.assertLessEqual(len(actor), MAX_ACTOR_NAME, actor)
+                self.assertNotIn(actor, actors)
+                actors.add(actor)
+                self.assertEqual(trap_cat.actor_trap(actor), extra)
+                self.assertEqual(trap_cat.trapped_item(extra), item)
+                self.assertEqual(trap_cat.model_actor(extra), trap_cat.ALL_TRAPPED[item][1])
+        self.assertEqual(trap_cat.trap_actor(trap_cat.extra_trap_item('Shadow Medallion')), 'Item_Trap_X1_ShadowMed')
+        self.assertEqual(trap_cat.trap_actor(trap_cat.trap_item('Shadow Medallion')), 'Item_Trap_ShadowMedallion')
+        self.assertEqual(trap_cat.trap_actor(trap_cat.extra_trap_item('Shadow Medallion', 42)), 'Item_Trap_X42_ShadowMed')
+        self.assertEqual(trap_cat.actor_trap('Item_Trap_X1_MirrorShield'), trap_cat.extra_trap_item('Mirror Shield'))
+        self.assertEqual(trap_cat.actor_trap('Item_Trap_X99_MirrorSh'), trap_cat.extra_trap_item('Mirror Shield', 99))
+        self.assertFalse(trap_cat.is_trap_actor('Item_Trap_X1_ShadowMedallion'))
 
     def test_six_step_distribution_and_invariants_traps_off(self):
         rng = DetRandom(hashlib.sha256(b'dist-traps-off').digest())

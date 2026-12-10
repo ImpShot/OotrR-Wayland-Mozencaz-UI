@@ -38,7 +38,7 @@ from oot_rando.game.world_maps import effective_members
 from oot_rando.randomizer.artifact import read_artifact
 from oot_rando.patching.randomize_kokiri import RESTBL, MAP
 from oot_rando.patching.qol_patches import (STATIC, KOKIRI_SHOP_MAPS, KOKIRI_SHOP_FLAG, shop_actor,
-                                            NOCTURNAL_FIELD, is_nocturnal_skulltula)
+                                            NOCTURNAL_FIELD, is_nocturnal_skulltula, scan_seed_npcs)
 from oot_rando.formats import byml_codec
 from oot_rando.game.resource_allocations import allocation
 from oot_rando.patching.soul_adapter import murmur3, RSDB_FILES, GAMEDATA, FLAG_PREFIX
@@ -235,33 +235,19 @@ def verify(nup_path, seed_dir):
                               'flag': 'RandoCheck.' + manifest['seed_id'][:16] + '.' + gid}
     if npc_gifts != (manifest.get('skips', {}).get('story_fixes') or {}).get('npc_gifts', {}):
         raise ValueError('Alternate NPC gifts differ from their shuffled rewards.')
-    maps_raw, groups, enemies, extra = scan_world(nup, d, members)
-    # Fresh logic sweep from the spoiler; it also names the progressive tokens.
+    maps, groups, enemies, extra = scan_world(nup, d, members)
+    # Fresh logic sweep from the spoiler, using the same native NPC inventory.
     from oot_rando.randomizer import full_randomizer
-    full_settings = (manifest.get('settings') or {}).get('full') or {}
+    full_settings = manifest['settings']['full']
+    opts = full_settings
+    npcs = scan_seed_npcs(maps, opts, {}, lambda path: nup.read(members[path]), d)
     replay_seed_key = (manifest['settings'].get('archipelago') or {}).get('seed_key') or manifest['seed_id']
     forced_map = {p['id']: p['ap_item'] for p in full}
-    use_npcs = (
-        full_settings.get('shuffle_npc_souls', 'off') != 'off'
-        or full_settings.get('shuffle_languages', 'off') != 'off'
+    plan = full_randomizer.replay(
+        World(), opts, copy.deepcopy(groups), copy.deepcopy(enemies), forced_map,
+        manifest['settings']['open_forest'], extra=copy.deepcopy(extra),
+        seed_key=replay_seed_key, npcs=npcs,
     )
-    if use_npcs:
-        from oot_rando.patching import npc_soul_adapter
-        npcs = npc_soul_adapter.scan_npcs(maps_raw)
-        plan = full_randomizer.plan(
-            World(), manifest['settings']['full'], copy.deepcopy(groups),
-            copy.deepcopy(enemies), replay_seed_key, manifest['settings']['open_forest'],
-            forced=forced_map, extra=copy.deepcopy(extra), npcs=npcs,
-        )
-    else:
-        npcs = None
-        plan = full_randomizer.replay(
-            World(), manifest['settings']['full'], copy.deepcopy(groups),
-            copy.deepcopy(enemies), forced_map,
-            manifest['settings']['open_forest'], extra=copy.deepcopy(extra),
-            # options drawn from the seed key (random key rings) must match
-            seed_key=replay_seed_key,
-        )
     forging_enabled = bool(full_settings.get('multi_piece_forging'))
     forging_cfg = manifest.get('skips', {}).get('forging')
     if forging_enabled != bool(forging_cfg):
@@ -728,29 +714,47 @@ def verify(nup_path, seed_dir):
         if out(lost_dog.CHALLENGES) != expected or gerudo_story['lost_dog_quest'] != details:
             raise ValueError('Unexpected lost dog quest dependency.')
         report['story_fixes'] = report.get('story_fixes', 0) + 1
+    completed_unlock_flow = None
     if 'freed' in openings.get('gerudo_fortress', {}):
         path = gerudo_fortress.CELL_MODULE
         if (seed_dir / 'romfs' / path).read_bytes() != gerudo_fortress.open_completed_cells(nup.read(members[path])):
             raise ValueError('Unexpected completed fortress cell locks.')
-        path = gerudo_fortress.UNLOCK_FLOW
-        if out(path) != gerudo_fortress.skip_completed_unlocks(
-                decompress(nup.read(members[path]), d))[0]:
-            raise ValueError('Unexpected completed fortress cell unlocks.')
+        completed_unlock_flow = gerudo_fortress.UNLOCK_FLOW
+        if (openings['gerudo_fortress'].get('unlock_flow') != completed_unlock_flow
+                or completed_unlock_flow not in manifest['files']):
+            raise ValueError('Missing completed fortress cell unlocks.')
     for option, details in openings.items():
         defaults = details.get('defaults') or {}
         if game_defaults.read_defaults(out(GAMEDATA), defaults) != defaults:
             raise ValueError('World opening defaults differ from the spoiler: ' + option)
+    from oot_rando.patching import child_castle_skip, npc_soul_triggers
+    npc_triggers = npc_soul_triggers.trigger_plan(opts, plan['souls']['items'])
+    if npc_triggers != gerudo_story.get('npc_soul_triggers', {}):
+        raise ValueError('NPC proximity gates differ from the seed rules.')
+    for module, flag in npc_triggers.items():
+        expected = nup.read(members[module])
+        if module == story_fixes.PRELUDE_MODULE:
+            expected, _ = story_fixes.prelude_on_forest_medallion(expected)
+        if module == child_castle_skip.SARIA_MODULE and child_castle_skip.enabled(opts):
+            expected, _ = child_castle_skip.saria_waits_for_deku_tree(expected)
+        expected = npc_soul_triggers.patch_trigger(expected, module, flag)
+        if module not in manifest['files'] or (seed_dir / 'romfs' / module).read_bytes() != expected:
+            raise ValueError('Unexpected NPC proximity gate: ' + module)
+    if npc_triggers:
+        report['npc_soul_triggers'] = len(npc_triggers)
     for key, module, fix in (
             ('light_arrows_medallions', story_fixes.LIGHT_ARROWS_MODULE, story_fixes.light_arrows_on_medallions),
             ('prelude_medallion', story_fixes.PRELUDE_MODULE, story_fixes.prelude_on_forest_medallion)):
         details = (manifest.get('skips', {}).get('story_fixes') or {}).get(key)
         if details is not None:
             expected, report_expected = fix(nup.read(members[module]))
-            if details != report_expected or (seed_dir / 'romfs' / module).read_bytes() != expected:
+            if (details != report_expected or (module not in npc_triggers
+                    and (seed_dir / 'romfs' / module).read_bytes() != expected)):
                 raise ValueError('Unexpected medallion cutscene trigger: ' + module)
             report['story_fixes'] = report.get('story_fixes', 0) + 1
     if (manifest.get('skips', {}).get('story_fixes') or {}).get('kakariko_burning_medallions') is not None:
-        if not story_fixes.kakariko_burning_applied(out(GAMEDATA)):
+        nocturne_soul = npc_soul_triggers.nocturne_flag(opts, plan['souls']['items'])
+        if not story_fixes.kakariko_burning_applied(out(GAMEDATA), nocturne_soul):
             raise ValueError('Unexpected Kakariko burning condition in the game data.')
         report['story_fixes'] = report.get('story_fixes', 0) + 1
     # Cuccos to bring back: the pen's logic module and her lines (the flow is also checked below).
@@ -902,9 +906,30 @@ def verify(nup_path, seed_dir):
             and free_scarecrow.FLOW_PATH not in manifest['files']):
         raise ValueError('Free scarecrow flow missing.')
     auto_skip_context = [None, None]
+    from oot_rando.patching import story_fixes
+    ocarina_guards = {}
+    for path, event_name, default in story_fixes.OCARINA_CUTSCENE_ADDS:
+        actor = event_edits.get(path, {}).get((event_name, 'Actor'), default)
+        if actor in story_fixes.OCARINA_ACTORS:
+            ocarina_guards[path] = {'event': event_name, 'actor': actor}
+    if (ocarina_guards != ((manifest.get('skips', {}).get('story_fixes') or {}).get('ocarina_guards') or {})
+            or set(ocarina_guards) - set(manifest['files'])):
+        raise ValueError('Duplicate Ocarina guards differ from the actual placements.')
+    from oot_rando.patching import npc_soul_adapter
+    tribes = npc_soul_adapter.active_languages(opts.get('shuffle_languages', 'off'))
+    language_targets = {}
+    if tribes:
+        language_settings = Byml(decompress(nup.read(members[EVENT_SETTINGS_PATH]), d)).root
+        language_targets = npc_soul_adapter.language_flow_targets(members, language_settings, tribes)
+        if set(language_targets) - set(manifest['files']):
+            raise ValueError('NPC language talk flow missing.')
+        starter_path = npc_soul_adapter.LANGUAGE_STARTER_FLOW
+        language_starter = npc_soul_adapter.language_starter_params(decompress(nup.read(members[starter_path]), d))
     for path in sorted(manifest['files']):
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
+            if path == completed_unlock_flow:
+                original = gerudo_fortress.skip_completed_unlocks(original)[0]
             if path in master_flows:
                 original, details = special_item_shuffle.patch_flow(path, original)
                 if details != manifest['skips']['master_sword_flows'][path]:
@@ -1028,22 +1053,13 @@ def verify(nup_path, seed_dir):
                 original = owl_advice.field_step_after_escape(
                     original, challenge_steps(decompress(nup.read(members[CHALLENGES]), d)))[0]
                 report['story_fixes'] = report.get('story_fixes', 0) + 1
-            from oot_rando.patching import story_fixes
             for fixed_path, key, fix in story_fixes.flow_fixes(stones, npc_gifts):
                 if path == fixed_path and key in (skips.get('story_fixes') or {}):
                     original = fix(original)[0]
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
-            ocarina_guards = (skips.get('story_fixes') or {}).get('ocarina_guards') or {}
             if path in ocarina_guards:
                 spec = ocarina_guards[path]
-                expected_oca = next(
-                    (default for p, ev, default in story_fixes.OCARINA_CUTSCENE_ADDS if p == path and ev == spec.get('event')),
-                    None,
-                )
-                placed_oca = event_edits.get(path, {}).get((spec.get('event'), 'Actor'), expected_oca)
-                if expected_oca is None or placed_oca != spec.get('actor') or placed_oca not in story_fixes.OCARINA_ACTORS:
-                    raise ValueError('Unexpected duplicate Ocarina guard: ' + path)
-                original = story_fixes.guard_duplicate_ocarina(original, spec['event'], placed_oca)[0]
+                original = story_fixes.guard_duplicate_ocarina(original, spec['event'], spec['actor'])[0]
                 report['story_fixes'] = report.get('story_fixes', 0) + 1
             if path in expected_smithy_flows:
                 flow_stem = path[len('Event/EventFlow/'):-len('.bfevfl.zs')]
@@ -1055,15 +1071,6 @@ def verify(nup_path, seed_dir):
                     membership_card=bool(full_settings.get('forging_membership_card', True)),
                 )
                 report['forging_flows'] = report.get('forging_flows', 0) + 1
-            lang_mode = full_settings.get('shuffle_languages', 'off')
-            if lang_mode != 'off':
-                from oot_rando.patching.npc_soul_adapter import active_languages, flow_tribe_of, patch_npc_talk_flow
-                active_lang_set = set(active_languages(lang_mode))
-                tribe = flow_tribe_of(path)
-                if tribe in active_lang_set:
-                    original, wrapped_count = patch_npc_talk_flow(original, tribe)
-                    if wrapped_count > 0:
-                        report['language_flows'] = report.get('language_flows', 0) + 1
             if path in ((skips.get('story_fixes') or {}).get('child_castle') or {}):
                 from oot_rando.patching import child_castle_skip
                 from oot_rando.patching.quest_guard import CHALLENGES, challenge_steps
@@ -1090,8 +1097,6 @@ def verify(nup_path, seed_dir):
             from oot_rando.patching import quest_guard, world_openings
             if path == gerudo_fortress.SPIRIT_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
                 original = gerudo_fortress.free_remaining_carpenters(original)[0]
-            if path == gerudo_fortress.UNLOCK_FLOW and 'freed' in openings.get('gerudo_fortress', {}):
-                original = gerudo_fortress.skip_completed_unlocks(original)[0]
             for option, quest, floor, flows in (
                     ('zora_fountain', world_openings.ZORA_QUEST, world_openings.ZORA_FLOOR,
                      world_openings.ZORA_FLOWS),
@@ -1234,8 +1239,18 @@ def verify(nup_path, seed_dir):
                 original = cow_adapter.add_entries(original, cow_flows[path])
             if hints_enabled and path == gossip_hints.GOSSIP_FLOW_PATH:
                 original = gossip_hints.patch_gossip_flow(original, expected_hint_steps, full_opts_for_hints)
+            actual = out(path)
+            if path in language_targets:
+                tribe, entries = language_targets[path]
+                original = npc_soul_adapter.patch_npc_talk_flow(original, tribe, entries, language_starter)
+                if (npc_soul_adapter.language_talk_wiring(actual, entries)
+                        != npc_soul_adapter.language_talk_wiring(original, entries)):
+                    raise ValueError('Unexpected NPC language branch: ' + path)
+                report['language_talk_entries'] = report.get('language_talk_entries', 0) + len(entries)
+            if path == completed_unlock_flow and actual != original:
+                raise ValueError('Unexpected completed fortress cell unlocks.')
             before = _event_snapshot(original)
-            after = _event_snapshot(out(path))
+            after = _event_snapshot(actual)
             _undo_replaced_events(after, replaced_events.get(path, ()), path)
             for (name, param), actor in event_edits.get(path, {}).items():
                 before[name][param] = actor
@@ -1285,6 +1300,13 @@ def verify(nup_path, seed_dir):
                     if not auto_skip_enabled or auto_skip_start != sorted(auto_skip_start_values()):
                         raise ValueError('Auto-skip start flags differ from the settings.')
                     values = dict(values, **auto_skip_start_values())
+                if 'link_house_open' in skips:
+                    from oot_rando.patching.auto_skip_cutscenes import LINK_HOUSE_START_VALUES
+                    recorded = manifest.get('start_values') or {}
+                    if (not auto_skip_enabled or skips['link_house_open'] is not True
+                            or any(recorded.get(name) is not value for name, value in LINK_HOUSE_START_VALUES.items())):
+                        raise ValueError('Link house start flags differ from the settings.')
+                    values.update(LINK_HOUSE_START_VALUES)
                 values = dict(values, **ganon_trials.start_values(required_trials))
                 from oot_rando.patching import adult_start, child_castle_skip
                 if adult_start.enabled((manifest.get('settings') or {}).get('full')):

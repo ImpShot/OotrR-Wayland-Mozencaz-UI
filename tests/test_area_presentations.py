@@ -21,7 +21,6 @@ class Tables(unittest.TestCase):
         self.assertEqual(len(ap.PREMARKED), 11)
 
     def test_auto_skip_premarks_the_logic_gated_presentations(self):
-        # A child back from the pedestal walked into a black screen + name card at the door (08/12).
         self.assertEqual(set(ap.AUTO_SKIP_PREMARKED), set(ap.LOGIC_GATED))
         self.assertFalse(set(ap.AUTO_SKIP_PREMARKED) & set(ap.PREMARKED))
         self.assertTrue(set(ap.AUTO_SKIP_PREMARKED) <= set(ap.AUTO_SKIPPED))
@@ -126,13 +125,13 @@ class NativePresentations(unittest.TestCase):
         from oot_rando.formats.inspect_resources import Byml
         from oot_rando.patching.soul_adapter import GAMEDATA, murmur3
         entries = {e['Hash']: e for e in Byml(self.read(GAMEDATA)).root['Data']['Bool']}
-        for name in ap.start_values():
+        for name in ap.start_values(auto_skip=True):
             self.assertIn(murmur3(name), entries, name)
             self.assertGreaterEqual(entries[murmur3(name)]['SaveFileIndex'], 0, name)
 
     def test_premarked_visit_flags_match_the_name_frames(self):
         from oot_rando.patching.qol_patches import add_skip_window, flow_path
-        for name, (_, visit) in ap.PREMARKED.items():
+        for name, (_, visit) in ap.premarked_names(auto_skip=True).items():
             _, records = add_skip_window(self.read(flow_path(name)))
             self.assertEqual({r['location_ui']['visit'] for r in records if 'location_ui' in r}, {visit}, name)
 

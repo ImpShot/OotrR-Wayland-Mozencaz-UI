@@ -317,10 +317,10 @@ def add_loading_wait(raw, records):
 def presentation_files(read_flow, premarked=True, auto_skip=False):
     """``read_flow(path)`` returns a decompressed flow. Returns ({path: bytes}, report).
 
-    ``premarked``: the pre-marked flags (:func:`premarked_names`) are written at the start (full
-    mode); those presentations keep a plain **+** window. Otherwise every one is auto-skipped."""
+    ``premarked``: the :func:`premarked_names` flags are written at the start (full mode);
+    those presentations keep a plain **+** window. Otherwise every one is auto-skipped."""
+    marked = premarked_names(auto_skip) if premarked else ()
     files, report = {}, {}
-    marked = premarked_names(auto_skip) if premarked else {}
     for name in AREA_PRESENTATIONS:
         raw = read_flow(flow_path(name))
         if name in marked:

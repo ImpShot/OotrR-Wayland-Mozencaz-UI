@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 from oot_rando.patching.randomize_kokiri import TITLE
-from oot_rando.pc_port import is_port_folder
+from oot_rando.pc_port import is_port_mods_dir
 from oot_rando.randomizer.artifact import (QOL_FOLDER, is_qol_install, is_randomizer_seed, manifest_of,
                                           read_artifact)
 from oot_rando.randomizer.randomizer_core import settings_identity
@@ -32,56 +32,42 @@ def archive_previous_seeds(title_directory, archive, keep=None):
 
 
 def validate_mod_directory(directory):
-    """Accept an emulator title folder or the mods folder of a built PC port or Longshot profile."""
-    from oot_rando.pc_port import is_longshot_profile_folder
+    """Accept an emulator title folder or the mods folder of a built PC port (Hookshot, Longshot...)."""
+    from oot_rando.longshot_v4 import explicit_profile_dir
     directory = Path(directory).resolve()
+    if profile := explicit_profile_dir(directory):
+        directory = profile / 'mods'
     if directory.exists() and not directory.is_dir():
         raise ValueError('The selected mods folder is a file.')
     if directory.name.upper() == TITLE:
         return directory
-    game = directory.parent
-    if directory.name.lower() == 'mods' and (is_port_folder(game) or is_longshot_profile_folder(game)):
+    if is_port_mods_dir(directory):
         return directory
     raise ValueError('Choose the mods folder of title ' + TITLE
-                     + ' (emulator), or the mods folder of a PC port or Longshot profile (Hookshot, Longshot...).')
+                     + ' (emulator), a PC port mods folder, or a Longshot 4 profile / its mods folder.')
 
 
 def conflicting_mods(title_directory, manifest, skip):
-    from oot_rando.longshot_v4 import (
-        MIDNA_COMPAT_OVERLAY_FOLDER,
-        is_longshot_v4_port,
-        profile_dir_for_mods,
-        read_profile_json,
-    )
+    from oot_rando.longshot_v4 import MIDNA_COMPAT_OVERLAY_FOLDER, explicit_profile_dir, read_profile_json
+
     title_directory = Path(title_directory)
-    prof_dir = profile_dir_for_mods(title_directory)
-    if prof_dir is not None and is_longshot_v4_port(prof_dir):
-        # Longshot 4.0.0 VFS resolves load order via profile.json["mods"] and order = "last".
-        # Disabled mods ("on": false) and Midna's compatibility overlay never block seed generation.
-        try:
-            doc = read_profile_json(prof_dir)
-            disabled_paths = {
-                str(ent.get('path') or '').replace('\\', '/')
-                for ent in (doc.get('mods') or [])
-                if isinstance(ent, dict) and ent.get('on') is False and ent.get('path')
-            }
-        except Exception:
-            disabled_paths = set()
-        # Because generated seeds emit order = "last" in mod.toml, normal VFS layers underneath do not block.
-        return [
-            other.name
-            for other in title_directory.iterdir()
-            if other.is_dir()
-            and other.name not in (skip, MIDNA_COMPAT_OVERLAY_FOLDER, 'Merged_Zelda_Rando')
-            and f'mods/{other.name}' not in disabled_paths
-            and False
-        ]
+    disabled_paths = set()
+    ignored = {skip, MIDNA_COMPAT_OVERLAY_FOLDER}
+    if profile := explicit_profile_dir(title_directory):
+        rows = read_profile_json(profile).get('mods', [])
+        if not isinstance(rows, list) or any(not isinstance(entry, dict) for entry in rows):
+            raise ValueError('Longshot profile mods must be a list of objects.')
+        disabled_paths = {
+            entry['path'].replace('\\', '/')
+            for entry in rows
+            if entry.get('on') is False and isinstance(entry.get('path'), str)
+        }
+        ignored.add('Merged_Zelda_Rando')
     return [other.name for other in title_directory.iterdir()
-            if other.is_dir() and other.name not in (skip, MIDNA_COMPAT_OVERLAY_FOLDER)
+            if other.is_dir() and other.name not in ignored and f'mods/{other.name}' not in disabled_paths
             and not is_randomizer_seed(other)
             and not is_qol_install(other)
             and any((other / 'romfs' / name).exists() for name in manifest['files'])]
-
 
 def _move_to_archive(directory, archive, suffix):
     from oot_rando.path_safety import fs_path, safe_archive_target
@@ -236,9 +222,17 @@ def generate_in_mods(nup, title_directory, settings, progress=None, archive=None
             _move_to_archive(destination, Path(archive), '')
         raise ValueError('Resources shared with: ' + ', '.join(conflicts)
                          + '. Move these mods out of the title folder, then generate again.')
+    from oot_rando.longshot_v4 import ensure_companion_mod_staged, register_install
+    registered = register_install(destination, nup)
+    if registered:
+        try:
+            ensure_companion_mod_staged(title_directory.parent, seed_dir=destination,
+                                        toasts_enabled=bool(settings.in_game_toasts))
+        except (OSError, ValueError) as error:
+            report('Warning: Longshot toast companion could not be staged: ' + str(error))
     if archive is not None:
         archive_previous_seeds(title_directory, Path(archive), keep=name)
-    warning = qol_seed_warning(title_directory)
+    warning = None if registered else qol_seed_warning(title_directory)
     if warning:
         report('Warning: ' + warning)
     return destination

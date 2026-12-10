@@ -7,7 +7,8 @@ from oot_rando.formats.inspect_resources import sarc
 from oot_rando.game.item_forms import (DROP_PREFIX, DROP_TEMPLATE, GLOW_ACTOR, GLOW_ELINK, NATIVE_WORLD,
                                        WORLD_POUCH_FLAGS, WORLD_TEMPLATE,
                                        add_rsdb_rows, build_pack, canonical_of, form_actor, is_derived, underwater_actor,
-                                       is_world_derived, replacement_bundle_actor, resolve_components, _table_components)
+                                       is_world_derived, pack_path, replacement_bundle_actor, resolve_components,
+                                       _table_components)
 
 # Components that make the gold token's AI save the skulltula it drops from
 # (REALAZK pickup_pack/kit.rs, MIT, ae9e4063: REFS and LIFE_REF).
@@ -275,6 +276,41 @@ class RealPackNameTests(unittest.TestCase):
         ref = resolve_components(derived, 'Obj_Rando_' + actor, byml_codec)['ActorNameRef']
         self.assertEqual(ref.split('/')[-1].split('.')[0], actor)
 
+    def test_soul_get_pose_only_lowers_the_y_offset(self):
+        from oot_rando.patching import soul_adapter
+
+        template = soul_adapter.TEMPLATE
+        native = self.read_pack(template)
+        native_ref = resolve_components(native, template, byml_codec)['PouchContentRef']
+        original = byml_codec.load(native[native_ref[1:]])['root']
+        items = ('Soul (Gohma)', 'Soul (Region:DekuTree)', 'Soul (NPC:Saria)', 'Soul (Lang:Kokiri)')
+        _, new = soul_adapter.build_soul_files(self.read_raw, items)
+        for item in items:
+            with self.subTest(item=item):
+                actor = soul_adapter.soul_actor(item)
+                files = sarc(new[f'Pack/Actor/{actor}.pack.zs'][0])
+                components = resolve_components(files, actor, byml_codec)
+                pouch_ref = components['PouchContentRef']
+                pouch = byml_codec.load(files[pouch_ref[1:]])['root']
+                if item.startswith('Soul (Lang:'):
+                    self.assertEqual(pouch_ref, native_ref)
+                    self.assertEqual(pouch, original)
+                    continue
+                self.assertNotEqual(pouch_ref, native_ref)
+                self.assertEqual(files[native_ref[1:]], native[native_ref[1:]])
+                self.assertAlmostEqual(pouch['GetDemoOffsetPos']['Y'], original['GetDemoOffsetPos']['Y'] - 0.1)
+                self.assertEqual(
+                    {**pouch, 'GetDemoOffsetPos': {**pouch['GetDemoOffsetPos'], 'Y': original['GetDemoOffsetPos']['Y']}},
+                    original,
+                )
+                derived = 'Obj_Rando_' + actor
+                world = sarc(build_pack(derived, lambda n: files if n == actor else self.read_pack(n), byml_codec)[0])
+                world_components = resolve_components(world, derived, byml_codec)
+                world_pouch = byml_codec.load(world[world_components['PouchContentRef'][1:]])['root']
+                self.assertNotIn('GetDemoOffsetPos', world_pouch)
+                self.assertEqual(world[pouch_ref[1:]], files[pouch_ref[1:]])
+                self.assertEqual(world[components['ModelInfoRef'][1:]], files[components['ModelInfoRef'][1:]])
+
     def _setters_after_push(self, raw):
         import ainb
         nodes = ainb.AINB.from_binary(raw).as_dict()['Nodes']
@@ -444,7 +480,14 @@ class RealPackNameTests(unittest.TestCase):
         nut = resolve_components(nut_pack, DROP_TEMPLATE, byml_codec)
         token = resolve_components(self.read_pack(WORLD_TEMPLATE), WORLD_TEMPLATE, byml_codec)
         self.assertEqual(nut['AIInfoRef'], '?AI/AIInfo/DropItem.engine__actor__AIInfo.bgyml')
-        self.assertIn('/DropItem.phive', byml_codec.load(nut_pack[nut['PhysicsRef'][1:]])['root']['ControllerSetPath'])
+        def read_resource(files, ref):
+            return byml_codec.load(files[pack_path(ref)])['root']
+
+        native_physics = read_resource(nut_pack, nut['PhysicsRef'])
+        self.assertIn('/DropItem.phive', native_physics['ControllerSetPath'])
+        native_controller = read_resource(nut_pack, native_physics['ControllerSetPath'])
+        native_shapes = {shape['Name']: shape['FilePath'] for shape in native_controller['ShapeNamePathAry']}
+        bound = _table_components(nut_pack, nut['GameParameterTableRef'], byml_codec)['DropBoundParam']
         for canonical in ('Item_Hookshot', 'TBox_Rupee_Red', 'Obj_Heart_Piece', 'Item_Token_Gold',
                           'Item_BombBag_Small', 'Item_Ocarina_Time', 'Item_Dungeon_SmallKey'):
             actor = DROP_PREFIX + canonical
@@ -453,17 +496,42 @@ class RealPackNameTests(unittest.TestCase):
                 components = resolve_components(files, actor, byml_codec)
                 for key in ('AIInfoRef', 'BlackboardRef', 'DeathRef', 'AttentionSenderRef'):
                     self.assertEqual(components[key], rupee[key], key)
-                for key in ('PhysicsRef', 'EventPerformerRef'):
-                    self.assertEqual(components[key], nut[key], key)
+                self.assertEqual(components['EventPerformerRef'], nut['EventPerformerRef'])
+                # Dev preserves the native DropItem physics/controller settings; only
+                # their cache keys and the body/pickup shape paths get private copies.
+                self.assertIn('/RandoDrop_Lift', components['PhysicsRef'])
+                physics = read_resource(files, components['PhysicsRef'])
+                controller_ref = physics.pop('ControllerSetPath')
+                self.assertIn('/RandoDrop_Lift', controller_ref)
+                self.assertEqual(physics, {k: v for k, v in native_physics.items() if k != 'ControllerSetPath'})
+                controller = read_resource(files, controller_ref)
+                edited_shapes = set()
+                for shape in controller['ShapeNamePathAry']:
+                    name = shape['Name']
+                    if name in ('Body_Body', 'Tgt_TgtBody'):
+                        self.assertIn('/RandoDrop_Lift', shape['FilePath'])
+                        lifted = read_resource(files, shape['FilePath'])
+                        native = read_resource(nut_pack, native_shapes[name])
+                        self.assertLess(lifted['AutoCalc']['Min']['Y'], native['AutoCalc']['Min']['Y'])
+                        for axis in ('X', 'Z'):
+                            self.assertEqual(lifted['AutoCalc']['Min'][axis], native['AutoCalc']['Min'][axis])
+                            self.assertEqual(lifted['AutoCalc']['Max'][axis], native['AutoCalc']['Max'][axis])
+                        edited_shapes.add(name)
+                        shape['FilePath'] = native_shapes[name]
+                self.assertEqual(edited_shapes, {'Body_Body', 'Tgt_TgtBody'})
+                self.assertEqual(controller, native_controller)
                 for key in TOKEN_KIT_REFS:
                     self.assertNotEqual(components.get(key), token[key], key)
                 self.assertNotIn('CaptureRef', components)
                 own = resolve_components(self.read_pack(canonical), canonical, byml_codec)
                 self.assertEqual(components['ActorNameRef'], own['ActorNameRef'])
                 self.assertEqual(components['ModelInfoRef'], own['ModelInfoRef'])
-                for path in ('AI/AIInfo/DropItem.engine__actor__AIInfo.bgyml',
-                             nut['PhysicsRef'][1:], nut['DeathRef'][1:], nut['BlackboardRef'][1:]):
-                    self.assertIn(path, files)
+                for key in ('AIInfoRef', 'DeathRef', 'BlackboardRef', 'EventPerformerRef'):
+                    path = pack_path(nut[key])
+                    self.assertEqual(files[path], nut_pack[path], key)
+                self.assertEqual(_table_components(files, components['GameParameterTableRef'], byml_codec)['DropBoundParam'],
+                                 bound)
+                self.assertEqual(files[pack_path(bound)], nut_pack[pack_path(bound)])
                 pouch = byml_codec.load(files[components['PouchContentRef'][1:]])['root']
                 self.assertEqual({key: pouch.get(key) for key in WORLD_POUCH_FLAGS}, WORLD_POUCH_FLAGS)
                 self.assertEqual(pouch['PouchActor'], f'Work/Actor/{canonical}.engine__actor__ActorParam.gyml')

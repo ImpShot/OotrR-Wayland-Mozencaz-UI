@@ -138,35 +138,17 @@ def install_qol(nup_path, title_directory, intro_skip=True, fast_chests=True, pr
     report('Writing the mod…')
     if destination.exists():
         shutil.rmtree(destination)
-    from oot_rando.longshot_v4 import (
-        ensure_companion_mod_staged,
-        format_mod_toml,
-        profile_dir_for_mods,
-        register_single_mod_in_profile,
-    )
-    qol_toml = format_mod_toml(
-        mod_id='local/oot_qol',
-        name='OoT Quality of Life',
-        version='1.0.0',
-        order='last',
-        description='Standalone intro skip and fast chest patches for Ocarina of Time Remake.',
-    ).encode('utf-8')
-    publish_mod(destination, files, {'manifest.json': json_document(manifest), 'mod.toml': qol_toml})
-    try:
-        pdir = profile_dir_for_mods(title_directory)
-        if pdir is not None:
-            register_single_mod_in_profile(
-                title_directory,
-                QOL_FOLDER,
-                mod_id='local/oot_qol',
-                name='OoT Quality of Life',
-                order='last',
-                enabled=True,
-                nup_path=str(nup_path),
-            )
-            ensure_companion_mod_staged(pdir, toasts_enabled=bool(in_game_toasts))
-    except Exception:
-        pass
+    from oot_rando.longshot_v4 import ensure_companion_mod_staged, mod_document, read_profile_json, register_install
+    publish_mod(destination, files, {'manifest.json': json_document(manifest),
+                                     'mod.toml': mod_document(destination)})
+    if register_install(destination, nup_path):
+        try:
+            rows = read_profile_json(title_directory.parent).get('mods', [])
+            if any(row.get('path') == 'mods/' + QOL_FOLDER and row.get('on', False) for row in rows):
+                enabled = bool(fast_chests) if in_game_toasts is None else bool(in_game_toasts)
+                ensure_companion_mod_staged(title_directory.parent, toasts_enabled=enabled)
+        except (OSError, ValueError) as error:
+            report('Warning: Longshot toast companion could not be staged: ' + str(error))
     report('Installed: ' + str(destination))
     return QolInstall(destination, warnings)
 

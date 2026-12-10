@@ -4,7 +4,8 @@ Checked on every import, including the ones inside functions (an import deferred
 dodge a cycle is still a dependency). Layers, lowest first:
 
 0. ``formats``, ``catalog``, ``paths``, ``ed25519``, ``update_key``, ``system``, ``versions``,
-   ``pc_port``, ``path_safety``, ``native_dialogs``: file formats, the names of the game, where
+   ``pc_port``, ``longshot_v4``, ``path_safety``, ``native_dialogs``, ``parallel``,
+   ``desktop_shortcuts``: file formats, the names of the game, where
    files live, emulators and PC ports, version numbers, path limits, file pickers;
 1. ``game``: the remake's world model (sources, items, maps);
 2. ``logic``: the AP rules and the options;

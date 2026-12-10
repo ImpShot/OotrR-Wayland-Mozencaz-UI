@@ -1743,3 +1743,90 @@ def ensure_companion_mod_staged(
                 notify_live=notify_live,
             )
     return dst
+
+
+def mod_toml(mod_id: str, name: str) -> bytes:
+    """Launcher 2/Longshot 4 ROMFS-only mod; no runtime or permissions."""
+    if not is_valid_mod_id(mod_id):
+        raise ValueError(f'Invalid Longshot mod ID: {mod_id}')
+    return (f'#:schema {MOD_SCHEMA_URL}\n'
+            f'id = {_toml_quote(mod_id)}\nname = {_toml_quote(name)}\n'
+            'version = "1.0.0"\norder = "last"\n').encode('utf-8')
+
+
+def mod_document(folder: Path, seed_id=None) -> bytes:
+    name = 'OoT Quality of Life' if folder.name == 'OoT_QoL' else 'OoT Randomizer'
+    return mod_toml(make_mod_id(f'OoT_Randomizer_{seed_id[:16]}' if seed_id else folder.name), name)
+
+
+def explicit_profile_dir(mods_dir: Path | str | None) -> Path | None:
+    """Recognize the launcher profile itself or its direct mods directory."""
+    if not mods_dir:
+        return None
+    p = Path(mods_dir)
+    profile = p.parent if p.name.lower() == 'mods' else p
+    if (profile / 'settings' / 'settings.toml').is_file():
+        return profile
+    if profile.parent.name.lower() == 'profiles' or profile.name.lower() == 'profile':
+        if (profile / 'profile.json').is_file():
+            return profile
+    return None
+
+
+def profile_for_save_discovery(path) -> Path | None:
+    """An explicitly selected profile, mods folder, or child mod, never another profile."""
+    if not path:
+        return None
+    path = Path(path)
+    return explicit_profile_dir(path.parent if path.parent.name.lower() == 'mods' else path)
+
+
+def register_install(folder: Path, nup=None, *, remove=False) -> bool:
+    """Register or forget only this OotrR mod; leave existing mods and settings intact."""
+    folder = Path(folder)
+    if folder.parent.name.lower() != 'mods' or (profile := explicit_profile_dir(folder.parent)) is None:
+        return False
+    mod_id = make_mod_id(folder.name)
+    if not remove:
+        path = folder / 'mod.toml'
+        if not path.is_file():
+            path.write_bytes(mod_document(folder))
+        mod_id = tomllib.loads(path.read_text(encoding='utf-8-sig')).get('id')
+        if not is_valid_mod_id(mod_id):
+            raise ValueError(f'Invalid Longshot manifest ID in {path}.')
+    rel = 'mods/' + folder.name
+    is_seed = mod_id.startswith('local/oot_randomizer_')
+
+    def seed_row(row, path):
+        return path.startswith('mods/OoT_Randomizer_') or str(row.get('id', '')).startswith('local/oot_randomizer_')
+
+    def change(doc):
+        rows = doc.get('mods', [])
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise ValueError('Longshot profile mods must be a list of objects.')
+        previous, kept = None, []
+        for row in rows:
+            path = row.get('path')
+            path = path.replace('\\', '/') if isinstance(path, str) else ''
+            local = path.startswith('mods/')
+            if path == rel:
+                previous = row
+                continue
+            if row.get('id') == mod_id:
+                raise ValueError('Another Longshot mod already uses ID ' + mod_id)
+            if not remove and local and is_seed and (seed_row(row, path) or path == 'mods/OoT_QoL'):
+                row = {**row, 'on': False}
+            kept.append(row)
+        if not remove:
+            if nup and not doc.get('game') and Path(nup).is_file():
+                doc['game'] = str(Path(nup).resolve())
+            active_seed = any(isinstance(row.get('path'), str)
+                              and seed_row(row, row['path'].replace('\\', '/'))
+                              and row.get('on', True) for row in kept)
+            value = {**(previous or {}), 'id': mod_id, 'path': rel, 'on': is_seed or not active_seed}
+            value.pop('copied', None)
+            kept.append(value)
+        doc['mods'] = kept
+
+    update_profile_json(profile, change)
+    return True

@@ -1127,6 +1127,9 @@ def save_roots(hookshot_root=None, mods=None):
     ``~/.local/share/longshot/save``), of a portable emulator holding ``mods`` (its mods folder or
     a seed in it), of Longshot 4.x's profiles (always: they don't depend on the game folder), and
     of Eden in %APPDATA% (NAND user saves)."""
+    from oot_rando.longshot_v4 import profile_for_save_discovery
+    if profile := profile_for_save_discovery(mods or hookshot_root):
+        return [profile / 'saves']
     roots = []
     appdata = os.environ.get('APPDATA')
     if hookshot_root:
@@ -1293,6 +1296,8 @@ def default_party_save_account(mods=None, save_path=None):
 
 def resolve_party_save_root(recorded_saves, mods=None, fallback_saves=None):
     """Resolve a party save folder across PCs, usernames, and moved/extracted builds."""
+    from oot_rando.longshot_v4 import profile_for_save_discovery
+    profile = profile_for_save_discovery(mods)
     candidates = []
     if recorded_saves:
         rec = Path(recorded_saves)
@@ -1303,10 +1308,11 @@ def resolve_party_save_root(recorded_saves, mods=None, fallback_saves=None):
                     account_cand = root / rec.name
                     if account_cand.is_dir() and any(account_cand.glob("slot_*/progress.sav")):
                         candidates.append(account_cand)
-    search_roots = list(save_roots(mods, mods))
-    for r in default_port_save_roots():
-        if r not in search_roots:
-            search_roots.append(r)
+    search_roots = [profile / 'saves' / 'save'] if profile else list(save_roots(mods, mods))
+    if profile is None:
+        for r in default_port_save_roots():
+            if r not in search_roots:
+                search_roots.append(r)
     for root in search_roots:
         if not root.is_dir():
             continue
@@ -1320,6 +1326,9 @@ def resolve_party_save_root(recorded_saves, mods=None, fallback_saves=None):
             pass
     if fallback_saves:
         candidates.append(Path(fallback_saves))
+    if profile is not None:
+        root = (profile / 'saves').resolve()
+        candidates = [candidate for candidate in candidates if candidate.resolve().is_relative_to(root)]
 
     def _newest_sav_mtime(folder):
         best = -1.0
@@ -1354,6 +1363,8 @@ def resolve_party_save_root(recorded_saves, mods=None, fallback_saves=None):
     for cand in candidates:
         if cand.is_dir():
             return cand
+    if profile is not None:
+        return profile / 'saves' / 'save'
     return Path(recorded_saves) if recorded_saves else Path(fallback_saves or ".")
 
 

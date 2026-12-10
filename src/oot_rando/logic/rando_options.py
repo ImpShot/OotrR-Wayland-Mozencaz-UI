@@ -8,6 +8,10 @@ with their reason, and the backend refuses them.
 from dataclasses import dataclass
 
 OK = None  # marker: supported value
+# The two Death Mountain Crater Skulltulas live on the inaccessible child map.
+# The remake world can collect 98 native tokens, even when they are shuffled.
+MAX_GOAL_TOKENS = 98
+TOKEN_GOAL_MODES = {'bridge_tokens': 'bridge', 'ganon_bosskey_tokens': 'shuffle_ganon_bosskey'}
 
 
 @dataclass(frozen=True)
@@ -173,7 +177,7 @@ OPTIONS = [
           ('bridge_stones', 'Bridge: Spiritual Stones needed', 'Spiritual Stones', 3),
           ('bridge_medallions', 'Bridge: Medallions needed', 'Medallions', 6),
           ('bridge_rewards', 'Bridge: Dungeon Rewards needed', 'Dungeon Rewards', 9),
-          ('bridge_tokens', 'Bridge: Gold Skulltula Tokens needed', 'Gold Skulltula Tokens', 100),
+          ('bridge_tokens', 'Bridge: Gold Skulltula Tokens needed', 'Gold Skulltula Tokens', MAX_GOAL_TOKENS),
           ('bridge_hearts', 'Bridge: Hearts needed', 'Hearts', 20))),
     Option('ganon_trials', 'Goal', 'Ganon\'s Castle trials',
            (('set', 'Set number', OK), ('skip', 'Skip', OK), ('random', 'Random number', OK)), 'set',
@@ -206,7 +210,7 @@ OPTIONS = [
           ('ganon_bosskey_stones', "Ganon's Boss Key: Spiritual Stones needed", 'Spiritual Stones', 3),
           ('ganon_bosskey_medallions', "Ganon's Boss Key: Medallions needed", 'Medallions', 6),
           ('ganon_bosskey_rewards', "Ganon's Boss Key: Dungeon Rewards needed", 'Dungeon Rewards', 9),
-          ('ganon_bosskey_tokens', "Ganon's Boss Key: Gold Skulltula Tokens needed", 'Gold Skulltula Tokens', 100),
+          ('ganon_bosskey_tokens', "Ganon's Boss Key: Gold Skulltula Tokens needed", 'Gold Skulltula Tokens', MAX_GOAL_TOKENS),
           ('ganon_bosskey_hearts', "Ganon's Boss Key: Hearts needed", 'Hearts', 20))),
     Option('triforce_hunt', 'Goal', 'Triforce hunt', ((False, OK), (True, NO_ADAPTER)), False, kind='bool'),
     # ------------------------------------------------------------------ Items
@@ -518,9 +522,9 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'fake_item_traps': 'none', 'big_poe_first_count': 5,
               'ganon_trials': 'set', 'medallion_locked_trials': False, 'shuffle_signs': False,
               'fill_hardness': 'easy', 'keep_minor_when_full': True,
-              'bridge_stones': 3, 'bridge_medallions': 6, 'bridge_rewards': 9, 'bridge_tokens': 100,
+              'bridge_stones': 3, 'bridge_medallions': 6, 'bridge_rewards': 9, 'bridge_tokens': MAX_GOAL_TOKENS,
               'bridge_hearts': 20, 'ganon_bosskey_stones': 3, 'ganon_bosskey_medallions': 6,
-              'ganon_bosskey_rewards': 9, 'ganon_bosskey_tokens': 100, 'ganon_bosskey_hearts': 20,
+              'ganon_bosskey_rewards': 9, 'ganon_bosskey_tokens': MAX_GOAL_TOKENS, 'ganon_bosskey_hearts': 20,
               'adult_trade': 'vanilla', 'adult_trade_count': 1, 'auto_skip_cutscenes': False,
               'shuffle_npc_souls': 'off', 'shuffle_languages': 'off',
               'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
@@ -640,7 +644,11 @@ def recorded(values):
     sword, quest = SWORD_FROM
     if sword in stored and stored[sword] == bool(stored.get(quest, False)):
         del stored[sword]
-    return {name: value for name, value in stored.items() if UNRECORDED.get(name) != value}
+    # Keep an active 98-token goal explicit, as it was before 98 became the
+    # default, so old seeds at that threshold keep their identity.
+    return {name: value for name, value in stored.items()
+            if UNRECORDED.get(name) != value
+            or (name in TOKEN_GOAL_MODES and stored.get(TOKEN_GOAL_MODES[name]) == 'tokens')}
 
 
 def stored_value(values, name):
@@ -707,6 +715,14 @@ def validate(values, supported_only=False):
         raise ValueError('Unknown options: ' + ', '.join(sorted(unknown)))
     result = stored_defaults()
     result.update(from_legacy(values))
+    for count, mode in TOKEN_GOAL_MODES.items():
+        if type(result[count]) is int and result[count] in (99, 100):
+            if result[mode] == 'tokens':
+                raise ValueError(f'{BY_NAME[count].label}: {result[count]} is not reachable in the remake; '
+                                 f'choose at most {MAX_GOAL_TOKENS}.')
+            # The old YAML exporter and older local settings may carry an
+            # unreachable count on an inactive goal.
+            result[count] = MAX_GOAL_TOKENS
     if HEARTS_FROM[0] not in values:
         result[HEARTS_FROM[0]] = legacy_hearts(values.get(HEARTS_FROM[1], False))
     if PIECES_FROM[0] not in values:
@@ -812,6 +828,7 @@ def from_ap_yaml(text):
         raise ValueError(f'"{AP_GAME}" section missing from the YAML.')
     values, ignored = defaults(), []
     items = list(section.items()) + (list(extra.items()) if isinstance(extra, dict) else [])
+    obsolete_counts = {}
     for key, raw in items:
         if key == 'open_forest':
             if section is not remake:
@@ -867,12 +884,18 @@ def from_ap_yaml(text):
             raw = 'off' if raw is False else 'on'
         elif isinstance(raw, int):
             raw = str(raw)
+        if key in TOKEN_GOAL_MODES and type(raw) is int and raw in (99, 100):
+            obsolete_counts[key] = raw
+            continue
         if raw not in option.allowed():
             ignored.append(f'{key}: unknown value {raw!r}')
             continue
         values[key] = raw
         if not option.supported(raw):
             ignored.append(f'{key} = {raw!r}: {option.reason(raw)}')
+    for key, raw in obsolete_counts.items():
+        if values[TOKEN_GOAL_MODES[key]] == 'tokens':
+            ignored.append(f'{key}: {raw} is not reachable in the remake; choose at most {MAX_GOAL_TOKENS}')
     return values, ignored
 
 
@@ -1010,7 +1033,7 @@ def big_poe_counts(options, seed_key):
 GOAL_COUNTS = {'stones': ('bridge_stones', 'ganon_bosskey_stones', 3),
                'medallions': ('bridge_medallions', 'ganon_bosskey_medallions', 6),
                'dungeons': ('bridge_rewards', 'ganon_bosskey_rewards', 9),
-               'tokens': ('bridge_tokens', 'ganon_bosskey_tokens', 100),
+               'tokens': ('bridge_tokens', 'ganon_bosskey_tokens', MAX_GOAL_TOKENS),
                'hearts': ('bridge_hearts', 'ganon_bosskey_hearts', 20)}
 # Ganon's Boss Key modes giving the key on a counted goal (the others place it).
 GANON_KEY_GOALS = tuple(GOAL_COUNTS)
@@ -1093,6 +1116,13 @@ def ap_settings(options, open_forest):
         for name in names[:2]:
             if options.get(name, names[2]) != names[2]:
                 values[name] = options[name]
+    # The upstream rules still default to 100. Only change the token threshold
+    # when relevant, so other seeds retain their original logic settings.
+    for count, mode in TOKEN_GOAL_MODES.items():
+        if options[mode] == 'tokens':
+            values[count] = options.get(count, MAX_GOAL_TOKENS)
+    if options.get('blue_fire_arrows'):
+        values['blue_fire_arrows'] = True
     if options.get('adult_trade', 'vanilla') in ADULT_TRADE_SHUFFLED:
         # A shuffled trade item never spoils (patching/trade_quest.py); absent when vanilla.
         values['disable_trade_revert'] = True

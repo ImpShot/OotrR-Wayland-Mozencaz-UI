@@ -23,6 +23,27 @@ Alternatively, you can export a config file from the OOTRandomizer application.
 If you would like to validate your config file to make sure it works, you may do so on the YAML Validator page. YAML
 validator page: [YAML Validation page](/mysterycheck)
 
+### Building the APWorld for your host
+
+In OOTRandomizer, export the APWorld from Settings, or run
+`python -m oot_rando apworld GAME.nup`. Give the resulting `oot_remake.apworld`
+to whoever runs the multiworld, so they can put it in Archipelago's
+`custom_worlds` folder. Use an APWorld exported by the same OOTRandomizer
+version that players use to apply their patches. Rebuild the APWorld and
+regenerate the multiworld if it was generated with NPC souls before those
+souls were included in the exported catalog.
+
+Archipelago handles item placement and accessibility. OOTRandomizer's solo
+placement difficulty, fake item traps, and Rupee Mania are not APWorld options.
+Turning off chests requires enough other location types to place progression.
+When using all enemy souls, the broad matching mode (scene) gives the logic
+more progression locations than strict matching.
+
+The remake has 98 obtainable Gold Skulltula Tokens under this logic, so a
+token goal for the Rainbow Bridge or Ganon's Boss Key can ask for up to 98.
+If you reuse an older YAML with 99 or 100 as an active goal, lower the count
+or export a new YAML. Inactive count fields in older YAMLs can be left alone.
+
 ## Joining a Multiworld Game
 
 ### Obtain your patch file

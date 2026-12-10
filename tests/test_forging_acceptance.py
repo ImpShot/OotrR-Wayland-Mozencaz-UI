@@ -597,12 +597,39 @@ class ForgingPatchAndBinaryInvariantsAcceptanceTests(unittest.TestCase):
         from oot_rando.patching.soul_adapter import GAMEDATA, RSDB_FILES, murmur3
         from oot_rando.randomizer import randomizer_core, verify
 
-        def _read_ainb_inputs(node: dict) -> dict:
-            out_map = {}
-            for _ptype, plist in ((node.get('Parameters') or {}).get('Inputs') or {}).items():
-                for p in plist:
-                    out_map[p['Name']] = p.get('Default Value')
-            return out_map
+        def inputs(node):
+            return {
+                p['Name']: p
+                for entries in node.get('Parameters', {}).get('Inputs', {}).values()
+                for p in entries
+            }
+
+        def check_speed_graph(nodes, active, flag, multiplier):
+            # The old three-axis rate setter writes signed direction, not scale.
+            # It must never come back, even as the missing-item branch.
+            names = [node.get('Name') for node in nodes]
+            self.assertNotIn('ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate', names)
+            self.assertEqual(names.count('ExecutePhysicsCctSetForwardSpeedMps'), len(active))
+            for parent, max_mps in active.items():
+                with self.subTest(flag=flag, parent=parent):
+                    selector = nodes[nodes[parent]['Plugs']['Child'][-1]['Node Index']]
+                    self.assertEqual(selector['Node Type'], 'Element_BoolSelector')
+                    query = nodes[inputs(selector)['Input']['Node Index']]
+                    self.assertEqual(query['Name'], 'QueryGetNonStructGameDataBool')
+                    self.assertEqual(inputs(query)['GameDataFullName']['Default Value'], flag)
+                    branches = {plug['Name']: nodes[plug['Node Index']] for plug in selector['Plugs']['Child']}
+                    self.assertEqual(set(branches), {'True', 'False'})
+                    self.assertEqual(branches['False']['Name'], 'ExecuteGenericDummyAction')
+                    setter = branches['True']
+                    self.assertEqual(setter['Name'], 'ExecutePhysicsCctSetForwardSpeedMps')
+                    clamp = nodes[inputs(setter)['SpeedMps']['Node Index']]
+                    self.assertEqual(clamp['Name'], 'QueryMathClampUnderMax')
+                    self.assertAlmostEqual(inputs(clamp)['Max']['Default Value'], max_mps, places=4)
+                    multiply = nodes[inputs(clamp)['F32']['Node Index']]
+                    self.assertEqual(multiply['Name'], 'QueryMathMulF32')
+                    self.assertAlmostEqual(inputs(multiply)['InputB']['Default Value'], multiplier, places=4)
+                    getter = nodes[inputs(multiply)['InputA']['Node Index']]
+                    self.assertEqual(getter['Name'], 'QueryPhysicsCctGetForwardSpeedMps')
 
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / 'forging_seed'
@@ -642,67 +669,28 @@ class ForgingPatchAndBinaryInvariantsAcceptanceTests(unittest.TestCase):
 
             romfs = out / 'romfs'
 
-            # 1. Golden Scale Swim Speed in Player_{Base,Adult,Child}.pack.zs
+            # 1. Golden Scale accelerates forward only while moving, diving or dashing.
             for pack_name in ('Player_Base.pack.zs', 'Player_Adult.pack.zs', 'Player_Child.pack.zs'):
-                pack_path = romfs / 'Pack' / 'Actor' / pack_name
-                self.assertTrue(pack_path.is_file(), pack_name)
-                pack_files = sarc(decompress(pack_path.read_bytes(), dic))
-                swim_raw = pack_files['AI/Player.action.swim.module.ainb']
-                swim_dict = ap_mailbox.ainb.AINB.from_binary(swim_raw).as_dict()
-                nodes = swim_dict['Nodes']
-                gold_queries = [
-                    n for n in nodes
-                    if n.get('Name') == 'QueryGetNonStructGameDataBool'
-                    and _read_ainb_inputs(n).get('GameDataFullName') == 'IsGet.Item_Scale_Gold'
-                ]
-                self.assertTrue(gold_queries, f'Missing IsGet.Item_Scale_Gold query in {pack_name}')
+                with self.subTest(pack=pack_name):
+                    pack_path = romfs / 'Pack' / 'Actor' / pack_name
+                    self.assertTrue(pack_path.is_file())
+                    pack_files = sarc(decompress(pack_path.read_bytes(), dic))
+                    swim_raw = pack_files['AI/Player.action.swim.module.ainb']
+                    swim_nodes = ap_mailbox.ainb.AINB.from_binary(swim_raw).as_dict()['Nodes']
+                    check_speed_graph(swim_nodes, {4: 5.0, 14: 5.0, 22: 7.5}, 'IsGet.Item_Scale_Gold', 1.5)
 
-                speed_nodes = [
-                    n for n in nodes
-                    if n.get('Name') == 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate'
-                ]
-                rates = set()
-                reset_count = 0
-                for n in speed_nodes:
-                    inp = _read_ainb_inputs(n)
-                    triple = tuple(
-                        round(float(inp[key]), 3)
-                        for key in ('ForwardSpeedRate', 'SideSpeedRate', 'VerticalSpeedRate')
-                    )
-                    rates.add(triple)
-                    if triple == (1.0, 1.0, 1.0):
-                        reset_count += 1
-                self.assertIn((1.5, 1.5, 1.35), rates, pack_name)
-                self.assertIn((1.0, 1.0, 1.0), rates, pack_name)
-                # Ensure Move/Dive/Dash false branches + Wait/Clamber/Sink/StandUp reset to 1.0/1.0/1.0
-                self.assertGreaterEqual(reset_count, 7, pack_name)
-
-            # 2. Adult Bunny Hood walk speed boost ONLY in Player_Adult.pack.zs
+            # 2. Adult Bunny Hood walk speed boost ONLY in Player_Adult.pack.zs.
             adult_files = sarc(decompress((romfs / 'Pack' / 'Actor' / 'Player_Adult.pack.zs').read_bytes(), dic))
-            walk_dict = ap_mailbox.ainb.AINB.from_binary(adult_files['AI/Player.action.walk.module.ainb']).as_dict()
-            bunny_queries = [
-                n for n in walk_dict['Nodes']
-                if n.get('Name') == 'QueryGetNonStructGameDataBool'
-                and _read_ainb_inputs(n).get('GameDataFullName') == 'RandoCraft.adult_bunny_hood'
-            ]
-            self.assertTrue(bunny_queries, 'Missing RandoCraft.adult_bunny_hood query in Player_Adult walk AINB')
-            walk_rates = {
-                tuple(
-                    round(float(_read_ainb_inputs(n)[key]), 3)
-                    for key in ('ForwardSpeedRate', 'SideSpeedRate', 'VerticalSpeedRate')
-                )
-                for n in walk_dict['Nodes']
-                if n.get('Name') == 'ExecutePhysicsCctSetForwardAndSideAndVerticalSpeedRate'
-            }
-            self.assertIn((1.18, 1.15, 1.0), walk_rates)
-            self.assertIn((1.0, 1.0, 1.0), walk_rates)
+            walk_raw = adult_files['AI/Player.action.walk.module.ainb']
+            walk_nodes = ap_mailbox.ainb.AINB.from_binary(walk_raw).as_dict()['Nodes']
+            check_speed_graph(walk_nodes, {1: 7.5}, 'RandoCraft.adult_bunny_hood', 1.18)
 
             for non_adult in ('Player_Child.pack.zs', 'Player_Base.pack.zs'):
                 na_files = sarc(decompress((romfs / 'Pack' / 'Actor' / non_adult).read_bytes(), dic))
                 if 'AI/Player.action.walk.module.ainb' in na_files:
                     na_walk = ap_mailbox.ainb.AINB.from_binary(na_files['AI/Player.action.walk.module.ainb']).as_dict()
                     self.assertFalse(any(
-                        _read_ainb_inputs(n).get('GameDataFullName') == 'RandoCraft.adult_bunny_hood'
+                        inputs(n).get('GameDataFullName', {}).get('Default Value') == 'RandoCraft.adult_bunny_hood'
                         for n in na_walk['Nodes']
                     ), non_adult)
 

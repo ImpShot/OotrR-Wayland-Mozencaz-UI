@@ -707,6 +707,15 @@ class PartyLibrary:
             for temporary in (stage, backup):
                 if temporary.exists():
                     shutil.rmtree(temporary)
+        if committed:
+            # Profile state follows the committed seed only. Keep the journal on
+            # a profile lock error so recovery can retry after the editor closes.
+            from oot_rando.longshot_v4 import register_install
+            mod_targets = {Path(party['mods']) / party['mod_name'] for party in self.list()}
+            for op in journal['operations']:
+                target = Path(op['destination'])
+                if target in mod_targets:
+                    register_install(target, remove=not target.is_dir())
         self.journal.unlink()
 
 

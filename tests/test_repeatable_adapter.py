@@ -443,7 +443,7 @@ class LocalGraphTests(unittest.TestCase):
         """Pots, trees, rocks...: the first-collection pickup is built on a falling drop."""
         from oot_rando.formats.inspect_nup import Nup
         from oot_rando.formats.inspect_resources import dictionaries
-        from oot_rando.game.item_forms import DROP_TEMPLATE, resolve_components
+        from oot_rando.game.item_forms import DROP_TEMPLATE, pack_path, resolve_components
         from oot_rando.game.world_maps import effective_members
         from oot_rando.patching.repeatable_adapter import build_repeatable_packs
         from oot_rando.patching.soul_adapter import RSDB_FILES
@@ -476,7 +476,15 @@ class LocalGraphTests(unittest.TestCase):
             source_drops = {name: resolve_components(read_pack(name), name, byml_codec)['DropRef']
                             for name in ('Obj_Tree_A_01', 'Obj_Pot_A_01')}
             rupee = resolve_components(read_pack('Obj_Rupee_Green'), 'Obj_Rupee_Green', byml_codec)
-            nut = resolve_components(read_pack(DROP_TEMPLATE), DROP_TEMPLATE, byml_codec)
+            nut_pack = read_pack(DROP_TEMPLATE)
+            nut = resolve_components(nut_pack, DROP_TEMPLATE, byml_codec)
+
+            def read_resource(files, ref):
+                return byml_codec.load(files[pack_path(ref)])['root']
+
+            native_physics = read_resource(nut_pack, nut['PhysicsRef'])
+            native_controller = read_resource(nut_pack, native_physics['ControllerSetPath'])
+            native_shapes = {shape['Name']: shape['FilePath'] for shape in native_controller['ShapeNamePathAry']}
         finally:
             nup.stream.close()
         for record in records:
@@ -488,7 +496,28 @@ class LocalGraphTests(unittest.TestCase):
                 components = resolve_components(files, actor, byml_codec)
                 for key in ('BlackboardRef', 'DeathRef', 'AttentionSenderRef'):
                     self.assertEqual(components[key], rupee[key], key)
-                self.assertEqual(components['PhysicsRef'], nut['PhysicsRef'])
+                # The adapter must keep the falling physics, not replace it with a
+                # standing pickup. Cache-safe lifted shapes are its only deviation.
+                self.assertIn('/RandoDrop_Lift', components['PhysicsRef'])
+                physics = read_resource(files, components['PhysicsRef'])
+                controller_ref = physics.pop('ControllerSetPath')
+                self.assertIn('/RandoDrop_Lift', controller_ref)
+                self.assertEqual(physics, {k: v for k, v in native_physics.items() if k != 'ControllerSetPath'})
+                controller = read_resource(files, controller_ref)
+                lifted_names = set()
+                for shape in controller['ShapeNamePathAry']:
+                    if shape['Name'] in ('Body_Body', 'Tgt_TgtBody'):
+                        self.assertIn('/RandoDrop_Lift', shape['FilePath'])
+                        lifted = read_resource(files, shape['FilePath'])
+                        original = read_resource(nut_pack, native_shapes[shape['Name']])
+                        self.assertLess(lifted['AutoCalc']['Min']['Y'], original['AutoCalc']['Min']['Y'])
+                        for axis in ('X', 'Z'):
+                            self.assertEqual(lifted['AutoCalc']['Min'][axis], original['AutoCalc']['Min'][axis])
+                            self.assertEqual(lifted['AutoCalc']['Max'][axis], original['AutoCalc']['Max'][axis])
+                        lifted_names.add(shape['Name'])
+                        shape['FilePath'] = native_shapes[shape['Name']]
+                self.assertEqual(lifted_names, {'Body_Body', 'Tgt_TgtBody'})
+                self.assertEqual(controller, native_controller)
                 self.assertNotIn('GameLifeConditionRef', components)
                 # The first-collection event and pouch settings stay the pickup's own.
                 event = byml_codec.load(files[components['EventPerformerRef'][1:]])['root']
@@ -613,10 +642,12 @@ class LocalGraphTests(unittest.TestCase):
             pack = sarc(decompress(nup.read(members[EVENT_PACK]), dic))
         finally:
             nup.stream.close()
-        for minor in (None, 'TBox_Rupee_Red'):
-            raw = instrument_drop_ai(pack[DROP_AI_MEMBER], 'Rando.Check.test', 'Obj_RandoOnce_test.root',
-                                     pack[EVENT_MEMBER], mark_on_spawn=minor,
-                                     restore_raw=pack[HANDOVER_AI_MEMBER])
+        check, seen = 'Rando.Check.test', 'Rando.Seen.test'
+        for minor, keep in ((None, True), ('TBox_Rupee_Red', True), ('TBox_Rupee_Red', False)):
+            has_seen = bool(minor and keep)
+            raw = instrument_drop_ai(pack[DROP_AI_MEMBER], check, 'Obj_RandoOnce_test.root',
+                                     pack[EVENT_MEMBER], mark_on_spawn=minor, keep_when_full=keep,
+                                     seen_flag=seen if has_seen else None, restore_raw=pack[HANDOVER_AI_MEMBER])
             nodes = _nodes(raw)
             # Match the native action's schema; only its input is now constant.
             native = next(n for n in _nodes(pack['AI/Enemy_Leever.brain.root.ainb'])
@@ -628,9 +659,10 @@ class LocalGraphTests(unittest.TestCase):
                              native['Parameters']['Inputs']['Bool'][0]['Name'])
             start = next(n for n in nodes if n['Node Type'] == 'Element_Sequential'
                          and n['Node Index'] < len(_nodes(pack[DROP_AI_MEMBER])))
-            for collected, room in ((False, True), (False, False), (True, True)):
-                with self.subTest(minor=minor, collected=collected, room=room):
-                    state = {'flag': collected, 'valid': True, 'reserved': False, 'dead': False}
+            for collected, room in ((False, True), (False, False), (True, True), (True, False)):
+                with self.subTest(minor=minor, keep=keep, collected=collected, room=room):
+                    state = {'valid': True, 'reserved': False, 'dead': False}
+                    flags = {check: collected, seen: False}
                     drops = []
 
                     def execute(index):
@@ -644,8 +676,11 @@ class LocalGraphTests(unittest.TestCase):
                         elif node['Node Type'] == 'Element_BoolSelector':
                             query = nodes[node['Queries'][0]]
                             if query['Name'] == 'QueryGetNonStructGameDataBool':
-                                value = state['flag']
+                                name = query['Parameters']['Inputs']['String'][0]['Default Value']
+                                self.assertEqual(name, check, 'Seen is never a collection or refill gate')
+                                value = flags[name]
                             elif query['Name'] == 'QueryPouchMgrIsEnablePushToPouch':
+                                self.assertEqual(query['Parameters']['Inputs']['String'][0]['Default Value'], minor)
                                 value = room
                             else:
                                 return  # native rotation selector
@@ -654,7 +689,12 @@ class LocalGraphTests(unittest.TestCase):
                         elif name == 'OneShotDropSetDropValid':
                             state['valid'] = node['Parameters']['Inputs']['Bool'][0]['Default Value']
                         elif name == 'OneShotSetNonStructGameDataBool':
-                            state['flag'] = True
+                            inputs = node['Parameters']['Inputs']
+                            name = inputs['String'][0]['Default Value']
+                            self.assertIn(name, flags)
+                            if name == check:
+                                self.assertFalse(state['valid'], 'Disable the vanilla drop before marking collection')
+                            flags[name] = inputs['Bool'][0]['Default Value']
                         elif name == 'OneShotDropReserveDropItemCreate':
                             state['reserved'] = True
                         elif name == 'OneShotDeathRequestDeath':
@@ -665,20 +705,20 @@ class LocalGraphTests(unittest.TestCase):
                             self.fail('Unexpected startup action: ' + name)
 
                     execute(start['Node Index'])
+                    self.assertIs(flags[seen], has_seen)
+                    self.assertIs(flags[check], collected or bool(minor and (room or not keep)))
                     if not collected:
                         self.assertFalse(state['dead'], 'The shuffled reward must stay collectable')
-                        # Normal pickup removal must not use the attached vanilla DropRef.
-                        if state['valid']:
-                            drops.append('vanilla')
-                        self.assertEqual(drops, [], 'Collecting the shuffled reward emits a second, vanilla drop')
-                        self.assertEqual(state['flag'], bool(minor))
+                        self.assertFalse(state['valid'], 'Normal pickup removal must not use the attached vanilla DropRef')
+                        self.assertFalse(state['reserved'])
+                        self.assertEqual(drops, [])
                     else:
+                        self.assertTrue(state['dead'], 'The shuffled pickup must not be collectable again')
                         self.assertEqual(drops, ['vanilla'], 'Later source respawns retain the vanilla refill')
 
     def test_minor_drop_marks_its_check_on_spawn(self):
-        """A minor reward's short pick-up runs no get event: its drop unconditionally
-        sets the check flag when it spawns (even with a full wallet/pouch), after
-        the test that removes an already collected one."""
+        """With keep disabled, short pickups mark their check even with a full pouch,
+        after the gate that removes an already collected one."""
         import ainb
         from oot_rando.formats.inspect_nup import Nup
         from oot_rando.formats.inspect_resources import dictionaries
@@ -694,7 +734,8 @@ class LocalGraphTests(unittest.TestCase):
         raw = pack[DROP_AI_MEMBER]
         before = ainb.AINB.from_binary(raw).as_dict()
         after = ainb.AINB.from_binary(instrument_drop_ai(raw, 'Rando.Check.test', 'Obj_RandoOnce_test.root',
-                                                         pack[EVENT_MEMBER], mark_on_spawn='TBox_Rupee_Red')).as_dict()
+                                                         pack[EVENT_MEMBER], mark_on_spawn='TBox_Rupee_Red',
+                                                         keep_when_full=False)).as_dict()
         self.assertEqual(before['Commands'], after['Commands'])
         count = len(before['Nodes'])
         query, delete, keep, selector, setter = after['Nodes'][count:]
