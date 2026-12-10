@@ -522,7 +522,12 @@ class ChaosCoordinator:
         if py_col != gpu_col or len(py_spheres) != gpu_sph or bool(py_state.has("Triforce")) != gpu_tri or gpu_col != rpn_col:
             diff_n = len(py_col ^ gpu_col)
             return f"MISMATCH ({diff_n} location delta)"
-        return f"100% Bit-Exact ({len(gpu_col):,}/{len(arch.place_names):,} nodes, {gpu_sph} spheres on {cuda_solver.gpu_name})"
+        unreachable = len(arch.place_names) - len(gpu_col)
+        return (
+            f"100% Bit-Exact across all {len(arch.place_names):,} nodes "
+            f"({len(gpu_col):,} reachable, {unreachable:,} unreachable, "
+            f"{gpu_sph} spheres on {cuda_solver.gpu_name})"
+        )
 
     def _coordinator_loop(
         self,

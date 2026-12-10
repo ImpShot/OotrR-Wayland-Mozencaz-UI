@@ -253,6 +253,64 @@ class PlaytestBatchUnitTests(unittest.TestCase):
         self.assertEqual(soul_models.mesh_for_soul_item('Soul (IronKnuckle)'), 'IronKnuckle')
         self.assertTrue((soul_models.ASSETS / 'IronKnuckle.mesh.zstd').is_file())
 
+    def test_ollama_copilot_glossary_prevents_domain_hallucinations(self):
+        from oot_rando.chaos_tester import ollama_copilot
+
+        prompt = ollama_copilot.OOTR_CHAOS_SYSTEM_PROMPT
+        self.assertIn('Spiritual Stones', prompt)
+        self.assertIn('Stones of Agony', prompt)
+        self.assertIn('Anju', prompt)
+        self.assertIn('reachable', prompt)
+        self.assertIn('Small Key Ring (Forest Temple)', prompt)
+
+    def test_forest_temple_dungeon_keyring_with_regional_souls_and_3_stone_bridge(self):
+        import os
+        nup_path = os.environ.get('OOT_NUP')
+        if not nup_path:
+            self.skipTest('OOT_NUP not set')
+
+        from oot_rando.formats.inspect_nup import Nup
+        from oot_rando.formats.inspect_resources import dictionaries
+        from oot_rando.game.extra_sources import scan_world
+        from oot_rando.game.world_maps import effective_members
+        from oot_rando.logic.world import World
+        from oot_rando.patching.npc_soul_adapter import scan_npcs
+        from oot_rando.randomizer import full_randomizer
+
+        opts = {
+            'accessibility': 'minimal',
+            'adult_trade': 'reduced',
+            'adult_trade_count': 7,
+            'big_poe_count': 8,
+            'big_poe_first_count': 6,
+            'bridge': 'stones',
+            'bridge_stones': 3,
+            'key_rings': 'all',
+            'shuffle_smallkeys': 'dungeon',
+            'shuffle_enemy_spawns': 'regional',
+            'fill_hardness': 'hard',
+        }
+        world = World()
+        nup = Nup(nup_path)
+        try:
+            d, m = dictionaries(nup), effective_members(nup)
+            maps, groups, enemies, extra = scan_world(nup, d, m)
+            npcs = scan_npcs(maps)
+        finally:
+            nup.stream.close()
+
+        for idx in range(5):
+            seed_key = f'ft-keyring-regression-{idx}'
+            result = full_randomizer.plan(
+                world, opts, groups, enemies, seed_key, open_forest=True, extra=extra, npcs=npcs,
+            )
+            ring_slots = [
+                p for p in result['placements']
+                if p.get('item') == 'Small Key Ring (Forest Temple)'
+            ]
+            self.assertEqual(len(ring_slots), 1, seed_key)
+            self.assertEqual(ring_slots[0].get('folder'), 'ForestTemple', ring_slots[0])
+
 
 if __name__ == '__main__':
     unittest.main()

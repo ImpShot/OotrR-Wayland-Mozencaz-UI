@@ -38,6 +38,30 @@ PREFERRED_MODEL_ORDER = (
     "qwen2.5-coder:1.5b",
 )
 
+OOTR_CHAOS_SYSTEM_PROMPT = (
+    "You are an expert Ocarina of Time Remake Randomizer (OotrR) logic engineer performing "
+    "strictly factual triage on a chaos-fuzzing diagnostic report.\n"
+    "Ground-truth domain glossary (NEVER contradict these facts or invent mechanics/symbols):\n"
+    "- CUDA <-> Python parity '100% Bit-Exact across all N nodes (R reachable, U unreachable)' means "
+    "CUDA and Python agreed bit-for-bit on ALL N nodes (both the R reachable and U unreachable nodes). "
+    "R < N is normal (excluded/unshuffled/minimal-mode nodes) and is NOT a parity mismatch.\n"
+    "- 'bridge: stones' and 'bridge_stones = 3' mean the 3 Spiritual Stones (Kokiri Emerald, Goron Ruby, "
+    "Zora Sapphire) required to form the Rainbow Bridge — NEVER 'Stones of Agony'.\n"
+    "- 'chicken_count' is the number of Anju's Cuccos inside Kakariko Village for the single child check "
+    "'Kak Anju as Child' — NEVER chickens scattered across regions. Elevated average spheres on a single "
+    "option value across 78 archetypes can reflect archetype sampling correlation rather than causation.\n"
+    "- 'shuffle_smallkeys: dungeon' restricts each dungeon's Small Key Ring to pre-key-door checks inside "
+    "that same dungeon (e.g. 'Small Key Ring (Forest Temple)' must land in Forest Temple's pre-door slots).\n"
+    "- 'shuffle_enemy_spawns' ('regional'/'all') gates enemy spawns behind Enemy Soul items; "
+    "'shuffle_npc_souls' gates NPCs behind NPC Soul items; 'shuffle_languages' gates NPC dialogue behind "
+    "Tribal Language items.\n"
+    "- 'accessibility: minimal' requires only checks needed to beat Ganon to be reachable (unrequired "
+    "locations may stay unreachable by design).\n"
+    "- Only cite real repository files/functions you actually observe in the report or diff "
+    "(e.g. 'full_randomizer.py' prepare()/plan(), 'rules.py', 'forging_logic.py', 'soul_adapter.py', "
+    "'npc_soul_adapter.py', 'key_adapter.py'). Do NOT invent function names or file names.\n"
+)
+
 
 def _validate_loopback_endpoint(base_url: str) -> tuple[str, int]:
     """Enforce air-gapped local loopback policy: reject any non-local host."""
@@ -165,8 +189,9 @@ def stream_local_ollama_generate(
             "num_ctx": num_ctx,
         },
     }
-    if system:
-        payload["system"] = system
+    effective_system = system or OOTR_CHAOS_SYSTEM_PROMPT
+    if effective_system:
+        payload["system"] = effective_system
     if think is not None:
         payload["think"] = think
 
