@@ -80,8 +80,11 @@ ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy give
 PATCH_REVISION = 32
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
-# (patching/owl_advice.py, FIELD_ARRIVAL_POUCH).
-STARTING_ITEMS = ('Item_BulletBag_Small', 'Item_Quiver_Small', 'Pouch_Amiibo')
+# (patching/owl_advice.py, FIELD_ARRIVAL_POUCH). Level-1 Bullet Bag and Quiver
+# are no longer seeded unconditionally here; ActionGuide/RandoProgressive,
+# forging_adapter, and starting_pouch_items grant them when Slingshot / Bow is
+# actually acquired.
+STARTING_ITEMS = ('Pouch_Amiibo',)
 
 
 def ap_records(settings):
@@ -160,7 +163,14 @@ def starting_pouch_items(full):
             actor = direct_pouch_armor.get(actor, actor)
         non_heart_actors.append(actor)
     rem_pieces = piece_actors[:len(piece_actors) % 4]
-    return list(STARTING_ITEMS) + list(held) + non_heart_actors + rem_pieces
+    items = list(STARTING_ITEMS) + list(held) + non_heart_actors + rem_pieces
+    if ({'Item_Range_SlingShot', 'Weapon_Range_SlingShot'} & set(items)
+            and not {'Item_BulletBag_Small', 'Item_BulletBag_Medium', 'Item_BulletBag_Large'} & set(items)):
+        items.append('Item_BulletBag_Small')
+    if ({'Item_Range_Bow', 'Weapon_Range_Bow'} & set(items)
+            and not {'Item_Quiver_Small', 'Item_Quiver_Medium', 'Item_Quiver_Large'} & set(items)):
+        items.append('Item_Quiver_Small')
+    return items
 # Archipelago goal flag: after Defeat_Ganon's native "Complete" step (Ganon's death),
 # before the transition to Dm_Ending_0000.
 GOAL_FLOW, GOAL_EVENT = 'Event/EventFlow/Defeat_Ganon.bfevfl.zs', 'Event37'
@@ -1414,6 +1424,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             skips['item_replacements'] = replacement_stats
         from oot_rando.patching import magic_capacity
         skips['magic_capacity'] = magic_capacity.apply(
+            extra_raw, new_files, lambda path: decompress(read(path), d))
+        from oot_rando.patching import ammo_refills
+        skips['ammo_refills'] = ammo_refills.apply(
             extra_raw, new_files, lambda path: decompress(read(path), d))
         report('Compressing and checking generated resources…')
         growths = {}
