@@ -34,6 +34,25 @@ class PatchTests(unittest.TestCase):
         raw = byml_codec.build_sarc({path: document({'GetType': 1})})
         self.assertEqual(b.patch_pack(raw), (raw, []))
 
+    def test_patch_table_clears_bomb_and_bombchu_small_bag_actor(self):
+        raw = document([
+            {'__RowId': 'Item_Bomb', 'SmallBagActor': b.BAG_ACTOR, 'MaxNumGameData': 'Bomb'},
+            {'__RowId': 'Item_Bombchu', 'SmallBagActor': b.BAG_ACTOR, 'MaxNumGameData': 'Bomb'},
+            {'__RowId': 'Item_Arrow_Normal', 'SmallBagActor': 'Work/Actor/Item_Quiver_Small.engine__actor__ActorParam.gyml'},
+            {'__RowId': 'Item_BombBag_Small', 'AfterExpansionMaxNum': 20},
+        ])
+        patched = b.patch_table(raw)
+        self.assertNotEqual(patched, raw)
+        rows = {r['__RowId']: r for r in byml_codec.load(patched)['root']}
+        self.assertEqual(rows['Item_Bomb']['SmallBagActor'], '')
+        self.assertEqual(rows['Item_Bombchu']['SmallBagActor'], '')
+        self.assertEqual(
+            rows['Item_Arrow_Normal']['SmallBagActor'],
+            'Work/Actor/Item_Quiver_Small.engine__actor__ActorParam.gyml',
+        )
+        self.assertEqual(rows['Item_BombBag_Small']['AfterExpansionMaxNum'], 20)
+        self.assertEqual(b.patch_table(patched), patched)
+
     def test_bombchu_bundle_actor_mappings_and_kak40_vanilla(self):
         import json
         from pathlib import Path
@@ -135,8 +154,16 @@ class GamePacks(unittest.TestCase):
             for member, value in before.items():
                 if member not in b.POUCH_PATHS:
                     self.assertEqual(sarc(existing[path])[member], value)
-        for raw in list(existing.values()) + [r[0] for r in generated.values()]:
+        for path, raw in existing.items():
+            if path.startswith('Pack/Actor/'):
+                self.assertEqual(b.patch_pack(raw), (raw, []))
+        for raw, _ in generated.values():
             self.assertEqual(b.patch_pack(raw), (raw, []))
+        self.assertIn(b.TABLE, existing)
+        self.assertEqual(b.patch_table(existing[b.TABLE]), existing[b.TABLE])
+        rsdb_rows = {r['__RowId']: r for r in byml_codec.load(existing[b.TABLE])['root']}
+        self.assertEqual(rsdb_rows['Item_Bomb']['SmallBagActor'], '')
+        self.assertEqual(rsdb_rows['Item_Bombchu']['SmallBagActor'], '')
         for actor in ('Item_BombBag_Small', 'Item_BombBag_Medium', 'Item_BombBag_Large'):
             raw = self.read(f'Pack/Actor/{actor}.pack.zs')
             self.assertEqual(b.patch_pack(raw), (raw, []))

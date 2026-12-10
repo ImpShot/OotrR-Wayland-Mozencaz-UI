@@ -154,13 +154,14 @@ class _Chart:
         from evfl.container import Container
         from evfl.event import Event
         self.fresh(name)
-        data.params = Container()
-        data.params.data = dict(params)
+        if params is not None:
+            data.params = Container()
+            data.params.data = dict(params)
         event = Event()
         event.name, event.data = name, data
         self.chart.events.append(event)
         self.events[name] = event
-        self.expected[name] = dict(params)
+        self.expected[name] = None if params is None else dict(params)
         return event
 
     def switch(self, name, query, params, true, false, actor='GameDataActor'):
