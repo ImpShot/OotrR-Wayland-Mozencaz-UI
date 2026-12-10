@@ -662,6 +662,13 @@ def verify(nup_path, seed_dir):
             if fix(raw) != raw and not old:
                 raise ValueError('Elemental arrow protection missing: ' + path)
         report['elemental_arrows'] = True
+    if manifest.get('skips', {}).get('trade_slots'):
+        from oot_rando.patching import trade_slots
+        for path, fix in trade_slots.resource_fixes():
+            raw = (seed_dir / 'romfs' / path).read_bytes()
+            if fix(raw) != raw:
+                raise ValueError('Trade item slot split missing: ' + path)
+        report['trade_slots'] = True
     if 'bomb_refills' in manifest.get('skips', {}):
         recorded = manifest['skips']['bomb_refills']
         if not set(bomb_refills.NATIVE_PACKS) <= set(recorded):
