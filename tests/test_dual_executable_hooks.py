@@ -52,19 +52,27 @@ class DualExecutableHooksTest(unittest.TestCase):
             self.assertEqual(pc_port.game_folder(str(split_build / "longshot-game.exe")), split_build)
             self.assertTrue(pc_port.is_port_process(str(split_build / "longshot-game.exe")))
 
-    @unittest.skipUnless(hasattr(os, "symlink"), "symlinks required for fake /proc tree")
     def test_linux_game_port_pids_hooks_both_legacy_bin_longshot_and_split_longshot_game(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp) / "proc"
             proc.mkdir()
+            links = {}
+
+            def readlink(path):
+                try:
+                    return links[Path(path)]
+                except KeyError:
+                    raise FileNotFoundError(path) from None
 
             def add_proc(pid: int, comm: str, exe_target: str, has_guest_memfd: bool) -> None:
                 pdir = proc / str(pid)
                 (pdir / "fd").mkdir(parents=True)
                 (pdir / "comm").write_text(comm + "\n", encoding="utf-8")
-                os.symlink(exe_target, pdir / "exe")
+                links[pdir / "exe"] = exe_target
                 if has_guest_memfd:
-                    os.symlink("/memfd:longshot-guest (deleted)", pdir / "fd" / "7")
+                    fd = pdir / "fd" / "7"
+                    fd.touch()
+                    links[fd] = "/memfd:longshot-guest (deleted)"
                 (pdir / "maps").write_text("", encoding="utf-8")
 
             # Split supervisor (no guest memfd) vs split game child (has guest memfd) vs legacy v3.2.0 bin/longshot (has guest memfd)
@@ -72,10 +80,12 @@ class DualExecutableHooksTest(unittest.TestCase):
             add_proc(4101, "longshot-game", "/games/versions/split/builds/default/longshot-game", True)
             add_proc(5200, "longshot", "/games/versions/v320/builds/default/bin/longshot", True)
 
-            all_port = live_memory.linux_port_pids(proc=str(proc), own=999999)
+            # Linux /proc uses symbolic links but its behavior can be
+            # exercised without elevation or Windows Developer Mode.
+            with mock.patch.object(live_memory.os, "readlink", side_effect=readlink):
+                all_port = live_memory.linux_port_pids(proc=str(proc), own=999999)
+                game_only = live_memory.linux_game_port_pids(proc=str(proc), own=999999)
             self.assertEqual(all_port, [4100, 4101, 5200])
-
-            game_only = live_memory.linux_game_port_pids(proc=str(proc), own=999999)
             self.assertEqual(game_only, [4101, 5200])
 
     def test_kwin_find_game_window_handles_both_setups_and_ignores_shader_prep(self):

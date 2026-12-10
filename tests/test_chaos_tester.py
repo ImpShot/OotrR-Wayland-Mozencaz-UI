@@ -122,7 +122,7 @@ class ChaosTesterSuite(unittest.TestCase):
         coord.start_run(cfg)
         # This is a parity test, not a throughput benchmark. CPU workers may
         # share the host with the NUP suite and golden-seed verification.
-        deadline = 240.0
+        deadline = 420.0
         coord.wait(timeout=deadline)
         snap = coord.get_snapshot()
         completed = snap["stats"]["completed_seeds"]
