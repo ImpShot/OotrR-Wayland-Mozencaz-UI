@@ -879,7 +879,8 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
                 if category in TIER3_DROP_TABLE_SOURCES and dt \
                         and (dt != 'None' or category in ('pots', 'crates')) and not dtw \
                         and drop in (None, *ENV_DROPS) \
-                        and (path, int(ident)) not in reset_targets \
+                        and ((path, int(ident)) not in reset_targets
+                             or (dt == 'None' and category in ('pots', 'crates'))) \
                         and 'Respawn' not in name and '_Dream' not in name and 'Presence' not in actor \
                         and not any(k in dynamic for k in ('Drop__CheckActor', 'Drop__DropActor_Substitute', 'GetEventName')) \
                         and instance_param(name, 'Drop__DropActor') and instance_param(name, 'Drop__DropTable'):

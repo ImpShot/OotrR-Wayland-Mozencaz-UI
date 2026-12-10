@@ -180,6 +180,16 @@ NPC_LOCATION_GATES = {
     'LH Lab Dive': ('HylianFolk', 'Hylian', 'LakeHylia'),
     'GF HBA 1000 Points': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
     'GF HBA 1500 Points': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
+    # Shop checks require Shopkeepers NPC Soul (when NPC Souls active) and the local
+    # shopkeeper's Tribal Language (when Languages active).
+    **{f'KF Shop Item {i}': ('Shopkeepers', 'Kokiri', 'KokiriForest') for i in range(1, 9)},
+    **{f'Market Bazaar Item {i}': ('Shopkeepers', 'Hylian', 'Market') for i in range(1, 9)},
+    **{f'Market Potion Shop Item {i}': ('Shopkeepers', 'Hylian', 'Market') for i in range(1, 9)},
+    **{f'Market Bombchu Shop Item {i}': ('Shopkeepers', 'Hylian', 'Market') for i in range(1, 9)},
+    **{f'Kak Bazaar Item {i}': ('Shopkeepers', 'Hylian', 'KakarikoVillage') for i in range(1, 9)},
+    **{f'Kak Potion Shop Item {i}': ('Shopkeepers', 'Hylian', 'KakarikoVillage') for i in range(1, 9)},
+    **{f'GC Shop Item {i}': ('Shopkeepers', 'Goron', 'GoronCity') for i in range(1, 9)},
+    **{f'ZD Shop Item {i}': ('Shopkeepers', 'Zora', 'ZoraDomain') for i in range(1, 9)},
 }
 
 GIBBERISH_TEXTS = {
@@ -255,7 +265,7 @@ def scan_npcs(maps):
     return npcs
 
 
-def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
+def plan_npc_souls(mode, npcs, *, skip_child_zelda=False, skip_intro_saria=False):
     """Plan NPC Soul items, Banc Presence edits, and location requirements."""
     from oot_rando.patching import child_castle_skip
 
@@ -265,7 +275,7 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
     edits = []
     keys = {'NPC:Region:' + folder for folder in PROXIMITY_ONLY_REGIONS} if mode == 'regional' else set()
     for npc in npcs:
-        if npc['resource'] == INTRO_SARIA_MAP and npc['hash'] == INTRO_SARIA_HASH:
+        if not skip_intro_saria and npc['resource'] == INTRO_SARIA_MAP and npc['hash'] == INTRO_SARIA_HASH:
             continue
         # The castle skip already hides the sleeping Talon copy. Leave its
         # Presence to that story patch; the separate ranch Talon stays gated.

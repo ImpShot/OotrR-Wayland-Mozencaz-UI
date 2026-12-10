@@ -120,7 +120,9 @@ class NpcSoulTriggerNupTest(unittest.TestCase):
                 self.assertEqual(actor['Presence']['FlagName'], 'IsGet.' + soul_actor(soul_item('NPC:' + family)))
             house = Byml(decompress((out / 'romfs' / npc.INTRO_SARIA_MAP).read_bytes(), d)).root
             intro = next(a for a in house['Actors'] if str(a.get('Hash')) == npc.INTRO_SARIA_HASH)
-            self.assertNotIn('Presence', intro)
+            # With auto_skip_cutscenes=True, Dm_Kokiri_0045 is skipped so intro Saria is
+            # gated on Saria's NPC Soul instead of standing un-interactable in Kokiri Forest.
+            self.assertEqual(intro['Presence']['FlagName'], 'IsGet.' + soul_actor(soul_item('NPC:Saria')))
             verification = verify.verify(game, out)
             self.assertTrue(verification['beatable'])
             self.assertEqual(verification['npc_soul_triggers'], len(story['npc_soul_triggers']))

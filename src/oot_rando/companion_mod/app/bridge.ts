@@ -217,12 +217,63 @@ function ownsAnyActor(actors: readonly string[]): boolean {
   return false;
 }
 
-function minorPickupBlockedReason(canonical: string): string | null {
-  if (
+function currentBagCapacity(small: string, medium: string, large: string, tiers: readonly [number, number, number]): number {
+  const counts = getSnapshot().heldCounts;
+  if ((counts[large] ?? 0) > 0) return tiers[2];
+  if ((counts[medium] ?? 0) > 0) return tiers[1];
+  if ((counts[small] ?? 0) > 0) return tiers[0];
+  return 0;
+}
+
+function isMinorConsumableActor(canonical: string): boolean {
+  return (
+    canonical === "Obj_Heart" ||
+    canonical === "Item_Heart" ||
+    canonical === "Obj_MagicJar_Small" ||
+    canonical === "Obj_MagicJar_Large" ||
+    canonical === "Tbox_MagicJar_Large" ||
+    canonical.startsWith("Item_MagicJar_") ||
     canonical === "Item_Bomb" ||
     canonical === "Obj_Bomb" ||
     canonical.startsWith("Item_BombBundle_") ||
     canonical.startsWith("TBox_Bomb") ||
+    canonical === "Item_Bombchu" ||
+    canonical === "Obj_Bombchu" ||
+    canonical.startsWith("Item_BombchuBundle_") ||
+    canonical === "Item_Arrow_Normal" ||
+    canonical.startsWith("TBox_ArrowBundle_") ||
+    canonical.startsWith("Obj_ArrowBundle_") ||
+    canonical === "Item_DekuSeed" ||
+    canonical === "Obj_DekuSeed" ||
+    canonical === "TBox_DekuSeedBundle" ||
+    canonical.startsWith("Obj_DekuSeedBundle_") ||
+    canonical === "Item_DekuNut" ||
+    canonical === "Obj_DekuNut" ||
+    canonical === "TBox_DekuNutBundle" ||
+    canonical === "Item_DekuStick" ||
+    canonical === "Obj_DekuStick" ||
+    canonical.startsWith("Item_DekuStickBundle_")
+  );
+}
+
+function minorPickupBlockedReason(canonical: string): string | null {
+  const counts = getSnapshot().heldCounts;
+  if (
+    canonical === "Item_Bomb" ||
+    canonical === "Obj_Bomb" ||
+    canonical.startsWith("Item_BombBundle_") ||
+    canonical.startsWith("TBox_Bomb")
+  ) {
+    const cap = currentBagCapacity("Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large", [20, 30, 40]);
+    if (cap <= 0) {
+      return "No Bomb Bag";
+    }
+    if ((counts["Item_Bomb"] ?? 0) >= cap) {
+      return "Bag full";
+    }
+    return null;
+  }
+  if (
     canonical === "Item_Bombchu" ||
     canonical === "Obj_Bombchu" ||
     canonical.startsWith("Item_BombchuBundle_")
@@ -230,11 +281,15 @@ function minorPickupBlockedReason(canonical: string): string | null {
     if (!ownsAnyActor(["Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"])) {
       return "No Bomb Bag";
     }
+    if ((counts["Item_Bombchu"] ?? 0) >= 50) {
+      return "Bag full";
+    }
     return null;
   }
   if (canonical === "Item_DekuNut" || canonical === "Obj_DekuNut" || canonical === "TBox_DekuNutBundle") {
-    if (!ownsAnyActor(["Item_NutBag_Small", "Item_NutBag_Medium", "Item_NutBag_Large"])) {
-      return "No Deku Nut Bag";
+    const cap = currentBagCapacity("Item_NutBag_Small", "Item_NutBag_Medium", "Item_NutBag_Large", [20, 30, 40]);
+    if (cap > 0 && (counts["Item_DekuNut"] ?? 0) >= cap) {
+      return "Bag full";
     }
     return null;
   }
@@ -243,8 +298,9 @@ function minorPickupBlockedReason(canonical: string): string | null {
     canonical === "Obj_DekuStick" ||
     canonical.startsWith("Item_DekuStickBundle_")
   ) {
-    if (!ownsAnyActor(["Item_StickBag_Small", "Item_StickBag_Medium", "Item_StickBag_Large"])) {
-      return "No Deku Stick Bag";
+    const cap = currentBagCapacity("Item_StickBag_Small", "Item_StickBag_Medium", "Item_StickBag_Large", [10, 20, 30]);
+    if (cap > 0 && (counts["Item_DekuStick"] ?? 0) >= cap) {
+      return "Bag full";
     }
     return null;
   }
@@ -256,11 +312,25 @@ function minorPickupBlockedReason(canonical: string): string | null {
     if (!ownsFairyBow()) {
       return "No Fairy Bow";
     }
+    const cap = currentBagCapacity("Item_Quiver_Small", "Item_Quiver_Medium", "Item_Quiver_Large", [30, 40, 50]) || 30;
+    if ((counts["Item_Arrow_Normal"] ?? 0) >= cap) {
+      return "Bag full";
+    }
     return null;
   }
-  if (canonical === "Item_DekuSeed" || canonical === "Obj_DekuSeed" || canonical === "TBox_DekuSeedBundle") {
+  if (
+    canonical === "Item_DekuSeed" ||
+    canonical === "Obj_DekuSeed" ||
+    canonical === "TBox_DekuSeedBundle" ||
+    canonical.startsWith("Obj_DekuSeedBundle_")
+  ) {
     if (!ownsAnyActor(["Weapon_Range_SlingShot", "Item_Range_SlingShot"])) {
       return "No Fairy Slingshot";
+    }
+    const cap =
+      currentBagCapacity("Item_BulletBag_Small", "Item_BulletBag_Medium", "Item_BulletBag_Large", [30, 40, 50]) || 30;
+    if ((counts["Item_DekuSeed"] ?? 0) >= cap) {
+      return "Bag full";
     }
     return null;
   }
@@ -317,7 +387,7 @@ function showBlockedMinorPickupToast(
     return;
   }
   const group = resolveCoalesceGroup(canonical);
-  const title = resolveItemLabel(rawActor, 1, seedActors);
+  const title = resolveItemLabel(rawActor, 1, seedActors).replace(/^Remake:\s+/i, "");
   const visual = resolveItemVisual(rawActor, seedActors);
   const key = group ? `pickup:${group.family}` : `blocked:${dedupKey}`;
   showRichToast({
@@ -602,10 +672,10 @@ function handleInventoryDeltas(deltas: readonly InventoryDelta[]): void {
         showWalletFullRupeeToast(rawActor, actor, seedActors);
         continue;
       }
-      if (resolveCoalesceGroup(actor) !== null || minorPickupBlockedReason(actor) !== null) {
+      if (resolveCoalesceGroup(actor) !== null || isMinorConsumableActor(actor)) {
         // Non-rupee minor ammo/magic/heart check: when Link lacks the required bag/meter
-        // (e.g. Forge Quest without a Deku Nut Bag or Bomb Bag) or is already full, PouchMgr::add
-        // never fires items.granted — toast clearly with the reason so the pickup isn't silent.
+        // or is already full, PouchMgr::add never fires items.granted — toast clearly here.
+        // When NOT blocked, let items.granted fire once so signs/pots never double-toast!
         const blocked = minorPickupBlockedReason(actor);
         if (blocked !== null) {
           showBlockedMinorPickupToast(rawActor, actor, blocked, seedActors, present);
@@ -873,6 +943,17 @@ function handleItemGrantedToast(e: {
       }
       return;
     }
+    // If the container itself fired when wallet is full or the bag is missing/full,
+    // PouchMgr::add suppresses the base-actor grant — show the full/blocked subtitle directly!
+    if (isRupeeActor(canonical) && isWalletFull()) {
+      showWalletFullRupeeToast(rawItem, canonical, seedActors);
+      return;
+    }
+    const bundleBlocked = minorPickupBlockedReason(canonical) ?? minorPickupBlockedReason(unwrapped.bundleBase);
+    if (bundleBlocked !== null) {
+      showBlockedMinorPickupToast(rawItem, canonical, bundleBlocked, seedActors, present);
+      return;
+    }
     const effectiveCount = unwrapped.bundleAmount * e.count;
     const group = resolveCoalesceGroup(canonical);
     if (group) {
@@ -972,7 +1053,7 @@ function handleItemGrantedToast(e: {
     return;
   }
 
-  const label = resolveItemLabel(rawItem, e.count, seedActors);
+  const label = resolveItemLabel(rawItem, e.count, seedActors).replace(/^Remake:\s+/i, "");
   const visual = resolveItemVisual(rawItem, seedActors);
   const subtitle =
     e.reason === "bought"

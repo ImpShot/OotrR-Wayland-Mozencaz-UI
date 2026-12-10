@@ -241,10 +241,119 @@ class PlaytestBatchUnitTests(unittest.TestCase):
             'IsVisitLocation.LakeHylia',
             'HavePlayedEvent.Dm_Deku_0000',
             'IsVisitLocation.InsideTheDekuTree',
+            'HavePlayedEvent.Dm_Kokiri_0000',
+            'HavePlayedEvent.Dm_HrlCastle_0005',
+            'IsVisitLocation.Market',
+            'HavePlayedEvent.Dm_Kakariko_0000',
+            'IsVisitLocation.KakarikoVillage',
             'KokiriForest_Kokiri_011_NaviAttentionFirstZL',
+            'KokiriForest_Kokiri_011_StopInFrontOfShop_00',
             'KokiriForest_Tutorial_BasicGuide',
         ):
             self.assertIs(vals.get(flag), True, flag)
+
+    def test_shops_require_shopkeepers_soul_and_tribal_language(self):
+        from oot_rando.patching import npc_soul_adapter
+
+        dummy_shopkeeper = [{
+            'resource': 'Banc/Market/Market_Child_Static.bcett.byml.zs',
+            'index': 0,
+            'folder': 'Market',
+            'actor': 'Npc_Hylia_021_Shop_Child',
+            'hash': '12345',
+            'presence': None,
+        }]
+        soul_plan = npc_soul_adapter.plan_npc_souls('all', dummy_shopkeeper)
+        lang_plan = npc_soul_adapter.plan_languages('all')
+        for loc, tribe in (
+            ('KF Shop Item 1', 'Kokiri'),
+            ('Market Bazaar Item 4', 'Hylian'),
+            ('Market Potion Shop Item 8', 'Hylian'),
+            ('Market Bombchu Shop Item 2', 'Hylian'),
+            ('Kak Bazaar Item 3', 'Hylian'),
+            ('Kak Potion Shop Item 5', 'Hylian'),
+            ('GC Shop Item 6', 'Goron'),
+            ('ZD Shop Item 7', 'Zora'),
+        ):
+            self.assertIn('Soul (NPC:Shopkeepers)', soul_plan['location_requirements'].get(loc, ()), loc)
+            self.assertIn(f'Soul (Lang:{tribe})', lang_plan['location_requirements'].get(loc, ()), loc)
+
+    def test_intro_saria_gated_when_skip_intro_saria_enabled(self):
+        from oot_rando.patching import npc_soul_adapter
+
+        intro_saria = [{
+            'resource': npc_soul_adapter.INTRO_SARIA_MAP,
+            'index': 0,
+            'folder': 'KokiriForest',
+            'actor': 'Npc_Kokiri_Saria_Child',
+            'hash': npc_soul_adapter.INTRO_SARIA_HASH,
+            'presence': None,
+        }]
+        kept = npc_soul_adapter.plan_npc_souls('all', intro_saria, skip_intro_saria=False)
+        gated = npc_soul_adapter.plan_npc_souls('all', intro_saria, skip_intro_saria=True)
+        self.assertEqual(kept['edits'], [])
+        self.assertEqual(len(gated['edits']), 1)
+        self.assertEqual(gated['edits'][0]['hash'], npc_soul_adapter.INTRO_SARIA_HASH)
+
+    def test_rutos_letter_bottle_not_counted_as_usable_bottle_until_delivered(self):
+        from collections import Counter
+        from oot_rando.tracker.auto_tracker import (
+            KING_ZORA_MOVED_BOOL_HASH,
+            RUTOS_LETTER_ISGET_HASH,
+            _enforce_rutos_letter_bottle_gate,
+        )
+
+        # Only Ruto's Letter held (undelivered): usable Bottle must drop to 0, Rutos Letter stays 1.
+        counts = Counter({'Bottle': 1, 'Rutos Letter': 1})
+        known = {'Bottle', 'Rutos Letter'}
+        snap = {'bool': {RUTOS_LETTER_ISGET_HASH: True, KING_ZORA_MOVED_BOOL_HASH: False}}
+        _enforce_rutos_letter_bottle_gate(counts, known, snap)
+        self.assertEqual(counts['Bottle'], 0)
+        self.assertEqual(counts['Rutos Letter'], 1)
+
+        # Ruto's Letter + 1 other real bottle (total 2): usable Bottle becomes 1.
+        counts2 = Counter({'Bottle': 2, 'Rutos Letter': 1})
+        _enforce_rutos_letter_bottle_gate(counts2, known, snap)
+        self.assertEqual(counts2['Bottle'], 1)
+
+        # Once King Zora moved (Ruto's Letter delivered), bottle is now empty/usable (1).
+        counts3 = Counter({'Bottle': 1, 'Rutos Letter': 1})
+        snap_delivered = {'bool': {RUTOS_LETTER_ISGET_HASH: True, KING_ZORA_MOVED_BOOL_HASH: True}}
+        _enforce_rutos_letter_bottle_gate(counts3, known, snap_delivered)
+        self.assertEqual(counts3['Bottle'], 1)
+
+    def test_market_guard_house_includes_all_reset_none_pots_and_crates(self):
+        import os
+        nup_path = os.environ.get('OOT_NUP')
+        if not nup_path:
+            self.skipTest('OOT_NUP not set')
+
+        from oot_rando.formats.inspect_nup import Nup
+        from oot_rando.formats.inspect_resources import dictionaries
+        from oot_rando.game.extra_sources import scan_world
+        from oot_rando.game.world_maps import effective_members
+
+        nup = Nup(nup_path)
+        try:
+            d, m = dictionaries(nup), effective_members(nup)
+            _, _, _, extra = scan_world(nup, d, m)
+        finally:
+            nup.stream.close()
+
+        gh_pots = [
+            e for e in extra.values()
+            if e['folder'] == 'Market' and e['source'] == 'pots' and e.get('reason') is None
+            and any(abs(v['position'][0] - 12.0) < 8.0 and abs(v['position'][2] - 58.0) < 8.0
+                    for v in e['variants'] if v.get('position'))
+        ]
+        gh_crates = [
+            e for e in extra.values()
+            if e['folder'] == 'Market' and e['source'] == 'crates' and e.get('reason') is None
+            and any(abs(v['position'][0] - 12.0) < 8.0 and abs(v['position'][2] - 58.0) < 8.0
+                    for v in e['variants'] if v.get('position'))
+        ]
+        self.assertGreaterEqual(len(gh_pots), 44)
+        self.assertEqual(len(gh_crates), 4)
 
     def test_iron_knuckle_soul_registered(self):
         from oot_rando.patching import soul_models
