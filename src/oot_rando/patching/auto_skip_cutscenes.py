@@ -624,14 +624,36 @@ def patch_flow(
                     pdata['IsWaitEnd'] = False
                     changed_ev = True
             elif act in COSMETIC_FAST_ACTIONS:
-                if pdata.get('ASCommand') == 'DemoGet':
-                    continue
-                if 'DispTime' in pdata and pdata['DispTime'] != 0:
-                    pdata['DispTime'] = _zero_like(pdata['DispTime'])
+                if (base_name == 'Dm_Zora_0010' and ev.name == 'Event67'
+                        and actor_name == 'Npc_Zora_KingZora_child'
+                        and act == 'EventPlayAS' and pdata.get('ASName') == 'C10'):
+                    # King Zora's root-motion C10 scoot physically slides him off the
+                    # Zora's Fountain passage from AnchorAction1 to AnchorAction2.
+                    # Clearing IsWaitEnd would leave him sitting in the middle until a
+                    # room reload (e.g. diving minigame); warp him directly to AnchorAction2.
+                    warp_act = ensure_action(ev.data.actor.v, 'EventAIScheduleWarpToAnchor')
+                    warp_params = {
+                        'AnchorType': 2,
+                        'ArrivalState': 1,
+                        'ClothWarpMode': -1,
+                        'ForceGetUpDuringSleep': True,
+                        'InstanceName': '',
+                        'IsWaitEnd': True,
+                    }
+                    ev.data.actor_action = make_rindex(warp_act)
+                    ev.data.params = Container()
+                    ev.data.params.data = dict(warp_params)
+                    pdata = ev.data.params.data
                     changed_ev = True
-                if pdata.get('IsWaitEnd') is True:
-                    pdata['IsWaitEnd'] = False
-                    changed_ev = True
+                else:
+                    if pdata.get('ASCommand') == 'DemoGet':
+                        continue
+                    if 'DispTime' in pdata and pdata['DispTime'] != 0:
+                        pdata['DispTime'] = _zero_like(pdata['DispTime'])
+                        changed_ev = True
+                    if pdata.get('IsWaitEnd') is True:
+                        pdata['IsWaitEnd'] = False
+                        changed_ev = True
 
             if changed_ev:
                 expected[ev.name] = dict(pdata)
