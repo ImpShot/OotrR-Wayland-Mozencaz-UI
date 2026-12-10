@@ -315,7 +315,14 @@ class _Graph:
         current = self.get_enum(assign_struct, age_field)
         stocks = [self.get_int(self.get_struct(pouch_struct, actor), STOCK_NUM) for _, actor in items]
         hashes = [self.hash_of(text=enum_name) for enum_name, _ in items]
-        sets = [self.set_enum(assign_struct, age_field, hv) for hv in hashes]
+        sets = [
+            self.simultaneous([
+                self.set_enum(assign_struct, age_field, hv),
+                self.sync_player(),
+                self.sync_index(),
+            ])
+            for hv in hashes
+        ]
         count = len(items)
 
         def first_owned(order):

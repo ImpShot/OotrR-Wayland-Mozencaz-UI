@@ -235,6 +235,8 @@ class GearCycle(unittest.TestCase):
         def frame():
             model.frame(self.root)
             if 'SeqOneShotSetGameDataEnum' in model.log:
+                self.assertIn('SeqSyncPlayerEquipmentAndGameData', model.log)
+                self.assertIn('SeqOneShotPouchTargetSyncEquipmentIndex', model.log)
                 key = g.ASSIGN_CHILD if model.data.get(g.AGE, False) else g.ASSIGN_ADULT
                 steps.append(model.data.get(key))
 
