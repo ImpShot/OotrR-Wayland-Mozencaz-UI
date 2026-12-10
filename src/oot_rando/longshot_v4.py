@@ -1471,17 +1471,31 @@ def build_seed_actors_map(seed_dir: Path | str) -> Dict[str, Dict[str, str]]:
                     continue
                 reward = str(row.get("reward_actor") or actor).strip()
                 label = str(row.get("item") or row.get("ap_item") or "").strip()
+                entry: Dict[str, str] = {"actor": reward}
+                if label:
+                    entry["label"] = label
                 if (
                     actor != reward
                     or actor.startswith(("Obj_RandoOnce_", "Shop_RandoOnce_", "Item_AP_"))
                     or reward.startswith("Item_AP_")
                 ):
-                    entry: Dict[str, str] = {"actor": reward}
-                    if label:
-                        entry["label"] = label
                     out[actor] = entry
                     if reward.startswith("Item_AP_") and reward not in out and label:
                         out[reward] = {"actor": reward, "label": label}
+                # Also index map-object placements (chests, freestanding pickups, Gold Skulltulas)
+                # by their 64-bit placement hash (both decimal and hex) so Longshot's items.checked
+                # can toast Ice Traps, full-wallet rupees, no-bag items, souls, and forging parts.
+                row_id = str(row.get("id") or "").strip()
+                if "#" in row_id:
+                    tail = row_id.rsplit("#", 1)[-1]
+                    if tail.isdigit():
+                        dec_h = int(tail)
+                        hex_full = f"{dec_h:016x}"
+                        hex_short = f"{dec_h:x}"
+                        out.setdefault(hex_full, entry)
+                        if hex_short != hex_full:
+                            out.setdefault(hex_short, entry)
+                        out.setdefault(tail, entry)
 
     manifest_p = sdir / "manifest.json"
     if manifest_p.is_file():

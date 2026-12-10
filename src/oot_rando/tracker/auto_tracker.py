@@ -54,6 +54,35 @@ BOMBCHU_ITEMS = (
 )
 
 
+KING_ZORA_MOVED_BOOL_HASH = 0xBF9DFC7E  # murmur3('HavePlayedEvent.Dm_Zora_0010')
+RUTOS_LETTER_ISGET_HASH = 0x170B5DF2    # murmur3('IsGet.Item_Bottle_Letter')
+
+
+def _enforce_rutos_letter_bottle_gate(counts, known=None, snapshot=None):
+    """Do not count an undelivered Ruto's Letter bottle as a usable empty bottle in logic.
+
+    In OoT / AP logic, ``Bottle with Letter`` (``Rutos Letter``) occupies a bottle slot
+    but cannot hold bugs, fish, or fire until delivered to King Zora (``Deliver Letter``).
+    Keeping ``Rutos Letter = 1`` while deducting its occupied bottle slot from ``Bottle``
+    lets ``rules.py`` unlock ``has_bottle`` automatically once King Zora is reachable,
+    and stops deducting once ``HavePlayedEvent.Dm_Zora_0010`` is set in memory/save.
+    """
+    bools_map = snapshot.get("bool") if isinstance(snapshot, dict) else None
+    has_letter = int(counts.get("Rutos Letter", 0)) > 0 or bool(
+        isinstance(bools_map, dict) and bools_map.get(RUTOS_LETTER_ISGET_HASH) is True
+    )
+    if not has_letter:
+        return
+    delivered = bool(isinstance(bools_map, dict) and bools_map.get(KING_ZORA_MOVED_BOOL_HASH) is True)
+    if delivered:
+        return
+    counts["Rutos Letter"] = max(1, int(counts.get("Rutos Letter", 0)))
+    counts["Bottle"] = max(0, int(counts.get("Bottle", 0)) - 1)
+    if known is not None:
+        known.add("Rutos Letter")
+        known.add("Bottle")
+
+
 def _enforce_bombchu_bomb_bag_gate(counts, known=None, snapshot=None):
     """In the 2026 remake, Link cannot hold or use Bombchus without a Bomb Bag (pouch capacity = 0)."""
     if int(counts.get('Bomb Bag', 0) or 0) >= 1:
@@ -2228,6 +2257,7 @@ class TrackerSession:
             counts["Bottle"] = max(counts["Bottle"], b_cnt)
         normalize_item_aliases(counts, known)
         _enforce_bombchu_bomb_bag_gate(counts, known, snapshot)
+        _enforce_rutos_letter_bottle_gate(counts, known, snapshot)
         self.stand_ins(counts, known, logic.referenced)
         _apply_dungeon_keys(counts, known, metadata, snapshot, observed_counts)
         placements = {location: None for location in logic.location_names()}

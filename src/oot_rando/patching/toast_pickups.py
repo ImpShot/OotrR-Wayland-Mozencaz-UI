@@ -114,20 +114,33 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         k: make_index(events['Event176' if k == 1 else 'Event123']) for k in range(5)
     }
 
-    # Eliminate 93f/153f/130f player freezes in CheckHeart, CheckHeart_Shop, and MPOpen.
-    events['Event146'].data.nxt = make_index(events['Event103'])
-    events['Event10'].data.nxt = make_index(events['Event103'])
-    events['Event103'].data.nxt = make_index(events['Event147'])
-    _set_param(editor, events['Event147'], 'IsWaitEnd', False)
+    # Keep CheckHeart, CheckHeart_Shop, and MPOpen snappy (eliminating the 30f/100f
+    # pre-waits and 120f/60f/30f trailing waits) while preserving the short reserve
+    # settle wait + Event105/Event48 3f post-cure wait + IsWaitEnd=True gauge animation.
+    # Dropping those waits and setting IsWaitEnd=False left the vanilla Heart/MP HUD
+    # frozen at its pre-reserved count until Link took damage or changed scenes.
+    wait_heart_pre = editor.action(PREFIX + 'WaitHeartPre', 'EventSystemActor', 'EventWait',
+                                   {'Frames': 2, 'IsWaitEnd': True})
+    wait_heart_shop_pre = editor.action(PREFIX + 'WaitHeartShopPre', 'EventSystemActor', 'EventWait',
+                                        {'Frames': 2, 'IsWaitEnd': True})
+    wait_mp_pre = editor.action(PREFIX + 'WaitMPPre', 'EventSystemActor', 'EventWait',
+                                {'Frames': 3, 'IsWaitEnd': True})
+
+    events['Event146'].data.nxt = make_index(wait_heart_pre)
+    events['Event10'].data.nxt = make_index(wait_heart_pre)
+    wait_heart_pre.data.nxt = make_index(events['Event103'])
+    events['Event103'].data.nxt = make_index(events['Event105'])
+    events['Event105'].data.nxt = make_index(events['Event147'])
     events['Event147'].data.nxt = make_index(None)
 
-    events['Event24'].data.nxt = make_index(events['Event53'])
-    events['Event53'].data.nxt = make_index(events['Event19'])
-    _set_param(editor, events['Event19'], 'IsWaitEnd', False)
+    events['Event24'].data.nxt = make_index(wait_heart_shop_pre)
+    wait_heart_shop_pre.data.nxt = make_index(events['Event53'])
+    events['Event53'].data.nxt = make_index(events['Event48'])
+    events['Event48'].data.nxt = make_index(events['Event19'])
     events['Event19'].data.nxt = make_index(None)
 
-    events['Event159'].data.nxt = make_index(events['Event174'])
-    _set_param(editor, events['Event174'], 'IsWaitEnd', False)
+    events['Event159'].data.nxt = make_index(wait_mp_pre)
+    wait_mp_pre.data.nxt = make_index(events['Event174'])
     events['Event174'].data.nxt = make_index(None)
 
     wait_pouch = editor.action(PREFIX + 'WaitPouch', 'EventSystemActor', 'EventWait',
@@ -150,7 +163,7 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         _sync_subflows(chart, entries[ep_name])
 
     result, _ = editor.write('Dm_SY_Get toast patch')
-    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 4}
+    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 5}
 
 
 def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:
@@ -246,10 +259,16 @@ def patch_dm_sy_get_in_event(raw: bytes) -> tuple[bytes, dict]:
     for ep_name, names in direct_chains.items():
         entries[ep_name].main_event = make_index(_chain(events, *names))
 
-    for src, dst in (('Event110', 'Event554'), ('Event173', 'Event245'), ('Event46', 'Event50')):
-        events[src].data.nxt = make_index(events[dst])
+    for suffix, src, dst in (
+        ('WaitFairyMP', 'Event110', 'Event554'),
+        ('WaitFairyDef', 'Event173', 'Event245'),
+        ('WaitFairyMPDouble', 'Event46', 'Event50'),
+    ):
+        wait_ev = editor.action(PREFIX + suffix, 'EventSystemActor', 'EventWait',
+                                {'Frames': 3, 'IsWaitEnd': True})
+        events[src].data.nxt = make_index(wait_ev)
+        wait_ev.data.nxt = make_index(events[dst])
     for gauge in ('Event116', 'Event245', 'Event50'):
-        _set_param(editor, events[gauge], 'IsWaitEnd', False)
         events[gauge].data.nxt = make_index(events['Event111'])
     events['Event111'].data.nxt = make_index(None)
 

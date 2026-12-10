@@ -4794,6 +4794,7 @@ class _SmithingCanvas(QWidget):
         self.scale_factor: float = 1.0
         self.search_dirs: List[Path] = [Path(d) for d in _icon_search_dirs(state_dir() / "icons")]
         self.bg_opacity: int = 0
+        self.vertical_layout: bool = False
         self.theme_bg: QColor = QColor("#11161d")
         self.theme_border: QColor = QColor("#2b3748")
         self.theme_accent: QColor = QColor("#4fd1c5")
@@ -4822,6 +4823,13 @@ class _SmithingCanvas(QWidget):
             self.bg_opacity = val
             self.update()
 
+    def set_vertical_layout(self, vertical: bool) -> None:
+        val = bool(vertical)
+        if val != self.vertical_layout:
+            self.vertical_layout = val
+            self._recompute_size()
+            self.update()
+
     def tooltip_at(self, pt: QPointF) -> str:
         spec = self._logical_draw_spec
         ratio = spec[3] if spec and spec[3] > 0.0 else 1.0
@@ -4848,7 +4856,9 @@ class _SmithingCanvas(QWidget):
         cell_w = pill_pad_x * 2 + base_sz + arrow_w + max_parts * part_sz + max(0, max_parts - 1) * plus_w
         cell_h = base_sz + pill_pad_y * 2
         n_rec = len(recipes)
-        if n_rec >= 19:
+        if self.vertical_layout:
+            cols = 1
+        elif n_rec >= 19:
             cols = 3
         elif n_rec >= 7:
             cols = 2
@@ -5164,8 +5174,33 @@ class QtSmithingHud(QtGameHud):
         self.canvas = _SmithingCanvas(self.panel)
         self.panel.layout().addWidget(self.canvas)
         self._configure_aux_hover_bar("Hide Smithing HUD window")
+        self.smithing_layout_btn = QPushButton("⇕", self.panel)
+        self.smithing_layout_btn.setSizePolicy(self.close_btn.sizePolicy())
+        self.smithing_layout_btn.setFixedWidth(20)
+        self.smithing_layout_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.smithing_layout_btn.setToolTip("Switch Smithing HUD between Grid and Vertical 1-column strip")
+        self.smithing_layout_btn.clicked.connect(self._toggle_smithing_layout)
+        pl = self.panel.layout()
+        hl = pl.itemAt(0).layout() if (pl is not None and pl.count() > 0 and pl.itemAt(0) is not None) else None
+        if hl is not None:
+            idx = hl.indexOf(self.close_btn)
+            if idx >= 0:
+                hl.insertWidget(idx, self.smithing_layout_btn)
+            else:
+                hl.addWidget(self.smithing_layout_btn)
+        self._hover_controls = [self.opacity_slider, self.minus_btn, self.plus_btn, self.smithing_layout_btn, self.close_btn]
         self._sync_sections_from_state()
         self._set_controls_hovered(False)
+
+    def _toggle_smithing_layout(self) -> None:
+        cur = bool(getattr(self.state, "hud_smithing_vertical", self.canvas.vertical_layout))
+        nxt = not cur
+        if self.state is not None and hasattr(self.state, "set_hud_smithing_vertical"):
+            self.state.set_hud_smithing_vertical(nxt)
+        else:
+            self.canvas.set_vertical_layout(nxt)
+            self.smithing_layout_btn.setText("⊞" if nxt else "⇕")
+            self._refresh_hud_geometry()
 
     def event(self, event) -> bool:
         if event.type() == QEvent.Type.ToolTip and hasattr(self, "canvas") and hasattr(self.canvas, "tooltip_at"):
@@ -5189,6 +5224,14 @@ class QtSmithingHud(QtGameHud):
         self.opacity_slider.setValue(bg_op)
         self.opacity_slider.blockSignals(False)
         self.canvas.set_bg_opacity(bg_op)
+        vertical = bool(getattr(self.state, "hud_smithing_vertical", False)) if self.state is not None else False
+        if hasattr(self.canvas, "set_vertical_layout"):
+            self.canvas.set_vertical_layout(vertical)
+        if hasattr(self, "smithing_layout_btn"):
+            self.smithing_layout_btn.setText("⊞" if vertical else "⇕")
+            self.smithing_layout_btn.setToolTip(
+                "Switch Smithing HUD to Grid layout" if vertical else "Switch Smithing HUD to Vertical 1-column strip"
+            )
         tb, tbd, ta, tt = _resolve_theme_colors(self.state)
         if (tb, tbd, ta, tt) != (self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text):
             self.canvas.theme_bg, self.canvas.theme_border, self.canvas.theme_accent, self.canvas.theme_text = tb, tbd, ta, tt

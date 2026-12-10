@@ -205,6 +205,33 @@ START_VALUES = {
     'HavePlayedEvent.Dm_TimeTemple_0020': True,
     'Market_Child_FoundMasterSword': True,
     'Market_Child_TimeTemple_DeleteLightShaft_FirstTime_00': True,
+    # First-visit area mini-cutscenes / name cards (Lon Lon Ranch, Lake Hylia, Inside Deku Tree):
+    # none advance quest steps; pre-marking their HavePlayedEvent + IsVisitLocation flags skips
+    # the unskippable camera pan / name frame while keeping map locations revealed.
+    'HavePlayedEvent.Dm_LonLon_0010': True,
+    'LonLonRanch_IsVisited_Child': True,
+    'IsVisitLocation.LonLonRanch': True,
+    'HavePlayedEvent.Dm_LakeHrl_0000': True,
+    'HavePlayedEvent.Dm_LakeHrl_0003': True,
+    'HavePlayedEvent.Dm_LakeHrl_0005': True,
+    'IsVisitLocation.LakeHylia': True,
+    'HavePlayedEvent.Dm_Deku_0000': True,
+    'IsVisitLocation.InsideTheDekuTree': True,
+    'HavePlayedEvent.Dm_Kokiri_0000': True,
+    'HavePlayedEvent.Dm_HrlCastle_0005': True,
+    'IsVisitLocation.Market': True,
+    'HavePlayedEvent.Dm_Kakariko_0000': True,
+    'IsVisitLocation.KakarikoVillage': True,
+    # Kokiri Forest first-time Z-target / basic tutorial prompts (prevents phantom camera pan
+    # to the missing Kokiri NPC when NPC Souls are active; Node 7 of Kokiri_011_Child_20f6 reads
+    # HavePlayedEvent.KokiriForest_Kokiri_011_StopInFrontOfShop_00).
+    'KokiriForest_Kokiri_011_NaviAttentionFirstZL': True,
+    'KokiriForest_Kokiri_011_StopInFrontOfShop_00': True,
+    'HavePlayedEvent.KokiriForest_Kokiri_011_StopInFrontOfShop_00': True,
+    'HavePlayedEvent.SubEvent_Kokiri_011_FocusOnNPC': True,
+    'KokiriForest_Npc_Kokiri_011_Child_LockOnAttentionFlag': True,
+    'Area_InterestDisplay_01': True,
+    'KokiriForest_Tutorial_BasicGuide': True,
 }
 
 # The house already has a static open door. Its map logic creates it once

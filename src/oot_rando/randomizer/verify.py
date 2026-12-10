@@ -50,6 +50,7 @@ from oot_rando.randomizer.randomizer_core import save_marker
 from oot_rando.formats.evfl_tools import links_to, params_by_event, parse_flow
 from oot_rando.game.extra_sources import scan_world
 from oot_rando.logic.world import World
+from oot_rando.patching import ammo_refills
 from oot_rando.patching import blue_fire_arrows
 from oot_rando.patching import bomb_refills
 from oot_rando.patching import cuccos
@@ -646,6 +647,8 @@ def verify(nup_path, seed_dir):
         destination = seed_dir / 'romfs' / path
         actual = decompress(destination.read_bytes(), d) if destination.exists() else source
         expected = fix(source) if blue_arrows else source
+        if 'ammo_refills' in manifest.get('skips', {}) and path in ammo_refills.NATIVE_PACKS:
+            expected = ammo_refills.patch_pack(expected)[0]
         if actual != expected:
             raise ValueError('Blue-fire arrow resource differs from the settings: ' + path)
     if blue_arrows:
@@ -683,6 +686,20 @@ def verify(nup_path, seed_dir):
         if magic_capacity.patch_table(raw) != raw:
             raise ValueError('Pouch database still awards implicit magic capacity.')
         report['magic_capacity_packs'] = len(recorded)
+    if 'ammo_refills' in manifest.get('skips', {}):
+        recorded = manifest['skips']['ammo_refills']
+        if not set(ammo_refills.NATIVE_PACKS) <= set(recorded):
+            raise ValueError('Missing native ammo refill protection.')
+        for path in sorted(set(ammo_refills.NATIVE_PACKS) | {
+                p for p in manifest['files'] if p.startswith('Pack/Actor/')}):
+            pack = sarc(out(path))
+            for pouch in ammo_refills.POUCH_PATHS:
+                if pouch in pack and byml_codec.load(pack[pouch])['root'].get('SmallBagActor'):
+                    raise ValueError('Ammo refill still awards a bag: ' + path)
+        raw = out(ammo_refills.TABLE)
+        if ammo_refills.patch_table(raw) != raw:
+            raise ValueError('Pouch database still awards a bullet bag or quiver on refill.')
+        report['ammo_refill_packs'] = len(recorded)
     from oot_rando.patching import story_fixes
     openings = (manifest.get('skips', {}).get('story_fixes') or {}).get('openings') or {}
     gerudo_story = manifest.get('skips', {}).get('story_fixes') or {}
@@ -1353,10 +1370,13 @@ def verify(nup_path, seed_dir):
         shop_actors = (manifest.get('skips', {}).get('story_fixes') or {}).get('bombchu_shop_actors') or {}
         if path in shop_actors:
             from oot_rando.formats.byml_writer import patch_strings
-            edits, details = story_fixes.bombchu_shop_actor_edits(before, path)
+            soul_hashes = {int(e['hash']) for e in plan.get('souls', {}).get('edits', ())
+                           if e.get('resource') == path and str(e.get('hash', '')).isdigit()}
+            edits, details = story_fixes.bombchu_shop_actor_edits(before, path, skip_hashes=soul_hashes)
             if shop_actors[path] != details:
                 raise ValueError('Unexpected Bombchu Shop actor report: ' + path)
-            before = Byml(patch_strings(decompress(nup.read(members[path]), d), edits)).root
+            all_edits, _ = story_fixes.bombchu_shop_actor_edits(before, path)
+            before = Byml(patch_strings(decompress(nup.read(members[path]), d), all_edits)).root
             report['story_fixes'] = report.get('story_fixes', 0) + len(details['actors'])
         if path in repeat_fallback:
             expected_fallbacks = {}

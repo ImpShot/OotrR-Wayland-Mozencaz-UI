@@ -371,31 +371,98 @@ def set_active_sphere_tuning(tuning) -> None:
     _ACTIVE_SPHERE_TUNING = tuning if (tuning is not None and getattr(tuning, 'enabled', False)) else None
 
 
-def _upgrade_forging_rupees(pool, options, seed_key, keep_green=0):
-    """Upgrade remaining low-value 1r/5r Rupee filler slots when Multi-Piece Forging is active."""
+_RUPEE_VALUES = {
+    'Rupee (1)': 1,
+    'Rupees (5)': 5,
+    'Rupees (20)': 20,
+    'Rupees (50)': 50,
+    'Rupees (200)': 200,
+}
+
+
+def _upgrade_forging_rupees(pool, options, seed_key, keep_green=0, slot_ages=None):
+    """Upgrade low-value 1r/5r Rupee filler slots proportionally to the active forging cost tier.
+
+    Instead of converting 100% of 1r/5r slots into Red/Purple/Gold rupees (which floods
+    early 200r-wallet checks with wasted 50r/200r drops), compute the active forging recipe
+    budget and upgrade only enough slots to comfortably fund it, keeping Blue (5r) and Red
+    (20r) rupees plentiful while making Gold (200r) rare on low/normal tiers.
+    When ``slot_ages`` is supplied (per-index ``'child'`` / ``'adult'`` / ``None``), Gold
+    Rupees (200r) are only rolled on ``'adult'`` slots (capped to 50r elsewhere).
+    """
     if not options.get('multi_piece_forging') or rando_options.is_standalone_forging(options):
         return pool
-    rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v1').encode('utf-8')).digest())
+    rng = DetRandom(hashlib.sha256((seed_key + '\0forging-rupees-v2').encode('utf-8')).digest())
     dt = getattr(_filler_drops, '_ACTIVE_DROP_TUNING', None)
-    if options.get('item_pool_value') in ('scarce', 'minimal'):
-        table = ('Rupees (20)',) * 4 + ('Rupees (50)',)
-    elif dt is not None and getattr(dt, 'enabled', False):
+    tier = str(options.get('forging_cost_tier', 'normal') or 'normal').strip().lower()
+    if tier not in ('low', 'normal', 'high'):
+        tier = 'normal'
+    if dt is not None and getattr(dt, 'enabled', False):
         w20 = max(0, int(getattr(dt, 'forging_20r_weight', 11)))
         w50 = max(0, int(getattr(dt, 'forging_50r_weight', 7)))
         w200 = max(0, int(getattr(dt, 'forging_200r_weight', 2)))
         table = (('Rupees (20)',) * w20 + ('Rupees (50)',) * w50 + ('Rupees (200)',) * w200) or ('Rupees (20)',)
+        reserved = keep_green
+        upgraded = []
+        for idx, item in enumerate(pool):
+            if item == GREEN_RUPEE and reserved > 0:
+                reserved -= 1
+                upgraded.append(item)
+            elif item in (GREEN_RUPEE, 'Rupees (5)'):
+                picked = rng.choice(table)
+                if picked == 'Rupees (200)' and slot_ages is not None and slot_ages[idx] != 'adult':
+                    picked = 'Rupees (50)'
+                upgraded.append(picked)
+            else:
+                upgraded.append(item)
+        return upgraded
+
+    from oot_rando.catalog.forging import active_recipes, recipe_cost
+    forging_cost = sum(recipe_cost(r, tier) for r in active_recipes(options))
+    if forging_cost <= 0:
+        return pool
+
+    scarce = options.get('item_pool_value') in ('scarce', 'minimal')
+    if scarce:
+        target_mult = {'low': 0.90, 'normal': 1.00, 'high': 1.10}[tier]
+        table = ('Rupees (5)',) * 4 + ('Rupees (20)',) * 5 + ('Rupees (50)',)
     else:
-        table = ('Rupees (20)',) * 11 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 2
+        target_mult = {'low': 1.15, 'normal': 1.25, 'high': 1.35}[tier]
+        tables = {
+            'low': ('Rupees (5)',) * 6 + ('Rupees (20)',) * 10 + ('Rupees (50)',) * 3 + ('Rupees (200)',),
+            'normal': ('Rupees (5)',) * 3 + ('Rupees (20)',) * 11 + ('Rupees (50)',) * 5 + ('Rupees (200)',),
+            'high': ('Rupees (20)',) * 10 + ('Rupees (50)',) * 7 + ('Rupees (200)',) * 3,
+        }
+        table = tables[tier]
+
+    target_rupees = int(round(forging_cost * target_mult))
+    current_rupees = sum(_RUPEE_VALUES.get(item, 0) for item in pool)
+    if current_rupees >= target_rupees:
+        return list(pool)
+
+    upgraded = list(pool)
     reserved = keep_green
-    upgraded = []
-    for item in pool:
+    candidates = []
+    for idx, item in enumerate(upgraded):
         if item == GREEN_RUPEE and reserved > 0:
             reserved -= 1
-            upgraded.append(item)
-        elif item in (GREEN_RUPEE, 'Rupees (5)'):
-            upgraded.append(rng.choice(table))
-        else:
-            upgraded.append(item)
+            continue
+        if item in (GREEN_RUPEE, 'Rupees (5)'):
+            candidates.append(idx)
+    rng.shuffle(candidates)
+    for idx in candidates:
+        if current_rupees >= target_rupees:
+            break
+        old_val = _RUPEE_VALUES[upgraded[idx]]
+        replacement = rng.choice(table)
+        if replacement == 'Rupees (200)' and slot_ages is not None and slot_ages[idx] != 'adult':
+            replacement = 'Rupees (50)'
+        new_val = _RUPEE_VALUES[replacement]
+        if new_val <= old_val:
+            replacement = 'Rupees (20)'
+            new_val = 20
+        upgraded[idx] = replacement
+        current_rupees += new_val - old_val
     return upgraded
 
 
@@ -810,8 +877,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         matches.update(chosen)
     souls = plan_souls(options['shuffle_enemy_spawns'], enemies, data.regions)
     from oot_rando.patching.npc_soul_adapter import plan_languages, plan_npc_souls
-    npc_souls = plan_npc_souls(options.get('shuffle_npc_souls', 'off'), npcs or (),
-                              skip_child_zelda=options['skip_child_zelda'])
+    npc_souls = plan_npc_souls(
+        options.get('shuffle_npc_souls', 'off'),
+        npcs or (),
+        skip_child_zelda=options['skip_child_zelda'],
+        skip_intro_saria=bool(options.get('auto_skip_cutscenes') or options.get('starting_age') == 'adult'),
+    )
     lang_plan = plan_languages(options.get('shuffle_languages', 'off'))
     if npc_souls['items'] or lang_plan['items']:
         souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
@@ -2120,10 +2191,27 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         if len(free_list) != len(vanilla_filler) + syn_count:
             raise FillError('Item and chest counts do not match.')
         rem_free = list(free_list)
+        check_ages = c._check_ages or {}
         if vanilla_filler:
-            if any(shuffled[g]['form'] == 'shop' for g in rem_free):
-                constrained_f = [i for i in vanilla_filler if not all(allowed(i, g) for g in rem_free)]
-                universal_f = [i for i in vanilla_filler if all(allowed(i, g) for g in rem_free)]
+            def _gold_rupee_slot_ok(g):
+                return check_ages.get(g) == 'adult' or source_age(shuffled[g]['variants']) == 'adult'
+
+            has_shops = any(shuffled[g]['form'] == 'shop' for g in rem_free)
+            gold_f = [i for i in vanilla_filler if i == 'Rupees (200)']
+            other_f = [i for i in vanilla_filler if i != 'Rupees (200)']
+            # Gate Gold Rupees (200r) to Adult-era checks whenever Adult filler slots exist.
+            for item in gold_f:
+                valid_g = [g for g in rem_free if allowed(item, g) and _gold_rupee_slot_ok(g)]
+                if not valid_g:
+                    valid_g = [g for g in rem_free if allowed(item, g) and check_ages.get(g) != 'child']
+                if not valid_g:
+                    valid_g = [g for g in rem_free if allowed(item, g)]
+                pick = valid_g[0] if valid_g else rem_free[0]
+                placed[pick] = item
+                rem_free.remove(pick)
+            if has_shops:
+                constrained_f = [i for i in other_f if not all(allowed(i, g) for g in rem_free)]
+                universal_f = [i for i in other_f if all(allowed(i, g) for g in rem_free)]
                 for item in constrained_f:
                     valid_g = [g for g in rem_free if allowed(item, g)]
                     pick = valid_g[0] if valid_g else rem_free[0]
@@ -2133,7 +2221,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                     pick = rem_free.pop(0)
                     placed[pick] = item
             else:
-                for item in vanilla_filler:
+                for item in other_f:
                     pick = rem_free.pop(0)
                     placed[pick] = item
         if rem_free:
@@ -2174,7 +2262,10 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                         )
                     )
             if options.get('multi_piece_forging') and not rando_options.is_standalone_forging(options):
-                syn_items = _upgrade_forging_rupees(syn_items, options, seed_key + f'\0syn-{attempt}')
+                syn_ages = [check_ages.get(g) for g in rem_free]
+                syn_items = _upgrade_forging_rupees(
+                    syn_items, options, seed_key + f'\0syn-{attempt}', slot_ages=syn_ages,
+                )
             for g, item in zip(rem_free, syn_items):
                 placed[g] = item
         if substitute is not None:
@@ -2449,12 +2540,19 @@ def shop_purchase(item):
 
 
 def shop_virtual_members(entry, shuffled, data, logic):
-    """Entering the shop suffices for a 10-rupee shuffled slot; a kept shelf also
-    needs the purchase rule of its vanilla ware (wallet, adult tunic, bottle, bag)."""
+    """Entering the shop suffices for a 10-rupee shuffled slot (plus any NPC soul /
+    language requirements on its shop locations); a kept shelf also needs the purchase
+    rule of its vanilla ware (wallet, adult tunic, bottle, bag)."""
     region = logic.location_region[entry['ap'][0]]
     needed = None if entry['id'] in shuffled else shop_rule(entry['vanilla'])
     if needed is None:
-        return ['Region|' + region]
+        extra = set()
+        for loc in entry['ap']:
+            extra.update(logic.extra_location_requirements.get(loc, ()))
+        members = ['Region|' + region]
+        if extra:
+            members.append('Souls|' + '|'.join(sorted(extra)))
+        return members
     return [loc for loc in entry['ap'] if shop_rule(data.vanilla_item(loc)) == needed] or list(entry['ap'])
 
 

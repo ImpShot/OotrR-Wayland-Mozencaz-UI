@@ -21,6 +21,10 @@
    "rule": "is_adult and can_use(Hookshot) and at_night",
    "why": "The remake's wall Skulltula reward needs adult Link and the Hookshot (in-game report, 21/11). Its actor also exists on the child map, which does not prove the drop is collectable with the Boomerang."
   },
+  "LLR GS Back Wall": {
+   "rule": "(can_use(Boomerang) or can_use(Hookshot)) and at_night",
+   "why": "In the 2026 remake, LLR GS Tower (HyruleField#gs#2730878115209290675) spawns on both child and adult maps high on the tower wall; it strictly requires Boomerang (child) or Hookshot (adult) at night."
+  },
   "Dodongos Cavern GS Vines Above Stairs": {
    "rule": "(at('Dodongos Cavern Climb', True) and (can_use(Slingshot) or can_use(Boomerang) or can_use(Bow) or can_use(Hookshot) or can_use(Dins_Fire))) or (logic_dc_vines_gs and can_use(Longshot))",
    "why": "In the remake, the Gold Skulltula on the netting above the Bomb Flower staircase cannot be damaged with melee/Bombchus while climbing; it requires a ranged weapon (Slingshot, Boomerang, Bow, Hookshot) or Din's Fire."
@@ -413,8 +417,8 @@
   },
   "Kokiri Forest": {
    "KF Underwater Rupee Reach": {
-    "rule": "is_child and can_dive",
-    "why": "Child-only underwater rupee by the Kokiri shop requires Silver Scale as Child (prevent Adult Iron Boots cross-age event leak)."
+    "rule": "is_child",
+    "why": "In the 2026 remake, the shallow water rupee in Kokiri Forest does not require Silver Scale to reach as Child Link."
    }
   },
   "Lake Hylia": {

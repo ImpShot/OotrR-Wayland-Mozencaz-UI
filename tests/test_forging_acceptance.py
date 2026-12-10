@@ -511,10 +511,9 @@ class ForgingSeedGenerationAcceptanceTests(unittest.TestCase):
                     if forging.is_forging_component(p['item']):
                         self.assertIn(p['item'], active_comp_names)
 
-                # Anti-dud rule: 1r and 5r Rupee duds are eliminated/reweighted in favor of >=20r Rupees
+                # Forging rupee scaling: pool rupee value is boosted to support active forging costs
+                # without converting 100% of low-tier rupees into Red/Purple/Gold.
                 counts = Counter(p['item'] for p in res['placements'])
-                self.assertEqual(counts['Rupee (1)'], 0, label)
-                self.assertEqual(counts['Rupees (5)'], 0, label)
                 self.assertGreater(
                     counts['Rupees (20)'] + counts['Rupees (50)'] + counts['Rupees (200)'],
                     0,

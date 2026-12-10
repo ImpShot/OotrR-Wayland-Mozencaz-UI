@@ -35,9 +35,17 @@ NPC_EXCLUDED_PREFIXES = (
     'Npc_Hylia_Zelda_Adult',
     'Npc_Pierre',
     'Npc_Bonooru',
-    'Npc_Kokiri_Mido',
-    'Npc_Hylia_021_Shop_Child',
 )
+# Blocker NPCs kept visible under NPC Souls so closed-forest / SFM gates stay intact,
+# while still speaking gibberish under Languages (with Showed Mido Sword & Shield gated).
+NPC_SOUL_EXCLUDED_PREFIXES = ('Npc_Kokiri_Mido',)
+# Lon Lon Ranch corral horses hidden alongside ranch NPCs when NPC Souls are active.
+# Cows (Animal_Cow*) and Epona (Animal_Epona_*) are intentionally NEVER included.
+LLR_HORSE_FAMILIES = {
+    'Animal_Horse': 'Malon',
+    'Animal_Horse_Archery': 'Malon',
+    'Animal_Horse_For_Ingo': 'Ingo',
+}
 NPC_EXCLUDED_FOLDERS = frozenset(('DreamWorld', 'GanonCastle', 'InsideGanonCastle'))
 # Dm_Kokiri_0045 binds this existing actor as part of opening Link's front door.
 # Keep that cast member; her separate reward and proximity triggers are gated.
@@ -114,8 +122,13 @@ HYLIAN_MINIGAME_TALKS = {
 }
 
 # Native Npc_Gerudo_006 opens the Wasteland gate; Npc_Gerudo_004 opens GTG.
-# Ingo starts the ranch race. Model these before placing their languages.
-LANGUAGE_EVENT_GATES = {'GF Gate Open': 'Gerudo', 'Epona': 'Hylian', 'Links Cow': 'Hylian'}
+# Ingo starts the ranch race; Mido clears the closed Deku Tree blocker.
+LANGUAGE_EVENT_GATES = {
+    'GF Gate Open': 'Gerudo',
+    'Epona': 'Hylian',
+    'Links Cow': 'Hylian',
+    'Showed Mido Sword & Shield': 'Kokiri',
+}
 LANGUAGE_EXIT_GATES = {('Gerudo Fortress', 'Gerudo Training Ground Lobby'): 'Gerudo'}
 
 # AP location -> (npc_family_id, language_tribe_or_None, map_folder)
@@ -167,6 +180,16 @@ NPC_LOCATION_GATES = {
     'LH Lab Dive': ('HylianFolk', 'Hylian', 'LakeHylia'),
     'GF HBA 1000 Points': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
     'GF HBA 1500 Points': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
+    # Shop checks require Shopkeepers NPC Soul (when NPC Souls active) and the local
+    # shopkeeper's Tribal Language (when Languages active).
+    **{f'KF Shop Item {i}': ('Shopkeepers', 'Kokiri', 'KokiriForest') for i in range(1, 9)},
+    **{f'Market Bazaar Item {i}': ('Shopkeepers', 'Hylian', 'Market') for i in range(1, 9)},
+    **{f'Market Potion Shop Item {i}': ('Shopkeepers', 'Hylian', 'Market') for i in range(1, 9)},
+    **{f'Market Bombchu Shop Item {i}': ('Shopkeepers', 'Hylian', 'Market') for i in range(1, 9)},
+    **{f'Kak Bazaar Item {i}': ('Shopkeepers', 'Hylian', 'KakarikoVillage') for i in range(1, 9)},
+    **{f'Kak Potion Shop Item {i}': ('Shopkeepers', 'Hylian', 'KakarikoVillage') for i in range(1, 9)},
+    **{f'GC Shop Item {i}': ('Shopkeepers', 'Goron', 'GoronCity') for i in range(1, 9)},
+    **{f'ZD Shop Item {i}': ('Shopkeepers', 'Zora', 'ZoraDomain') for i in range(1, 9)},
 }
 
 GIBBERISH_TEXTS = {
@@ -196,11 +219,13 @@ GIBBERISH_TEXTS = {
 def npc_excluded(actor, folder):
     if folder in NPC_EXCLUDED_FOLDERS:
         return True
-    return any(actor.startswith(prefix) for prefix in NPC_EXCLUDED_PREFIXES)
+    return any(actor.startswith(prefix) for prefix in NPC_EXCLUDED_PREFIXES + NPC_SOUL_EXCLUDED_PREFIXES)
 
 
 def npc_family_of(actor, include_folk=False):
-    """Map an ``Npc_*`` Gyaml to its NPC Soul family id, or ``None``."""
+    """Map an ``Npc_*`` (or shop shelf ``Shop_*``) Gyaml to its NPC Soul family id, or ``None``."""
+    if actor.startswith('Shop_') and not actor.startswith('Shop_Board_'):
+        return 'MaskSalesman' if actor.startswith('Shop_Mask_') else 'Shopkeepers'
     if not actor.startswith('Npc_'):
         return None
     if '_Shop' in actor:
@@ -227,20 +252,28 @@ def scan_npcs(maps):
             gyaml = actor.get('Gyaml', '')
             actor_hash = str(actor.get('Hash'))
             is_proxy = (resource, actor_hash, gyaml) in NPC_REWARD_PROXIES
-            if not is_proxy and (not gyaml.startswith('Npc_') or npc_excluded(gyaml, folder)):
+            is_llr_horse = folder == 'HyruleField' and gyaml in LLR_HORSE_FAMILIES
+            is_shop_shelf = (
+                gyaml.startswith('Shop_')
+                and not gyaml.startswith('Shop_Board_')
+                and folder not in NPC_EXCLUDED_FOLDERS
+            )
+            if (not is_proxy and not is_llr_horse and not is_shop_shelf
+                    and (not gyaml.startswith('Npc_') or npc_excluded(gyaml, folder))):
                 continue
+            presence = copy.deepcopy(actor.get('Presence'))
             npcs.append({
                 'resource': resource,
                 'index': index,
                 'folder': folder,
                 'actor': gyaml,
                 'hash': actor_hash,
-                'presence': copy.deepcopy(actor.get('Presence')),
+                'presence': presence,
             })
     return npcs
 
 
-def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
+def plan_npc_souls(mode, npcs, *, skip_child_zelda=False, skip_intro_saria=False):
     """Plan NPC Soul items, Banc Presence edits, and location requirements."""
     from oot_rando.patching import child_castle_skip
 
@@ -250,24 +283,30 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
     edits = []
     keys = {'NPC:Region:' + folder for folder in PROXIMITY_ONLY_REGIONS} if mode == 'regional' else set()
     for npc in npcs:
-        if npc['resource'] == INTRO_SARIA_MAP and npc['hash'] == INTRO_SARIA_HASH:
+        if not skip_intro_saria and npc['resource'] == INTRO_SARIA_MAP and npc['hash'] == INTRO_SARIA_HASH:
             continue
-        # The castle skip already hides the sleeping Talon copy. Leave its
-        # Presence to that story patch; the separate ranch Talon stays gated.
-        if (skip_child_zelda and npc['resource'] == child_castle_skip.CASTLE_TALON_MAP
+        # Sleeping Castle Talon at the milk crates is a blocker NPC (like Mido):
+        # when skip_child_zelda=True, child_castle_skip hides him via Talon_AfterWakeUp;
+        # when skip_child_zelda=False, he must stay asleep blocking the crate path until
+        # woken with Weird Egg (hiding him under NPC Souls would let Link walk into HC
+        # Garden without Weird Egg, and obtaining Talon's Soul later would re-block it!).
+        # The separate ranch Talon stays gated on Talon's Soul as normal.
+        if (npc['resource'] == child_castle_skip.CASTLE_TALON_MAP
                 and npc['hash'] == str(child_castle_skip.CASTLE_TALON_HASH)):
             continue
         if mode == 'regional':
             key = 'NPC:Region:' + npc['folder']
         else:
             family = NPC_REWARD_PROXIES.get((npc['resource'], npc['hash'], npc['actor']))
+            if family is None and npc['folder'] == 'HyruleField':
+                family = LLR_HORSE_FAMILIES.get(npc['actor'])
             family = family or npc_family_of(npc['actor'], include_folk=(mode == 'all'))
             if family is None:
                 continue
             key = 'NPC:' + family
         keys.add(key)
         item = soul_item(key)
-        edits.append({
+        edit = {
             'resource': npc['resource'],
             'index': npc['index'],
             'actor': npc['actor'],
@@ -275,7 +314,17 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False):
             'soul': key,
             'flag': FLAG_PREFIX + soul_actor(item),
             'vanilla': npc['presence'],
-        })
+        }
+        # Bombchu Shop opens from the start (story_fixes replaces Fire Stone quest with
+        # Sequence_IsChildhood); compose the soul BoolExp against Sequence_IsChildhood
+        # rather than re-locking the vendor behind Dodongo's Cavern.
+        if (npc['actor'] == 'Npc_Hylia_021_Shop_Child'
+                and isinstance(npc['presence'], dict)
+                and npc['presence'].get('FlagName') == 'Get_StoneOfFire_IsCompleted_Exp'):
+            eff = copy.deepcopy(npc['presence'])
+            eff['FlagName'] = 'Sequence_IsChildhood'
+            edit['effective_vanilla'] = eff
+        edits.append(edit)
     items = sorted(soul_item(k) for k in keys)
     loc_req = {}
     for loc, (npc_id, _tribe, folder) in NPC_LOCATION_GATES.items():
