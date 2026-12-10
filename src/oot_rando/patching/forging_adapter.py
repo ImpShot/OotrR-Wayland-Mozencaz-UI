@@ -589,10 +589,38 @@ def _build_recipe_transaction(
             fresh(f'RF_DoneMsg_{recipe.id}'), speaker, 'EventTalk',
             _talk_params(msg_prefix + f'RandoForge_Done_{recipe.id}'),
         )
+        after_give = done_msg
+        companion_bags = {
+            'Item_Range_SlingShot': (
+                'Item_BulletBag_Small',
+                ('Item_BulletBag_Small', 'Item_BulletBag_Medium', 'Item_BulletBag_Large'),
+            ),
+            'Item_Range_Bow': (
+                'Item_Quiver_Small',
+                ('Item_Quiver_Small', 'Item_Quiver_Medium', 'Item_Quiver_Large'),
+            ),
+        }.get(recipe.output_actor)
+        if companion_bags is not None:
+            small_bag, bag_tiers = companion_bags
+            give_bag = editor.action(
+                fresh(f'RF_GiveBag_{recipe.id}'), 'PouchSystemActor', 'EventTriggerAddOrRemovePouchContent',
+                _pouch_change_params(small_bag, 1),
+            )
+            link(give_bag, after_give)
+            bag_check = give_bag
+            for tier_idx, bag_actor in enumerate(reversed(bag_tiers)):
+                bag_check = editor.switch(
+                    fresh(f'RF_HasBag_{recipe.id}_{len(bag_tiers) - 1 - tier_idx}'),
+                    'PouchSystemActor', 'EventQueryIsExistInPouch',
+                    {'Actor': bag_actor, 'Num': 1},
+                    true=after_give,
+                    false=bag_check,
+                )
+            after_give = bag_check
         grant_head = editor.subflow(
             fresh(f'RF_Give_{recipe.id}'), GET_FLOW, GET_ENTRY, {'ActorName': recipe.output_actor},
         )
-        link(grant_head, done_msg)
+        link(grant_head, after_give)
 
     # Close rupee display -> grant item
     close_paid = editor.action(

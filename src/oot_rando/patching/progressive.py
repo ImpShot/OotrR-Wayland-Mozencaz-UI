@@ -294,6 +294,78 @@ def check_lift_grade(event):
         raise ValueError('Unexpected end of the lift grade.')
 
 
+# ---------------------------------------------------------------- weapon bags
+# Slingshot and Bow carry no ExpansionMaxNumActor or SmallBagActor of their own:
+# ammo capacity (30 seeds / 30 arrows) comes from Item_BulletBag_Small /
+# Item_Quiver_Small. OpeningEvent seeds them on a fresh save, but saves that
+# bypassed OpeningEvent (e.g. quick-start or migrated saves) can hold Slingshot
+# or Bow with 0 max ammo until the next upgrade (user report: "Slingshot with no
+# Ammo"). Repair at the end of RandoProgressive right before LiftGrade: if Link
+# holds the weapon without any bag tier (Small/Medium/Large), silently add the
+# small bag so capacity is 30 and ammo refills without downgrading larger bags.
+WEAPON_BAGS = (
+    ('Slingshot', 'Item_Range_SlingShot', 'Item_BulletBag_Small',
+     ('Item_BulletBag_Small', 'Item_BulletBag_Medium', 'Item_BulletBag_Large')),
+    ('Bow', 'Item_Range_Bow', 'Item_Quiver_Small',
+     ('Item_Quiver_Small', 'Item_Quiver_Medium', 'Item_Quiver_Large')),
+)
+BAG_PREFIX = 'RandoProgBag_'
+
+
+def _bag_give_params(actor):
+    return {'Num': 1, 'IsEquipDIrect': False, 'IsSetMessageTargetActorName': False,
+            'Actor': actor, 'IsGetEvent': False}
+
+
+def add_weapon_bags(editor, done=None):
+    """Events ensuring Slingshot/Bow owners hold at least the small ammo bag, then ``done``."""
+    following = done
+    for label, weapon, small_bag, bag_tiers in reversed(WEAPON_BAGS):
+        give_bag = editor.action(
+            f'{BAG_PREFIX}Give_{label}', 'PouchSystemActor', 'EventTriggerAddOrRemovePouchContent',
+            _bag_give_params(small_bag),
+        )
+        link(give_bag, following)
+        missing = give_bag
+        for tier_index in reversed(range(len(bag_tiers))):
+            missing = editor.switch(
+                f'{BAG_PREFIX}HasBag_{label}_{tier_index}',
+                *held_query(bag_tiers[tier_index]),
+                following,
+                missing,
+            )
+        following = editor.switch(
+            f'{BAG_PREFIX}HasWeapon_{label}',
+            *held_query(weapon),
+            missing,
+            following,
+        )
+    return following
+
+
+def check_weapon_bags(event, done):
+    """Raise unless ``event`` starts the chain written by add_weapon_bags, ending at ``done``."""
+    for idx, (label, weapon, small_bag, bag_tiers) in enumerate(WEAPON_BAGS):
+        next_name = f'{BAG_PREFIX}HasWeapon_{WEAPON_BAGS[idx + 1][0]}' if idx + 1 < len(WEAPON_BAGS) else done
+        if event is None or event.name != f'{BAG_PREFIX}HasWeapon_{label}' or not _is_query(event, weapon):
+            raise ValueError('Weapon bag check missing: ' + label)
+        if _named(case_target(event, 1)) != next_name:
+            raise ValueError('Weapon bag fallthrough wrongly chained: ' + label)
+        bag_check = case_target(event, 0)
+        for tier_index, bag_actor in enumerate(bag_tiers):
+            if (bag_check is None or bag_check.name != f'{BAG_PREFIX}HasBag_{label}_{tier_index}'
+                    or not _is_query(bag_check, bag_actor) or _named(case_target(bag_check, 0)) != next_name):
+                raise ValueError(f'Weapon bag tier {tier_index} wrongly checked: {label}')
+            bag_check = case_target(bag_check, 1)
+        if (_named(bag_check) != f'{BAG_PREFIX}Give_{label}'
+                or bag_check.data.actor_action.v.v != 'EventTriggerAddOrRemovePouchContent'
+                or dict(bag_check.data.params.data) != _bag_give_params(small_bag)
+                or _named(bag_check.data.nxt.v if bag_check.data.nxt is not None else None) != next_name):
+            raise ValueError('Weapon bag grant wrongly written: ' + label)
+        event = case_target(event, 1)
+    return event
+
+
 # ---------------------------------------------------------------- converter
 def _stem(token):
     return token[len('Item_'):]
@@ -331,9 +403,9 @@ def add_converter(raw, tokens):
         event = editor.subflow(name, *call, {'ActorName': actor})
         return event, event, [event]
 
-    # The lift grade last, once every token is converted (starting levels too: added
-    # silently, they set no grade either).
-    following, subflows = add_lift_grade(editor), []
+    # Weapon ammo bags and lift grade last, once every token is converted (starting
+    # levels and saves that skipped OpeningEvent too).
+    following, subflows = add_weapon_bags(editor, add_lift_grade(editor)), []
     # Built from the last token backwards: each one goes on with the next.
     for token in reversed(tokens):
         stem = _stem(token)
@@ -375,7 +447,8 @@ def add_converter(raw, tokens):
 def check_converter(entry, tokens):
     """The converter entry checks each token, converts it once and gives the next level."""
     event = entry.main_event.v
-    last = f'{LIFT_PREFIX}Has{len(PROGRESSIVE[STRENGTH]) - 1}'
+    lift_start = f'{LIFT_PREFIX}Has{len(PROGRESSIVE[STRENGTH]) - 1}'
+    last = f'{BAG_PREFIX}HasWeapon_{WEAPON_BAGS[0][0]}'
     for index, token in enumerate(sorted(tokens)):
         stem = _stem(token)
         after = f'RandoProgHeld_{_stem(sorted(tokens)[index + 1])}' if index + 1 < len(tokens) else last
@@ -396,7 +469,7 @@ def check_converter(entry, tokens):
         check_tier_chain(take.data.nxt.v, f'RandoProgTier_{stem}', PROGRESSIVE[token_family(token)],
                          _given_by_window, after)
         event = case_target(held, 1)
-    check_lift_grade(event)
+    check_lift_grade(check_weapon_bags(event, lift_start))
 
 
 # ---------------------------------------------------------------- gifts outside item gets
