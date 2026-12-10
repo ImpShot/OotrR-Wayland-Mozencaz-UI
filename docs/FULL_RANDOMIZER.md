@@ -219,6 +219,18 @@ showing the Claim Check gives the sword (or the random item in its place) right
 away. The logic already expected this ("DMT Biggoron": adult with the Claim Check).
 **Not validated in game.**
 
+## Carpenters rescued at any Spirit quest step (`gerudo_fortress.py`)
+
+The carpenters only offer their rescue (the talk that brings out the thief and the
+fight) through their `SageOfSpirit` Step01 schedules, given by the challenge table at
+Step01 alone. Before the boss in the valley tent is spoken to, or once the quest has
+moved past Step01 without a rescue (the first arrival at the Colossus from the
+Wasteland requests Step04, reachable through the gate with a shuffled card), the
+cells could never be opened. The table now gives the four captive carpenters those
+schedules at every Spirit step (a rescued carpenter is deleted by his `Saved` flag),
+and the rescue reward's Step02 request is skipped once the quest is past Step02.
+Not covered: a quest never started at all (Ready not reached). **Not validated in game.**
+
 ## Market lost dog from the start (`lost_dog.py`)
 
 The quest's `DependFlagName`, both Kakariko gate readers in the Market dog/chase

@@ -635,6 +635,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[lost_dog.CHALLENGES], story['lost_dog_quest'] = lost_dog.quest_from_start(
                 extra_raw.get(lost_dog.CHALLENGES) or decompress(read(lost_dog.CHALLENGES), d))
             from oot_rando.patching import gerudo_fortress
+            # The carpenters can be rescued at any Spirit quest step (patching/gerudo_fortress.py).
+            extra_raw[lost_dog.CHALLENGES], story['spirit_carpenters'] = gerudo_fortress.carpenters_at_every_step(
+                extra_raw[lost_dog.CHALLENGES])
             story['gerudo_membership'] = {}
             for path, fix in gerudo_fortress.resource_fixes():
                 extra_raw[path], story['gerudo_membership'][path] = fix(

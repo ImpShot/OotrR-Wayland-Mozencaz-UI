@@ -185,3 +185,63 @@ class Fortress(unittest.TestCase):
         self.assertTrue(g.expressions_applied(patched))
         with self.assertRaises(ValueError):
             g.membership_expressions(patched)
+
+    def test_carpenters_can_be_rescued_at_every_spirit_step(self):
+        source = self.read(quest_guard.CHALLENGES)
+        self.assertEqual(tuple(quest_guard.challenge_steps(source)['SageOfSpirit']), g.SPIRIT_STEPS)
+        raw, report = g.carpenters_at_every_step(source)
+        self.assertEqual(report['steps'], [s for s in g.SPIRIT_STEPS if s != g.CARPENTER_STEP])
+        self.assertEqual(len(report['schedules']), 4)
+        rows = {r['__RowId']: r for r in byml_codec.load(source)['root']}
+        after = {r['__RowId']: r for r in byml_codec.load(raw)['root']}
+        self.assertEqual({k: v for k, v in after.items() if k != g.STEP_CHALLENGE},
+                         {k: v for k, v in rows.items() if k != g.STEP_CHALLENGE})
+        before_steps = {s['Name']: s for s in rows[g.STEP_CHALLENGE]['Steps']}
+        for step in after[g.STEP_CHALLENGE]['Steps']:
+            old = before_steps[step['Name']]
+            self.assertEqual({k: v for k, v in step.items() if k != 'Participants'},
+                             {k: v for k, v in old.items() if k != 'Participants'})
+            if step['Name'] == g.CARPENTER_STEP:
+                self.assertEqual(step, old)
+                continue
+            # The step's own participants first, unchanged; then the four cells.
+            self.assertEqual(step['Participants'][:len(old['Participants'])], old['Participants'])
+            added = step['Participants'][len(old['Participants']):]
+            self.assertEqual(sorted(p['Schedule'] for p in added), report['schedules'])
+            self.assertTrue(all(p['InstanceName'] == g.CELL_INSTANCE for p in added))
+        self.assertEqual(quest_guard.challenge_steps(raw), quest_guard.challenge_steps(source))
+        with self.assertRaises(ValueError):
+            g.carpenters_at_every_step(raw)
+        # The generator runs it after the lost dog's own change to the same table.
+        from oot_rando.patching import lost_dog
+        g.carpenters_at_every_step(lost_dog.quest_from_start(source)[0])
+
+    def test_rescue_reward_never_pulls_the_spirit_quest_back(self):
+        quest_guard.check_expressions(self.read(game_defaults.GAMEDATA),
+                                      [quest_guard.after_expression('SageOfSpirit', g.COMPLETION_STEP)])
+        source = self.read(g.SPIRIT_FLOW)
+        raw, report = g.completion_keeps_quest_forward(source)
+        events = _Chart(raw).events
+        guard = events['Event192'].data.nxt.v
+        self.assertTrue(guard.name.startswith(g.FORWARD_PREFIX))
+        self.assertEqual(event_params_of(guard),
+                         {'GameDataName': quest_guard.after_expression('SageOfSpirit', g.COMPLETION_STEP)})
+        self.assertEqual(guard.data.cases[1].v.name, g.COMPLETION_EVENT)       # not past Step02: request
+        self.assertNotEqual(guard.data.cases[0].v.name, g.COMPLETION_EVENT)    # past it: skipped
+        with self.assertRaises(ValueError):
+            g.completion_keeps_quest_forward(raw)
+        # One carpenter mode still frees the others, before the guarded request (generator order:
+        # the story fixes first, the openings after).
+        freed, _ = g.free_remaining_carpenters(raw)
+        event = _Chart(freed).events['Event192'].data.nxt.v
+        while event.name.startswith('RandoFreeCarpenters'):
+            event = event.data.nxt.v
+        self.assertEqual(event.name, guard.name)
+        self.assertEqual(event.data.cases[1].v.name, g.COMPLETION_EVENT)
+
+
+class Registered(unittest.TestCase):
+    def test_rescue_guard_is_a_story_fix(self):
+        from oot_rando.patching import story_fixes
+        fixes = {key: (path, fix) for path, key, fix in story_fixes.flow_fixes(story_fixes.STONE_SETS['vanilla'])}
+        self.assertEqual(fixes['spirit_rescue_forward'], (g.SPIRIT_FLOW, g.completion_keeps_quest_forward))
