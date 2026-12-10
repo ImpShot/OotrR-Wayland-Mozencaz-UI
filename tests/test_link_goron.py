@@ -92,6 +92,21 @@ class DaruniaJr(unittest.TestCase):
                 self.assertEqual(guard.data.cases[1].v.name, event)  # not past: native transition
                 self.assertNotEqual(getattr(guard.data.cases.get(0), 'v', None), requests[event])
 
+    def test_trail_arrival_never_replays_the_replaced_intro(self):
+        from oot_rando.patching import link_goron
+        from oot_rando.formats.evfl_tools import params_by_event
+        source = self.read(link_goron.ARRIVE_FLOW)
+        patched, report = link_goron.arrival_without_intro(source)
+        self.assertEqual(report['entry'], 'GoronCity_Arrive')
+        events = {e.name: e for e in parse_flow(patched).flowchart.events}
+        played = events['Event169']
+        self.assertEqual(played.data.params.data['GameDataName'], 'HavePlayedEvent.SageOfFire_CityIn')
+        for case in (0, 1):     # intro played or not: the ordinary arrival
+            self.assertEqual(played.data.cases[case].v.name, 'Event42')
+        self.assertEqual(params_by_event(parse_flow(patched)), params_by_event(parse_flow(source)))
+        with self.assertRaises(ValueError):
+            link_goron.arrival_without_intro(patched)
+
     def test_native_steps_expressions_and_schedule_composition(self):
         from oot_rando.patching import gerudo_fortress, link_goron, quest_guard
         from oot_rando.patching.soul_adapter import GAMEDATA

@@ -2171,6 +2171,7 @@ def flow_fixes(stones, npc_gifts=None):
         (POTION_FLOW, 'potion_bug_tutorial', potion_bug_tutorial_optional),
         (lost_dog.FLOW, 'lost_dog_reward', lost_dog.reward_until_received),
         (link_goron.FLOW, 'link_goron_forward', link_goron.keep_quest_forward),
+        (link_goron.ARRIVE_FLOW, 'link_goron_arrival', link_goron.arrival_without_intro),
         (gerudo.SPIRIT_FLOW, 'gerudo_prison_card',
          partial(gerudo.membership_flow, names=('Event123', 'Event99', 'Event389'))),
         (gerudo.GUARD_FLOW, 'gerudo_guard_card', partial(gerudo.membership_flow, names=('Event20',))),
