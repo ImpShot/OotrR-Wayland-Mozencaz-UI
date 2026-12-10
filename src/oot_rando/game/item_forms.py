@@ -45,7 +45,7 @@ SHOP_TEMPLATE = 'Shop_ArrowBundle_01'
 SHOP_PRICE = 10  # affordable without any wallet upgrade: the logic ignores prices
 RSDB_TABLES = ('ActorInfo', 'GameActorInfo', 'PouchActorInfo')
 MODEL_KEYS = ('FmdbName', 'ModelProjectName', 'ModelAabbMax', 'ModelAabbMin', 'ModelVariationFmabName',
-              'AnimationResources', 'ASInfoAutoPlayMaterials', 'ELinkUserName')
+              'ModelVariationFmabFrame', 'AnimationResources', 'ASInfoAutoPlayMaterials', 'ELinkUserName')
 
 # Canonical actor → native world pickup.
 NATIVE_WORLD = {
@@ -62,6 +62,7 @@ NATIVE_WORLD = {
 }
 # Native world pickups found in maps or drop fields → canonical actor.
 WORLD_CANONICAL = {world: canonical for canonical, world in NATIVE_WORLD.items()}
+WORLD_CANONICAL['Obj_GerudoValley_Heart_Piece'] = 'Obj_Heart_Piece'
 # Replacement bundles use compact pickup names and the quantity in the item name,
 # which can differ from the remake's native bundle quantity.
 REPLACEMENT_BUNDLES = {

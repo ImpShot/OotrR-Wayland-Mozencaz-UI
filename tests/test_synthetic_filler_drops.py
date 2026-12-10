@@ -83,9 +83,20 @@ class SyntheticFillerRollUnitTests(unittest.TestCase):
         rupees = sum(counts[k] for k in ('Rupees (5)', 'Rupees (20)', 'Rupees (50)', 'Rupees (200)'))
         self.assertAlmostEqual(rupees / non_nothing, 0.25, delta=0.008)
         self.assertAlmostEqual(counts['Rupees (20)'] / rupees, 0.10, delta=0.012)
-        self.assertAlmostEqual(counts['Rupees (50)'] / rupees, 0.05, delta=0.009)
-        self.assertAlmostEqual(counts['Rupees (200)'] / rupees, 0.005, delta=0.003)
+        # Child checks gate Gold Rupees (200) to Adult logic, upgrading the 0.5% Gold slice to Purple (50).
+        self.assertEqual(counts['Rupees (200)'], 0)
+        self.assertAlmostEqual(counts['Rupees (50)'] / rupees, 0.055, delta=0.009)
         self.assertAlmostEqual(counts['Rupees (5)'] / rupees, 0.845, delta=0.015)
+
+        # Adult checks receive the 0.5% Gold Rupee (200) tier normally.
+        adult_rng = DetRandom(hashlib.sha256(b'dist-traps-off-adult-rupees').digest())
+        adult_counts = Counter(
+            roll_synthetic_filler_item(adult_rng, ice_traps_enabled=False, age='adult', form='world')
+            for _ in range(n)
+        )
+        adult_rupees = sum(adult_counts[k] for k in ('Rupees (5)', 'Rupees (20)', 'Rupees (50)', 'Rupees (200)'))
+        self.assertAlmostEqual(adult_counts['Rupees (200)'] / adult_rupees, 0.005, delta=0.003)
+        self.assertAlmostEqual(adult_counts['Rupees (50)'] / adult_rupees, 0.05, delta=0.009)
 
         # Step 3: 50% of 75% = 37.5% Recovery Heart
         self.assertAlmostEqual(counts['Recovery Heart'] / non_nothing, 0.375, delta=0.008)

@@ -584,7 +584,8 @@ def scan_map_sources(maps, instance_param=None, world_respawn=None):
                     {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}, ident)
                 if 'Presence' in actor:
                     entries[gid]['reason'] = 'conditional_presence'
-            elif name == 'Obj_Heart_Piece' or (name in FREESTANDING_JUNK and not world_respawn(name)):
+            elif name in ('Obj_Heart_Piece', 'Obj_GerudoValley_Heart_Piece') \
+                    or (name in FREESTANDING_JUNK and not world_respawn(name)):
                 gid = f'{folder}#free#{ident}'
                 add('freestanding', 'world', gid, folder, name, actor_item(WORLD_CANONICAL.get(name, name), folder),
                     {'resource': path, 'index': index, 'field': 'Gyaml', 'before': name}, ident)
@@ -717,7 +718,7 @@ def _near(position, sphere):
 # Rooms of the remake's maps that the AP world has as regions of their own, by position
 # (x, y, z, radius): every pot of the room is a pot of that region. The Market guard house
 # (the adult's Poe hut) stands around (12, 103, 58) in Market_Child and Market_Adult (30/11).
-ROOM_REGIONS = (('Market', ('pots',), ((12.0, 103.0, 58.0), 8.0), 'Market Guard House'),)
+ROOM_REGIONS = (('Market', ('pots', 'crates'), ((12.0, 103.0, 58.0), 8.0), 'Market Guard House'),)
 
 
 def room_region(entry):
@@ -852,6 +853,7 @@ KNOWN_SOURCE_LOCATIONS = {
     # Graveyard_heart_piece_1, on the crate ledge: the N64 location's own rule (01/12: it was
     # matched to the whole Graveyard and showed "logic unknown").
     'Graveyard#free#2157466067026784951': 'Graveyard Freestanding PoH',
+    'GerudoValley#free#16129198288828948135': 'GV Waterfall Freestanding PoH',
     # Team check sheet (Tracker logic, 02/12): Skulltulas named after their N64 location. Matched
     # as a group, each needed every Skulltula of its area (the Deku Tree's four needed fire,
     # explosives and the Boomerang); the sheet gives each its own rule (remake.json).
@@ -868,6 +870,28 @@ KNOWN_SOURCE_LOCATIONS = {
     'ZoraRiver#gs#10917372215719266172': 'ZR GS Near Raised Grottos',
     'DesertColossus#gs#11160993739666517210': 'Colossus GS Hill',              # adult, near the fairy
     'DesertColossus#gs#234735562946824289': 'Colossus GS Bean Patch',
+    # Hyrule Field / Lon Lon Ranch / Lake Hylia (7 verified 1-to-1; 4 relocated remake GS stay grouped)
+    'HyruleField#gs#341792603838029977': 'LLR GS Tree',
+    'HyruleField#gs#15889002414176907668': 'LLR GS House Window',
+    'HyruleField#gs#2730878115209290675': 'LLR GS Back Wall',
+    'HyruleField#gs#7014193622407727514': 'LH GS Bean Patch',
+    'HyruleField#gs#13944703896577680014': 'LH GS Lab Wall',
+    'HyruleField#gs#7388645484070660331': 'LH GS Lab Crate',
+    'HyruleField#gs#789492162651991711': 'LH GS Tree',
+    # Water Temple (3 verified 1-to-1; 2 relocated central/east GS stay grouped)
+    'WaterTemple#gs#15506432733081566465': 'Water Temple GS River',
+    'WaterTemple#gs#186694424287048567': 'Water Temple GS Near Boss Key Chest',
+    'WaterTemple#gs#11571778270592589517': 'Water Temple GS Central Pillar',
+    # Shadow Temple (5)
+    'ShadowTemple#gs#15148554628675590606': 'Shadow Temple GS Falling Spikes Room',
+    'ShadowTemple#gs#16933078188088206331': 'Shadow Temple GS Invisible Blades Room',
+    'ShadowTemple#gs#8823884712433934372': 'Shadow Temple GS Near Ship',
+    'ShadowTemple#gs#10270336409167849808': 'Shadow Temple GS Triple Giant Pot',
+    'ShadowTemple#gs#15564367841356014861': 'Shadow Temple GS Single Giant Pot',
+    # Spirit Temple (3 verified 1-to-1; 2 Big Statue GS stay grouped)
+    'SpiritTemple#gs#8120267919866495114': 'Spirit Temple GS Boulder Room',
+    'SpiritTemple#gs#10530233152473742636': 'Spirit Temple GS Metal Fence',
+    'SpiritTemple#gs#10127391959410674946': 'Spirit Temple GS Hall After Sun Block Room',
 }
 
 

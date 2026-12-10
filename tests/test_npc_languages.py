@@ -120,7 +120,8 @@ class NpcLanguageNupTest(unittest.TestCase):
         self.assertIn(dampe_variant, output)
         self.assertNotIn('Talk_TakeOffHat', entries[PREFIX + 'MiniGame_Fishing' + SUFFIX])
         self.assertNotIn('MiniGame_HitTarget_GiveupTalk', entries[PREFIX + 'MiniGame_HitTarget' + SUFFIX])
-        self.assertNotIn(PREFIX + 'Npc_Kokiri_Mido_Child' + SUFFIX, output)
+        self.assertIn(PREFIX + 'Npc_Kokiri_Mido_Child' + SUFFIX, output)
+        self.assertIn(PREFIX + 'Npc_Hylia_021_Shop_Child' + SUFFIX, output)
         saria = PREFIX + 'Npc_Kokiri_Saria_Child' + SUFFIX
         self.assertNotIn('KokiriForest_StopInFrontOfLinkHouse', entries[saria])
         for path, raw in output.items():

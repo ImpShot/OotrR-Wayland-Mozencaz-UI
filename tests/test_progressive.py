@@ -530,9 +530,76 @@ class WithGame(unittest.TestCase):
         self.assertEqual(game.windows[-1], 'Item_Range_SlingShot')
         self.assertEqual(game.level('Slingshot'), 0)
         self.assertEqual(
-            (game.pouch['Weapon_Range_SlingShot'], game.pouch['Item_BulletBag_Medium'], game.pouch['Item_BulletBag_Large']),
-            (1, 0, 0),
+            (game.pouch['Weapon_Range_SlingShot'], game.pouch['Item_BulletBag_Small'],
+             game.pouch['Item_BulletBag_Medium'], game.pouch['Item_BulletBag_Large']),
+            (1, 1, 0, 0),
         )
+
+    def test_slingshot_and_bow_grant_small_ammo_bag_when_missing(self):
+        # User report ("Slingshot with no Ammo"): a save that skipped OpeningEvent
+        # held Fairy Slingshot / Fairy Bow without Small Bullet Bag / Small Quiver.
+        game = self.game()
+        game.run(progressive.CONVERTER_ENTRY)
+        self.assertEqual(game.pouch['Item_BulletBag_Small'], 0)
+        self.assertEqual(game.pouch['Item_Quiver_Small'], 0)
+
+        # Tier-0 Slingshot grants Weapon_Range_SlingShot + silent Item_BulletBag_Small.
+        self.find(game, 'Item_Prog_Slingshot_1')
+        self.assertEqual(game.pouch['Weapon_Range_SlingShot'], 1)
+        self.assertEqual(game.pouch['Item_BulletBag_Small'], 1)
+        self.assertEqual(game.windows, ['Item_Range_SlingShot'])
+
+        # Tier-0 Bow grants Weapon_Range_Bow + silent Item_Quiver_Small.
+        self.find(game, 'Item_Prog_Bow_1')
+        self.assertEqual(game.pouch['Weapon_Range_Bow'], 1)
+        self.assertEqual(game.pouch['Item_Quiver_Small'], 1)
+        self.assertEqual(game.windows, ['Item_Range_SlingShot', 'Item_Range_Bow'])
+
+        # Re-running the converter never duplicates Small bags.
+        game.run(progressive.CONVERTER_ENTRY)
+        self.assertEqual(game.pouch['Item_BulletBag_Small'], 1)
+        self.assertEqual(game.pouch['Item_Quiver_Small'], 1)
+
+        # Never downgrades if Medium/Large is already held without Small.
+        upgraded = self.game()
+        upgraded.add('Weapon_Range_SlingShot')
+        upgraded.add('Item_BulletBag_Medium')
+        upgraded.add('Weapon_Range_Bow')
+        upgraded.add('Item_Quiver_Large')
+        upgraded.run(progressive.CONVERTER_ENTRY)
+        self.assertEqual(upgraded.pouch['Item_BulletBag_Small'], 0)
+        self.assertEqual(upgraded.pouch['Item_Quiver_Small'], 0)
+
+        # Already-stuck save (weapon held, no bag) is repaired at the next item get.
+        stuck = self.game()
+        stuck.add('Weapon_Range_SlingShot')
+        stuck.add('Weapon_Range_Bow')
+        self.find(stuck, 'Item_Prog_Hookshot_1')
+        self.assertEqual(stuck.pouch['Item_BulletBag_Small'], 1)
+        self.assertEqual(stuck.pouch['Item_Quiver_Small'], 1)
+
+    def test_weapon_bags_compose_with_bow_gated_elemental_arrows(self):
+        from oot_rando.patching import bow_gated_arrows
+        gated_guide, _ = bow_gated_arrows.add_bow_gate(self.guide)
+        game = FlowRun(gated_guide, self.names)
+
+        # Finding Fire Arrows before Bow parks them and does NOT grant a Quiver.
+        game.add('Item_Arrow_Fire')
+        game.run(progressive.CONVERTER_ENTRY)
+        game.run(bow_gated_arrows.GATE_ENTRY)
+        self.assertEqual(game.pouch['Item_Arrow_Fire'], 0)
+        self.assertEqual(game.pouch['Item_Held_Fire'], 1)
+        self.assertEqual(game.pouch['Item_Quiver_Small'], 0)
+
+        # Finding Bow converts token -> Weapon_Range_Bow + Item_Quiver_Small,
+        # then RandoBowGate immediately restores Fire Arrows.
+        game.add('Item_Prog_Bow_1')
+        game.run(progressive.CONVERTER_ENTRY)
+        game.run(bow_gated_arrows.GATE_ENTRY)
+        self.assertEqual(game.pouch['Weapon_Range_Bow'], 1)
+        self.assertEqual(game.pouch['Item_Quiver_Small'], 1)
+        self.assertEqual(game.pouch['Item_Arrow_Fire'], 1)
+        self.assertEqual(game.pouch['Item_Held_Fire'], 0)
 
 
 if __name__ == '__main__':

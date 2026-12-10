@@ -614,8 +614,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         matches.update(chosen)
     souls = plan_souls(options['shuffle_enemy_spawns'], enemies, data.regions)
     from oot_rando.patching.npc_soul_adapter import plan_languages, plan_npc_souls
-    npc_souls = plan_npc_souls(options.get('shuffle_npc_souls', 'off'), npcs or (),
-                              skip_child_zelda=options['skip_child_zelda'])
+    npc_souls = plan_npc_souls(
+        options.get('shuffle_npc_souls', 'off'),
+        npcs or (),
+        skip_child_zelda=options['skip_child_zelda'],
+        skip_intro_saria=bool(options.get('auto_skip_cutscenes') or options.get('starting_age') == 'adult'),
+    )
     lang_plan = plan_languages(options.get('shuffle_languages', 'off'))
     if npc_souls['items'] or lang_plan['items']:
         souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
@@ -1413,10 +1417,27 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
         if len(free_list) != len(vanilla_filler) + syn_count:
             raise FillError('Item and chest counts do not match.')
         rem_free = list(free_list)
+        check_ages = c._check_ages or {}
         if vanilla_filler:
-            if any(shuffled[g]['form'] == 'shop' for g in rem_free):
-                constrained_f = [i for i in vanilla_filler if not all(allowed(i, g) for g in rem_free)]
-                universal_f = [i for i in vanilla_filler if all(allowed(i, g) for g in rem_free)]
+            def _gold_rupee_slot_ok(g):
+                return check_ages.get(g) == 'adult' or source_age(shuffled[g]['variants']) == 'adult'
+
+            has_shops = any(shuffled[g]['form'] == 'shop' for g in rem_free)
+            gold_f = [i for i in vanilla_filler if i == 'Rupees (200)']
+            other_f = [i for i in vanilla_filler if i != 'Rupees (200)']
+            # Gate Gold Rupees (200r) to Adult-era checks whenever Adult filler slots exist.
+            for item in gold_f:
+                valid_g = [g for g in rem_free if allowed(item, g) and _gold_rupee_slot_ok(g)]
+                if not valid_g:
+                    valid_g = [g for g in rem_free if allowed(item, g) and check_ages.get(g) != 'child']
+                if not valid_g:
+                    valid_g = [g for g in rem_free if allowed(item, g)]
+                pick = valid_g[0] if valid_g else rem_free[0]
+                placed[pick] = item
+                rem_free.remove(pick)
+            if has_shops:
+                constrained_f = [i for i in other_f if not all(allowed(i, g) for g in rem_free)]
+                universal_f = [i for i in other_f if all(allowed(i, g) for g in rem_free)]
                 for item in constrained_f:
                     valid_g = [g for g in rem_free if allowed(item, g)]
                     pick = valid_g[0] if valid_g else rem_free[0]
@@ -1426,7 +1447,7 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                     pick = rem_free.pop(0)
                     placed[pick] = item
             else:
-                for item in vanilla_filler:
+                for item in other_f:
                     pick = rem_free.pop(0)
                     placed[pick] = item
         if rem_free:

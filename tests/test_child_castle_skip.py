@@ -72,7 +72,7 @@ class CastleTalon(unittest.TestCase):
         with self.assertRaises(ValueError):          # never patched twice
             cs.hide_awake_castle_talon(patched)
 
-    def test_npc_souls_leave_skipped_castle_talon_to_the_story_patch(self):
+    def test_npc_souls_keep_castle_talon_blocker_and_gate_ranch_talon(self):
         from oot_rando.patching.npc_soul_adapter import plan_npc_souls, scan_npcs
 
         ranch = 'Banc/HyruleField/HyruleField_Child_Dynamic.bcett.byml.zs'
@@ -83,7 +83,8 @@ class CastleTalon(unittest.TestCase):
         for mode in ('regional', 'named', 'all'):
             with self.subTest(mode=mode):
                 ordinary = plan_npc_souls(mode, npcs)
-                self.assertEqual({edit['resource'] for edit in ordinary['edits']}, {cs.CASTLE_TALON_MAP, ranch})
+                # Sleeping Castle Talon is a blocker NPC (must not vanish before Weird Egg).
+                self.assertEqual([edit['resource'] for edit in ordinary['edits']], [ranch])
                 skipped = plan_npc_souls(mode, npcs, skip_child_zelda=True)
                 self.assertEqual([edit['resource'] for edit in skipped['edits']], [ranch])
                 self.assertTrue(skipped['location_requirements']['LLR Talons Chickens'])

@@ -156,7 +156,7 @@ def roll_synthetic_filler_item(
             p_cut = g_cut + int(round(cfg.rupee_purple_50_pct * 10))
             red_cut = p_cut + int(round(cfg.rupee_red_20_pct * 10))
             if u < g_cut:
-                item = 'Rupees (200)'
+                item = 'Rupees (200)' if age == 'adult' else 'Rupees (50)'
             elif u < p_cut:
                 item = 'Rupees (50)'
             elif u < red_cut:
@@ -192,7 +192,7 @@ def roll_synthetic_filler_item(
     if rng.below(4) == 0:
         u = rng.below(1000)
         if u < 5:
-            item = 'Rupees (200)'
+            item = 'Rupees (200)' if age == 'adult' else 'Rupees (50)'
         elif u < 55:
             item = 'Rupees (50)'
         elif u < 155:

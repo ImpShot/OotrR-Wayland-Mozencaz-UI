@@ -21,6 +21,10 @@
    "rule": "is_adult and can_use(Hookshot) and at_night",
    "why": "The remake's wall Skulltula reward needs adult Link and the Hookshot (in-game report, 21/11). Its actor also exists on the child map, which does not prove the drop is collectable with the Boomerang."
   },
+  "LLR GS Back Wall": {
+   "rule": "(can_use(Boomerang) or can_use(Hookshot)) and at_night",
+   "why": "In the 2026 remake, LLR GS Tower (HyruleField#gs#2730878115209290675) spawns on both child and adult maps high on the tower wall; it strictly requires Boomerang (child) or Hookshot (adult) at night."
+  },
   "HF Deku Scrub Grotto": {
    "rule": "is_adult and can_stun_deku",
    "why": "The remake's single-sale scrub in the grotto near Hyrule Castle is only reachable as adult Link (in-game report, 21/11). Keep the stun requirement."
@@ -277,8 +281,8 @@
   },
   "Kokiri Forest": {
    "KF Underwater Rupee Reach": {
-    "rule": "can_dive or can_use(Iron_Boots)",
-    "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the rupee lies under water by the shop."
+    "rule": "is_child",
+    "why": "In the 2026 remake, the shallow water rupee in Kokiri Forest does not require Silver Scale to reach as Child Link."
    }
   },
   "Lake Hylia": {
