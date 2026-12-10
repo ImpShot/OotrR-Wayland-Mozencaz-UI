@@ -1226,6 +1226,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 raw = decompress(read(path), d) if path.endswith('.zs') else read(path)
             target[path] = fix(raw)
         skips['elemental_arrows'] = True
+        from oot_rando.patching import trade_slots
+        for path, fix in trade_slots.resource_fixes():
+            raw = plain_raw.get(path)
+            if raw is None:
+                raw = read(path)
+            plain_raw[path] = fix(raw)
+        skips['trade_slots'] = True
         if (settings.full or {}).get('blue_fire_arrows', False):
             from oot_rando.patching import blue_fire_arrows
             for path, fix in blue_fire_arrows.resource_fixes():
