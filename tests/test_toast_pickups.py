@@ -102,17 +102,20 @@ class ToastPickupsTests(unittest.TestCase):
         for ep_name in ('Dm_SY_Get', 'PouchAddItem', 'CheckHeart', 'CheckHeart_Shop', 'MPOpen'):
             _assert_clean_subflow_indices(self, chart, entries[ep_name])
 
-        # Walk Dm_SY_Get + PouchAddItem + CheckHeart + CheckHeart_Shop + MPOpen: ZERO EventWait freezes anywhere!
+        # Walk CheckHeart, CheckHeart_Shop, and MPOpen: only tiny 2f/3f UI reserve/commit
+        # settle waits are allowed (no 30f/100f/120f freezes), and gauge animations wait to commit.
         main_events = event_info.reachable(entries['Dm_SY_Get'].main_event.v) + event_info.reachable(entries['PouchAddItem'].main_event.v)
         for sub_ep in ('CheckHeart', 'CheckHeart_Shop', 'MPOpen'):
             sub_reached = event_info.reachable(entries[sub_ep].main_event.v)
-            self.assertFalse(
-                any(act == 'EventWait' for _, act, _ in _actions_of(sub_reached)),
-                f'Unexpected blocking EventWait in {sub_ep}',
+            sub_waits = [params.get('Frames', 0) for _, act, params in _actions_of(sub_reached) if act == 'EventWait']
+            self.assertTrue(sub_waits, f'Missing UI settle EventWait in {sub_ep}')
+            self.assertTrue(
+                all(1 <= int(frames) <= 3 for frames in sub_waits),
+                f'Unexpected long EventWait {sub_waits} in {sub_ep}',
             )
             for _, act, params in _actions_of(sub_reached):
-                if act in ('EventStartRecoverOrAddHeartGauge', 'EventTriggerStartCreateMPGauge'):
-                    self.assertIs(params.get('IsWaitEnd'), False, f'{sub_ep}:{act} must be non-blocking')
+                if act in ('EventStartRecoverOrAddHeartGauge', 'EventBornMPGauge'):
+                    self.assertIs(params.get('IsWaitEnd'), True, f'{sub_ep}:{act} must commit HUD animation')
         actors_used = {a for a, _, _ in _actions_of(main_events)}
         self.assertNotIn('Player_Event', actors_used)
         self.assertNotIn('EventCamera', actors_used)
@@ -202,7 +205,12 @@ class ToastPickupsTests(unittest.TestCase):
                 subs = _subflows_of(walked)
                 self.assertFalse(any(act == 'EventCreateShowItemFromActorFileName' for _, act, _ in actions))
                 self.assertFalse(any(a == 'EventCamera' for a, _, _ in actions))
-                self.assertFalse(any(act == 'EventWait' for _, act, _ in actions))
+                fairy_gauge_eps = {'GetInEvent_GreatFairyDin', 'GetInEvent_GreatFairyCourge', 'GetInEvent_GreatFairyWisdom'}
+                waits = [params.get('Frames', 0) for _, act, params in actions if act == 'EventWait']
+                if ep_name in fairy_gauge_eps:
+                    self.assertEqual(waits, [3])
+                else:
+                    self.assertEqual(waits, [])
                 self.assertFalse(any(fc == 'GetPouchContent' and sub_ep.startswith('OpenGetWindow') for fc, sub_ep, _ in subs))
                 toasts = [p for a, act, p in actions if a == 'UISystemActor' and act == 'EventTriggerRequestOpenPickUpWindow']
                 self.assertEqual(toasts, [])
