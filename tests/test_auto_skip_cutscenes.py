@@ -239,6 +239,24 @@ class AutoSkipCutscenesNupTest(unittest.TestCase):
             if act is not None:
                 self.assertNotIn(act.v, DIALOGUE_ACTIONS)
 
+    def test_king_zora_scoot_warps_to_anchor_action2_instead_of_staying_in_place(self):
+        patched_kz, rep_kz = auto_skip_cutscenes.patch_flow(
+            'Dm_Zora_0010', self._raw_flow('Dm_Zora_0010'), self.tl_ids, self.mixed
+        )
+        self.assertGreater(rep_kz.get('fast', 0), 0)
+        kz_chart = parse_flow(patched_kz).flowchart
+        ev67 = next(ev for ev in kz_chart.events if ev.name == 'Event67')
+        self.assertEqual(ev67.data.actor.v.identifier.name, 'Npc_Zora_KingZora_child')
+        self.assertEqual(ev67.data.actor_action.v.v, 'EventAIScheduleWarpToAnchor')
+        self.assertEqual(ev67.data.params.data, {
+            'AnchorType': 2,
+            'ArrivalState': 1,
+            'ClothWarpMode': -1,
+            'ForceGetUpDuringSleep': True,
+            'InstanceName': '',
+            'IsWaitEnd': True,
+        })
+
     def test_full_seed_generation_and_verify_with_auto_skip_cutscenes(self):
         full_opts = dict(
             rando_options.preset('ap_defaults'),
