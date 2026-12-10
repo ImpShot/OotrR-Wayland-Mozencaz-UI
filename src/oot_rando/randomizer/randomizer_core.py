@@ -645,7 +645,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw.get(link_goron.SCHEDULES) or decompress(read(link_goron.SCHEDULES), d))
             npc_gifts = {}
             for key, location in (('goron', 'GC Rolling Goron as Adult'), ('zora', 'ZD King Zora Thawed'),
-                                  ('big_poes', 'Market 10 Big Poes')):
+                                  ('big_poes', 'Market 10 Big Poes'), ('potion_bottle', 'Market Potion Shop Bottle')):
                 gid = 'npc#' + location
                 placement = next((p for p in full['placements'] if p['id'] == gid), None)
                 if placement:

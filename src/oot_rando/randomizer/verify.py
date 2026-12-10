@@ -217,7 +217,7 @@ def verify(nup_path, seed_dir):
     # accepting the generator's fallback configuration as independent evidence.
     npc_gifts = {}
     for key, location in (('goron', 'GC Rolling Goron as Adult'), ('zora', 'ZD King Zora Thawed'),
-                          ('big_poes', 'Market 10 Big Poes')):
+                          ('big_poes', 'Market 10 Big Poes'), ('potion_bottle', 'Market Potion Shop Bottle')):
         gid = 'npc#' + location
         placement = next((p for p in full if p['id'] == gid), None)
         if placement:
