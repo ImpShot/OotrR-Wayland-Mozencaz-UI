@@ -217,9 +217,15 @@ START_VALUES = {
     'IsVisitLocation.LakeHylia': True,
     'HavePlayedEvent.Dm_Deku_0000': True,
     'IsVisitLocation.InsideTheDekuTree': True,
+    'HavePlayedEvent.Dm_Kokiri_0000': True,
+    'HavePlayedEvent.Dm_HrlCastle_0005': True,
+    'IsVisitLocation.Market': True,
+    'HavePlayedEvent.Dm_Kakariko_0000': True,
+    'IsVisitLocation.KakarikoVillage': True,
     # Kokiri Forest first-time Z-target / basic tutorial prompts (prevents phantom camera pan
     # to the missing Kokiri NPC when NPC Souls are active).
     'KokiriForest_Kokiri_011_NaviAttentionFirstZL': True,
+    'KokiriForest_Kokiri_011_StopInFrontOfShop_00': True,
     'KokiriForest_Tutorial_BasicGuide': True,
 }
 

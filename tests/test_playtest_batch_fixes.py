@@ -59,10 +59,51 @@ class MainPlaytestBatchRegressionTests(unittest.TestCase):
             'IsVisitLocation.LakeHylia',
             'HavePlayedEvent.Dm_Deku_0000',
             'IsVisitLocation.InsideTheDekuTree',
+            'HavePlayedEvent.Dm_Kokiri_0000',
+            'HavePlayedEvent.Dm_HrlCastle_0005',
+            'IsVisitLocation.Market',
+            'HavePlayedEvent.Dm_Kakariko_0000',
+            'IsVisitLocation.KakarikoVillage',
             'KokiriForest_Kokiri_011_NaviAttentionFirstZL',
+            'KokiriForest_Kokiri_011_StopInFrontOfShop_00',
             'KokiriForest_Tutorial_BasicGuide',
         ):
             self.assertTrue(auto_skip_cutscenes.START_VALUES.get(flag), flag)
+
+    def test_shops_require_shopkeepers_soul_and_tribal_language(self):
+        dummy_shopkeeper = [{
+            'resource': 'Banc/Market/Market_Child_Static.bcett.byml.zs',
+            'index': 0,
+            'folder': 'Market',
+            'actor': 'Npc_Hylia_021_Shop_Child',
+            'hash': '12345',
+            'presence': None,
+        }]
+        soul_plan = npc_soul_adapter.plan_npc_souls('all', dummy_shopkeeper)
+        lang_plan = npc_soul_adapter.plan_languages('all')
+        for loc, tribe in (
+            ('KF Shop Item 1', 'Kokiri'),
+            ('Market Bazaar Item 4', 'Hylian'),
+            ('Market Bombchu Shop Item 2', 'Hylian'),
+            ('GC Shop Item 6', 'Goron'),
+            ('ZD Shop Item 7', 'Zora'),
+        ):
+            self.assertIn('Soul (NPC:Shopkeepers)', soul_plan['location_requirements'].get(loc, ()), loc)
+            self.assertIn(f'Soul (Lang:{tribe})', lang_plan['location_requirements'].get(loc, ()), loc)
+
+    def test_intro_saria_gated_when_skip_intro_saria_enabled(self):
+        intro_saria = [{
+            'resource': npc_soul_adapter.INTRO_SARIA_MAP,
+            'index': 0,
+            'folder': 'KokiriForest',
+            'actor': 'Npc_Kokiri_Saria_Child',
+            'hash': npc_soul_adapter.INTRO_SARIA_HASH,
+            'presence': None,
+        }]
+        kept = npc_soul_adapter.plan_npc_souls('all', intro_saria, skip_intro_saria=False)
+        gated = npc_soul_adapter.plan_npc_souls('all', intro_saria, skip_intro_saria=True)
+        self.assertEqual(kept['edits'], [])
+        self.assertEqual(len(gated['edits']), 1)
 
     def test_iron_knuckle_soul_and_weapon_bags_constants(self):
         self.assertIn('IronKnuckle', soul_models.MESH_DONORS)

@@ -614,8 +614,12 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         matches.update(chosen)
     souls = plan_souls(options['shuffle_enemy_spawns'], enemies, data.regions)
     from oot_rando.patching.npc_soul_adapter import plan_languages, plan_npc_souls
-    npc_souls = plan_npc_souls(options.get('shuffle_npc_souls', 'off'), npcs or (),
-                              skip_child_zelda=options['skip_child_zelda'])
+    npc_souls = plan_npc_souls(
+        options.get('shuffle_npc_souls', 'off'),
+        npcs or (),
+        skip_child_zelda=options['skip_child_zelda'],
+        skip_intro_saria=bool(options.get('auto_skip_cutscenes') or options.get('starting_age') == 'adult'),
+    )
     lang_plan = plan_languages(options.get('shuffle_languages', 'off'))
     if npc_souls['items'] or lang_plan['items']:
         souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
