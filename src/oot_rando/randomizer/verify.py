@@ -1154,10 +1154,13 @@ def verify(nup_path, seed_dir):
         shop_actors = (manifest.get('skips', {}).get('story_fixes') or {}).get('bombchu_shop_actors') or {}
         if path in shop_actors:
             from oot_rando.formats.byml_writer import patch_strings
-            edits, details = story_fixes.bombchu_shop_actor_edits(before, path)
+            soul_hashes = {int(e['hash']) for e in plan.get('souls', {}).get('edits', ())
+                           if e.get('resource') == path and str(e.get('hash', '')).isdigit()}
+            edits, details = story_fixes.bombchu_shop_actor_edits(before, path, skip_hashes=soul_hashes)
             if shop_actors[path] != details:
                 raise ValueError('Unexpected Bombchu Shop actor report: ' + path)
-            before = Byml(patch_strings(decompress(nup.read(members[path]), d), edits)).root
+            all_edits, _ = story_fixes.bombchu_shop_actor_edits(before, path)
+            before = Byml(patch_strings(decompress(nup.read(members[path]), d), all_edits)).root
             report['story_fixes'] = report.get('story_fixes', 0) + len(details['actors'])
         if path in repeat_fallback:
             expected_fallbacks = {}

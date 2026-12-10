@@ -38,7 +38,8 @@ SUBZONE_CODES = {'LakeHylia': 'LH', 'LonLonRanch': 'LLR', 'TimeTemple': 'ToT'}
 KIND_CODES = {'chest': 'chest', 'skulltula': 'gs', 'shop': 'shop', 'pots': 'pot', 'bushes': 'bush',
               'rocks': 'rock', 'crates': 'crate', 'beehives': 'beehive', 'trees': 'tree',
               'bossheart': 'heart_container'}
-FREESTANDING_KINDS = {'Obj_Heart_Piece': 'heart_piece', 'Obj_Heart': 'heart'}
+FREESTANDING_KINDS = {'Obj_Heart_Piece': 'heart_piece', 'Obj_GerudoValley_Heart_Piece': 'heart_piece',
+                      'Obj_Heart': 'heart'}
 
 # Props whose clusters are rooms one can enter, and the place name of their kind.
 INTERIOR_FAMILIES = (

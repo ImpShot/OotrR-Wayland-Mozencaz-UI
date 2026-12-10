@@ -419,7 +419,8 @@ def build_item_files(read_raw, specs, message_archives=()):
                 model_row = by_id[spec['model']]
                 row['ActorName'] = actor
                 for key in ('FmdbName', 'ModelProjectName', 'ModelAabbMax', 'ModelAabbMin',
-                            'ModelVariationFmabName', 'AnimationResources', 'ASInfoAutoPlayMaterials'):
+                            'ModelVariationFmabName', 'ModelVariationFmabFrame',
+                            'AnimationResources', 'ASInfoAutoPlayMaterials'):
                     if key in model_row:
                         row[key] = copy.deepcopy(model_row[key])
                 row.update(spec.get('model_info', {}))
@@ -526,7 +527,7 @@ def soul_expressions(gamedata_raw, edits):
     kinds = {int(e['Hash']): kind for kind in PUSH for e in data[kind]}
     found = {}
     for edit in edits:
-        vanilla = edit.get('vanilla')
+        vanilla = edit.get('effective_vanilla', edit.get('vanilla'))
         if vanilla is None:
             continue
         name = soul_expression(edit['flag'], vanilla)
@@ -571,11 +572,12 @@ def presence_changes(edits, roots):
     for edit in edits:
         actor = roots[edit['resource']]['Actors'][edit['index']]
         vanilla = edit.get('vanilla')
+        effective = edit.get('effective_vanilla', vanilla)
         if (actor.get('Gyaml') != edit['actor'] or str(actor.get('Hash')) != edit['hash']
                 or actor.get('Presence') != vanilla):
             raise ValueError('Unexpected enemy for souls: ' + edit['hash'])
         base = ('Actors', edit['index'], 'Presence')
-        presence = soul_presence(edit['flag'], edit['soul'], vanilla)
+        presence = soul_presence(edit['flag'], edit['soul'], effective)
         changes[edit['resource']] += [{'path': base + (name,), 'before': (vanilla or {}).get(name),
                                        'after': presence[name]}
                                       for name in ('FlagName', 'IsNegation', 'IsCheckLazy')

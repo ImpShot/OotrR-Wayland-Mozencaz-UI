@@ -1686,21 +1686,26 @@ def door_opens_on_saved_flag(raw):
     return edit_ainb_module(raw, check, edit), {'module': DOOR_MODULE, 'flag': DOOR_OPENED}
 
 
-def bombchu_shop_actor_edits(root, path):
+def bombchu_shop_actor_edits(root, path, *, skip_hashes=()):
     """Keep the child shop's vendor/music present and its closed sign hidden.
 
     Only replace these actors' dungeon gate with childhood; preserve the native
     negations, vendor links, stock, and the door's separate nighttime condition.
+    Actors already gated by an NPC Soul (``RandoSoul.*``) keep their soul BoolExp.
     Returns (patch_strings edits, manifest report).
     """
     edits, indices = [], []
+    skip = set(skip_hashes)
     for ident, gyaml, negation in BOMBCHU_SHOP_ACTORS[path]:
         found = [i for i, actor in enumerate(root.get('Actors', [])) if actor.get('Hash') == ident]
         if len(found) != 1:
             raise ValueError('Bombchu Shop actor not found: ' + gyaml)
         index = found[0]
         actor = root['Actors'][index]
-        if (actor.get('Gyaml') != gyaml or actor.get('Presence') != {
+        pres = actor.get('Presence')
+        if ident in skip or (isinstance(pres, dict) and str(pres.get('FlagName', '')).startswith('RandoSoul.')):
+            continue
+        if (actor.get('Gyaml') != gyaml or pres != {
                 'FlagName': BOMBCHU_SHOP_QUEST, 'IsCheckLazy': False, 'IsNegation': negation}):
             raise ValueError('Unexpected Bombchu Shop actor presence: ' + gyaml)
         edits.append({'path': ('Actors', index, 'Presence', 'FlagName'),

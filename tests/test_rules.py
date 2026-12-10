@@ -594,7 +594,9 @@ class RoomRegionTests(unittest.TestCase):
         alley = {'folder': 'Market', 'source': 'pots', 'variants': [{'position': [-42.0, 98.0, 26.0]}]}
         self.assertIsNone(room_region(alley))
         crate = dict(pot, source='crates')
-        self.assertIsNone(room_region(crate))
+        self.assertEqual(room_region(crate), 'Market Guard House')
+        rock = dict(pot, source='rocks')
+        self.assertIsNone(room_region(rock))
 
 
 class AreaPotTests(unittest.TestCase):
