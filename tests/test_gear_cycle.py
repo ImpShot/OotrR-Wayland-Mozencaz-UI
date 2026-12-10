@@ -333,6 +333,42 @@ class GearCycle(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.patch_counter(self.patched)
 
+    def test_mals_inventory_and_controller_double_tap_hints(self):
+        from game_fixture import _open
+        from oot_rando.formats import msbt
+        from oot_rando.formats.inspect_resources import decompress, sarc
+
+        nup, dic, members = _open()
+        try:
+            raw = decompress(nup.read(members['Mals/USen.Product.110.sarc.zs']), dic)
+        finally:
+            nup.stream.close()
+
+        patched = g.patch_mals_archive(raw, 'USen')
+        # Idempotent
+        self.assertEqual(g.patch_mals_archive(patched, 'USen'), patched)
+
+        files = dict(sarc(patched))
+        pouch = msbt.read_messages(files[g.POUCH_MSBT])
+        for actor in g.TRADE_CAPTION_ACTORS:
+            self.assertIn(b'\xee\x81\xa3', pouch[f'{actor}_Caption'])
+            self.assertIn(b'Double-tap', pouch[f'{actor}_Caption'])
+        for actor in g.HEAD_CAPTION_ACTORS:
+            self.assertIn(b'\xee\x81\xa0', pouch[f'{actor}_Caption'])
+        for actor in g.BOOT_CAPTION_ACTORS:
+            self.assertIn(b'\xee\x81\xa1', pouch[f'{actor}_Caption'])
+
+        menu = msbt.read_messages(files[g.PLUS_MENU_MSBT])
+        self.assertIn(b'2x Cycle Trade', menu['Pa_System_00-Pa_SystemController_00-Pa_BtnRight_00-T_GuideL_00'])
+        self.assertIn(b'2x Cycle Accessory', menu['Pa_System_00-Pa_SystemController_00-Pa_BtnUp_00-T_GuideL_00'])
+        self.assertIn(b'2x Swap Boots', menu['Pa_System_00-Pa_SystemController_00-Pa_BtnDown_00-T_GuideL_00'])
+        self.assertIn(b'\xee\x81\xa3', menu['FinishUsedSwordBigGoronChallenge'])
+
+        guide = msbt.read_messages(files[g.ACTION_GUIDE_MSBT])
+        self.assertIn(b'Double-tap to cycle trade items.', guide['Msg_Navi'])
+        self.assertIn(b'Double-tap to cycle.', guide['Msg_HeadShortcut'])
+        self.assertIn(b'Double-tap to cycle.', guide['Msg_BootShortcut'])
+
 
 if __name__ == '__main__':
     unittest.main()

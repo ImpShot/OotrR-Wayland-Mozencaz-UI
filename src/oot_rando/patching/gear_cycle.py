@@ -453,3 +453,134 @@ def patch_counter(raw):
     if len(check) != len(document['Nodes']) or false != [document['Nodes'][HOLD_R_NODE]['Plugs']['Child'][1]['Node Index']]:
         raise ValueError('Quick gear switching not written as expected.')
     return result
+
+
+# --- In-game inventory / equipment / controls double-tap hints (Mals/*.Product.110.sarc.zs) ---
+# Native Switch UI font glyphs (from LayoutMsg/PlusMenu_00.msbt) & highlight color tags (PouchContent.msbt).
+_GLYPH_UP = '\ue060'
+_GLYPH_DOWN = '\ue061'
+_GLYPH_RIGHT = '\ue063'
+_COLOR_ON = b'\x0e\x00\x00\x03\x00\x02\x00\x03\x00'
+_COLOR_OFF = b'\x0e\x00\x00\x03\x00\x02\x00\xff\xff'
+
+POUCH_MSBT = 'ActorMsg/PouchContent.msbt'
+PLUS_MENU_MSBT = 'LayoutMsg/PlusMenu_00.msbt'
+ACTION_GUIDE_MSBT = 'LayoutMsg/ActionGuide_00.msbt'
+
+HEAD_CAPTION_ACTORS = MASKS + ('Armor_GlassTruth',)
+BOOT_CAPTION_ACTORS = ('Armor_Adult_HeavyBoot', 'Armor_Adult_HoverBoot')
+TRADE_CAPTION_ACTORS = tuple(actor for _, actor in CHILD_TRADE + ADULT_TRADE)
+
+_HINT_TEXTS = {
+    'fr': {
+        'head_caption': f'Double-appui {_GLYPH_UP} : changer de masque/loupe.',
+        'boot_caption': f'Double-appui {_GLYPH_DOWN} : changer de bottes.',
+        'trade_caption': f"Double-appui {_GLYPH_RIGHT} : changer d'objet d'échange.",
+        'ctrl_up': 'Accessoire / 2x Changer',
+        'ctrl_down': 'Bottes / 2x Changer',
+        'ctrl_right': 'Navi / 2x Échanges',
+        'guide_head': ' Double-appui pour changer.',
+        'guide_boot': ' Double-appui pour changer.',
+        'guide_navi': " Double-appui pour changer d'objet d'échange.",
+    },
+    'en': {
+        'head_caption': f'Double-tap {_GLYPH_UP} to cycle masks & lenses.',
+        'boot_caption': f'Double-tap {_GLYPH_DOWN} to swap boots.',
+        'trade_caption': f'Double-tap {_GLYPH_RIGHT} to cycle held trade items.',
+        'ctrl_up': 'Toggle / 2x Cycle Accessory',
+        'ctrl_down': 'Toggle / 2x Swap Boots',
+        'ctrl_right': 'Navi / 2x Cycle Trade',
+        'guide_head': ' Double-tap to cycle.',
+        'guide_boot': ' Double-tap to cycle.',
+        'guide_navi': ' Double-tap to cycle trade items.',
+    },
+}
+
+
+def _append_note(raw_bytes: bytes, note_bytes: bytes) -> bytes:
+    """Append ``note_bytes`` before the trailing NUL if not already present (idempotent)."""
+    body = raw_bytes[:-1] if raw_bytes.endswith(b'\x00') else raw_bytes
+    if note_bytes in body:
+        return body + b'\x00'
+    return body + note_bytes + b'\x00'
+
+
+def patch_mals_archive(raw: bytes, lang: str = 'USen') -> bytes:
+    """Add permanent D-pad double-tap hints to inventory/equipment captions, controller guide,
+    and action guide inside a decompressed ``Mals/<lang>.Product.110.sarc`` archive.
+
+    Idempotent: running twice produces identical bytes.
+    """
+    from oot_rando.formats import byml_codec, msbt
+    from oot_rando.formats.inspect_resources import sarc
+
+    t = _HINT_TEXTS['fr'] if str(lang or '').lower().endswith('fr') else _HINT_TEXTS['en']
+    files = dict(sarc(raw))
+    changed = False
+
+    def _colored_line(text: str) -> bytes:
+        return b'\n' + _COLOR_ON + text.encode('utf-8') + _COLOR_OFF
+
+    if POUCH_MSBT in files:
+        doc = msbt.load(files[POUCH_MSBT])
+        pouch_changed = False
+        for actors, key in (
+            (HEAD_CAPTION_ACTORS, 'head_caption'),
+            (BOOT_CAPTION_ACTORS, 'boot_caption'),
+            (TRADE_CAPTION_ACTORS, 'trade_caption'),
+        ):
+            suffix = _colored_line(t[key])
+            for actor in actors:
+                lbl = f'{actor}_Caption'
+                cur = doc.get(lbl)
+                if cur is not None:
+                    updated = _append_note(cur, suffix)
+                    if updated != cur:
+                        doc.set_raw(lbl, updated)
+                        pouch_changed = True
+        if pouch_changed:
+            files[POUCH_MSBT] = msbt.dump(doc)
+            changed = True
+
+    if PLUS_MENU_MSBT in files:
+        doc = msbt.load(files[PLUS_MENU_MSBT])
+        menu_changed = False
+        for lbl, key in (
+            ('Pa_System_00-Pa_SystemController_00-Pa_BtnUp_00-T_GuideL_00', 'ctrl_up'),
+            ('Pa_System_00-Pa_SystemController_00-Pa_BtnDown_00-T_GuideL_00', 'ctrl_down'),
+            ('Pa_System_00-Pa_SystemController_00-Pa_BtnRight_00-T_GuideL_00', 'ctrl_right'),
+        ):
+            cur = doc.get(lbl)
+            target = t[key].encode('utf-8') + b'\x00'
+            if cur is not None and cur != target:
+                doc.set_raw(lbl, target)
+                menu_changed = True
+        used_claim = doc.get('FinishUsedSwordBigGoronChallenge')
+        if used_claim is not None:
+            updated = _append_note(used_claim, _colored_line(t['trade_caption']))
+            if updated != used_claim:
+                doc.set_raw('FinishUsedSwordBigGoronChallenge', updated)
+                menu_changed = True
+        if menu_changed:
+            files[PLUS_MENU_MSBT] = msbt.dump(doc)
+            changed = True
+
+    if ACTION_GUIDE_MSBT in files:
+        doc = msbt.load(files[ACTION_GUIDE_MSBT])
+        guide_changed = False
+        for lbl, key in (
+            ('Msg_HeadShortcut', 'guide_head'),
+            ('Msg_BootShortcut', 'guide_boot'),
+            ('Msg_Navi', 'guide_navi'),
+        ):
+            cur = doc.get(lbl)
+            if cur is not None:
+                updated = _append_note(cur, t[key].encode('utf-8'))
+                if updated != cur:
+                    doc.set_raw(lbl, updated)
+                    guide_changed = True
+        if guide_changed:
+            files[ACTION_GUIDE_MSBT] = msbt.dump(doc)
+            changed = True
+
+    return byml_codec.build_sarc(files) if changed else raw
