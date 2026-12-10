@@ -2082,7 +2082,10 @@ def _build_full(nup, dictionaries_, members, settings, raw_maps, sources, read, 
         def repeat_read_raw(path):
             return modified[path] if path in modified else decompress(read(path), dictionaries_)
 
-        new.update(build_repeatable_packs(repeatables, read_pack, repeat_read_raw, tables, progress=report))
+        new.update(build_repeatable_packs(
+            repeatables, read_pack, repeat_read_raw, tables,
+            progress=report, toast_minor_on_collect=bool(settings.in_game_toasts),
+        ))
         effect_users |= item_effects.apply_world_major_effects(
             new, tables['ActorInfo'], derived, repeatables)
         report('Building unchecked source textures…')

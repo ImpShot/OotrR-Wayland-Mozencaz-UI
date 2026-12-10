@@ -223,7 +223,9 @@ def npc_excluded(actor, folder):
 
 
 def npc_family_of(actor, include_folk=False):
-    """Map an ``Npc_*`` Gyaml to its NPC Soul family id, or ``None``."""
+    """Map an ``Npc_*`` (or shop shelf ``Shop_*``) Gyaml to its NPC Soul family id, or ``None``."""
+    if actor.startswith('Shop_') and not actor.startswith('Shop_Board_'):
+        return 'MaskSalesman' if actor.startswith('Shop_Mask_') else 'Shopkeepers'
     if not actor.startswith('Npc_'):
         return None
     if '_Shop' in actor:
@@ -251,7 +253,13 @@ def scan_npcs(maps):
             actor_hash = str(actor.get('Hash'))
             is_proxy = (resource, actor_hash, gyaml) in NPC_REWARD_PROXIES
             is_llr_horse = folder == 'HyruleField' and gyaml in LLR_HORSE_FAMILIES
-            if not is_proxy and not is_llr_horse and (not gyaml.startswith('Npc_') or npc_excluded(gyaml, folder)):
+            is_shop_shelf = (
+                gyaml.startswith('Shop_')
+                and not gyaml.startswith('Shop_Board_')
+                and folder not in NPC_EXCLUDED_FOLDERS
+            )
+            if (not is_proxy and not is_llr_horse and not is_shop_shelf
+                    and (not gyaml.startswith('Npc_') or npc_excluded(gyaml, folder))):
                 continue
             presence = copy.deepcopy(actor.get('Presence'))
             npcs.append({
@@ -277,9 +285,13 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False, skip_intro_saria=False
     for npc in npcs:
         if not skip_intro_saria and npc['resource'] == INTRO_SARIA_MAP and npc['hash'] == INTRO_SARIA_HASH:
             continue
-        # The castle skip already hides the sleeping Talon copy. Leave its
-        # Presence to that story patch; the separate ranch Talon stays gated.
-        if (skip_child_zelda and npc['resource'] == child_castle_skip.CASTLE_TALON_MAP
+        # Sleeping Castle Talon at the milk crates is a blocker NPC (like Mido):
+        # when skip_child_zelda=True, child_castle_skip hides him via Talon_AfterWakeUp;
+        # when skip_child_zelda=False, he must stay asleep blocking the crate path until
+        # woken with Weird Egg (hiding him under NPC Souls would let Link walk into HC
+        # Garden without Weird Egg, and obtaining Talon's Soul later would re-block it!).
+        # The separate ranch Talon stays gated on Talon's Soul as normal.
+        if (npc['resource'] == child_castle_skip.CASTLE_TALON_MAP
                 and npc['hash'] == str(child_castle_skip.CASTLE_TALON_HASH)):
             continue
         if mode == 'regional':

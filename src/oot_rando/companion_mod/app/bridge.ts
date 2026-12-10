@@ -5,7 +5,7 @@
 
 import { NotFoundError, has } from "longshot";
 import files from "longshot/files";
-import { state } from "longshot/game";
+import { flags, state } from "longshot/game";
 import { checked, grant, granted } from "longshot/items";
 import log from "longshot/log";
 import { state as readPlayerState } from "longshot/player";
@@ -179,17 +179,59 @@ function isRupeeActor(canonical: string): boolean {
   return canonical in RUPEE_DENOMINATIONS;
 }
 
+function readNumericFlag(name: string): number | null {
+  if (!has("game.flags.get")) {
+    return null;
+  }
+  try {
+    if (has("game.flags.has") && !flags.has(name)) {
+      return null;
+    }
+    const v = flags.get(name);
+    return typeof v === "number" && Number.isFinite(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function currentWalletCapacity(): number {
+  const counts = getSnapshot().heldCounts;
+  if ((counts["Item_Wallet_Large"] ?? 0) > 0) return 999;
+  if ((counts["Item_Wallet_Medium"] ?? 0) > 0) return 500;
+  return 200;
+}
+
 function isWalletFull(): boolean {
-  if (!has("player.state")) {
+  const p = has("player.state") ? readPlayerState() : null;
+  const rupees =
+    typeof p?.rupees === "number" && Number.isFinite(p.rupees)
+      ? p.rupees
+      : (readNumericFlag("PlayerStatus.CurrentRupee") ?? -1);
+  if (rupees < 0) {
     return false;
   }
-  const p = readPlayerState();
-  if (!p) {
-    return false;
-  }
-  const rupees = typeof p.rupees === "number" ? p.rupees : 0;
-  const maxRupees = typeof p.maxRupees === "number" ? p.maxRupees : 0;
+  const ownedCap = currentWalletCapacity();
+  const reportedCap =
+    typeof p?.maxRupees === "number" && Number.isFinite(p.maxRupees) && p.maxRupees > 0 ? p.maxRupees : 0;
+  const maxRupees = reportedCap > 0 && reportedCap < ownedCap ? reportedCap : ownedCap;
   return maxRupees > 0 && rupees >= maxRupees;
+}
+
+function showNothingToast(seedActors: SeedActorMap, present: number): void {
+  const recent = recentInGameToastByActor.get("Item_Rando_Nothing");
+  if (recent && present - recent.atMs <= 1000) {
+    return;
+  }
+  const visual = resolveItemVisual("Item_Rando_Nothing", seedActors);
+  const title = "You got nothing!";
+  const toastKey = `nothing:${Math.floor(present / 1000)}`;
+  showRichToast({
+    key: toastKey,
+    title,
+    subtitle: "Better luck next time.",
+    visual,
+  });
+  recordRecentInGameToast("Item_Rando_Nothing", { key: toastKey, title, visual, atMs: present });
 }
 
 function showWalletFullRupeeToast(rawActor: string, canonical: string, seedActors: SeedActorMap): void {
@@ -343,31 +385,30 @@ function minorPickupBlockedReason(canonical: string): string | null {
     if (!ownsAnyActor(["Item_FairyBless_MP", "Item_FairyBless_MPDouble"])) {
       return "No Magic Meter";
     }
-    if (has("player.state")) {
-      const p = readPlayerState();
-      if (p) {
-        const magic = typeof p.magic === "number" ? p.magic : 0;
-        const maxMagic = typeof p.maxMagic === "number" ? p.maxMagic : 0;
-        if (maxMagic <= 0) {
-          return "No Magic Meter";
-        }
-        if (magic >= maxMagic) {
-          return "Magic full";
-        }
+    const mp = readNumericFlag("PlayerStatus.MP");
+    const maxMp = readNumericFlag("PlayerStatus.MPMax");
+    if (maxMp !== null) {
+      if (maxMp <= 0) {
+        return "No Magic Meter";
+      }
+      if (mp !== null && mp >= maxMp) {
+        return "Magic full";
       }
     }
     return null;
   }
   if (canonical === "Obj_Heart" || canonical === "Item_Heart") {
-    if (has("player.state")) {
-      const p = readPlayerState();
-      if (p) {
-        const hearts = typeof p.hearts === "number" ? p.hearts : 0;
-        const maxHearts = typeof p.maxHearts === "number" ? p.maxHearts : 0;
-        if (maxHearts > 0 && hearts >= maxHearts) {
-          return "Health full";
-        }
-      }
+    const p = has("player.state") ? readPlayerState() : null;
+    const life =
+      typeof p?.life === "number" && Number.isFinite(p.life)
+        ? p.life
+        : (readNumericFlag("PlayerStatus.Life") ?? 0);
+    const maxLife =
+      typeof p?.maxLife === "number" && Number.isFinite(p.maxLife)
+        ? p.maxLife
+        : (readNumericFlag("PlayerStatus.MaxLife") ?? 0);
+    if (maxLife > 0 && life >= maxLife) {
+      return "Health full";
     }
     return null;
   }
@@ -661,6 +702,10 @@ function handleInventoryDeltas(deltas: readonly InventoryDelta[]): void {
     // is NOT full, items.granted will fire when Link touches the pickup (skip here to avoid double-toast).
     // When Link's wallet IS full, PouchMgr::add returns false and items.granted never fires, so toast here!
     if (d.source === "check") {
+      if (actor === "Item_Rando_Nothing") {
+        showNothingToast(seedActors, present);
+        continue;
+      }
       if (isRupeeActor(actor)) {
         if (!isWalletFull()) {
           continue;
@@ -793,6 +838,11 @@ function handleItemGrantedToast(e: {
   const dedupKey = resolveCanonicalDedupKey(canonical);
 
   if (SILENT_INTERNAL_ACTORS.has(canonical) || canonical.startsWith("Item_Prog_")) {
+    return;
+  }
+
+  if (canonical === "Item_Rando_Nothing") {
+    showNothingToast(seedActors, present);
     return;
   }
 
@@ -1261,15 +1311,22 @@ export function startBridge(): void {
         const seedActors = getSeedActors();
         const slashIdx = e.location.lastIndexOf("/");
         const shortHash = slashIdx >= 0 ? e.location.slice(slashIdx + 1) : e.location;
+        const lowerHash = shortHash.toLowerCase();
+        const bareHex = lowerHash.startsWith("0x") ? lowerHash.slice(2) : lowerHash;
+        const paddedHex = /^[0-9a-f]{1,16}$/.test(bareHex) ? bareHex.padStart(16, "0") : bareHex;
         const mapped =
           seedActors[e.location] ??
           seedActors[shortHash] ??
-          seedActors[shortHash.toLowerCase()];
+          seedActors[lowerHash] ??
+          seedActors[bareHex] ??
+          seedActors[paddedHex];
         if (mapped?.actor) {
           const unwrapped = unwrapDerivedActor(mapped.actor, seedActors);
           const canonical = unwrapped.canonical;
           const present = now();
-          if (isRupeeActor(canonical) && isWalletFull()) {
+          if (canonical === "Item_Rando_Nothing") {
+            showNothingToast(seedActors, present);
+          } else if (isRupeeActor(canonical) && isWalletFull()) {
             const recentBase = lastBaseGrantByActor.get("Obj_Rupee_Green");
             if (!recentBase || present - recentBase.atMs > BUNDLE_DEDUPE_WINDOW_MS) {
               showWalletFullRupeeToast(mapped.actor, canonical, seedActors);

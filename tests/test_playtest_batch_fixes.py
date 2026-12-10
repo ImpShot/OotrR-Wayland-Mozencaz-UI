@@ -420,6 +420,105 @@ class PlaytestBatchUnitTests(unittest.TestCase):
             self.assertEqual(len(ring_slots), 1, seed_key)
             self.assertEqual(ring_slots[0].get('folder'), 'ForestTemple', ring_slots[0])
 
+    def test_shop_shelves_gated_by_shopkeepers_and_mask_salesman_souls(self):
+        from oot_rando.patching import npc_soul_adapter as npc
+
+        self.assertEqual(npc.npc_family_of('Shop_Bombchu_001'), 'Shopkeepers')
+        self.assertEqual(npc.npc_family_of('Shop_Mask_Keaton'), 'MaskSalesman')
+        self.assertIsNone(npc.npc_family_of('Shop_Board_SoldOut'))
+
+        fake_maps = {
+            'Banc/Market/Market_Child_Static.bcett.byml.zs': {
+                'root': {
+                    'Actors': [
+                        {'Gyaml': 'Shop_Bombchu_001', 'Hash': 101},
+                        {'Gyaml': 'Shop_Mask_Keaton', 'Hash': 102},
+                        {'Gyaml': 'Shop_Board_SoldOut', 'Hash': 103},
+                    ],
+                },
+            },
+        }
+        scanned = npc.scan_npcs(fake_maps)
+        self.assertEqual({n['actor'] for n in scanned}, {'Shop_Bombchu_001', 'Shop_Mask_Keaton'})
+        plan = npc.plan_npc_souls('all', scanned)
+        by_actor = {e['actor']: e for e in plan['edits']}
+        self.assertEqual(by_actor['Shop_Bombchu_001']['soul'], 'NPC:Shopkeepers')
+        self.assertEqual(by_actor['Shop_Mask_Keaton']['soul'], 'NPC:MaskSalesman')
+
+    def test_shop_virtual_members_preserves_soul_and_language_requirements(self):
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer.full_randomizer import shop_virtual_members
+
+        world = World()
+        logic = Logic(world, {})
+        logic.extra_location_requirements['KF Shop Item 1'] = [
+            'Soul (NPC:Shopkeepers)',
+            'Soul (Lang:Kokiri)',
+        ]
+        entry = {'id': 'KokiriForest#shop#1', 'ap': ['KF Shop Item 1'], 'vanilla': 'Buy Deku Shield'}
+        members = shop_virtual_members(entry, {entry['id']: entry}, world, logic)
+        self.assertIn('Region|KF Kokiri Shop', members)
+        self.assertIn('Souls|Soul (Lang:Kokiri)|Soul (NPC:Shopkeepers)', members)
+
+        s_none = logic.new_state({})
+        s_none.reached['child'].add('KF Kokiri Shop')
+        self.assertFalse(all(logic.accessible(s_none, m) for m in members))
+        s_one = logic.new_state({'Soul (NPC:Shopkeepers)': 1})
+        s_one.reached['child'].add('KF Kokiri Shop')
+        self.assertFalse(all(logic.accessible(s_one, m) for m in members))
+        s_both = logic.new_state({'Soul (NPC:Shopkeepers)': 1, 'Soul (Lang:Kokiri)': 1})
+        s_both.reached['child'].add('KF Kokiri Shop')
+        self.assertTrue(all(logic.accessible(s_both, m) for m in members))
+
+    def test_gold_rupees_gated_to_adult_logic(self):
+        import hashlib
+        from oot_rando.catalog.filler_drops import roll_synthetic_filler_item
+        from oot_rando.randomizer.full_randomizer import DetRandom, _upgrade_forging_rupees
+
+        rng = DetRandom(hashlib.sha256(b'gold-adult-gate').digest())
+        for age in ('child', None):
+            items = [roll_synthetic_filler_item(rng, ice_traps_enabled=False, age=age, form='world') for _ in range(10_000)]
+            self.assertNotIn('Rupees (200)', items, f'age={age} unexpectedly rolled Gold Rupee')
+
+        adult_items = [roll_synthetic_filler_item(rng, ice_traps_enabled=False, age='adult', form='world') for _ in range(10_000)]
+        self.assertIn('Rupees (200)', adult_items)
+
+        opts = {
+            'multi_piece_forging': True,
+            'forging_cost_tier': 'high',
+            'forging_bag_upgrades': True,
+            'forging_scales': True,
+            'forging_core_items': True,
+            'forging_fairy_spells': True,
+            'forging_elemental_arrows': True,
+        }
+        pool = ['Rupees (5)'] * 200
+        slot_ages = ['child'] * 100 + ['adult'] * 100
+        upgraded = _upgrade_forging_rupees(pool, opts, 'seed-gold-age', slot_ages=slot_ages)
+        self.assertNotIn('Rupees (200)', upgraded[:100])
+        self.assertIn('Rupees (200)', upgraded[100:])
+
+    def test_auto_skip_includes_kokiri_011_have_played_event_flags(self):
+        from oot_rando.patching import auto_skip_cutscenes
+
+        vals = auto_skip_cutscenes.start_values()
+        for flag in (
+            'HavePlayedEvent.KokiriForest_Kokiri_011_StopInFrontOfShop_00',
+            'HavePlayedEvent.SubEvent_Kokiri_011_FocusOnNPC',
+            'KokiriForest_Npc_Kokiri_011_Child_LockOnAttentionFlag',
+            'Area_InterestDisplay_01',
+        ):
+            self.assertIs(vals.get(flag), True, flag)
+
+    def test_repeatable_minor_toast_on_collect_signature(self):
+        import inspect
+        from oot_rando.patching import repeatable_adapter
+
+        sig = inspect.signature(repeatable_adapter.build_repeatable_packs)
+        self.assertIn('toast_minor_on_collect', sig.parameters)
+        self.assertIs(sig.parameters['toast_minor_on_collect'].default, False)
+
 
 if __name__ == '__main__':
     unittest.main()

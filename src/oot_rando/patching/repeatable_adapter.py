@@ -738,7 +738,7 @@ def vanilla_drop_files(record, read_pack):
     return files, '?' + param
 
 
-def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
+def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None, *, toast_minor_on_collect=False):
     """Build unique pickups and event graphs, and append their RSDB rows.
 
     ``read_pack`` sees normal/generated soul packs. ``read_raw`` returns raw
@@ -796,6 +796,13 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
         pouch_path = components['PouchContentRef'][1:]
         pouch = byml_codec.load(files[pouch_path])
         pouch['root'].update(pickup_pouch_settings(record['canonical']))
+        minor = is_minor_reward(record['canonical']) and record.get('kind') != 'placed'
+        if minor and toast_minor_on_collect:
+            # With non-blocking HUD toasts (Dm_SY_Get stripped of pose/camera/modal),
+            # run the pickup event on collection so pot/crate toasts and Rando.Check.*
+            # flags always fire when Link collects the item — never prematurely on break.
+            pouch['root'].update(PlayGetEventManyTimes=True, GetType=byml_codec.U32(MEDIUM_GET_TYPE))
+            minor = False
         if record.get('kind') == 'placed':
             # Like the original bottle, this check always plays its get event,
             # even for a rupee. Record collection after the pouch push, never on
@@ -821,9 +828,8 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
             else ()
         )
         # A minor reward's check is collected when it drops while the pouch can take it
-        # (its short pick-up runs no get event); a key reward's once its get event put
-        # it in the pouch.
-        minor = is_minor_reward(record['canonical']) and record.get('kind') != 'placed'
+        # (its short pick-up runs no get event); a key reward's (or toast-mode minor's)
+        # once its get event put it in the pouch.
         files[event_member] = instrument_pickup_event(event, record['flag'], event_name, record['canonical'], also,
                                                       skip_if_collected=not minor)
         # Once the check is collected, a respawned source drops what it drops in the
