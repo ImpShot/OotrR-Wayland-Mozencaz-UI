@@ -456,10 +456,9 @@ def patch_counter(raw):
 
 
 # --- In-game inventory / equipment / controls double-tap hints (Mals/*.Product.110.sarc.zs) ---
-# Native Switch UI font glyphs (from LayoutMsg/PlusMenu_00.msbt) & highlight color tags (PouchContent.msbt).
-_GLYPH_UP = '\ue060'
-_GLYPH_DOWN = '\ue061'
-_GLYPH_RIGHT = '\ue063'
+# Highlight color tags from ActorMsg/PouchContent.msbt. Body captions use Normal.buif (which does
+# not include the External_00 controller-icon PUA glyphs U+E060..U+E063, so those render as tofu
+# squares), so we use clear ASCII button labels instead.
 _COLOR_ON = b'\x0e\x00\x00\x03\x00\x02\x00\x03\x00'
 _COLOR_OFF = b'\x0e\x00\x00\x03\x00\x02\x00\xff\xff'
 
@@ -473,9 +472,9 @@ TRADE_CAPTION_ACTORS = tuple(actor for _, actor in CHILD_TRADE + ADULT_TRADE)
 
 _HINT_TEXTS = {
     'fr': {
-        'head_caption': f'Double-appui {_GLYPH_UP} : changer de masque/loupe.',
-        'boot_caption': f'Double-appui {_GLYPH_DOWN} : changer de bottes.',
-        'trade_caption': f"Double-appui {_GLYPH_RIGHT} : changer d'objet d'échange.",
+        'head_caption': 'Double-appui [Croix Haut] : masques & Loupe de vérité.',
+        'boot_caption': 'Double-appui [Croix Bas] : changer de bottes.',
+        'trade_caption': "Double-appui [Croix Droite] : objets d'échange.",
         'ctrl_up': 'Accessoire / 2x Changer',
         'ctrl_down': 'Bottes / 2x Changer',
         'ctrl_right': 'Navi / 2x Échanges',
@@ -484,9 +483,9 @@ _HINT_TEXTS = {
         'guide_navi': " Double-appui pour changer d'objet d'échange.",
     },
     'en': {
-        'head_caption': f'Double-tap {_GLYPH_UP} to cycle masks & lenses.',
-        'boot_caption': f'Double-tap {_GLYPH_DOWN} to swap boots.',
-        'trade_caption': f'Double-tap {_GLYPH_RIGHT} to cycle held trade items.',
+        'head_caption': 'Double-tap [D-Pad Up] to cycle masks & Goggles of Truth.',
+        'boot_caption': 'Double-tap [D-Pad Down] to swap Iron & Hover Boots.',
+        'trade_caption': 'Double-tap [D-Pad Right] to cycle held trade items.',
         'ctrl_up': 'Toggle / 2x Cycle Accessory',
         'ctrl_down': 'Toggle / 2x Swap Boots',
         'ctrl_right': 'Navi / 2x Cycle Trade',
@@ -497,11 +496,12 @@ _HINT_TEXTS = {
 }
 
 
-def _set_msbt_raw(doc, label: str, raw: bytes) -> None:
+def _set_msbt_raw(doc, label: str, raw_bytes: bytes) -> None:
+    """Write raw MSBT message bytes (compatible with both dev and main Msbt helpers)."""
     if hasattr(doc, 'set_raw'):
-        doc.set_raw(label, raw)
+        doc.set_raw(label, raw_bytes)
     else:
-        doc.texts[doc.labels[label]] = raw
+        doc.texts[doc.labels[label]] = raw_bytes
 
 
 def _append_note(raw_bytes: bytes, note_bytes: bytes) -> bytes:
