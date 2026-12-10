@@ -19,6 +19,7 @@ from oot_rando.patching.master_sword_item import MASTER_SWORD_ACTOR
 from oot_rando.patching.progressive import FlowEditor, link
 
 DM_SY_GET_FLOW = 'Event/EventFlow/Dm_SY_Get.bfevfl.zs'
+DM_SY_GET_VERSION = 5
 DM_SY_GET_WITHOUT_PLAYER_FLOW = 'Event/EventFlow/Dm_SY_Get_WithoutPlayer.bfevfl.zs'
 DM_SY_GET_IN_EVENT_FLOW = 'Event/EventFlow/Dm_SY_GetInEvent.bfevfl.zs'
 DM_SY_SHOP_GET_FLOW = 'Event/EventFlow/Dm_SY_ShopGet.bfevfl.zs'
@@ -163,7 +164,7 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         _sync_subflows(chart, entries[ep_name])
 
     result, _ = editor.write('Dm_SY_Get toast patch')
-    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 5}
+    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': DM_SY_GET_VERSION}
 
 
 def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:

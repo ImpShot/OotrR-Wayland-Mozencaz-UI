@@ -20,6 +20,7 @@ from oot_rando.patching.toast_chests import (
 )
 from oot_rando.patching.toast_pickups import (
     DM_SY_GET_FLOW,
+    DM_SY_GET_VERSION,
     DM_SY_GET_IN_EVENT_FLOW,
     DM_SY_GET_WITHOUT_PLAYER_FLOW,
     DM_SY_SHOP_GET_FLOW,
@@ -250,7 +251,7 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
             isinstance(toast_cfg, Mapping)
             and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
             and toast_cfg.get('big_chest_event_setting') is True
-            and (toast_cfg.get('dm_sy_get') or {}).get('version') == 4
+            and (toast_cfg.get('dm_sy_get') or {}).get('version') == DM_SY_GET_VERSION
         )
 
     settings_doc = manifest.get('settings') if isinstance(manifest.get('settings'), Mapping) else {}
@@ -266,7 +267,7 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
         isinstance(toast_cfg, Mapping)
         and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
         and toast_cfg.get('big_chest_event_setting') is True
-        and (toast_cfg.get('dm_sy_get') or {}).get('version') == 4
+        and (toast_cfg.get('dm_sy_get') or {}).get('version') == DM_SY_GET_VERSION
     )
 
 
