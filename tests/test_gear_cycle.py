@@ -349,25 +349,31 @@ class GearCycle(unittest.TestCase):
         self.assertEqual(g.patch_mals_archive(patched, 'USen'), patched)
 
         files = dict(sarc(patched))
-        pouch = msbt.read_messages(files[g.POUCH_MSBT])
+        pouch = msbt.load(files[g.POUCH_MSBT])
         for actor in g.TRADE_CAPTION_ACTORS:
-            self.assertIn(b'\xee\x81\xa3', pouch[f'{actor}_Caption'])
-            self.assertIn(b'Double-tap', pouch[f'{actor}_Caption'])
+            cap = pouch.get(f'{actor}_Caption')
+            self.assertIn(b'Double-tap [D-Pad Right] to cycle held trade items.', cap)
+            self.assertNotIn(b'\xee\x81', cap)
         for actor in g.HEAD_CAPTION_ACTORS:
-            self.assertIn(b'\xee\x81\xa0', pouch[f'{actor}_Caption'])
+            cap = pouch.get(f'{actor}_Caption')
+            self.assertIn(b'Double-tap [D-Pad Up] to cycle masks & Goggles of Truth.', cap)
+            self.assertNotIn(b'\xee\x81', cap)
         for actor in g.BOOT_CAPTION_ACTORS:
-            self.assertIn(b'\xee\x81\xa1', pouch[f'{actor}_Caption'])
+            cap = pouch.get(f'{actor}_Caption')
+            self.assertIn(b'Double-tap [D-Pad Down] to swap Iron & Hover Boots.', cap)
+            self.assertNotIn(b'\xee\x81', cap)
 
-        menu = msbt.read_messages(files[g.PLUS_MENU_MSBT])
-        self.assertIn(b'2x Cycle Trade', menu['Pa_System_00-Pa_SystemController_00-Pa_BtnRight_00-T_GuideL_00'])
-        self.assertIn(b'2x Cycle Accessory', menu['Pa_System_00-Pa_SystemController_00-Pa_BtnUp_00-T_GuideL_00'])
-        self.assertIn(b'2x Swap Boots', menu['Pa_System_00-Pa_SystemController_00-Pa_BtnDown_00-T_GuideL_00'])
-        self.assertIn(b'\xee\x81\xa3', menu['FinishUsedSwordBigGoronChallenge'])
+        menu = msbt.load(files[g.PLUS_MENU_MSBT])
+        self.assertIn(b'2x Cycle Trade', menu.get('Pa_System_00-Pa_SystemController_00-Pa_BtnRight_00-T_GuideL_00'))
+        self.assertIn(b'2x Cycle Accessory', menu.get('Pa_System_00-Pa_SystemController_00-Pa_BtnUp_00-T_GuideL_00'))
+        self.assertIn(b'2x Swap Boots', menu.get('Pa_System_00-Pa_SystemController_00-Pa_BtnDown_00-T_GuideL_00'))
+        self.assertIn(b'Double-tap [D-Pad Right]', menu.get('FinishUsedSwordBigGoronChallenge'))
+        self.assertNotIn(b'\xee\x81', menu.get('FinishUsedSwordBigGoronChallenge'))
 
-        guide = msbt.read_messages(files[g.ACTION_GUIDE_MSBT])
-        self.assertIn(b'Double-tap to cycle trade items.', guide['Msg_Navi'])
-        self.assertIn(b'Double-tap to cycle.', guide['Msg_HeadShortcut'])
-        self.assertIn(b'Double-tap to cycle.', guide['Msg_BootShortcut'])
+        guide = msbt.load(files[g.ACTION_GUIDE_MSBT])
+        self.assertIn(b'Double-tap to cycle trade items.', guide.get('Msg_Navi'))
+        self.assertIn(b'Double-tap to cycle.', guide.get('Msg_HeadShortcut'))
+        self.assertIn(b'Double-tap to cycle.', guide.get('Msg_BootShortcut'))
 
 
 if __name__ == '__main__':
