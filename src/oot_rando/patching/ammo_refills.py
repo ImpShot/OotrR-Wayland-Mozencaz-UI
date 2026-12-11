@@ -27,17 +27,44 @@ POUCH_PATHS = (
 )
 STICK_BAG_ACTOR = 'Work/Actor/Item_StickBag_Small.engine__actor__ActorParam.gyml'
 NUT_BAG_ACTOR = 'Work/Actor/Item_NutBag_Small.engine__actor__ActorParam.gyml'
+STICK_BUNDLE_TARGET = 'Work/Actor/Item_DekuStick.engine__actor__ActorParam.gyml'
+NUT_BUNDLE_TARGET = 'Work/Actor/Item_DekuNut.engine__actor__ActorParam.gyml'
+BUNDLE_BAG_BY_BUNDLE_ACTOR = {
+    STICK_BUNDLE_TARGET: STICK_BAG_ACTOR,
+    NUT_BUNDLE_TARGET: NUT_BAG_ACTOR,
+}
 BUNDLE_BAG_POUCH_PATHS = {
     'Component/PouchContentParam/Item_DekuStickBundle_Small.game__component__PouchContentParam.bgyml': STICK_BAG_ACTOR,
+    'Component/PouchContentParam/Shop_DekuStickBundle_Medium.game__component__PouchContentParam.bgyml': STICK_BAG_ACTOR,
     'Component/PouchContentParam/DekuNutBundle_x3.game__component__PouchContentParam.bgyml': NUT_BAG_ACTOR,
+    'Component/PouchContentParam/DekuNutBundle_x5.game__component__PouchContentParam.bgyml': NUT_BAG_ACTOR,
+    'Component/PouchContentParam/DekuNutBundle_x10.game__component__PouchContentParam.bgyml': NUT_BAG_ACTOR,
 }
+BUNDLE_BAG_PARENT_REFS = {
+    'Work/' + p.replace('.bgyml', '.gyml'): bag for p, bag in BUNDLE_BAG_POUCH_PATHS.items()
+}
+OBJ_DEKU_NUT_POUCH_PATH = 'Component/PouchContentParam/Obj_DekuNut.game__component__PouchContentParam.bgyml'
+OBJ_DEKU_NUT_PACKS = frozenset((
+    'Pack/Actor/Obj_DekuNut.pack.zs',
+    'Pack/Actor/Pouch_DekuNut.pack.zs',
+))
 BUNDLE_BAG_RSDB_ROWS = {
     'Item_DekuStickBundle_Small': STICK_BAG_ACTOR,
+    'Shop_DekuStickBundle_Medium': STICK_BAG_ACTOR,
     'TBox_DekuNutBundle': NUT_BAG_ACTOR,
+    'Shop_DekuNutBundle_01': NUT_BAG_ACTOR,
+    'Shop_DekuNutBundle_02': NUT_BAG_ACTOR,
+    'Obj_DekuNut': NUT_BAG_ACTOR,
+    'Pouch_DekuNut': NUT_BAG_ACTOR,
 }
 BUNDLE_BAG_NATIVE_PACKS = tuple(f'Pack/Actor/{actor}.pack.zs' for actor in (
     'Item_DekuStickBundle_Small',
+    'Shop_DekuStickBundle_Medium',
     'TBox_DekuNutBundle',
+    'Shop_DekuNutBundle_01',
+    'Shop_DekuNutBundle_02',
+    'Obj_DekuNut',
+    'Pouch_DekuNut',
 ))
 # Exhaustively checked against the supported game's actor packs (see tests).
 NATIVE_PACKS = tuple(sorted(set(BUNDLE_BAG_NATIVE_PACKS) | {
@@ -52,7 +79,7 @@ NATIVE_PACKS = tuple(sorted(set(BUNDLE_BAG_NATIVE_PACKS) | {
 }))
 
 
-def patch_pack(raw):
+def patch_pack(raw, *, pack_path=None):
     """Return (SARC bytes, changed pouch paths), including for derived packs."""
     files = dict(sarc(raw))
     changed = []
@@ -68,10 +95,24 @@ def patch_pack(raw):
         document['root']['SmallBagActor'] = ''
         files[path] = byml_codec.dump(document)
         changed.append(path)
-    for path, want_bag in BUNDLE_BAG_POUCH_PATHS.items():
-        if path not in files:
+    for path in sorted(files):
+        if not path.startswith('Component/PouchContentParam/') or not path.endswith('.game__component__PouchContentParam.bgyml'):
             continue
-        document = byml_codec.load(files[path])
+        want_bag = BUNDLE_BAG_POUCH_PATHS.get(path)
+        document = None
+        if want_bag is None and path == OBJ_DEKU_NUT_POUCH_PATH and pack_path in OBJ_DEKU_NUT_PACKS:
+            want_bag = NUT_BAG_ACTOR
+        if want_bag is None:
+            document = byml_codec.load(files[path])
+            root = document['root']
+            want_bag = (
+                BUNDLE_BAG_BY_BUNDLE_ACTOR.get(root.get('BundleActor', ''))
+                or BUNDLE_BAG_PARENT_REFS.get(root.get('$parent', ''))
+            )
+        if want_bag is None:
+            continue
+        if document is None:
+            document = byml_codec.load(files[path])
         root = document['root']
         if root.get('SmallBagActor') == want_bag and root.get('IsAbleToGetBagIfGet') is True:
             continue
@@ -90,7 +131,10 @@ def patch_table(raw):
         if row.get('SmallBagActor', '') in BAG_ACTORS:
             row['SmallBagActor'] = ''
             changed = True
-        want_bag = BUNDLE_BAG_RSDB_ROWS.get(row.get('__RowId', ''))
+        want_bag = (
+            BUNDLE_BAG_RSDB_ROWS.get(row.get('__RowId', ''))
+            or BUNDLE_BAG_BY_BUNDLE_ACTOR.get(row.get('BundleActor', ''))
+        )
         if want_bag and (row.get('SmallBagActor') != want_bag or row.get('IsAbleToGetBagIfGet') is not True):
             row['SmallBagActor'] = want_bag
             row['IsAbleToGetBagIfGet'] = True
@@ -104,13 +148,13 @@ def apply(existing, generated, read_raw):
     paths = set(NATIVE_PACKS) | {p for p in existing if p.startswith('Pack/Actor/')}
     for path in sorted(paths):
         raw = existing[path] if path in existing else read_raw(path)
-        patched, changed = patch_pack(raw)
+        patched, changed = patch_pack(raw, pack_path=path)
         if changed:
             existing[path] = patched
             records[path] = changed
     for path, (raw, template) in list(generated.items()):
         if path.startswith('Pack/Actor/'):
-            patched, changed = patch_pack(raw)
+            patched, changed = patch_pack(raw, pack_path=path)
             if changed:
                 generated[path] = patched, template
                 records[path] = changed

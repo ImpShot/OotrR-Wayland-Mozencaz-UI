@@ -778,7 +778,9 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None, 
             document['root']['Components']['AIInfoRef'] = '?' + ai_info
             files[f'Actor/{record["actor"]}.engine__actor__ActorParam.bgyml'] = byml_codec.dump(document)
             new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (byml_codec.build_sarc(files), template)
-            _alias_rows(tables, standard, record['actor'])
+            # Shuffled shop shelves grow ~+24 KB from instrumented shop AI + stock restore;
+            # give +64 KB InstanceHeapSize headroom matching non-drop Obj_RandoOnce_* packs.
+            _alias_rows(tables, standard, record['actor'], extra_heap=0x10000)
             continue
         if event is None:
             global_ai = sarc(read_raw(EVENT_PACK))
@@ -852,11 +854,18 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None, 
         components['AIInfoRef'] = '?' + ai_info
         files[f'Actor/{record["actor"]}.engine__actor__ActorParam.bgyml'] = byml_codec.dump(document)
         new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (byml_codec.build_sarc(files), template)
-        _alias_rows(tables, standard, record['actor'])
+        # DropComponent (especially Drop_ResourceSupply_00 with 23 DropTables / 50 files)
+        # plus the instrumented DropItem/PouchContent AINBs allocate out of the actor's
+        # InstanceHeapSize. Without headroom, the engine fails to instantiate the drop
+        # actor silently (pots/crates appear to drop nothing at all).
+        _alias_rows(
+            tables, standard, record['actor'],
+            extra_heap=0x40000 if drop_ref is not None else 0x10000,
+        )
     return new
 
 
-def _alias_rows(tables, standard, actor):
+def _alias_rows(tables, standard, actor, *, extra_heap=0):
     """RSDB rows of ``actor``: those of the derived reward ``standard``, renamed."""
     # Reuse the existing derived-row builder under a temporary name, then
     # rename only those freshly appended rows. Their reward metadata stays.
@@ -870,12 +879,16 @@ def _alias_rows(tables, standard, actor):
         for name, rows in scratch.items():
             row = copy.deepcopy(next(row for row in rows if row['__RowId'] == standard))
             row['__RowId'] = actor
+            if name == 'ActorInfo' and extra_heap and isinstance(row.get('InstanceHeapSize'), int):
+                row['InstanceHeapSize'] += extra_heap
             tables[name].append(row)
     else:
         add_rsdb_rows(tables, [standard])
-        for rows in tables.values():
+        for name, rows in tables.items():
             row = next(row for row in rows if row['__RowId'] == standard)
             row['__RowId'] = actor
+            if name == 'ActorInfo' and extra_heap and isinstance(row.get('InstanceHeapSize'), int):
+                row['InstanceHeapSize'] += extra_heap
     for rows in tables.values():
         rows.sort(key=lambda row: row['__RowId'])
 

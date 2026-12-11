@@ -415,11 +415,11 @@ def _build_grid_and_badges(counts, known, tracked):
     fairy_rewards = _build_row_cells(game_overlay.GRID[3], counts, known, tracked) if len(game_overlay.GRID) > 3 else []
 
     stones = [
-        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
+        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0)), "icon": game_overlay.icon_name(it, 1)}
         for it, ab, col, brd in STONES
     ]
     medallions = [
-        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
+        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0)), "icon": game_overlay.icon_name(it, 1)}
         for it, ab, col, brd in MEDALLIONS
     ]
 

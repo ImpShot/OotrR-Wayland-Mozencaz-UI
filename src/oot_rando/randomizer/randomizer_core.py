@@ -735,6 +735,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             extra_raw[lost_dog.CHALLENGES], story['lost_dog_quest'] = lost_dog.quest_from_start(
                 extra_raw.get(lost_dog.CHALLENGES) or decompress(read(lost_dog.CHALLENGES), d))
             from oot_rando.patching import gerudo_fortress
+            # The carpenters can be rescued at any Spirit quest step (patching/gerudo_fortress.py).
+            extra_raw[lost_dog.CHALLENGES], story['spirit_carpenters'] = gerudo_fortress.carpenters_at_every_step(
+                extra_raw[lost_dog.CHALLENGES])
             story['gerudo_membership'] = {}
             for path, fix in gerudo_fortress.resource_fixes():
                 extra_raw[path], story['gerudo_membership'][path] = fix(
@@ -745,7 +748,7 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 extra_raw.get(link_goron.SCHEDULES) or decompress(read(link_goron.SCHEDULES), d))
             npc_gifts = {}
             for key, location in (('goron', 'GC Rolling Goron as Adult'), ('zora', 'ZD King Zora Thawed'),
-                                  ('big_poes', 'Market 10 Big Poes')):
+                                  ('big_poes', 'Market 10 Big Poes'), ('potion_bottle', 'Market Potion Shop Bottle')):
                 gid = 'npc#' + location
                 placement = next((p for p in full['placements'] if p['id'] == gid), None)
                 if placement:
@@ -1387,9 +1390,14 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             # Meeting Zelda before the Deku Tree must not send Mido away from his wall.
             from oot_rando.patching.qol_patches import MIDO_SCHEDULE, keep_mido_at_post
             plain_raw[MIDO_SCHEDULE], skips['mido_post'] = keep_mido_at_post(read(MIDO_SCHEDULE))
-            # Quick gear switching: hold D-pad up for masks / Lens, down for boots (patching/gear_cycle.py).
+            # Quick gear & trade-item switching: D-pad up (masks/Lens), down (boots), right (trade items).
             from oot_rando.patching import gear_cycle
             plain_raw[gear_cycle.COUNTER_MODULE] = gear_cycle.patch_counter(read(gear_cycle.COUNTER_MODULE))
+            for mpath in sorted(m for m in members if m.startswith('Mals/') and '.Product.110.' in m):
+                lang = mpath.split('/', 1)[1].split('.', 1)[0]
+                extra_raw[mpath] = gear_cycle.patch_mals_archive(
+                    extra_raw.get(mpath) or decompress(read(mpath), d), lang
+                )
             skips['gear_cycle'] = True
         # Apply last: derived world/shop/drop actors can embed the same pouch data.
         from oot_rando.patching import bomb_refills
@@ -1403,6 +1411,13 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 raw = decompress(read(path), d) if path.endswith('.zs') else read(path)
             target[path] = fix(raw)
         skips['elemental_arrows'] = True
+        from oot_rando.patching import trade_slots
+        for path, fix in trade_slots.resource_fixes():
+            raw = plain_raw.get(path)
+            if raw is None:
+                raw = read(path)
+            plain_raw[path] = fix(raw)
+        skips['trade_slots'] = True
         if (settings.full or {}).get('blue_fire_arrows', False):
             from oot_rando.patching import blue_fire_arrows
             for path, fix in blue_fire_arrows.resource_fixes():

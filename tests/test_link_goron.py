@@ -92,6 +92,36 @@ class DaruniaJr(unittest.TestCase):
                 self.assertEqual(guard.data.cases[1].v.name, event)  # not past: native transition
                 self.assertNotEqual(getattr(guard.data.cases.get(0), 'v', None), requests[event])
 
+    def test_trail_arrival_never_plays_the_replaced_intro(self):
+        # 09/12: adult from the trail before the introduction was marked: black screen.
+        from oot_rando.patching import link_goron
+        from oot_rando.formats.evfl_tools import params_by_event
+        source = self.read(link_goron.ARRIVE_FLOW)
+        patched, report = link_goron.arrival_without_intro(source)
+        self.assertEqual(report['entry'], 'GoronCity_Arrive')
+        events = {e.name: e for e in parse_flow(patched).flowchart.events}
+        played = events['Event169']
+        self.assertEqual(played.data.params.data['GameDataName'], 'HavePlayedEvent.SageOfFire_CityIn')
+        self.assertEqual(played.data.cases[0].v.name, 'Event42')            # played: ordinary arrival
+        spawn = played.data.cases[1].v                                       # not yet: its steps first
+        self.assertEqual(spawn.name, 'RandoGoronArriveSpawn')
+        self.assertEqual(spawn.data.params.data['GameDataName'], 'SageOfFire_GenerateDaruniaJr')
+        marked = spawn.data.nxt.v
+        self.assertEqual((marked.data.params.data['GameDataName'], marked.data.params.data['Value']),
+                         ('HavePlayedEvent.SageOfFire_CityIn', True))
+        guard = marked.data.nxt.v                                            # StopDaruniaJr never moves back
+        self.assertEqual(guard.data.params.data['GameDataName'], 'SageOfFire_IsAfter_StopDaruniaJr_Exp')
+        self.assertEqual(guard.data.cases[0].v.name, 'Event42')
+        step = guard.data.cases[1].v
+        self.assertEqual(step.data.params.data['StepName'], 'StopDaruniaJr')
+        self.assertEqual(step.data.nxt.v.name, 'Event42')
+        # The Lost Woods arrival still plays the replaced introduction (Event205 -> Event32).
+        self.assertEqual(events['Event205'].data.nxt.v.name, 'Event32')
+        kept = params_by_event(parse_flow(source))
+        self.assertEqual({k: v for k, v in params_by_event(parse_flow(patched)).items() if k in kept}, kept)
+        with self.assertRaises(ValueError):
+            link_goron.arrival_without_intro(patched)
+
     def test_native_steps_expressions_and_schedule_composition(self):
         from oot_rando.patching import gerudo_fortress, link_goron, quest_guard
         from oot_rando.patching.soul_adapter import GAMEDATA

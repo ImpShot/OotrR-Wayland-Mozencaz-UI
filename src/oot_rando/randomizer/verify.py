@@ -228,7 +228,7 @@ def verify(nup_path, seed_dir):
     # accepting the generator's fallback configuration as independent evidence.
     npc_gifts = {}
     for key, location in (('goron', 'GC Rolling Goron as Adult'), ('zora', 'ZD King Zora Thawed'),
-                          ('big_poes', 'Market 10 Big Poes')):
+                          ('big_poes', 'Market 10 Big Poes'), ('potion_bottle', 'Market Potion Shop Bottle')):
         gid = 'npc#' + location
         placement = next((p for p in full if p['id'] == gid), None)
         if placement:
@@ -662,6 +662,13 @@ def verify(nup_path, seed_dir):
             if fix(raw) != raw and not old:
                 raise ValueError('Elemental arrow protection missing: ' + path)
         report['elemental_arrows'] = True
+    if manifest.get('skips', {}).get('trade_slots'):
+        from oot_rando.patching import trade_slots
+        for path, fix in trade_slots.resource_fixes():
+            raw = (seed_dir / 'romfs' / path).read_bytes()
+            if fix(raw) != raw:
+                raise ValueError('Trade item slot split missing: ' + path)
+        report['trade_slots'] = True
     if 'bomb_refills' in manifest.get('skips', {}):
         recorded = manifest['skips']['bomb_refills']
         if not set(bomb_refills.NATIVE_PACKS) <= set(recorded):
@@ -696,10 +703,8 @@ def verify(nup_path, seed_dir):
             raise ValueError('Missing native ammo refill protection.')
         for path in sorted(set(ammo_refills.NATIVE_PACKS) | {
                 p for p in manifest['files'] if p.startswith('Pack/Actor/')}):
-            pack = sarc(out(path))
-            for pouch in ammo_refills.POUCH_PATHS:
-                if pouch in pack and byml_codec.load(pack[pouch])['root'].get('SmallBagActor'):
-                    raise ValueError('Ammo refill still awards a bag: ' + path)
+            if ammo_refills.patch_pack(out(path), pack_path=path)[1]:
+                raise ValueError('Ammo refill / Stick-Nut bag patch incomplete: ' + path)
         raw = out(ammo_refills.TABLE)
         if ammo_refills.patch_table(raw) != raw:
             raise ValueError('Pouch database still awards a bullet bag or quiver on refill.')
@@ -732,6 +737,11 @@ def verify(nup_path, seed_dir):
     if 'lost_dog_quest' in gerudo_story:
         from oot_rando.patching import lost_dog
         expected, details = lost_dog.quest_from_start(decompress(nup.read(members[lost_dog.CHALLENGES]), d))
+        if 'spirit_carpenters' in gerudo_story:
+            # Then the carpenters' schedules at every Spirit step (gerudo_fortress).
+            expected, carpenters = gerudo_fortress.carpenters_at_every_step(expected)
+            if carpenters != gerudo_story['spirit_carpenters']:
+                raise ValueError('Unexpected carpenter schedules in the Spirit quest.')
         if out(lost_dog.CHALLENGES) != expected or gerudo_story['lost_dog_quest'] != details:
             raise ValueError('Unexpected lost dog quest dependency.')
         report['story_fixes'] = report.get('story_fixes', 0) + 1
