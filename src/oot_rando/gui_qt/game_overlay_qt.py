@@ -720,6 +720,15 @@ sendSnapshot();
                 or "randomizer" in cap_low
                 or "oot_rando" in cls_low
                 or "builder" in cls_low
+                or any(
+                    non_game in cls_low
+                    for non_game in (
+                        "firefox", "firedragon", "librewolf", "waterfox", "floorp", "zen",
+                        "chrome", "chromium", "brave", "vivaldi", "opera", "msedge",
+                        "vesktop", "discord", "code", "antigravity", "konsole", "kitty",
+                        "alacritty", "dolphin", "steam",
+                    )
+                )
             ) and not is_known_game_pid:
                 continue
             matched = is_known_game_pid or any(
@@ -793,8 +802,10 @@ def _query_game_window_rect(ttl: float = 0.04):
                 k, info = hit
                 rect = (info["x"], info["y"], info["w"], info["h"])
                 win_id = ("kwin", k, info["pid"])
-        elif shutil.which("xdotool"):
+        elif not _is_wayland() and shutil.which("xdotool"):
             host_env = _clean_host_env()
+            own_pid = os.getpid()
+            host_pid = int(os.environ.get("OOTR_HOST_PID") or os.environ.get("IMPSHOT_LAUNCHER_PID") or 0)
             wids = []
             for pid in sorted(game_pids):
                 try:
@@ -824,8 +835,58 @@ def _query_game_window_rect(ttl: float = 0.04):
                     except Exception:
                         pass
             best_area = 0
+            _x11_non_game = (
+                "firefox", "firedragon", "librewolf", "waterfox", "floorp", "zen",
+                "chrome", "chromium", "brave", "vivaldi", "opera", "msedge",
+                "vesktop", "discord", "code", "antigravity", "konsole", "kitty",
+                "alacritty", "dolphin", "steam", "launcher", "oot_rando", "builder",
+            )
+            _x11_skip_titles = (
+                "fullscreen tracker", "impshot tracker", "loading pipelines",
+                "preparing shaders", "longshot builder", "randomizer", "launcher",
+            )
             for wid, wid_pid in wids:
                 try:
+                    if wid_pid == 0:
+                        try:
+                            w_pid_out = subprocess.check_output(
+                                ["xdotool", "getwindowpid", wid],
+                                text=True,
+                                stderr=subprocess.DEVNULL,
+                                timeout=0.2,
+                                env=host_env,
+                            ).strip()
+                            w_pid = int(w_pid_out) if w_pid_out.isdigit() else 0
+                        except Exception:
+                            w_pid = 0
+                        if w_pid == own_pid or (host_pid > 0 and w_pid == host_pid):
+                            continue
+                        try:
+                            w_name = subprocess.check_output(
+                                ["xdotool", "getwindowname", wid],
+                                text=True,
+                                stderr=subprocess.DEVNULL,
+                                timeout=0.2,
+                                env=host_env,
+                            ).strip().lower()
+                        except Exception:
+                            w_name = ""
+                        try:
+                            w_cls = subprocess.check_output(
+                                ["xdotool", "getwindowclassname", wid],
+                                text=True,
+                                stderr=subprocess.DEVNULL,
+                                timeout=0.2,
+                                env=host_env,
+                            ).strip().lower()
+                        except Exception:
+                            w_cls = ""
+                        if w_pid not in game_pids and (
+                            any(t in w_name for t in _x11_skip_titles)
+                            or any(c in w_cls for c in _x11_non_game)
+                        ):
+                            continue
+                        wid_pid = w_pid
                     geo = subprocess.check_output(
                         ["xdotool", "getwindowgeometry", "--shell", wid],
                         text=True,
@@ -1447,20 +1508,52 @@ def _apply_kwin_keep_above(window_title: str, offset_x: int = 16, offset_y: int 
         return
     host_env = _clean_host_env()
     tokens_json = json.dumps(_kwin_game_tokens())
+    own_pid = int(os.getpid())
+    host_pid = int(os.environ.get("OOTR_HOST_PID") or os.environ.get("IMPSHOT_LAUNCHER_PID") or 0)
+    non_game_json = json.dumps([
+        "firefox", "firedragon", "librewolf", "waterfox", "floorp", "zen",
+        "chrome", "chromium", "brave", "vivaldi", "opera", "msedge",
+        "vesktop", "discord", "code", "antigravity", "konsole", "kitty",
+        "alacritty", "dolphin", "steam", "launcher", "oot_rando", "builder",
+    ])
+    skip_titles_json = json.dumps([
+        "fullscreen tracker", "impshot tracker", "loading pipelines",
+        "preparing shaders", "longshot builder", "randomizer", "launcher",
+    ])
     js = (
         "var wins = workspace.windowList ? workspace.windowList() : workspace.clientList();"
         "var tokens = " + tokens_json + ";"
-        "var hud = null, game = null;"
+        "var nonGame = " + non_game_json + ";"
+        "var skipTitles = " + skip_titles_json + ";"
+        "var ownPid = " + str(own_pid) + ", hostPid = " + str(host_pid) + ";"
+        "var hud = null, game = null, bestClass = -1, bestArea = 0;"
         "for (var i = 0; i < wins.length; ++i) {"
         "  var w = wins[i];"
+        "  if (w.minimized || w.deleted) continue;"
         "  var cap = String(w.caption || '');"
         "  var capLow = cap.toLowerCase();"
         "  var cls = String(w.resourceClass || '').toLowerCase();"
         "  var rname = String(w.resourceName || '').toLowerCase();"
         "  if (cap.indexOf(" + json.dumps(window_title) + ") !== -1) { hud = w; continue; }"
+        "  var wpid = Number(w.pid || 0);"
+        "  if (wpid === ownPid || (hostPid > 0 && wpid === hostPid)) continue;"
+        "  var skip = false;"
+        "  for (var s = 0; s < skipTitles.length; ++s) { if (capLow.indexOf(skipTitles[s]) !== -1) { skip = true; break; } }"
+        "  if (!skip) { for (var n = 0; n < nonGame.length; ++n) { if (cls.indexOf(nonGame[n]) !== -1 || rname.indexOf(nonGame[n]) !== -1) { skip = true; break; } } }"
+        "  if (skip) continue;"
+        "  var g = w.clientGeometry ? w.clientGeometry : w.frameGeometry;"
+        "  if (!g || g.width < 320 || g.height < 240) continue;"
+        "  var clsMatch = 0, capMatch = 0;"
         "  for (var t = 0; t < tokens.length; ++t) {"
         "    var tok = tokens[t];"
-        "    if (cls.indexOf(tok) !== -1 || rname.indexOf(tok) !== -1 || capLow.indexOf(tok) !== -1) { game = w; break; }"
+        "    if (cls.indexOf(tok) !== -1 || rname.indexOf(tok) !== -1) { clsMatch = 1; break; }"
+        "    if (capLow.indexOf(tok) !== -1) { capMatch = 1; }"
+        "  }"
+        "  if (clsMatch || capMatch) {"
+        "    var area = g.width * g.height;"
+        "    if (clsMatch > bestClass || (clsMatch === bestClass && area > bestArea)) {"
+        "      bestClass = clsMatch; bestArea = area; game = w;"
+        "    }"
         "  }"
         "}"
         "if (hud) {"

@@ -19,6 +19,7 @@ from oot_rando.patching.master_sword_item import MASTER_SWORD_ACTOR
 from oot_rando.patching.progressive import FlowEditor, link
 
 DM_SY_GET_FLOW = 'Event/EventFlow/Dm_SY_Get.bfevfl.zs'
+DM_SY_GET_VERSION = 6
 DM_SY_GET_WITHOUT_PLAYER_FLOW = 'Event/EventFlow/Dm_SY_Get_WithoutPlayer.bfevfl.zs'
 DM_SY_GET_IN_EVENT_FLOW = 'Event/EventFlow/Dm_SY_GetInEvent.bfevfl.zs'
 DM_SY_SHOP_GET_FLOW = 'Event/EventFlow/Dm_SY_ShopGet.bfevfl.zs'
@@ -114,30 +115,38 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         k: make_index(events['Event176' if k == 1 else 'Event123']) for k in range(5)
     }
 
-    # Keep CheckHeart, CheckHeart_Shop, and MPOpen snappy (eliminating the 30f/100f
-    # pre-waits and 120f/60f/30f trailing waits) while preserving the short reserve
-    # settle wait + Event105/Event48 3f post-cure wait + IsWaitEnd=True gauge animation.
-    # Dropping those waits and setting IsWaitEnd=False left the vanilla Heart/MP HUD
-    # frozen at its pre-reserved count until Link took damage or changed scenes.
+    # Keep CheckHeart and CheckHeart_Shop non-blocking (~7 frames total instead of
+    # freezing Link for the ~2s Heart Container fill animation) while preserving the
+    # 2f pre-settle wait, 3f post-cure wait (Event105/Event48), and 2f post-start
+    # settle wait after IsWaitEnd=False so the Heart HUD animation starts and commits
+    # asynchronously while Link keeps moving. MPOpen keeps IsWaitEnd=True (fires once).
     wait_heart_pre = editor.action(PREFIX + 'WaitHeartPre', 'EventSystemActor', 'EventWait',
                                    {'Frames': 2, 'IsWaitEnd': True})
+    wait_heart_post = editor.action(PREFIX + 'WaitHeartPost', 'EventSystemActor', 'EventWait',
+                                    {'Frames': 2, 'IsWaitEnd': True})
     wait_heart_shop_pre = editor.action(PREFIX + 'WaitHeartShopPre', 'EventSystemActor', 'EventWait',
                                         {'Frames': 2, 'IsWaitEnd': True})
+    wait_heart_shop_post = editor.action(PREFIX + 'WaitHeartShopPost', 'EventSystemActor', 'EventWait',
+                                         {'Frames': 2, 'IsWaitEnd': True})
     wait_mp_pre = editor.action(PREFIX + 'WaitMPPre', 'EventSystemActor', 'EventWait',
                                 {'Frames': 3, 'IsWaitEnd': True})
 
+    _set_param(editor, events['Event147'], 'IsWaitEnd', False)
     events['Event146'].data.nxt = make_index(wait_heart_pre)
     events['Event10'].data.nxt = make_index(wait_heart_pre)
     wait_heart_pre.data.nxt = make_index(events['Event103'])
     events['Event103'].data.nxt = make_index(events['Event105'])
     events['Event105'].data.nxt = make_index(events['Event147'])
-    events['Event147'].data.nxt = make_index(None)
+    events['Event147'].data.nxt = make_index(wait_heart_post)
+    wait_heart_post.data.nxt = make_index(None)
 
+    _set_param(editor, events['Event19'], 'IsWaitEnd', False)
     events['Event24'].data.nxt = make_index(wait_heart_shop_pre)
     wait_heart_shop_pre.data.nxt = make_index(events['Event53'])
     events['Event53'].data.nxt = make_index(events['Event48'])
     events['Event48'].data.nxt = make_index(events['Event19'])
-    events['Event19'].data.nxt = make_index(None)
+    events['Event19'].data.nxt = make_index(wait_heart_shop_post)
+    wait_heart_shop_post.data.nxt = make_index(None)
 
     events['Event159'].data.nxt = make_index(wait_mp_pre)
     wait_mp_pre.data.nxt = make_index(events['Event174'])
@@ -163,7 +172,7 @@ def patch_dm_sy_get(raw: bytes) -> tuple[bytes, dict]:
         _sync_subflows(chart, entries[ep_name])
 
     result, _ = editor.write('Dm_SY_Get toast patch')
-    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': 5}
+    return result, {'flow': 'Dm_SY_Get', 'entries': touched, 'version': DM_SY_GET_VERSION}
 
 
 def patch_dm_sy_get_without_player(raw: bytes) -> tuple[bytes, dict]:

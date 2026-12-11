@@ -93,7 +93,6 @@ const SILENT_INTERNAL_ACTORS: ReadonlySet<string> = new Set([
   "Item_Held_Fire",
   "Item_Held_Ice",
   "Item_Held_Light",
-  "Item_Rando_Nothing",
 ]);
 
 const ELEMENTAL_ARROW_NAMES: { readonly [actor: string]: string } = {
@@ -144,6 +143,9 @@ const lastBaseGrantByActor = new Map<
   string,
   { amount: number; atMs: number; toastKey: string; coalescedBase: number }
 >();
+// Non-deleted timestamp of the most recent real minor pickup grant per coalesce family,
+// so Rando.Check.<hex> full-wallet / bag-full fallback never overwrites a real grant that just topped off the cap.
+const lastRealMinorGrantAtMs = new Map<string, number>();
 const pendingBundleCreditByBase = new Map<
   string,
   {
@@ -271,30 +273,43 @@ function isMinorConsumableActor(canonical: string): boolean {
   return (
     canonical === "Obj_Heart" ||
     canonical === "Item_Heart" ||
+    canonical === "Shop_Heart" ||
+    canonical === "Shop_Heart_Bundle" ||
     canonical === "Obj_MagicJar_Small" ||
+    canonical === "Tbox_MagicJar_Small" ||
+    canonical === "Shop_MagicJar_Small" ||
     canonical === "Obj_MagicJar_Large" ||
     canonical === "Tbox_MagicJar_Large" ||
+    canonical === "Shop_MagicJar_Large" ||
     canonical.startsWith("Item_MagicJar_") ||
     canonical === "Item_Bomb" ||
     canonical === "Obj_Bomb" ||
     canonical.startsWith("Item_BombBundle_") ||
+    canonical.startsWith("Shop_BombBundle_") ||
     canonical.startsWith("TBox_Bomb") ||
     canonical === "Item_Bombchu" ||
     canonical === "Obj_Bombchu" ||
+    canonical === "Pouch_Bombchu" ||
     canonical.startsWith("Item_BombchuBundle_") ||
+    canonical.startsWith("Shop_BombchuBundle_") ||
     canonical === "Item_Arrow_Normal" ||
     canonical.startsWith("TBox_ArrowBundle_") ||
     canonical.startsWith("Obj_ArrowBundle_") ||
+    canonical.startsWith("Shop_ArrowBundle_") ||
     canonical === "Item_DekuSeed" ||
     canonical === "Obj_DekuSeed" ||
     canonical === "TBox_DekuSeedBundle" ||
     canonical.startsWith("Obj_DekuSeedBundle_") ||
+    canonical.startsWith("Shop_DekuSeedBundle_") ||
+    canonical.endsWith("ScrubBusinessSeed") ||
     canonical === "Item_DekuNut" ||
     canonical === "Obj_DekuNut" ||
     canonical === "TBox_DekuNutBundle" ||
+    canonical.startsWith("Shop_DekuNutBundle_") ||
     canonical === "Item_DekuStick" ||
     canonical === "Obj_DekuStick" ||
-    canonical.startsWith("Item_DekuStickBundle_")
+    canonical.startsWith("Item_DekuStickBundle_") ||
+    canonical.startsWith("Shop_DekuStick")
   );
 }
 
@@ -304,6 +319,7 @@ function minorPickupBlockedReason(canonical: string): string | null {
     canonical === "Item_Bomb" ||
     canonical === "Obj_Bomb" ||
     canonical.startsWith("Item_BombBundle_") ||
+    canonical.startsWith("Shop_BombBundle_") ||
     canonical.startsWith("TBox_Bomb")
   ) {
     const cap = currentBagCapacity("Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large", [20, 30, 40]);
@@ -318,7 +334,9 @@ function minorPickupBlockedReason(canonical: string): string | null {
   if (
     canonical === "Item_Bombchu" ||
     canonical === "Obj_Bombchu" ||
-    canonical.startsWith("Item_BombchuBundle_")
+    canonical === "Pouch_Bombchu" ||
+    canonical.startsWith("Item_BombchuBundle_") ||
+    canonical.startsWith("Shop_BombchuBundle_")
   ) {
     if (!ownsAnyActor(["Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"])) {
       return "No Bomb Bag";
@@ -328,7 +346,12 @@ function minorPickupBlockedReason(canonical: string): string | null {
     }
     return null;
   }
-  if (canonical === "Item_DekuNut" || canonical === "Obj_DekuNut" || canonical === "TBox_DekuNutBundle") {
+  if (
+    canonical === "Item_DekuNut" ||
+    canonical === "Obj_DekuNut" ||
+    canonical === "TBox_DekuNutBundle" ||
+    canonical.startsWith("Shop_DekuNutBundle_")
+  ) {
     const cap = currentBagCapacity("Item_NutBag_Small", "Item_NutBag_Medium", "Item_NutBag_Large", [20, 30, 40]);
     if (cap > 0 && (counts["Item_DekuNut"] ?? 0) >= cap) {
       return "Bag full";
@@ -338,7 +361,8 @@ function minorPickupBlockedReason(canonical: string): string | null {
   if (
     canonical === "Item_DekuStick" ||
     canonical === "Obj_DekuStick" ||
-    canonical.startsWith("Item_DekuStickBundle_")
+    canonical.startsWith("Item_DekuStickBundle_") ||
+    canonical.startsWith("Shop_DekuStick")
   ) {
     const cap = currentBagCapacity("Item_StickBag_Small", "Item_StickBag_Medium", "Item_StickBag_Large", [10, 20, 30]);
     if (cap > 0 && (counts["Item_DekuStick"] ?? 0) >= cap) {
@@ -349,7 +373,8 @@ function minorPickupBlockedReason(canonical: string): string | null {
   if (
     canonical === "Item_Arrow_Normal" ||
     canonical.startsWith("TBox_ArrowBundle_") ||
-    canonical.startsWith("Obj_ArrowBundle_")
+    canonical.startsWith("Obj_ArrowBundle_") ||
+    canonical.startsWith("Shop_ArrowBundle_")
   ) {
     if (!ownsFairyBow()) {
       return "No Fairy Bow";
@@ -364,7 +389,9 @@ function minorPickupBlockedReason(canonical: string): string | null {
     canonical === "Item_DekuSeed" ||
     canonical === "Obj_DekuSeed" ||
     canonical === "TBox_DekuSeedBundle" ||
-    canonical.startsWith("Obj_DekuSeedBundle_")
+    canonical.startsWith("Obj_DekuSeedBundle_") ||
+    canonical.startsWith("Shop_DekuSeedBundle_") ||
+    canonical.endsWith("ScrubBusinessSeed")
   ) {
     if (!ownsAnyActor(["Weapon_Range_SlingShot", "Item_Range_SlingShot"])) {
       return "No Fairy Slingshot";
@@ -378,8 +405,11 @@ function minorPickupBlockedReason(canonical: string): string | null {
   }
   if (
     canonical === "Obj_MagicJar_Small" ||
+    canonical === "Tbox_MagicJar_Small" ||
+    canonical === "Shop_MagicJar_Small" ||
     canonical === "Obj_MagicJar_Large" ||
     canonical === "Tbox_MagicJar_Large" ||
+    canonical === "Shop_MagicJar_Large" ||
     canonical.startsWith("Item_MagicJar_")
   ) {
     if (!ownsAnyActor(["Item_FairyBless_MP", "Item_FairyBless_MPDouble"])) {
@@ -397,7 +427,7 @@ function minorPickupBlockedReason(canonical: string): string | null {
     }
     return null;
   }
-  if (canonical === "Obj_Heart" || canonical === "Item_Heart") {
+  if (canonical === "Obj_Heart" || canonical === "Item_Heart" || canonical === "Shop_Heart" || canonical === "Shop_Heart_Bundle") {
     const p = has("player.state") ? readPlayerState() : null;
     const life =
       typeof p?.life === "number" && Number.isFinite(p.life)
@@ -710,6 +740,10 @@ function handleInventoryDeltas(deltas: readonly InventoryDelta[]): void {
         if (!isWalletFull()) {
           continue;
         }
+        const recentRupeeAt = lastRealMinorGrantAtMs.get("rupee");
+        if (recentRupeeAt !== undefined && present - recentRupeeAt <= 1000) {
+          continue;
+        }
         const recentBase = lastBaseGrantByActor.get("Obj_Rupee_Green");
         if (recentBase && present - recentBase.atMs <= BUNDLE_DEDUPE_WINDOW_MS) {
           continue;
@@ -717,10 +751,15 @@ function handleInventoryDeltas(deltas: readonly InventoryDelta[]): void {
         showWalletFullRupeeToast(rawActor, actor, seedActors);
         continue;
       }
-      if (resolveCoalesceGroup(actor) !== null || isMinorConsumableActor(actor)) {
+      const minorGroup = resolveCoalesceGroup(actor);
+      if (minorGroup !== null || isMinorConsumableActor(actor)) {
         // Non-rupee minor ammo/magic/heart check: when Link lacks the required bag/meter
         // or is already full, PouchMgr::add never fires items.granted — toast clearly here.
-        // When NOT blocked, let items.granted fire once so signs/pots never double-toast!
+        // When NOT blocked (or when a real grant just topped off this family), let items.granted win!
+        const recentFamilyAt = minorGroup ? lastRealMinorGrantAtMs.get(minorGroup.family) : undefined;
+        if (recentFamilyAt !== undefined && present - recentFamilyAt <= 1000) {
+          continue;
+        }
         const blocked = minorPickupBlockedReason(actor);
         if (blocked !== null) {
           showBlockedMinorPickupToast(rawActor, actor, blocked, seedActors, present);
@@ -967,6 +1006,7 @@ function handleItemGrantedToast(e: {
       const credited = baseRec.amount;
       const group = resolveCoalesceGroup(canonical);
       if (group) {
+        lastRealMinorGrantAtMs.set(group.family, present);
         const total = baseRec.coalescedBase + credited;
         const unit = total === 1 ? group.unitSingular : group.unitPlural;
         const trueVisual = resolveItemVisual(rawItem, seedActors);
@@ -1007,6 +1047,7 @@ function handleItemGrantedToast(e: {
     const effectiveCount = unwrapped.bundleAmount * e.count;
     const group = resolveCoalesceGroup(canonical);
     if (group) {
+      lastRealMinorGrantAtMs.set(group.family, present);
       const key = `pickup:${group.family}`;
       const active = getActiveToastByKey(key);
       const canCoalesce = Boolean(
@@ -1071,6 +1112,7 @@ function handleItemGrantedToast(e: {
 
   const group = resolveCoalesceGroup(canonical);
   if (group) {
+    lastRealMinorGrantAtMs.set(group.family, present);
     const key = `pickup:${group.family}`;
     const active = getActiveToastByKey(key);
     const canCoalesce = Boolean(

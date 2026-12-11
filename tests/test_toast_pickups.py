@@ -114,8 +114,10 @@ class ToastPickupsTests(unittest.TestCase):
                 f'Unexpected long EventWait {sub_waits} in {sub_ep}',
             )
             for _, act, params in _actions_of(sub_reached):
-                if act in ('EventStartRecoverOrAddHeartGauge', 'EventBornMPGauge'):
-                    self.assertIs(params.get('IsWaitEnd'), True, f'{sub_ep}:{act} must commit HUD animation')
+                if act == 'EventStartRecoverOrAddHeartGauge':
+                    self.assertIs(params.get('IsWaitEnd'), False, f'{sub_ep}:{act} must stay non-blocking')
+                elif act == 'EventBornMPGauge':
+                    self.assertIs(params.get('IsWaitEnd'), True, f'{sub_ep}:{act} must commit MP HUD')
         actors_used = {a for a, _, _ in _actions_of(main_events)}
         self.assertNotIn('Player_Event', actors_used)
         self.assertNotIn('EventCamera', actors_used)

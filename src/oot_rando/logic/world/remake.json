@@ -921,6 +921,10 @@
    "Child Can Stun Deku": {
     "rule": "is_child and can_stun_deku",
     "why": "Age-scoped guard: Child-only Deku Scrub drops require can_stun_deku as Child."
+   },
+   "Child Can Cut Signs": {
+    "rule": "is_child and can_use(Kokiri_Sword)",
+    "why": "Age-scoped guard: Child-only cuttable wooden signs require Kokiri Sword as Child."
    }
   },
   "Adult Spawn": {
@@ -935,6 +939,10 @@
    "Adult Can Stun Deku": {
     "rule": "is_adult and can_stun_deku",
     "why": "Age-scoped guard: Adult-only Deku Scrub drops require can_stun_deku as Adult."
+   },
+   "Adult Can Cut Signs": {
+    "rule": "is_adult and has_adult_sword",
+    "why": "Age-scoped guard: Adult-only cuttable wooden signs require Master Sword or Biggoron's Sword as Adult."
    }
   },
   "Root Exits": {

@@ -186,7 +186,16 @@ export function latchUniqueToast(key: string): void {
 
 const ALL_TRACKED_ACTORS_SET: ReadonlySet<string> = new Set<string>(ALL_TRACKED_ACTORS);
 const HELD_POLL_ACTORS: readonly string[] = Array.from(
-  new Set([...ALL_TRACKED_ACTORS, ...EXTRA_EQUIPMENT_ACTORS]),
+  new Set([
+    ...ALL_TRACKED_ACTORS,
+    ...EXTRA_EQUIPMENT_ACTORS,
+    "Item_Arrow_Normal",
+    "Item_DekuSeed",
+    "Item_DekuStick",
+    "Item_DekuNut",
+    "Item_Quiver_Small",
+    "Item_BulletBag_Small",
+  ]),
 );
 const POLL_TOAST_SET: ReadonlySet<string> = new Set(POLL_TOAST_ACTORS);
 const BASE_WATCHED_ACTORS: readonly string[] = Array.from(

@@ -20,6 +20,7 @@ from oot_rando.patching.toast_chests import (
 )
 from oot_rando.patching.toast_pickups import (
     DM_SY_GET_FLOW,
+    DM_SY_GET_VERSION,
     DM_SY_GET_IN_EVENT_FLOW,
     DM_SY_GET_WITHOUT_PLAYER_FLOW,
     DM_SY_SHOP_GET_FLOW,
@@ -45,13 +46,38 @@ SIMPLE_INFO_TOAST_LABELS = (
 # Group=2, Type=3 MSBT control tag reading UI_MessageTargetActorName -> <Actor>_Name in PouchContent.msbt
 TARGET_ACTOR_NAME_TAG = b'\x0e\x02\x00\x03\x00\x1d\x00\x19\x00UI_MessageTargetActorName\xff\xff'
 
-# Pre-set New-Game HavePlayedGetEvent flags for Recovery Hearts and Small/Large Magic Jars
-# so C++ never diverts their first pickup into a blocking Dm_SY_Get pose/camera sequence.
+# Pre-set New-Game HavePlayedGetEvent flags for Recovery Hearts, Magic Jars, Rupees,
+# and minor ammo/consumable pickups so C++ never diverts their first pickup into a
+# blocking Dm_SY_Get pose/camera/freeze sequence.
 FIRST_PICKUP_SUPPRESSED_FLAGS = {
     'HavePlayedGetEvent.Obj_Heart': True,
     'HavePlayedGetEvent.Obj_MagicJar_Small': True,
     'HavePlayedGetEvent.Obj_MagicJar_Large': True,
     'HavePlayedGetEvent.Shop_Heart_Bundle': True,
+    'HavePlayedGetEvent.Obj_Rupee_Green': True,
+    'HavePlayedGetEvent.Obj_Rupee_Blue': True,
+    'HavePlayedGetEvent.Obj_Rupee_Red': True,
+    'HavePlayedGetEvent.Obj_Rupee_Purple': True,
+    'HavePlayedGetEvent.Obj_Rupee_Gold': True,
+    'HavePlayedGetEvent.Obj_Rupee_Silver': True,
+    'HavePlayedGetEvent.Obj_DekuSeed': True,
+    'HavePlayedGetEvent.Obj_ArrowBundle_Small': True,
+    'HavePlayedGetEvent.Obj_ArrowBundle_Medium': True,
+    'HavePlayedGetEvent.Obj_ArrowBundle_Large': True,
+    'HavePlayedGetEvent.Item_Arrow_Normal': True,
+    'HavePlayedGetEvent.Item_Bomb': True,
+    'HavePlayedGetEvent.Item_BombBundle_Small': True,
+    'HavePlayedGetEvent.Item_Bombchu': True,
+    'HavePlayedGetEvent.Item_BombchuBundle_Small': True,
+    'HavePlayedGetEvent.Item_BombchuBundle_Medium': True,
+    'HavePlayedGetEvent.Item_BombchuBundle_Large': True,
+    'HavePlayedGetEvent.Item_DekuNut': True,
+    'HavePlayedGetEvent.Item_DekuSeed': True,
+    'HavePlayedGetEvent.Item_DekuStick': True,
+    'HavePlayedGetEvent.Item_DekuStickBundle_Small': True,
+    'HavePlayedGetEvent.Item_ScrubBusinessSeed': True,
+    'HavePlayedGetEvent.TBox_DekuNutBundle': True,
+    'HavePlayedGetEvent.TBox_DekuSeedBundle': True,
 }
 
 BIG_CHEST_EVENT_ROW_ID = 'Dm_SY_Treasurebox'
@@ -250,7 +276,7 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
             isinstance(toast_cfg, Mapping)
             and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
             and toast_cfg.get('big_chest_event_setting') is True
-            and (toast_cfg.get('dm_sy_get') or {}).get('version') == 4
+            and (toast_cfg.get('dm_sy_get') or {}).get('version') == DM_SY_GET_VERSION
         )
 
     settings_doc = manifest.get('settings') if isinstance(manifest.get('settings'), Mapping) else {}
@@ -266,7 +292,7 @@ def seed_toasts_reconciled(manifest: Mapping[str, object], enabled: bool = True)
         isinstance(toast_cfg, Mapping)
         and toast_cfg.get('suppressed_first_pickups') == FIRST_PICKUP_SUPPRESSED_FLAGS
         and toast_cfg.get('big_chest_event_setting') is True
-        and (toast_cfg.get('dm_sy_get') or {}).get('version') == 4
+        and (toast_cfg.get('dm_sy_get') or {}).get('version') == DM_SY_GET_VERSION
     )
 
 

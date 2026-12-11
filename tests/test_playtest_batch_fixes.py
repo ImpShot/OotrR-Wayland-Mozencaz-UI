@@ -511,13 +511,53 @@ class PlaytestBatchUnitTests(unittest.TestCase):
         ):
             self.assertIs(vals.get(flag), True, flag)
 
-    def test_repeatable_minor_toast_on_collect_signature(self):
+    def test_repeatable_minor_drops_never_force_get_event_in_randomizer_core(self):
         import inspect
-        from oot_rando.patching import repeatable_adapter
+        from pathlib import Path
+        from oot_rando.patching import item_toasts, repeatable_adapter
 
         sig = inspect.signature(repeatable_adapter.build_repeatable_packs)
         self.assertIn('toast_minor_on_collect', sig.parameters)
         self.assertIs(sig.parameters['toast_minor_on_collect'].default, False)
+        # Ensure randomizer_core never enables toast_minor_on_collect (which forces
+        # PlayGetEventManyTimes=True / MEDIUM_GET_TYPE and breaks seamless pickups &
+        # full-wallet/no-magic companion toasts).
+        core_src = (Path(__file__).resolve().parents[1] / 'src/oot_rando/randomizer/randomizer_core.py').read_text(encoding='utf-8')
+        self.assertNotIn('toast_minor_on_collect=bool(', core_src)
+        # Ensure all minor Rupee/Heart/Magic/Ammo first-pickup flags are suppressed.
+        for fl in (
+            'HavePlayedGetEvent.Obj_Heart',
+            'HavePlayedGetEvent.Obj_MagicJar_Small',
+            'HavePlayedGetEvent.Obj_Rupee_Green',
+            'HavePlayedGetEvent.Obj_Rupee_Blue',
+            'HavePlayedGetEvent.Obj_Rupee_Red',
+            'HavePlayedGetEvent.Obj_Rupee_Purple',
+            'HavePlayedGetEvent.Obj_Rupee_Gold',
+            'HavePlayedGetEvent.TBox_DekuNutBundle',
+            'HavePlayedGetEvent.TBox_DekuSeedBundle',
+            'HavePlayedGetEvent.Item_BombBundle_Small',
+        ):
+            self.assertIs(item_toasts.FIRST_PICKUP_SUPPRESSED_FLAGS.get(fl), True, fl)
+
+    def test_can_cut_signs_is_aged_so_adult_sword_never_unlocks_child_signs(self):
+        from oot_rando.game.extra_sources import _AGED_EVENTS
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+
+        self.assertEqual(
+            _AGED_EVENTS.get('Can Cut Signs'),
+            ('Child Can Cut Signs', 'Adult Can Cut Signs'),
+        )
+        world = World()
+        logic = Logic(world, {'open_forest': 'open', 'open_door_of_time': True})
+
+        state_ms, _, _ = logic.sweep({}, logic.new_state({'Master Sword': 1, 'Time Travel': 1}))
+        self.assertFalse(state_ms.has('Child Can Cut Signs'))
+        self.assertTrue(state_ms.has('Adult Can Cut Signs'))
+
+        state_ks, _, _ = logic.sweep({}, logic.new_state({'Kokiri Sword': 1}))
+        self.assertTrue(state_ks.has('Child Can Cut Signs'))
+        self.assertFalse(state_ks.has('Adult Can Cut Signs'))
 
 
 if __name__ == '__main__':

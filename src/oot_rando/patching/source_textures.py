@@ -86,7 +86,7 @@ def _merged(pack, ref):
     return merged
 
 
-def visibility_ai(raw, flag, filename, materials, templates):
+def visibility_ai(raw, flag, filename, materials, templates, *, suppress_tree_drop=False):
     """Run the native graph and a flag-driven model visibility branch together."""
     import ainb
     if raw is None:
@@ -102,6 +102,24 @@ def visibility_ai(raw, flag, filename, materials, templates):
     else:
         document = ainb.AINB.from_binary(raw).as_dict()
     nodes = document['Nodes']
+    if suppress_tree_drop:
+        # Skulltula bonk trees must never invoke OneShotDropDrop (only ActorLogicTree.IsShake
+        # pops out Enemy_Skulltula_Gold); swap any native OneShotDropDrop node to a no-op
+        # ExecuteGenericDummyAction in place so the tree never drops bonus rupees/hearts.
+        for idx, node in enumerate(nodes):
+            if node.get('Name') == 'OneShotDropDrop':
+                noop = copy.deepcopy(templates['hold'])
+                noop.update({
+                    'Node Index': node['Node Index'],
+                    'GUID': node['GUID'],
+                    'Flags': [],
+                    'Queries': [],
+                    'Attachments': [],
+                    'XLink Actions': [],
+                    'Plugs': {},
+                    'Parameters': {'Inputs': {}, 'Outputs': {}},
+                })
+                nodes[idx] = noop
     if len(document['Commands']) != 1 or document['Commands'][0]['Name'] != 'Root':
         raise ValueError('Unexpected source AI commands.')
     old_root = document['Commands'][0]['Root Node Index']
@@ -434,10 +452,16 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                 info = _merged(pack, components['AIInfoRef']) if components.get('AIInfoRef') else {}
                 native_ai = 'AI/' + info['RootAIRef'].split('/')[-1] + 'b' if info.get('RootAIRef') else None
                 filename = actor + '.root'
+                is_gs_bonk_tree = (
+                    source.startswith(('Obj_Tree', 'Land_Tree'))
+                    and bool(record.get('gs_hash'))
+                    and not record.get('actor')
+                )
                 try:
                     cloned['AI/' + filename + '.ainb'] = visibility_ai(
                         (pack.get(native_ai) or global_ai[native_ai]) if native_ai else None,
-                        record['flag'], filename, materials, templates)
+                        record['flag'], filename, materials, templates,
+                        suppress_tree_drop=is_gs_bonk_tree)
                 except Exception as error:
                     raise ValueError('Cannot build source texture AI for ' + source) from error
                 info['RootAIRef'] = f'Work/AI/Root/{filename}.ain'
@@ -494,27 +518,38 @@ def build_files(records, maps, raw_maps, read_pack, read_raw, tables):
                         bb_ref = f'Component/Blackboard/BlackboardInfo/{actor}.engine__component__BlackboardInfo.bgyml'
                         cloned[bb_ref] = codec.dump({'endian': '<', 'version': 7, 'root': bb_info})
                         override['BlackboardRef'] = '?' + bb_ref
-                elif source.startswith(('Obj_Tree', 'Land_Tree')) and record.get('gs_hash') and not drop_actor:
+                elif is_gs_bonk_tree:
                     # Skulltula bonk trees must never roll DropTable_ResourceSupply_00 and drop
-                    # a bonus rupee alongside the Gold Skulltula; point both the default "" table
-                    # and "None" table at DropTable_None (Items: []).
+                    # a bonus rupee alongside the Gold Skulltula; in addition to neutering
+                    # OneShotDropDrop in AI above, point every drop table (including inherited
+                    # Obj_Tree / DropTable_ResourceSupply_00 entries inside the pack) at
+                    # DropTable_None (Items: []).
                     none_sub = 'Work/Drop/DropSubTable/DropTable_None.game__drop__DropSubTable.gyml'
                     empty_tbl = f'Work/Drop/DropTable/{actor}_Empty.game__drop__DropTable.gyml'
                     drop_param_path = f'Component/DropParam/{actor}.game__component__DropParam.bgyml'
-                    if pack_path(none_sub) not in cloned:
-                        cloned[pack_path(none_sub)] = codec.dump({
-                            'endian': '<', 'version': 7, 'root': {'Items': []},
-                        })
-                    cloned[pack_path(empty_tbl)] = codec.dump({
+                    empty_sub_bytes = codec.dump({'endian': '<', 'version': 7, 'root': {'Items': []}})
+                    empty_tbl_bytes = codec.dump({
                         'endian': '<', 'version': 7, 'root': {'DropTableName': '', 'SubTableList': [none_sub]},
                     })
+                    cloned[pack_path(none_sub)] = empty_sub_bytes
+                    cloned[pack_path(empty_tbl)] = empty_tbl_bytes
+                    res_sub = 'Drop/DropSubTable/DropTable_ResourceSupply_00.game__drop__DropSubTable.bgyml'
+                    res_tbl = 'Drop/DropTable/DropTable_ResourceSupply_00.game__drop__DropTable.bgyml'
+                    if res_sub in cloned:
+                        cloned[res_sub] = empty_sub_bytes
+                    if res_tbl in cloned:
+                        cloned[res_tbl] = empty_tbl_bytes
                     drop_tables = [empty_tbl]
                     if 'Drop/DropTable/Obj_Tree_None.game__drop__DropTable.bgyml' in cloned:
                         drop_tables.append('Work/Drop/DropTable/Obj_Tree_None.game__drop__DropTable.gyml')
-                    cloned[drop_param_path] = codec.dump({
+                    empty_param_bytes = codec.dump({
                         'endian': '<', 'version': 7,
                         'root': {'$parent': DROP_PARAM_DEFAULT, 'DropTableResourceList': drop_tables},
                     })
+                    cloned[drop_param_path] = empty_param_bytes
+                    tree_drop_param = 'Component/DropParam/Obj_Tree.game__component__DropParam.bgyml'
+                    if tree_drop_param in cloned:
+                        cloned[tree_drop_param] = empty_param_bytes
                     override['DropRef'] = '?' + drop_param_path
                 cloned[f'Actor/{actor}.engine__actor__ActorParam.bgyml'] = codec.dump({
                     'endian': '<', 'version': 7, 'root': {
@@ -650,6 +685,7 @@ def persist_skulltula_dead_flags(gamedata_raw, gs_records):
     if newly_saved and 'MetaData' in document['root']:
         grown = 8 * newly_saved
         meta = document['root']['MetaData']
+        # Existing IsGoldSkullDead.* entries already reside in AllData; only SaveFileIndex 0 grows.
         meta['SaveDataSize'][0] += grown
         meta['SaveDataOffsetPos'][0] += grown
     return codec.dump(document) if changed else gamedata_raw
