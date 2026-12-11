@@ -1,5 +1,15 @@
 {
  "description": "Remake layer: where the Nintendo Switch remake differs from the base OoT world. Each rule replaces the base rule of the location; each move puts a location in another region. Found in game or by the audit (python -m oot_rando audit).",
+ "helpers": {
+  "can_open_bomb_grotto": {
+   "rule": "can_blast_or_smash",
+   "why": "Ryan, 11/12: the remake's grottos sit in plain sight on the ground, so the Stone of Agony (the N64's rumble hint) is no longer needed to find them. OOTRR does the same (logic_grottos_without_agony on by default)."
+  },
+  "can_open_storm_grotto": {
+   "rule": "can_play(Song_of_Storms)",
+   "why": "Ryan, 11/12: as can_open_bomb_grotto, the Song of Storms grottos are visible in the remake; no Stone of Agony."
+  }
+ },
  "location_rules": {
   "DMC Volcano Freestanding PoH": {
    "rule": "can_use(Goron_Tunic) and (plant_beans or 'DMC Bean Planted' or (logic_crater_bean_poh_with_hovers and Hover_Boots))",
@@ -297,6 +307,10 @@
    "LH Scarecrow Rupee Reach": {
     "rule": "Scarecrow",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): the rupee by the warp pad is reached with the scarecrow."
+   },
+   "LH South Bank Chest Reach": {
+    "rule": "is_adult and 'Water Temple Clear'",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'LH Poe Chest', region Lake Hylia: is_adult and 'Water Temple Clear'). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "Zoras Fountain": {
@@ -323,6 +337,10 @@
    "DMT Megaton Rocks Breakable": {
     "rule": "can_use(Megaton_Hammer)",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): megaton rocks break with the hammer."
+   },
+   "DMT Outside Goron City Bombable Wall Chest Reach": {
+    "rule": "can_blast_or_smash",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'DMT Chest', region Death Mountain: can_blast_or_smash). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "DMC Upper Local": {
@@ -355,6 +373,10 @@
    "GV Carpenter Trade Poachers Saw": {
     "rule": "is_adult and Poachers_Saw",
     "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   },
+   "GV Chest Behind Rocks Reach": {
+    "rule": "can_use(Megaton_Hammer)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GV Chest', region GV Fortress Side: can_use(Megaton_Hammer)). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "LW Beyond Mido": {
@@ -381,12 +403,24 @@
    "Well Water Drained": {
     "rule": "can_play(Zeldas_Lullaby)",
     "why": "Team check sheet (Tracker logic, 02/12): the underwater pots of the moat and the front pool need Zelda's Lullaby (water drained)."
+   },
+   "Well End of Deadhand Hall Hidden Chest Reach": {
+    "rule": "can_play(Zeldas_Lullaby) and (logic_lens_botw or can_use(Lens_of_Truth))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Invisible Chest', region Bottom of the Well Dead Hand Area: logic_lens_botw or can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "Well Underwater Front Crawlspace Chest Reach": {
+    "rule": "Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Front Center Bombable Chest', region Bottom of the Well Main Area: Bombs). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "Fire Temple Upper": {
    "FiT Megaton Rocks Breakable": {
     "rule": "can_use(Megaton_Hammer)",
     "why": "Remake check left \"logic unknown\" by the whole-area rule (Ryan, 01/12: clear them all): megaton rocks break with the hammer."
+   },
+   "FiT Highest Goron CHest Reach": {
+    "rule": "can_use(Megaton_Hammer) and can_play(Song_of_Time)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Highest Goron Chest', region Fire Temple Upper: can_use(Megaton_Hammer) and can_play(Song_of_Time)). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "Desert Colossus": {
@@ -427,6 +461,18 @@
    "HF Redead Grotto": {
     "rule": "can_open_storm_grotto",
     "why": "Team check sheet (Tracker logic, 02/12): HF_chest_4, the ReDead grotto near Kakariko, opens with the Song of Storms (chest: remake_world.CHEST_RULE_EVENTS)."
+   },
+   "HF SE Arch Chest Near LH Reach": {
+    "rule": "is_adult",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'HF South Poe Chest', region Hyrule Field: is_adult). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "HF Redead Grotto Near Kak Reach": {
+    "rule": "can_open_storm_grotto and (is_adult or Sticks or Kokiri_Sword or can_use(Dins_Fire) or can_use(Megaton_Hammer))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'HF Storms Grotto Near Kakariko Redead Chest', region Hyrule Field: can_open_storm_grotto and can_kill_redead). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "HF Ruins Chest East of HC Reach": {
+    "rule": "is_adult",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'HF East Poe Chest', region Hyrule Field: is_adult). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "HC Garden Locations": {
@@ -447,6 +493,10 @@
    "Kak Anju Trade Pocket Cucco": {
     "rule": "is_adult and at_day and Pocket_Egg and 'Wake Up Adult Talon'",
     "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12). Anju hands over Cojiro for the cucco the found Pocket Egg hatches into, once Talon was woken with it."
+   },
+   "Kak Top of Windmill Chest Reach": {
+    "rule": "can_use(Longshot)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Kak Windmill Roof Chest', region Kakariko Village: can_use(Longshot)). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "King Dodongo Boss Room": {
@@ -515,6 +565,18 @@
    "GC Silver Rock Chest": {
     "rule": "can_use(Silver_Gauntlets)",
     "why": "Goron City chests of the remake (6 where AP has 3), checked in game by Robophill (Discord 16/11): GC_chest_6 sits behind the silver boulder (Necro 16/11: the Kokiri Emerald there was given with bombs only)."
+   },
+   "GC Maze Center Left Reach": {
+    "rule": "can_blast_or_smash",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GC Maze Center Chest', region Goron City: can_blast_or_smash). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GC Maze Center Right Reach": {
+    "rule": "can_blast_or_smash",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GC Maze Right Chest', region Goron City: can_blast_or_smash). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GC Maze Far Left Chest Reach": {
+    "rule": "can_use(Megaton_Hammer) or (can_use(Silver_Gauntlets) and can_blast_or_smash)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GC Maze Left Chest', region Goron City: can_use(Megaton_Hammer) or (can_use(Silver_Gauntlets) and can_blast_or_smash)). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "Lon Lon Ranch": {
@@ -551,6 +613,10 @@
    "LH Grotto Chest": {
     "rule": "has_fire_source",
     "why": "Team check sheet (Tracker logic, 02/12): LH_chest_2 needs a fire source (Din's Fire or Fire Arrows)."
+   },
+   "LH Grotto Chest Reach": {
+    "rule": "has_fire_source",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'LH Gravestone Grotto Torches Chest', region LH Grotto: has_fire_source). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "Graveyard Dampes Grave": {
@@ -561,12 +627,28 @@
    "Graveyard Dampe Race Chests": {
     "rule": "is_adult",
     "why": "Team check sheet (Tracker logic, 02/12): the 2nd, 3rd and 4th chests of Dampe's race ask adult Link in the race only, not the graves' Sun's Song and fire."
+   },
+   "Graveyard Dampe 4th Race Chest Reach": {
+    "rule": "is_adult",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Graveyard Dampe Race High Rupee Chest', region Graveyard Dampes Grave: is_adult). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Graveyard Dampe 3rd Race Chest Reach": {
+    "rule": "is_adult",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Graveyard Dampe Race Low Rupee Chest', region Graveyard Dampes Grave: is_adult). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "GV Storms Grotto": {
    "GV Storms Grotto Chests": {
     "rule": "True",
     "why": "Team check sheet (Tracker logic, 02/12): GV_chest_1 and 2 are in the Song of Storms grotto past the bridge, not behind the hammer rocks (the hidden one keeps its Lens guard)."
+   },
+   "GV Storms Grotto Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GV Storms Grotto Chest', region GV Storms Grotto: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GV Storms Grotto Hidden Chest Reach": {
+    "rule": "can_use(Lens_of_Truth)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GV Storms Grotto Lens Chest', region GV Storms Grotto: can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "GV Octorok Grotto": {
@@ -591,6 +673,10 @@
    "SpT GS Big Statue Scarecrow Reach": {
     "rule": "can_use(Scarecrow)",
     "why": "Scarecrow audit (03/12): the remake's SpT GS Big Statue Scarecrow was matched to every Skulltula of the temple and asked for no song; Pierre's song is required (not checked in game)."
+   },
+   "SpT Child Sun Block Room Chest Reach": {
+    "rule": "is_child and Sticks and (logic_spirit_sun_chest_no_rupees or (Small_Key_Spirit_Temple, 2) or Bombs) and (Small_Key_Spirit_Temple, 4) or (is_adult and (has_fire_source or (logic_spirit_sun_chest_bow and ((Small_Key_Spirit_Temple, 2) or Bombs) and Bow)) and (Small_Key_Spirit_Temple, 2)) or ((can_use(Dins_Fire) or ((Magic_Meter and Fire_Arrows or (logic_spirit_sun_chest_bow and ((Small_Key_Spirit_Temple, 2) or Bombs))) and Bow and Sticks and (logic_spirit_sun_chest_no_rupees or (Small_Key_Spirit_Temple, 2) or Bombs))) and Bombs)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Sun Block Room Chest', region Spirit Temple Central Chamber: (is_child and Sticks and (logic_spirit_sun_chest_no_rupees or (Silver_Rupee_Spirit_Temple_Sun_Block, 5)) and spirit_keys(5)) or (is_adult and (has_fire_source or (logic_spirit_sun_chest_bow and (Silver_Rupee_Spirit_Temple_Sun_Block, 5) and Bow)) and (spirit_keys(3))) or ((can_use(Dins_Fire) or (((Magic_Meter and Fire_Arrows) or (logic_spirit_sun_chest_bow and (Silver_Rupee_Spirit_Temple_Sun_Block, 5))) and Bow and Sticks and (logic_spirit_sun_chest_no_rupees or (Silver_Rupee_Spirit_Temple_Sun_Block, 5)))) and (Bombs or (spirit_keys(2) and free_bombchu_drops)))). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
    }
   },
   "Lost Woods": {
@@ -601,6 +687,10 @@
    "LW Fado Trade Odd Potion": {
     "rule": "is_adult and Odd_Potion",
     "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   },
+   "LW Bean Patch Chest By Bridge Reach": {
+    "rule": "is_adult and here(can_plant_bean)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'KF West Ledge Chest', region Lost Woods: is_adult and here(can_plant_bean)). It was filler only (no reliable AP match); Ryan 11/12."
    }
   },
   "Kak Odd Medicine Building": {
@@ -619,6 +709,468 @@
    "LH Scientist Trade Eyeball Frog": {
     "rule": "is_adult and Eyeball_Frog",
     "why": "Adult Trading \"Shuffled\" (Ryan 06/12): the trader's hand-over is a check; showing him the item starts the trade whatever the quest step (show-item table, pack survey 06/12)."
+   }
+  },
+  "Bottom of the Well Behind Fake Walls": {
+   "Well Back Left Fake Wall Chest Reach": {
+    "rule": "Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Back Left Bombable Chest', region Bottom of the Well Behind Fake Walls: Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Well Center Skulltula Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Center Skulltula Chest', region Bottom of the Well Behind Fake Walls: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Well Right Bottom Fake Wall Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Right Bottom Fake Wall Chest', region Bottom of the Well Behind Fake Walls: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Well Beamos Pitfall Room Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Fire Keese Chest', region Bottom of the Well Behind Fake Walls: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Well Front Left Fake Wall Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Bottom of the Well Front Left Fake Wall Chest', region Bottom of the Well Behind Fake Walls: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "DMC Upper Grotto": {
+   "DMC Upper Grotto Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'DMC Upper Grotto Chest', region DMC Upper Grotto: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Dodongos Cavern Climb": {
+   "DC Bomb Flower Platform Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Dodongos Cavern Bomb Flower Platform Chest', region Dodongos Cavern Climb: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "DC Staircase Chest Reach": {
+    "rule": "Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Dodongos Cavern Staircase Top Bombable Chest', region Dodongos Cavern Climb: Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Dodongos Cavern Far Bridge": {
+   "DC End of Bridge Chest Reach": {
+    "rule": "can_blast_or_smash",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Dodongos Cavern End of Bridge Chest', region Dodongos Cavern Far Bridge: can_blast_or_smash). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Dodongos Cavern Upper Lizalfos": {
+   "DC Upper Lizalfos Chest Reach": {
+    "rule": "is_adult or Sticks or Slingshot or Bombs or Kokiri_Sword",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Dodongos Cavern Upper Lizalfos Chest', region Dodongos Cavern Upper Lizalfos: is_adult or Sticks or Slingshot or Bombs or Kokiri_Sword). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Dodongos Cavern Lobby": {
+   "DC Main Room Left Side Small Chest Reach": {
+    "rule": "Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Dodongos Cavern Lobby Bombable Chest', region Dodongos Cavern Lobby: Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Fire Temple Boulder Maze Lower": {
+   "FiT Boulder Maze Side Room Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Boulder Maze Lower Chest', region Fire Temple Boulder Maze Lower: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Fire Temple Flame Maze": {
+   "FiT Flame Maze Right Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Compass Chest', region Fire Temple Flame Maze: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Fire Temple Boulder Maze Upper": {
+   "FiT Scarecrow Chest 2 Reach": {
+    "rule": "can_use(Scarecrow)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Scarecrow Ledge Third Chest', region Fire Temple Boulder Maze Upper: can_use(Scarecrow)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "FiT Boulder Maze Shortcut Chest Reach": {
+    "rule": "Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Boulder Maze Shortcut Chest', region Fire Temple Boulder Maze Upper: Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "FiT Scarecrow Chest 3 Reach": {
+    "rule": "can_use(Scarecrow)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Scarecrow Ledge Second Chest', region Fire Temple Boulder Maze Upper: can_use(Scarecrow)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "FiT Scarecrow Chest 1 Reach": {
+    "rule": "can_use(Scarecrow)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Scarecrow Chest', region Fire Temple Boulder Maze Upper: can_use(Scarecrow)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "FiT Boulder Maze Upper Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Boulder Maze Upper Chest', region Fire Temple Boulder Maze Upper: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Fire Temple Big Lava Room": {
+   "FiT Big Lava Room Blocked Door Chest Reach": {
+    "rule": "is_adult and Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Big Lava Room Blocked Door Chest', region Fire Temple Big Lava Room: is_adult and Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "FiT Big Lava Room North Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Big Lava Room Lower Open Door Chest', region Fire Temple Big Lava Room: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Fire Temple Lower": {
+   "FiT Near Boss Chest Reach": {
+    "rule": "logic_fewer_tunic_requirements or can_use(Goron_Tunic) or (can_use(Nayrus_Love) and can_use(Hover_Boots))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Near Boss Chest', region Fire Temple Near Boss: True). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Fire Temple Lower Locked Door": {
+   "FiT Flare Dancer Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Fire Temple Flare Dancer Chest', region Fire Temple Lower Locked Door: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Forest Temple Lobby": {
+   "FoT First Room Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple First Room Chest', region Forest Temple Lobby: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Forest Temple Central Area": {
+   "FoT First Stalfos Chest Reach": {
+    "rule": "is_adult or Kokiri_Sword",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple First Stalfos Chest', region Forest Temple Central Area: is_adult or Kokiri_Sword). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Forest Temple Block Push Room": {
+   "FoT Eye Switch Chest Reach": {
+    "rule": "Progressive_Strength_Upgrade and (can_use(Bow) or can_use(Slingshot))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple Eye Switch Chest', region Forest Temple Block Push Room: Progressive_Strength_Upgrade and (can_use(Bow) or can_use(Slingshot))). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Forest Temple Bow Region": {
+   "FoT Red Poe Chest Reach": {
+    "rule": "can_use(Bow)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple Red Poe Chest', region Forest Temple Bow Region: can_use(Bow)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Forest Temple NW Outdoors": {
+   "FoT Well Chest Reach": {
+    "rule": "at('Forest Temple Outdoors High Balconies', True) or (can_use(Iron_Boots) and can_use(Zora_Tunic))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple Well Chest', region Forest Temple Well: True). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items; their event Forest Temple Drain Well (the floor switch on the west balcony, region Forest Temple Outdoors High Balconies) has no event of ours, so it is reaching that balcony."
+   }
+  },
+  "Forest Temple NE Outdoors": {
+   "FoT Well Chest Reach": {
+    "rule": "at('Forest Temple Outdoors High Balconies', True) or (can_use(Iron_Boots) and can_use(Zora_Tunic))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple Well Chest', region Forest Temple Well: True). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items; their event Forest Temple Drain Well (the floor switch on the west balcony, region Forest Temple Outdoors High Balconies) has no event of ours, so it is reaching that balcony."
+   }
+  },
+  "Forest Temple Outside Upper Ledge": {
+   "FoT Floor Master Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Forest Temple Floormaster Chest', region Forest Temple Outside Upper Ledge: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Gerudo Training Ground Lobby": {
+   "GTG Maze Path Third Chest Reach": {
+    "rule": "(Small_Key_Gerudo_Training_Ground, 7)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Maze Path Third Chest', region Gerudo Training Ground Lobby: (Small_Key_Gerudo_Training_Ground, 7)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Stalfos Chest Reach": {
+    "rule": "is_adult or Kokiri_Sword",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Stalfos Chest', region Gerudo Training Ground Lobby: is_adult or Kokiri_Sword). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Toilet Chest Reach": {
+    "rule": "here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Central Maze Right', (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love)))) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Central Maze Right', (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Underwater Silver Rupee Chest', region Gerudo Training Ground Water Room: (Silver_Rupee_Gerudo_Training_Ground_Water, 5)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "GTG Maze Hidden Ceiling Chest Reach": {
+    "rule": "(Small_Key_Gerudo_Training_Ground, 3) and (logic_lens_gtg or can_use(Lens_of_Truth))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Hidden Ceiling Chest', region Gerudo Training Ground Lobby: (Small_Key_Gerudo_Training_Ground, 3) and (logic_lens_gtg or can_use(Lens_of_Truth))). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Beamos Chest Reach": {
+    "rule": "can_blast_or_smash and (is_adult or Kokiri_Sword)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Beamos Chest', region Gerudo Training Ground Lobby: can_blast_or_smash and (is_adult or Kokiri_Sword)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Maze Path Second Chest Reach": {
+    "rule": "(Small_Key_Gerudo_Training_Ground, 6)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Maze Path Second Chest', region Gerudo Training Ground Lobby: (Small_Key_Gerudo_Training_Ground, 6)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Gerudo Training Ground Eye Statue Lower": {
+   "GTG Eye Statue Chest Reach": {
+    "rule": "Bow",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Eye Statue Chest', region Gerudo Training Ground Eye Statue Lower: Bow). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Gerudo Training Ground Central Maze Right": {
+   "GTG Maze Right Side Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Maze Right Side Chest', region Gerudo Training Ground Central Maze Right: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Maze Near SoT Door Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Maze Right Key Chest', region Gerudo Training Ground Central Maze Right: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Toilet Chest Reach": {
+    "rule": "(at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or ((at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love)))) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or ((at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Underwater Silver Rupee Chest', region Gerudo Training Ground Water Room: (Silver_Rupee_Gerudo_Training_Ground_Water, 5)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Gerudo Training Ground Like Like Room": {
+   "GTG Heavy Block Room Chest 1 Reach": {
+    "rule": "can_use(Bow) or can_use(Slingshot) or can_use(Hookshot)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Heavy Block First Chest', region Gerudo Training Ground Like Like Room: can_use(Bow) or can_use(Slingshot) or can_use(Hookshot)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Heavy Block Room Chest 4 Reach": {
+    "rule": "can_blast_or_smash",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Heavy Block Fifth Chest', region Gerudo Training Ground Like Like Room: can_blast_or_smash). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Heavy Block Room Chest 3 Reach": {
+    "rule": "logic_lens_gtg or can_use(Lens_of_Truth)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Heavy Block Third Chest', region Gerudo Training Ground Like Like Room: logic_lens_gtg or can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "GTG Heavy Block Room Chest 2 Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Heavy Block Second Chest', region Gerudo Training Ground Like Like Room: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Gerudo Training Ground Hammer Room": {
+   "GTG Toilet Chest Reach": {
+    "rule": "(can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Central Maze Right', (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and (can_use(Iron_Boots) or (logic_gtg_underwater_highest and (Progressive_Scale, 2))) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love)))) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Hammer Room', can_use(Hover_Boots) or can_use(Hookshot)) or at('Gerudo Training Ground Central Maze Right', True)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and (here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and can_use(Hover_Boots) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', True) or at('Gerudo Training Ground Hammer Room', True)) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword))) or at('Gerudo Training Ground Central Maze Right', can_use(Hover_Boots) or can_use(Hookshot)) or can_use(Hover_Boots) or can_use(Hookshot) or at('Gerudo Training Ground Central Maze Right', True)) and (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Central Maze Right', is_child or can_play(Song_of_Time) or Hover_Boots)) and Hookshot and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))) or at('Gerudo Training Ground Central Maze Right', (at('Gerudo Training Ground Lobby', here(can_blast_or_smash and (is_adult or Kokiri_Sword)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or ((can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or at('Gerudo Training Ground Hammer Room', (can_use(Hover_Boots) or can_use(Hookshot)) and (is_child or can_play(Song_of_Time) or Hover_Boots)) or is_child or can_play(Song_of_Time) or Hover_Boots) and at('Gerudo Training Ground Hammer Room', Hookshot) and can_play(Song_of_Time) and can_use(Iron_Boots) and (logic_fewer_tunic_requirements or can_use(Zora_Tunic) or can_use(Nayrus_Love))))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Underwater Silver Rupee Chest', region Gerudo Training Ground Water Room: (Silver_Rupee_Gerudo_Training_Ground_Water, 5)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "GTG Hammer Room Switch Chest Reach": {
+    "rule": "Megaton_Hammer",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Hammer Room Switch Chest', region Gerudo Training Ground Hammer Room: Megaton_Hammer). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Gerudo Training Ground Eye Statue Upper": {
+   "GTG Near Scarecrow Chest Reach": {
+    "rule": "Bow",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Gerudo Training Ground Near Scarecrow Chest', region Gerudo Training Ground Eye Statue Upper: Bow). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "GV Crate Ledge": {
+   "GV Ledge Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'GV Ledge Chest Near Octorok Grotto', region GV Crate Ledge: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Graveyard Shield Grave": {
+   "Graveyard Shield Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Graveyard Shield Grave Chest', region Graveyard Shield Grave: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Graveyard Heart Piece Grave": {
+   "Graveyard PoH Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Graveyard Heart Piece Grave Chest', region Graveyard Heart Piece Grave: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Haunted Wasteland": {
+   "Wasteland Chest Reach": {
+    "rule": "has_fire_source or can_use(Bow)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Wasteland Chest', region Haunted Wasteland: has_fire_source or can_use(Bow)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "LLR Tower": {
+   "LLR Tower Chest Reach": {
+    "rule": "can_use(Hookshot)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'LLR Tower Ledge Chest', region LLR Tower: can_use(Hookshot)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Ganons Castle Water Trial": {
+   "Ganon's Castle Water Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Water Trial Right Chest', region Ganons Castle Water Trial: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Ganons Castle Light Trial": {
+   "Ganon's Castle Light Chest 3 Reach": {
+    "rule": "logic_lens_castle or can_use(Lens_of_Truth)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Light Trial Invisible Enemies Chest', region Ganons Castle Light Trial: logic_lens_castle or can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Ganon's Castle Light Hidden Chest Reach": {
+    "rule": "logic_lens_castle or can_use(Lens_of_Truth)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Light Trial Lullaby Room Invisible Chest', region Ganons Castle Light Trial: logic_lens_castle or can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Ganon's Castle Light ZL Chest Reach": {
+    "rule": "can_play(Zeldas_Lullaby)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Light Trial Lullaby Chest', region Ganons Castle Light Trial: can_play(Zeldas_Lullaby)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Ganons Castle Forest Trial": {
+   "Ganons Castle Forest Chest Reach": {
+    "rule": "is_adult or Slingshot or Sticks or Kokiri_Sword or can_use(Dins_Fire)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Forest Trial Chest', region Ganons Castle Forest Trial: is_adult or Slingshot or Sticks or Kokiri_Sword or can_use(Dins_Fire)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Ganons Castle Shadow Trial": {
+   "Ganon's Castle Shadow Front Chest Reach": {
+    "rule": "is_child or can_use(Fire_Arrows) or Hookshot or Hover_Boots or can_play(Song_of_Time)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Shadow Trial Front Chest', region Ganons Castle Shadow Trial: is_child or can_use(Fire_Arrows) or Hookshot or Hover_Boots or can_play(Song_of_Time)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Ganons Castle Spirit Trial Second Room Front": {
+   "Ganon's Castle Spirit Chest Reach": {
+    "rule": "can_jumpslash or Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Ganons Castle Spirit Trial Crystal Switch Chest', region Ganons Castle Spirit Trial Second Room Front: can_jumpslash or Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Deku Tree Slingshot Room": {
+   "DT Compass Room Crawlspace Chest Reach": {
+    "rule": "(can_use(Slingshot) or can_use(Boomerang)) and (is_adult or can_child_attack)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Deku Tree Compass Room Side Chest', region Deku Tree Compass Room: True). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "DT Slingshot Room Side Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Deku Tree Slingshot Room Side Chest', region Deku Tree Slingshot Room: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Deku Tree Basement": {
+   "DT Basement Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Deku Tree Basement Chest', region Deku Tree Basement: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Kak Open Grotto": {
+   "Kak Open Grotto Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Kak Open Grotto Chest', region Kak Open Grotto: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "KF Storms Grotto": {
+   "KF Storms Grotto Chest Reach": {
+    "rule": "is_adult or Kokiri_Sword or Sticks or Slingshot or Boomerang or can_use(Dins_Fire) or (Nuts and Bombs) or can_use(Megaton_Hammer)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'KF Storms Grotto Chest', region KF Storms Grotto: can_kill_scrub). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Shadow Temple Huge Pit": {
+   "Shadow Invisible Blade Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Invisible Blades Visible Chest', region Shadow Temple Huge Pit: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Shadow Invisible Blade Hidden Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Invisible Blades Invisible Chest', region Shadow Temple Huge Pit: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Shadow Falling Spikes Chest 1 Reach": {
+    "rule": "Progressive_Strength_Upgrade",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Falling Spikes Switch Chest', region Shadow Temple Falling Spikes: Progressive_Strength_Upgrade). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "Shadow Falling Spikes Chest 2 Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Falling Spikes Lower Chest', region Shadow Temple Falling Spikes: True). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Shadow Temple First Beamos": {
+   "Shadow Early Silver Rupee Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Early Silver Rupee Chest', region Shadow Temple First Beamos: (Silver_Rupee_Shadow_Temple_Scythe_Shortcut, 5)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Shadow Temple Wind Tunnel": {
+   "Shadow Wind Hint Hidden Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Wind Hint Chest', region Shadow Temple Wind Tunnel: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Shadow Temple After Wind": {
+   "Shadow After Wind Invisible Chest Reach": {
+    "rule": "Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple After Wind Hidden Chest', region Shadow Temple After Wind: Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Shadow After Wind Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple After Wind Enemy Chest', region Shadow Temple After Wind: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Shadow Temple Beyond Boat": {
+   "Shadow Invisible Floor Master Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Invisible Floormaster Chest', region Shadow Temple Beyond Boat: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "Shadow Wood Spike Walls Left Chest Reach": {
+    "rule": "(Small_Key_Shadow_Temple, 5) and Bombs",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Shadow Temple Spike Walls Left Chest', region Shadow Temple Beyond Boat: (Small_Key_Shadow_Temple, 5) and Bombs). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Spirit Temple Beyond Anubis Room": {
+   "SpT Near Armos Switch Room Sun Chest Reach": {
+    "rule": "Mirror_Shield",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Near Four Armos Chest', region Spirit Temple Beyond Anubis Room: Mirror_Shield). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "SpT After Armos Switch Hidden Chest 2 Reach": {
+    "rule": "logic_lens_spirit or can_use(Lens_of_Truth)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Hallway Left Invisible Chest', region Spirit Temple Beyond Anubis Room: logic_lens_spirit or can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "SpT After Armos Switch Hidden Chest 1 Reach": {
+    "rule": "logic_lens_spirit or can_use(Lens_of_Truth)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Hallway Right Invisible Chest', region Spirit Temple Beyond Anubis Room: logic_lens_spirit or can_use(Lens_of_Truth)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Adult Spirit Temple Climb": {
+   "SpT First Mirror Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple First Mirror Right Chest', region Adult Spirit Temple Climb: True). It was filler only (no reliable AP match); Ryan 11/12."
+   },
+   "SpT Big Statue ZL Chest Reach": {
+    "rule": "can_play(Zeldas_Lullaby)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Statue Room Hand Chest', region Adult Spirit Temple Climb: can_play(Zeldas_Lullaby)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Spirit Temple Big Mirror Room": {
+   "SpT Topmost Sun Chest Reach": {
+    "rule": "Mirror_Shield",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Topmost Chest', region Spirit Temple Big Mirror Room: Mirror_Shield). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Child Spirit Temple Climb": {
+   "SpT Child Lizalfos Room Chest Reach": {
+    "rule": "is_child and has_projectile(child) and (Small_Key_Spirit_Temple, 4) or (is_adult and has_projectile(adult) and (Small_Key_Spirit_Temple, 2)) or has_projectile(both)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Child Climb North Chest', region Child Spirit Temple Climb: (is_child and has_projectile(child) and spirit_keys(5)) or (is_adult and has_projectile(adult) and (spirit_keys(3) or (spirit_keys(2) and free_bombchu_drops))) or has_projectile(both)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Early Adult Spirit Temple": {
+   "SpT After Boulder Room Chest Reach": {
+    "rule": "(Bow or Hookshot or (has_bombchus and Bombs)) and can_play(Song_of_Time)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Early Adult Right Chest', region Spirit Temple Boulder Room: (Silver_Rupee_Spirit_Temple_Adult_Boulders, 5)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Spirit Temple Lobby": {
+   "SpT Child Bridge Chest Reach": {
+    "rule": "is_child and (Boomerang or (is_child and Boomerang))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Child Bridge Chest', region Child Spirit Temple Beyond Metal Bridges: True). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   },
+   "SpT Child Early Torches Chest Reach": {
+    "rule": "is_child and (Boomerang or (is_child and Boomerang)) and (Sticks or can_use(Dins_Fire))",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Spirit Temple Child Early Torches Chest', region Child Spirit Temple Beyond Metal Bridges: Sticks or can_use(Dins_Fire)). It was filler only (no reliable AP match); Ryan 11/12. Translated to our regions and items."
+   }
+  },
+  "Water Temple Cracked Wall": {
+   "WT 2F East Room Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Water Temple Compass Room Chest', region Water Temple Cracked Wall: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Water Temple Lowered Water Levels": {
+   "WT East 1st Floor Chest Reach": {
+    "rule": "Bow or can_use(Dins_Fire)",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Water Temple Torches Chest', region Water Temple Lowered Water Levels: Bow or can_use(Dins_Fire)). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Water Temple Dragon Statue": {
+   "WT Dragon Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Water Temple Dragon Chest', region Water Temple Dragon Statue: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "Water Temple Central Bow Target": {
+   "WT 2F North Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'Water Temple Central Bow Target Chest', region Water Temple Central Bow Target: True). It was filler only (no reliable AP match); Ryan 11/12."
+   }
+  },
+  "ZR Open Grotto": {
+   "ZR Open Grotto Chest Reach": {
+    "rule": "True",
+    "why": "OOTRR 0.9.1 logic for this chest (their 'ZR Open Grotto Chest', region ZR Open Grotto: True). It was filler only (no reliable AP match); Ryan 11/12."
    }
   }
  },

@@ -37,6 +37,8 @@ REMAKE_LOCATION_REGIONS = {name: (entry['from'], entry['to'])
 REMAKE_LOCATION_VANILLA = {name: entry['item'] for name, entry in _REMAKE.get('location_vanilla', {}).items()}
 # Exits whose rule differs in the remake ({"Region -> Target": rule}).
 REMAKE_EXIT_RULES = {name: entry['rule'] for name, entry in _REMAKE.get('exit_rules', {}).items()}
+# Helpers whose rule differs in the remake ({helper: rule}), e.g. grottos in plain sight.
+REMAKE_HELPERS = {name: entry['rule'] for name, entry in _REMAKE.get('helpers', {}).items()}
 # Remake-only events, by region ({region: {event: rule}}).
 REMAKE_EVENTS = {region: {event: entry['rule'] for event, entry in events.items()}
                  for region, events in _REMAKE.get('events', {}).items()}
@@ -49,6 +51,10 @@ class World:
         origin = _load('origin.json')
         self.base_version = origin['archipelago_world_version']
         self.helpers = _load('helpers.json')
+        unknown = set(REMAKE_HELPERS) - set(self.helpers)
+        if unknown:
+            raise ValueError('Remake helpers not in the base world: ' + ', '.join(sorted(unknown)))
+        self.helpers.update(REMAKE_HELPERS)
         self.regions = []
         for name in origin['region_files']:
             self.regions.extend(_load('regions', name))

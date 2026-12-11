@@ -22,7 +22,7 @@ class WorldTests(unittest.TestCase):
         # Team tracker logic sheet (02/12): GV/Kak/HF/Graveyard chests, DT, GS rules.
         # Free scarecrow (03/12): helper can_call_scarecrow, the Ocarina alone with the option.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), '907cecd71fce909bbc133037f45724d00b5540baf079e6101bd86019cc529e21')
+        self.assertEqual(self.world.fingerprint(), '9868b00f1ca5250b64ef6ee1af103c9745b336bbc6a58b6e7221f312b396b794')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)
@@ -42,6 +42,11 @@ class WorldTests(unittest.TestCase):
         self.assertEqual(world_module.REMAKE_LOCATION_REGIONS['LW Near Shortcuts Grotto Chest'],
                          ('LW Near Shortcuts Grotto', 'Lost Woods'))
         self.assertTrue((PACKAGE / 'world' / 'LICENSE-archipelago-oot.txt').is_file())
+
+    def test_grottos_need_no_stone_of_agony(self):
+        # The remake's grottos are in plain sight (Ryan, 11/12; OOTRR's default too).
+        self.assertEqual(self.world.helpers['can_open_storm_grotto'], 'can_play(Song_of_Storms)')
+        self.assertEqual(self.world.helpers['can_open_bomb_grotto'], 'can_blast_or_smash')
 
     def test_fingerprint_is_stable_and_content_based(self):
         self.assertEqual(World().fingerprint(), self.world.fingerprint())
