@@ -129,7 +129,18 @@ LANGUAGE_EVENT_GATES = {
     'Links Cow': 'Hylian',
     'Showed Mido Sword & Shield': 'Kokiri',
 }
-LANGUAGE_EXIT_GATES = {('Gerudo Fortress', 'Gerudo Training Ground Lobby'): 'Gerudo'}
+LANGUAGE_EXIT_GATES = {
+    ('Gerudo Fortress', 'Gerudo Training Ground Lobby'): 'Gerudo',
+    ('Jabu Jabus Belly Main', 'Jabu Jabus Belly Depths'): 'Zora',
+    ('Jabu Jabus Belly Main', 'Jabu Jabus Belly Before Boss'): 'Zora',
+}
+
+# Region exit -> (npc_family_id, map_folder)
+NPC_EXIT_GATES = {
+    ('Gerudo Fortress', 'Gerudo Training Ground Lobby'): ('GerudoFolk', 'GerudoFortress'),
+    ('Jabu Jabus Belly Main', 'Jabu Jabus Belly Depths'): ('Ruto', 'InsideJabuJabuBelly'),
+    ('Jabu Jabus Belly Main', 'Jabu Jabus Belly Before Boss'): ('Ruto', 'InsideJabuJabuBelly'),
+}
 
 # AP location -> (npc_family_id, language_tribe_or_None, map_folder)
 NPC_LOCATION_GATES = {
@@ -180,6 +191,24 @@ NPC_LOCATION_GATES = {
     'LH Lab Dive': ('HylianFolk', 'Hylian', 'LakeHylia'),
     'GF HBA 1000 Points': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
     'GF HBA 1500 Points': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
+    'GF Gate Open': ('GerudoFolk', 'Gerudo', 'GerudoFortress'),
+    'Epona': ('Ingo', 'Hylian', 'HyruleField'),
+    'Links Cow': ('Malon', 'Hylian', 'HyruleField'),
+    'Jabu Jabus Belly Boomerang Chest': ('Ruto', 'Zora', 'InsideJabuJabuBelly'),
+    'Skull Mask': ('MaskSalesman', 'Hylian', 'Market'),
+    'Mask of Truth': ('MaskSalesman', 'Hylian', 'Market'),
+    'Market Big Poes 1st Reward': ('PoeCollector', 'Hylian', 'Market'),
+    'Market Potion Shop Bottle': ('Shopkeepers', 'Hylian', 'Market'),
+    # Shuffled adult trade sequence intermediate rewards (adult_trade='shuffle')
+    'Kak Anju Trade Pocket Cucco': ('Anju', 'Hylian', 'KakarikoVillage'),
+    'LW Grog Trade Cojiro': ('HylianFolk', 'Hylian', 'LostWood'),
+    'Kak Granny Trade Odd Mushroom': ('HylianFolk', 'Hylian', 'KakarikoVillage'),
+    'LW Fado Trade Odd Potion': ('KokiriFolk', 'Kokiri', 'LostWood'),
+    'GV Carpenter Trade Poachers Saw': ('HylianFolk', 'Hylian', 'GerudoValley'),
+    'DMT Biggoron Trade Broken Sword': ('Biggoron', 'Goron', 'DeathMountainTrail'),
+    'ZD King Zora Trade Prescription': ('KingZora', 'Zora', 'ZoraDomain'),
+    'LH Scientist Trade Eyeball Frog': ('HylianFolk', 'Hylian', 'LakeHylia'),
+    'DMT Biggoron Trade Eyedrops': ('Biggoron', 'Goron', 'DeathMountainTrail'),
     # Shop checks require Shopkeepers NPC Soul (when NPC Souls active) and the local
     # shopkeeper's Tribal Language (when Languages active).
     **{f'KF Shop Item {i}': ('Shopkeepers', 'Kokiri', 'KokiriForest') for i in range(1, 9)},
@@ -336,12 +365,22 @@ def plan_npc_souls(mode, npcs, *, skip_child_zelda=False, skip_intro_saria=False
             key = 'NPC:' + npc_id
         if key in keys:
             loc_req.setdefault(loc, set()).add(soul_item(key))
+    exit_req = {}
+    for edge, (npc_id, folder) in NPC_EXIT_GATES.items():
+        if mode == 'regional':
+            key = 'NPC:Region:' + folder
+        else:
+            if npc_id in FOLK_IDS and mode != 'all':
+                continue
+            key = 'NPC:' + npc_id
+        if key in keys:
+            exit_req.setdefault(edge, set()).add(soul_item(key))
     return {
         'mode': mode,
         'items': items,
         'edits': edits,
         'location_requirements': {k: sorted(v) for k, v in sorted(loc_req.items())},
-        'exit_requirements': {},
+        'exit_requirements': exit_req,
     }
 
 

@@ -314,5 +314,67 @@ class NativeCombatTests(unittest.TestCase):
                             self.assertNotIn(target, state.reached['child'] | state.reached['adult'])
 
 
+class NpcSoulAndLanguageGateTests(unittest.TestCase):
+    def test_npc_soul_and_language_location_and_exit_gates(self):
+        from oot_rando.catalog import souls
+        from oot_rando.patching import npc_soul_adapter as npc
+
+        self.assertIn('MaskSalesman', souls.NPC_FAMILY_LABELS)
+        self.assertEqual(souls.NPC_FAMILY_LABELS['MaskSalesman'][1], 'Happy Mask Salesman')
+
+        dummy_npcs = [
+            {'resource': 'Banc/Market/Market_Child_Static.bcett.byml.zs', 'index': i, 'folder': folder, 'actor': actor, 'hash': str(1000 + i), 'presence': None}
+            for i, (folder, actor) in enumerate((
+                ('GerudoFortress', 'Npc_Gerudo_001_Adult'),
+                ('HyruleField', 'Npc_Hylia_Ingo_Adult'),
+                ('HyruleField', 'Npc_Hylia_Malon_Adult'),
+                ('InsideJabuJabuBelly', 'Npc_Zora_Ruto_Child'),
+                ('Market', 'Shop_Mask_Keaton'),
+                ('Market', 'Npc_Hylia_046_BottleShop'),
+                ('Market', 'Npc_Hylia_021_Shop_Child'),
+                ('KakarikoVillage', 'Npc_Hylia_049_Adult'),
+                ('LostWood', 'Npc_Hylia_032_Adult'),
+                ('KakarikoVillage', 'Npc_Hylia_053_Adult'),
+                ('LostWood', 'Npc_Kokiri_Fado_Adult'),
+                ('GerudoValley', 'Npc_Hylia_026_Adult'),
+                ('DeathMountainTrail', 'Npc_Goron_Biggoron_Adult'),
+                ('ZoraDomain', 'Npc_Zora_KingZora_Adult'),
+                ('LakeHylia', 'Npc_Hylia_056_Adult'),
+            ))
+        ]
+        plan = npc.plan_npc_souls('all', dummy_npcs)
+        loc_reqs = plan['location_requirements']
+        exit_reqs = plan['exit_requirements']
+
+        for loc, fam in (
+            ('GF Gate Open', 'GerudoFolk'),
+            ('Epona', 'Ingo'),
+            ('Links Cow', 'Malon'),
+            ('Jabu Jabus Belly Boomerang Chest', 'Ruto'),
+            ('Skull Mask', 'MaskSalesman'),
+            ('Mask of Truth', 'MaskSalesman'),
+            ('Market Big Poes 1st Reward', 'PoeCollector'),
+            ('Market Potion Shop Bottle', 'Shopkeepers'),
+            ('Kak Anju Trade Pocket Cucco', 'Anju'),
+            ('LW Grog Trade Cojiro', 'HylianFolk'),
+            ('Kak Granny Trade Odd Mushroom', 'HylianFolk'),
+            ('LW Fado Trade Odd Potion', 'KokiriFolk'),
+            ('GV Carpenter Trade Poachers Saw', 'HylianFolk'),
+            ('DMT Biggoron Trade Broken Sword', 'Biggoron'),
+            ('ZD King Zora Trade Prescription', 'KingZora'),
+            ('LH Scientist Trade Eyeball Frog', 'HylianFolk'),
+            ('DMT Biggoron Trade Eyedrops', 'Biggoron'),
+        ):
+            self.assertIn(f'Soul (NPC:{fam})', loc_reqs.get(loc, ()), loc)
+
+        self.assertIn('Soul (NPC:GerudoFolk)', exit_reqs.get(('Gerudo Fortress', 'Gerudo Training Ground Lobby'), ()))
+        self.assertIn('Soul (NPC:Ruto)', exit_reqs.get(('Jabu Jabus Belly Main', 'Jabu Jabus Belly Depths'), ()))
+        self.assertIn('Soul (NPC:Ruto)', exit_reqs.get(('Jabu Jabus Belly Main', 'Jabu Jabus Belly Before Boss'), ()))
+
+        lang_plan = npc.plan_languages('all')
+        self.assertIn('Soul (Lang:Zora)', lang_plan['exit_requirements'].get(('Jabu Jabus Belly Main', 'Jabu Jabus Belly Depths'), ()))
+        self.assertIn('Soul (Lang:Zora)', lang_plan['exit_requirements'].get(('Jabu Jabus Belly Main', 'Jabu Jabus Belly Before Boss'), ()))
+
+
 if __name__ == '__main__':
     unittest.main()

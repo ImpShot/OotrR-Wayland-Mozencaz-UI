@@ -138,6 +138,7 @@ NPC_FAMILY_LABELS = {
     'RunningMan': ('Marathonien', 'Running Man'),
     'Nabooru': ('Nabooru', 'Nabooru'),
     'Shopkeepers': ('Marchands', 'Shopkeepers'),
+    'MaskSalesman': ('Vendeur de Masques', 'Happy Mask Salesman'),
     'KokiriFolk': ('Villageois Kokiri', 'Kokiri Townsfolk'),
     'HylianFolk': ('Villageois Hyliens', 'Hylian Townsfolk'),
     'GoronFolk': ('Villageois Gorons', 'Goron Townsfolk'),

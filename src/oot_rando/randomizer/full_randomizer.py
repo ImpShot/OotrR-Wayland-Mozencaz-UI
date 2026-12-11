@@ -634,6 +634,8 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
             for req in reqs:
                 if req not in souls['location_requirements'][loc]:
                     souls['location_requirements'][loc].append(req)
+    for edge, requirements in npc_souls['exit_requirements'].items():
+        souls['exit_requirements'].setdefault(edge, set()).update(requirements)
     for edge, requirements in lang_plan['exit_requirements'].items():
         souls['exit_requirements'].setdefault(edge, set()).update(requirements)
     souls['languages'] = list(lang_plan['tribes'])
