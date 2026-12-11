@@ -2025,12 +2025,25 @@ def link_goron_shuffled_gift(raw, flag):
 # The Market potion shop owner gives a bottle (Event171), then starts a tutorial (Event38:
 # ``Market_Item_Bottle_TutorialEvent_Started``): a bug flies in and the door
 # (``CheckRestrictedDoor``: Event72 Started -> Event60 Cleared) keeps Link inside until he
-# catches it. With the bottle shuffled he may have none: soft lock (Discord 07/12, Ryan). The
-# tutorial now ends as soon as it would start (Cleared, challenge Complete), and a save already
-# inside it is let out: the door's "not cleared" case clears it too.
+# catches it. With the bottle shuffled he may have none: soft lock (Discord 07/12, Ryan).
+# Applied only when that gift is shuffled (NPC gifts): the vanilla tutorial (bottle, bug,
+# Red Potion) is kept otherwise. Shuffled, the tutorial ends as soon as it would start
+# (Cleared, challenge Complete) and a save already inside it is let out (the door's "not
+# cleared" case clears it too).
+# His shop talk (AIScheduleParam ``Npc_Hylia_020_Shop_Child``): the default schedule talks
+# the tutorial (``Item_Bottle_TutorialEvent_Talk``); the shop opens under
+# ``Market_Item_Bottle_TutorialEvent_Shop_Bottle_Insect_Appeared`` (set natively when the bug
+# is handed over, Event45, then ``EventTriggerAIScheduleSelectSchedule``, Event63) or
+# ``Market_AfterTutorialEventCompleted_AND_EnteringStore``. Ending the tutorial without the
+# bug set neither at once, so every talk offered the gift again and the shop never opened
+# (Discord 10/12, Mikus64, Thonius; 0.8.8). The end now sets that flag and re-selects his
+# schedule; a talk on a save already cleared does the same instead of the offer.
 POTION_FLOW = 'Event/EventFlow/Npc_Hylia_020_Shop_Child.bfevfl.zs'
 POTION_TUTORIAL_STARTED = 'Market_Item_Bottle_TutorialEvent_Started'
 POTION_TUTORIAL_CLEARED = 'Market_Item_Bottle_TutorialEvent_Cleared'
+POTION_SHOP_OPEN = 'Market_Item_Bottle_TutorialEvent_Shop_Bottle_Insect_Appeared'
+POTION_OWNER = 'Npc_Hylia_020_Shop_Child'
+POTION_RESELECT = 'EventTriggerAIScheduleSelectSchedule'
 
 
 def potion_bug_tutorial_optional(raw):
@@ -2041,7 +2054,13 @@ def potion_bug_tutorial_optional(raw):
     reset, cleared = flow.event('Event69', 'ActionEvent'), flow.event('Event58', 'ActionEvent')
     playing, complete = flow.event('Event75', 'ActionEvent'), flow.event('Event76', 'ActionEvent')
     door = flow.event('Event60', 'SwitchEvent')
-    if (talk.data.nxt.v is not start or start.data.nxt.v is not reset or reset.data.nxt.v is not playing
+    closed, first = flow.event('Event136', 'ActionEvent'), flow.event('Event116', 'SwitchEvent')
+    native_reselect = flow.event('Event63', 'ActionEvent')
+    entry = next((e for e in flow.chart.entry_points if e.name == 'Item_Bottle_TutorialEvent_Talk'), None)
+    if (entry is None or closed.data.nxt.v is not first
+            or native_reselect.data.actor_action.v.v != POTION_RESELECT
+            or str(native_reselect.data.actor.v.identifier) != POTION_OWNER
+            or talk.data.nxt.v is not start or start.data.nxt.v is not reset or reset.data.nxt.v is not playing
             or event_params_of(start).get('GameDataName') != POTION_TUTORIAL_STARTED
             or event_params_of(cleared).get('GameDataName') != POTION_TUTORIAL_CLEARED
             or cleared.data.nxt.v is not complete
@@ -2052,10 +2071,20 @@ def potion_bug_tutorial_optional(raw):
             or case_target(door, 1).name != 'Event73'):
         raise ValueError('Unexpected potion shop bug tutorial (already patched?).')
     talk.data.nxt = make_index(reset)            # never Started
-    reset.data.nxt = make_index(cleared)         # Cleared, challenge Complete
+    reset.data.nxt = make_index(cleared)         # Cleared, shop open, schedule re-selected, Complete
     door.data.cases[1] = make_index(cleared)     # a save inside the tutorial: let out
+    reselect = flow.action('RandoPotionShopReselect', POTION_OWNER, POTION_RESELECT, None, complete)
+    shop = flow.set_bool('RandoPotionShopOpen', POTION_SHOP_OPEN, True, reselect)
+    cleared.data.nxt = make_index(shop)
+    # A talk once the tutorial is over (a save from an earlier version): the shop, not the offer
+    # (its challenge is already Complete: no request again).
+    later = flow.set_bool('RandoPotionShopOpenLater', POTION_SHOP_OPEN, True,
+                          flow.action('RandoPotionShopReselectLater', POTION_OWNER, POTION_RESELECT, None, None))
+    done = flow.switch('RandoPotionTutorialDone', 'EventQueryIsGameDataBool',
+                       {'GameDataName': POTION_TUTORIAL_CLEARED, 'Index': -1}, later, first)
+    closed.data.nxt = make_index(done)
     result, _ = flow.write()
-    return result, {'flow': POTION_FLOW, 'started': False, 'door': 'cleared'}
+    return result, {'flow': POTION_FLOW, 'started': False, 'door': 'cleared', 'shop_flag': POTION_SHOP_OPEN}
 
 # --- Duplicate Ocarina Pouch protection --------------------------------------------
 # Calling ``PouchSystemActor.EventTriggerAddOrRemovePouchContent`` with ``Num = 1`` for
@@ -2165,15 +2194,19 @@ def flow_fixes(stones, npc_gifts=None):
     from oot_rando.patching.minigame_rewards import FIXES as MINIGAME_FIXES
     from oot_rando.patching import gerudo_fortress as gerudo
     from oot_rando.patching import link_goron
-    from oot_rando.patching import lost_dog, shop_hours
+    from oot_rando.patching import biggoron_forge, lost_dog, shop_hours
     return (
         *shop_hours.flow_fixes(),
-        (POTION_FLOW, 'potion_bug_tutorial', potion_bug_tutorial_optional),
+        *biggoron_forge.flow_fixes(),
+        *(((POTION_FLOW, 'potion_bug_tutorial', potion_bug_tutorial_optional),)
+          if npc_gifts.get('potion_bottle') else ()),
         (lost_dog.FLOW, 'lost_dog_reward', lost_dog.reward_until_received),
         (link_goron.FLOW, 'link_goron_forward', link_goron.keep_quest_forward),
+        (link_goron.ARRIVE_FLOW, 'link_goron_arrival', link_goron.arrival_without_intro),
         (gerudo.SPIRIT_FLOW, 'gerudo_prison_card',
          partial(gerudo.membership_flow, names=('Event123', 'Event99', 'Event389'))),
         (gerudo.GUARD_FLOW, 'gerudo_guard_card', partial(gerudo.membership_flow, names=('Event20',))),
+        (gerudo.SPIRIT_FLOW, 'spirit_rescue_forward', gerudo.completion_keeps_quest_forward),
         *OWL_FLOW_FIXES,
         *MINIGAME_FIXES,
         ('Event/EventFlow/AllSage.bfevfl.zs', 'prelude_quest_forward', prelude_keeps_later_sage_progress),

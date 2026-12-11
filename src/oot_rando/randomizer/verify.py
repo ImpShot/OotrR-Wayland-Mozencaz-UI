@@ -217,7 +217,7 @@ def verify(nup_path, seed_dir):
     # accepting the generator's fallback configuration as independent evidence.
     npc_gifts = {}
     for key, location in (('goron', 'GC Rolling Goron as Adult'), ('zora', 'ZD King Zora Thawed'),
-                          ('big_poes', 'Market 10 Big Poes')):
+                          ('big_poes', 'Market 10 Big Poes'), ('potion_bottle', 'Market Potion Shop Bottle')):
         gid = 'npc#' + location
         placement = next((p for p in full if p['id'] == gid), None)
         if placement:
@@ -668,6 +668,11 @@ def verify(nup_path, seed_dir):
     if 'lost_dog_quest' in gerudo_story:
         from oot_rando.patching import lost_dog
         expected, details = lost_dog.quest_from_start(decompress(nup.read(members[lost_dog.CHALLENGES]), d))
+        if 'spirit_carpenters' in gerudo_story:
+            # Then the carpenters' schedules at every Spirit step (gerudo_fortress).
+            expected, carpenters = gerudo_fortress.carpenters_at_every_step(expected)
+            if carpenters != gerudo_story['spirit_carpenters']:
+                raise ValueError('Unexpected carpenter schedules in the Spirit quest.')
         if out(lost_dog.CHALLENGES) != expected or gerudo_story['lost_dog_quest'] != details:
             raise ValueError('Unexpected lost dog quest dependency.')
         report['story_fixes'] = report.get('story_fixes', 0) + 1

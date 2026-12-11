@@ -5,6 +5,14 @@ actors wait in the city. Bypass that camera sequence and hide its doubles.
 Ready also uses a roll that does not react to bombs. Reuse the native
 StopDaruniaJr schedule (including its stun/talk entry), and prevent a delayed
 introduction from undoing the bomb hit or subsequent quest progress.
+
+Adult arrivals from Death Mountain Trail (``Dm_SY_BancChangeArrive/GoronCity_Arrive``)
+play ``SageOfFire_CityIn`` instead of the ordinary arrival while
+``HavePlayedEvent.SageOfFire_CityIn`` is false (a switch's case 0 is "true"). The replaced
+introduction has no arrival of its own, so the screen stayed black (Discord 09/12, Thonius
+and an Archipelago seed; adult entering from the trail before the introduction was marked).
+That arrival now does the replacement's steps itself (spawn flag, introduction played,
+``StopDaruniaJr`` guarded like the others) and then the ordinary arrival.
 """
 import copy
 
@@ -16,6 +24,13 @@ SCHEDULES = 'Pack/AIScheduleParam.pack.zs'
 READY = 'Component/AIScheduleParam/SageOfFire_Ready_Npc_Goron_DaruniaJr_Adult.game__component__AIScheduleParam.bgyml'
 STOP = READY.replace('_Ready_', '_StopDaruniaJr_')
 FLOW = 'Event/EventFlow/SageOfFire.bfevfl.zs'
+ARRIVE_FLOW = 'Event/EventFlow/Dm_SY_BancChangeArrive.bfevfl.zs'
+ARRIVE_ENTRY = 'GoronCity_Arrive'
+INTRO_PLAYED = 'HavePlayedEvent.SageOfFire_CityIn'
+GENERATE = 'SageOfFire_GenerateDaruniaJr'
+STOP_STEP = {'ChallengeName': 'SageOfFire', 'IsIgnoreCompletedChallenge': True,
+             'IsIgnoreChallengeProgressUI': False, 'StepName': 'StopDaruniaJr', 'IsWaitEnd': True}
+ARRIVE_PREFIX = 'RandoGoronArrive'
 STEPS = ('Ready', 'StopDaruniaJr', 'TalkDaruniaJr', 'MoveStatue', 'EnterCrater',
          'MeetSheik', 'EnterTemple', 'MeetDarunia', 'GetBossKey', 'MeetBoss',
          'DefeatBoss', 'GoToWarpPoint')
@@ -101,6 +116,40 @@ def keep_quest_forward(raw):
             raise ValueError('Unexpected Darunia Jr. quest requests: ' + step)
         report.append(details)
     return raw, {'flow': FLOW, 'intro_skipped': True, 'guards': report}
+
+
+def arrival_without_intro(raw):
+    """``Dm_SY_BancChangeArrive``: the adult trail arrival into Goron City never plays the
+    replaced introduction: its steps, then the ordinary arrival. Returns (bytes, report)."""
+    from evfl.util import make_index
+    from oot_rando.formats.evfl_tools import case_target, event_params_of
+    from oot_rando.patching import quest_guard
+    from oot_rando.patching.story_fixes import _Chart
+    flow = _Chart(raw)
+    if any(name.startswith(ARRIVE_PREFIX) for name in flow.events):
+        raise ValueError('Goron City trail arrival already patched.')
+    entry = next((e for e in flow.chart.entry_points if e.name == ARRIVE_ENTRY), None)
+    played = flow.event('Event169', 'SwitchEvent')
+    ordinary, intro = case_target(played, 0), case_target(played, 1)
+    if (entry is None or entry.main_event.v.name != 'Event31'
+            or event_params_of(played).get('GameDataName') != INTRO_PLAYED
+            or ordinary is None or intro is None or ordinary.name != 'Event42' or intro.name != 'Event32'
+            or event_params_of(ordinary).get('EventName') != 'Dm_SY_BancChangeArrive'
+            or event_params_of(intro).get('EventName') != 'SageOfFire_CityIn'):
+        raise ValueError('Unexpected Goron City trail arrival (already patched?).')
+    step = flow.action(ARRIVE_PREFIX + 'Step', 'ChallengeSystemActor', 'EventExecuteProgressChallengeStep',
+                       STOP_STEP, ordinary)
+    marked = flow.set_bool(ARRIVE_PREFIX + 'Played', INTRO_PLAYED, True, step)
+    spawn = flow.set_bool(ARRIVE_PREFIX + 'Spawn', GENERATE, True, marked)
+    played.data.cases[1] = make_index(spawn)     # not played yet: its steps, then the ordinary arrival
+    result, _ = flow.write()
+    result, guard = quest_guard.guard_requests(
+        result, 'SageOfFire', {'SageOfFire': list(STEPS)}, ('StopDaruniaJr',),
+        'SageOfFire_IsAfter_StopDaruniaJr_Exp', prefix=ARRIVE_PREFIX + 'Forward_')
+    if [g[0] for g in guard['guarded']] != [ARRIVE_PREFIX + 'Step']:
+        raise ValueError('Unexpected SageOfFire requests in the arrivals: ' + repr(guard['guarded']))
+    return result, {'flow': ARRIVE_FLOW, 'entry': ARRIVE_ENTRY, 'intro_replay': False,
+                    'steps': [GENERATE, INTRO_PLAYED, 'StopDaruniaJr'], 'guard': guard}
 
 
 def resource_fixes():

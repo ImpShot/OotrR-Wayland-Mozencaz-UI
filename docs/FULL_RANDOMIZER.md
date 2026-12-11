@@ -209,6 +209,28 @@ The world clock continues normally. Tracker and Archipelago entrance rules match
 the new hours; regenerate the seed and use the updated apworld to apply this.
 **Not validated in game.**
 
+## Biggoron's sword without the three-day wait (`biggoron_forge.py`)
+
+Always on, as in the original randomizer: Biggoron no longer forges his sword for
+three days after the Claim Check. His four "72 hours passed?" checks
+(`GetSwordBigGoron_ElapsedTime`: showing the Claim Check, the Broken Giant's Knife
+or the Giant's Knife, and a plain talk) take their "passed" branch at once, so
+showing the Claim Check gives the sword (or the random item in its place) right
+away. The logic already expected this ("DMT Biggoron": adult with the Claim Check).
+**Not validated in game.**
+
+## Carpenters rescued at any Spirit quest step (`gerudo_fortress.py`)
+
+The carpenters only offer their rescue (the talk that brings out the thief and the
+fight) through their `SageOfSpirit` Step01 schedules, given by the challenge table at
+Step01 alone. Before the boss in the valley tent is spoken to, or once the quest has
+moved past Step01 without a rescue (the first arrival at the Colossus from the
+Wasteland requests Step04, reachable through the gate with a shuffled card), the
+cells could never be opened. The table now gives the four captive carpenters those
+schedules at every Spirit step (a rescued carpenter is deleted by his `Saved` flag),
+and the rescue reward's Step02 request is skipped once the quest is past Step02.
+Not covered: a quest never started at all (Ready not reached). **Not validated in game.**
+
 ## Market lost dog from the start (`lost_dog.py`)
 
 The quest's `DependFlagName`, both Kakariko gate readers in the Market dog/chase
