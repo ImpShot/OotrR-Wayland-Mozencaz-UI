@@ -228,8 +228,15 @@ class SkipWithX:
         self.latched, self.last_event = False, None
         self.finished = []
 
-    def needs_event(self, x, now):
-        return x and not self.prev_x or self.pending is not None or self.latched
+    def needs_event(self, x, now, y=False):
+        return (x and not self.prev_x) or (y and not self.prev_y) or self.pending is not None or self.latched
+
+    def ready_to_send(self, now):
+        return (
+            self.pending is not None
+            and True in self.pending['events']
+            and now - self.pending['start'] >= self.delay
+        )
 
     def _finish(self, why):
         self.pending['result'] = why
@@ -262,8 +269,11 @@ class SkipWithX:
             if not seen and now - self.pending['start'] >= self.decide:
                 self._finish('no skip (no event seen)')
             elif seen and now - self.pending['start'] >= self.delay:
-                self._finish('Plus sent')
-                self.plus_until = now + self.hold
+                if event is True:
+                    self._finish('Plus sent')
+                    self.plus_until = now + self.hold
+                else:
+                    self._finish('no skip (event ended before Plus)')
         if self.plus_until is not None:
             if now < self.plus_until:
                 return True
@@ -288,8 +298,8 @@ class EventGate:
         self.playing, self.ttl = playing, ttl
         self.checked, self.value, self.error = None, None, None
 
-    def open(self, now):
-        if self.checked is None or now - self.checked >= self.ttl:
+    def open(self, now, force=False):
+        if force or self.checked is None or now - self.checked >= self.ttl:
             self.checked = now
             try:
                 self.value, self.error = bool(self.playing()), None
@@ -531,8 +541,12 @@ class TurboA:
                                    or self._key_held(move_keys))
                 x = front and (self._pad_held(pads, self.binds['pad_x']) or self._key_held(self.binds['key_x']))
                 y = front and (self._pad_held(pads, self.binds['pad_y']) or self._key_held(self.binds['key_y']))
-                # (memory read only while A is held or around an X press)
-                event = self.gate.open(now) if a or skip.needs_event(x, now) else False
+                # (memory read only while A is held or around an X/Y press; force fresh check right before Plus)
+                event = (
+                    self.gate.open(now, force=skip.ready_to_send(now))
+                    if a or skip.needs_event(x, now, y=y)
+                    else False
+                )
                 want_a = turbo.step(a, stick, now, event, enabled=self.enabled)
                 want_plus = bool(self.plus) and skip.step(x, a or y, event, now, y=y)
                 if want_a != a_down:

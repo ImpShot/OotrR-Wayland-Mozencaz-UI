@@ -192,6 +192,12 @@ class SkipTests(unittest.TestCase):
         plus, _ = run_press(skip, lambda t: t < 0.05, lambda t: t > 0.1, 1.0)
         self.assertEqual(plus, 1)
 
+    def test_short_pickup_event_ending_before_delay_never_opens_pause_menu(self):
+        skip = SkipWithX(delay=0.25, decide=0.25)
+        plus, _ = run_press(skip, lambda t: t < 0.05, lambda t: t < 0.12, 1.0)
+        self.assertEqual(plus, 0)
+        self.assertIn('event ended before Plus', describe_skip(skip.finished[-1]))
+
     def test_ocarina_notes_cancel_and_latch_until_the_event_ends(self):
         skip = SkipWithX(delay=0.25, grace=0.5)
         def notes_of(t):
@@ -245,6 +251,33 @@ class SkipTests(unittest.TestCase):
             skip.step(True, False, True, t / 100)
         self.assertFalse(skip.needs_event(True, 0.7))     # held, Plus sent: nothing more to read
 
+    def test_ocarina_melody_starting_with_y_drives_needs_event_and_latches(self):
+        skip = SkipWithX(delay=0.25, grace=0.5)
+        gate = EventGate(lambda: True, ttl=0.1)
+        now, plus = 0.0, 0
+        while now < 1.2:
+            y = 0.0 <= now < 0.05
+            x = 0.2 <= now < 0.25
+            event = gate.open(now, force=skip.ready_to_send(now)) if skip.needs_event(x, now, y=y) else False
+            plus += int(skip.step(x, y, event, now, y=y))
+            now += 0.01
+        self.assertEqual(plus, 0)
+        self.assertTrue(any('ocarina' in describe_skip(r) for r in skip.finished))
+
+    def test_stale_event_gate_cache_is_forced_fresh_at_plus_commit(self):
+        skip = SkipWithX(delay=0.25, decide=0.25)
+        playing = {'v': True}
+        gate = EventGate(lambda: playing['v'], ttl=0.10)
+        now, plus = 0.0, 0
+        while now < 0.6:
+            playing['v'] = now < 0.21
+            x = now < 0.05
+            event = gate.open(now, force=skip.ready_to_send(now)) if skip.needs_event(x, now) else False
+            plus += int(skip.step(x, False, event, now))
+            now += 0.01
+        self.assertEqual(plus, 0)
+        self.assertIn('event ended before Plus', describe_skip(skip.finished[-1]))
+
 
 class EventGateTests(unittest.TestCase):
     def test_cached(self):
@@ -253,8 +286,9 @@ class EventGateTests(unittest.TestCase):
         self.assertFalse(gate.open(0.0))
         state['playing'] = True
         self.assertFalse(gate.open(0.05))           # cached
-        self.assertTrue(gate.open(0.11))
-        self.assertEqual(len(calls), 2)
+        self.assertTrue(gate.open(0.06, force=True))
+        self.assertTrue(gate.open(0.17))
+        self.assertEqual(len(calls), 3)
 
     def test_unreadable_memory_is_unknown(self):
         def fail():
