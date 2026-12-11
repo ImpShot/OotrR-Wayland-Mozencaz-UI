@@ -257,6 +257,10 @@ def npc_family_of(actor, include_folk=False):
         return 'MaskSalesman' if actor.startswith('Shop_Mask_') else 'Shopkeepers'
     if not actor.startswith('Npc_'):
         return None
+    if actor.startswith('Npc_Hylia_023'):
+        return 'MaskSalesman'
+    if actor.startswith(('Npc_Hylia_019', 'Npc_Hylia_022', 'Npc_Hylia_067')):
+        return 'HylianFolk' if include_folk else None
     if '_Shop' in actor:
         return 'Shopkeepers'
     for family, prefixes in NPC_NAMED_PREFIXES:

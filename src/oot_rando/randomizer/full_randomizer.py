@@ -625,15 +625,9 @@ def prepare(data, options, groups, enemies, seed_key, open_forest=True, progress
         souls['items'] = sorted(set(souls['items']) | set(npc_souls['items']) | set(lang_plan['items']))
         souls['edits'] = list(souls['edits']) + list(npc_souls['edits'])
         for loc, reqs in npc_souls['location_requirements'].items():
-            souls['location_requirements'].setdefault(loc, [])
-            for req in reqs:
-                if req not in souls['location_requirements'][loc]:
-                    souls['location_requirements'][loc].append(req)
+            souls['location_requirements'].setdefault(loc, set()).update(reqs)
         for loc, reqs in lang_plan['location_requirements'].items():
-            souls['location_requirements'].setdefault(loc, [])
-            for req in reqs:
-                if req not in souls['location_requirements'][loc]:
-                    souls['location_requirements'][loc].append(req)
+            souls['location_requirements'].setdefault(loc, set()).update(reqs)
     for edge, requirements in npc_souls['exit_requirements'].items():
         souls['exit_requirements'].setdefault(edge, set()).update(requirements)
     for edge, requirements in lang_plan['exit_requirements'].items():

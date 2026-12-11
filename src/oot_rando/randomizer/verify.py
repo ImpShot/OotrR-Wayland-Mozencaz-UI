@@ -579,7 +579,7 @@ def verify(nup_path, seed_dir):
         actual = decompress(destination.read_bytes(), d) if destination.exists() else source
         expected = fix(source) if blue_arrows else source
         if 'ammo_refills' in manifest.get('skips', {}) and path in ammo_refills.NATIVE_PACKS:
-            expected = ammo_refills.patch_pack(expected)[0]
+            expected = ammo_refills.patch_pack(expected, pack_path=path)[0]
         if actual != expected:
             raise ValueError('Blue-fire arrow resource differs from the settings: ' + path)
     if blue_arrows:

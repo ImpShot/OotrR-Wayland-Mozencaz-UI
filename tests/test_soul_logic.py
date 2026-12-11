@@ -375,6 +375,69 @@ class NpcSoulAndLanguageGateTests(unittest.TestCase):
         self.assertIn('Soul (Lang:Zora)', lang_plan['exit_requirements'].get(('Jabu Jabus Belly Main', 'Jabu Jabus Belly Depths'), ()))
         self.assertIn('Soul (Lang:Zora)', lang_plan['exit_requirements'].get(('Jabu Jabus Belly Main', 'Jabu Jabus Belly Before Boss'), ()))
 
+    def test_mask_salesman_and_minigame_hosts_match_npc_soul_logic(self):
+        from oot_rando.patching import npc_soul_adapter as npc
+
+        # Happy Mask Salesman (Npc_Hylia_023_Shop_Child) belongs to MaskSalesman, not Shopkeepers.
+        self.assertEqual(npc.npc_family_of('Npc_Hylia_023_Shop_Child', include_folk=False), 'MaskSalesman')
+        self.assertEqual(npc.npc_family_of('Npc_Hylia_023_Shop_Child', include_folk=True), 'MaskSalesman')
+        # Minigame hosts (Shooting Gallery, Treasure Chest Game, Bombchu Bowling) are HylianFolk
+        # matching their NPC_LOCATION_GATES entries, never hidden behind Shopkeepers in named mode.
+        for actor in ('Npc_Hylia_019_Shop_Child', 'Npc_Hylia_022_Shop_Child', 'Npc_Hylia_067_Shop_Child'):
+            self.assertIsNone(npc.npc_family_of(actor, include_folk=False), actor)
+            self.assertEqual(npc.npc_family_of(actor, include_folk=True), 'HylianFolk', actor)
+        # Real shopkeepers stay Shopkeepers.
+        self.assertEqual(npc.npc_family_of('Npc_Hylia_020_Shop_Child', include_folk=False), 'Shopkeepers')
+        self.assertEqual(npc.npc_family_of('Npc_Hylia_021_Shop_Child', include_folk=False), 'Shopkeepers')
+
+    def test_enemy_souls_combined_with_npc_souls_and_languages_no_set_append_crash(self):
+        from oot_rando.logic import rando_options
+        from oot_rando.logic.world import World
+        from oot_rando.randomizer import full_randomizer as r
+
+        # Gimmick_DefeatEnemy_Open_03_c235 in SacredForestMeadow populates set entries for
+        # 'Song from Saria' and 'Sheik in Forest' in plan_souls()['location_requirements'];
+        # merging NPC Souls + Languages must use set.update() rather than list.append().
+        sfm_wolfos = {
+            'resource': 'Banc/SacredForestMeadow/SacredForestMeadow_Adult_Static.bcett.byml.zs',
+            'index': 0,
+            'folder': 'SacredForestMeadow',
+            'actor': 'Enemy_Wolfos',
+            'hash': '9001',
+            'presence': None,
+            'combat': [{'targets': [], 'regions': ['Sacred Forest Meadow']}],
+        }
+        sfm_npcs = [
+            {'resource': 'Banc/SacredForestMeadow/SacredForestMeadow_Child_Static.bcett.byml.zs',
+             'index': 0, 'folder': 'SacredForestMeadow', 'actor': 'Npc_Kokiri_Saria_Child',
+             'hash': '9100', 'presence': None},
+            {'resource': 'Banc/SacredForestMeadow/SacredForestMeadow_Adult_Static.bcett.byml.zs',
+             'index': 2, 'folder': 'SacredForestMeadow', 'actor': 'Npc_Hylia_Sheik_Adult',
+             'hash': '9101', 'presence': None},
+        ]
+        from oot_rando.game.extra_sources import scan_map_sources
+        from test_map_ages import KF, rock
+
+        extra = scan_map_sources(
+            {KF.format('Child'): {'root': {'Actors': [rock(i) for i in range(1, 16)]}}},
+            lambda actor, field: True,
+            lambda actor: False,
+        )
+        options = rando_options.validate(dict(
+            shuffle_rocks=True,
+            shuffle_enemy_spawns='all',
+            shuffle_npc_souls='all',
+            shuffle_languages='all',
+        ))
+        ctx = r.prepare(World(), options, {}, [sfm_wolfos], 'enemy-npc-lang-merge', extra=extra, npcs=sfm_npcs)
+        saria_reqs = ctx.souls['location_requirements'].get('Song from Saria', set())
+        self.assertIn('Soul (Wolfos)', saria_reqs)
+        self.assertIn('Soul (NPC:Saria)', saria_reqs)
+        self.assertIn('Soul (Lang:Kokiri)', saria_reqs)
+        sheik_reqs = ctx.souls['location_requirements'].get('Sheik in Forest', set())
+        self.assertIn('Soul (Wolfos)', sheik_reqs)
+        self.assertIn('Soul (NPC:Sheik)', sheik_reqs)
+
 
 if __name__ == '__main__':
     unittest.main()
