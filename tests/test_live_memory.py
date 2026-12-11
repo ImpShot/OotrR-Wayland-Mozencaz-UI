@@ -566,7 +566,8 @@ class IconTests(unittest.TestCase):
         self.assertEqual(icon_name('Progressive Hookshot', 0), 'Item_Hookshot')
         self.assertEqual(icon_name('Progressive Hookshot', 2), 'Item_Longshot')
         self.assertEqual(icon_name('Progressive Hookshot', 7), 'Item_Longshot')
-        self.assertIsNone(icon_name('Forest Medallion', 1))
+        self.assertEqual(icon_name('Forest Medallion', 1), 'Medal_Forest')
+        self.assertIsNone(icon_name('Nonexistent Item', 1))
 
     def test_every_grid_item_has_an_icon_or_shape(self):
         model = overlay_model({}, set(), set(), [], {})
@@ -575,12 +576,15 @@ class IconTests(unittest.TestCase):
                 self.assertTrue(cell['icon'] or cell['shape'], cell['item'])
 
     def test_icon_names_exist_in_the_romfs_when_installed(self):
+        from oot_rando.tracker.game_overlay import BUNDLED_ICONS
         hookshot = os.environ.get('OOT_HOOKSHOT_DIR')
         folder = Path(hookshot or '.') / 'romfs' / 'UI' / 'Tex' / 'Icon'
         if not hookshot or not folder.is_dir():
             self.skipTest('OOT_HOOKSHOT_DIR (Hookshot folder with romfs) not set')
         for names in ICONS.values():
             for name in names:
+                if name in BUNDLED_ICONS:
+                    continue
                 self.assertTrue((folder / f'{name}.bntx.zs').is_file(), name)
 
 
