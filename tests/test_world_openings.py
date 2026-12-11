@@ -235,8 +235,22 @@ class ZoraFountain(unittest.TestCase):
         self.assertEqual(set(files), {w.BRIDGE_MODULE})
         import ainb
         nodes = ainb.AINB.from_binary(files[w.BRIDGE_MODULE]).as_dict()['Nodes']
+        # The quest condition stays (the horse jumps follow it); the two bridges are set directly.
         selector = nodes[3]['Parameters']['Inputs']['Bool'][0]
-        self.assertEqual((selector['Default Value'], selector['Node Index']), (True, -1))
+        self.assertEqual(selector['Node Index'], 2)
+        bridges = {n['Properties']['String'][0]['Default Value']: next(
+            i for i in n['Parameters']['Inputs']['Bool'] if i['Name'] == 'Logic_Create')
+            for n in nodes if n['Name'] == 'ActorLogicSimpleActor'}
+        for name, create in bridges.items():
+            if name.startswith((w.REPAIRED_BRIDGE, w.BROKEN_BRIDGE)):
+                self.assertEqual((create['Default Value'], create['Node Index']),
+                                 (name.startswith(w.REPAIRED_BRIDGE), -1), name)
+                node = next(n for n in nodes if n['Name'] == 'ActorLogicSimpleActor'
+                            and n['Properties']['String'][0]['Default Value'] == name)
+                self.assertFalse([e for entries in (node.get('Plugs') or {}).values() for e in entries
+                                  if e.get('Node Index') == 3], name)
+            else:
+                self.assertEqual(create['Node Index'], 3, name)
         self.assertEqual(unflagged_links(nodes), [])
 
     def test_door_of_time_modules(self):
