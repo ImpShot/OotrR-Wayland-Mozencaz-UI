@@ -6,11 +6,22 @@ it once, when adult Link escapes Lon Lon Ranch on her after Ingo's race (``Get_E
 11/12).
 
 With this option, the first time adult Link plays Epona's Song without an owned horse, where
-riding is allowed, the song starts a small event of our own (:data:`OWN_EVENT`). That event
+the game would call an owned horse (a map that allows riding, Event5, and a spot she can reach,
+Link's state 39, Event9), the song starts a small event of our own (:data:`OWN_EVENT`). That event
 creates its own Epona (event member create method 1, as the Ocarina event creates its camera
-locator and lights), completes the ``Get_Epona`` quest, registers that Epona as Link's horse and
-sends her offstage. The song then goes on to the game's own "owned horse" path, which calls her.
-After that she is owned for good: no ranch visit, no race, no rupees.
+locator and lights), completes the ``Get_Epona`` quest, registers that Epona as Link's horse,
+sends her offstage and moves Link's horse to a spot the game itself uses (Gerudo Valley, as the
+Spirit quest does). The song then goes on to the game's own owned-horse call: she neighs but
+cannot come yet, because the game only carries out the move once the whole Ocarina event has
+ended. From the second song on she comes, everywhere. After that she is owned for good: no
+ranch visit, no race, no rupees.
+
+Why the move (Ryan, 11/12, Longshot 4.1): the horse is registered where the event's Epona stands;
+by the castle bridge that spot has no ground for a horse, and the registered horse stayed stuck for
+good (even with the event's Epona placed next to Link first, as OOTRR does). Tried and dropped:
+calling her in the same song after a pause ("Epona can't come right now", then only a neigh), and
+a call started by the global sequence once the Ocarina event was over (a neigh, then a crash once
+it also prepared the call).
 
 The Epona actor lives in its own event: the Ocarina event loads the Epona's Song flow every time
 the Ocarina comes out, and an event creates every create-method-1 member of the flows it loads,
@@ -20,7 +31,8 @@ rows copy Pierre's (``AppearPierre_ByScarecrowSong``).
 
 Logic: ``can_ride_epona`` becomes "adult with Epona's Song" (``logic.rules``). The vanilla rule
 already ignored Ingo's race and its rupees; it no longer needs the ranch visit either.
-Validated in game on Longshot 4.1 (Ryan, 11/12): first call, recall, reload, no-ride areas, child song.
+Validated in game on Longshot 4.1 (Ryan, 11/12): the first song claims her (castle bridge and open
+field), the second calls her, anywhere, after a reload too.
 """
 import copy
 import io
@@ -37,7 +49,11 @@ OWN_EVENT = 'RandoEponaOwn'
 OWN_FLOW = 'Event/EventFlow/' + OWN_EVENT + '.bfevfl.zs'
 PREFIX = 'RandoFreeEpona_'
 RIDE_CHECK = PREFIX + 'CanRide'
+SPOT_CHECK = PREFIX + 'CanCallHere'
 START = PREFIX + 'Own'
+PREPARE = PREFIX + 'Prepare'
+CALL_SPOT = 'Event9'              # vanilla: player state 39 (a spot Epona can reach), then the call
+PREPARE_EVENT = 'Event11'         # vanilla, Ocarina out with a horse owned: prepare her call
 EVENT_SETTINGS = 'RSDB/EventSetting.Product.111.rstbl.byml.zs'
 ANALYZED = 'RSDB/GameAnalyzedEventInfo.Product.111.rstbl.byml.zs'
 TEMPLATE_ROW = 'AppearPierre_ByScarecrowSong'     # started from the Ocarina by EventTransition
@@ -67,6 +83,13 @@ OWN_STEPS = (
     (OWN_EVENT + '_Offstage', EPONA, 'EventGoOffstageForUser',
      {'IsWaitEnd': True, 'IsSleepXLink': True, 'ExecuteSetSpeedZeroEveryFrame': False,
       'IsRidingTargetGoOffstage': False}),
+    # The event's Epona appears at Link's feet: where a horse cannot stand (the castle side of
+    # its bridge), the horse registered from her stayed stuck for good (Ryan, 11/12). Moved
+    # at once where the game itself leaves her (SageOfSpirit Event60/Event236, Gerudo Valley),
+    # the song's own call then brings her from there, as for a horse won at the ranch.
+    (OWN_EVENT + '_SafeSpot', 'GameSystemActor', 'EventTriggerRequestOwnedHorseForceChangeBanc',
+     {'Banc': 'GerudoValley', 'Position': [-46.12677001953125, 101.66840362548828, -9.52242374420166],
+      'RotY': -31.0}),
 )
 
 
@@ -105,21 +128,37 @@ def song_owns_epona(raw):
     ride = flow.event(OWNED_PATH, 'SwitchEvent')
     if ride.data.actor_query.v.v != 'EventQueryIsCurrentSceneEnableRide':
         raise ValueError('Unexpected owned-horse path in Epona\'s Song.')
+    spot = flow.event(CALL_SPOT, 'SwitchEvent')
+    prepare = flow.event(PREPARE_EVENT, 'ActionEvent')
+    if (spot.data.actor_query.v.v != 'EventQueryCheckPlayerState' or case_target(spot, 0).name != 'Event8'
+            or prepare.data.actor_action.v.v != 'EventTriggerStartToPrepareForCallOwnedHorse'):
+        raise ValueError('Unexpected horse call in Epona\'s Song.')
     _actor(flow.chart, 'EventSystemActor', SYSTEM_PARAMS)
-    start = flow.action(START, 'EventSystemActor', 'EventTransition', dict(TRANSITION), has)
-    # Case 0: riding allowed here (as Event5 reads it).
-    check = flow.switch(RIDE_CHECK, 'EventQueryIsCurrentSceneEnableRide', None, start, lacks,
+    # She is made Link's horse only where the game itself would call an owned horse: the map
+    # allows riding (Event5) and Link stands where she can come (Event9). The Ocarina came out
+    # before she was owned, so her call was never prepared (Event11): prepare it, then call.
+    ready = flow.action(PREPARE, 'GameSystemActor', 'EventTriggerStartToPrepareForCallOwnedHorse',
+                        event_params_of(prepare), has)
+    start = flow.action(START, 'EventSystemActor', 'EventTransition', dict(TRANSITION), ready)
+    here = flow.switch(SPOT_CHECK, 'EventQueryCheckPlayerState', event_params_of(spot), start, lacks,
+                       actor='Player_Event')
+    check = flow.switch(RIDE_CHECK, 'EventQueryIsCurrentSceneEnableRide', None, here, lacks,
                         actor='GameSystemActor')
     owned.data.cases[1] = make_index(check)
     result, events = flow.write()
     written = events[OWNED_SWITCH].data.cases
     if (written[0].v.name != OWNED_PATH or written[1].v.name != RIDE_CHECK
-            or case_target(events[RIDE_CHECK], 0).name != START
+            or case_target(events[RIDE_CHECK], 0).name != SPOT_CHECK
             or case_target(events[RIDE_CHECK], 1).name != UNOWNED_PATH
-            or events[START].data.nxt.v.name != OWNED_PATH
+            or case_target(events[SPOT_CHECK], 0).name != START
+            or case_target(events[SPOT_CHECK], 1).name != UNOWNED_PATH
+            or event_params_of(events[SPOT_CHECK]) != event_params_of(spot)
+            or events[START].data.nxt.v.name != PREPARE
+            or events[PREPARE].data.nxt.v.name != OWNED_PATH
             or event_params_of(events[START]) != TRANSITION):
         raise ValueError('Free Epona wrongly chained in Epona\'s Song.')
-    return result, {'flow': SONG_FLOW, 'switch': OWNED_SWITCH, 'check': RIDE_CHECK, 'event': OWN_EVENT}
+    return result, {'flow': SONG_FLOW, 'switch': OWNED_SWITCH, 'check': RIDE_CHECK, 'spot': SPOT_CHECK,
+                    'prepare': PREPARE, 'event': OWN_EVENT}
 
 
 def own_flow(template_raw):

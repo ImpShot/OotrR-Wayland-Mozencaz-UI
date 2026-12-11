@@ -171,8 +171,9 @@ OPTION_TIPS = {
                        'the thieves not yet defeated lie in their cells). '
                        'To be confirmed in game.',
     'free_epona': 'Adult Link can call Epona with Epona\'s Song anywhere riding is allowed, without visiting '
-                  'Lon Lon Ranch or winning the race: the first call makes her his horse. Logic counts Epona '
-                  'as soon as adult Link has the Ocarina and Epona\'s Song.',
+                  'Lon Lon Ranch or winning the race. The first song makes her his horse (you only hear her '
+                  'neigh); play it again and she comes. Logic counts Epona as soon as adult Link has the '
+                  'Ocarina and Epona\'s Song.',
     'open_gerudo_valley_bridge': 'The broken bridge of Gerudo Valley is repaired from the start: the adult '
                                  'crosses it on foot without Epona or the Longshot. The carpenters stay in their '
                                  'cells; the last rescue still gives the Gerudo Membership Card. '

@@ -74,12 +74,20 @@ class WithGame(unittest.TestCase):
         self.assertEqual(check.name, fe.RIDE_CHECK)
         self.assertEqual(check.data.actor_query.v.v, 'EventQueryIsCurrentSceneEnableRide')
         self.assertEqual(case_target(check, 1).name, fe.UNOWNED_PATH)    # no riding here: vanilla
-        start = case_target(check, 0)
+        spot = case_target(check, 0)
+        self.assertEqual(spot.name, fe.SPOT_CHECK)                        # a spot she can reach
+        self.assertEqual(spot.data.actor_query.v.v, 'EventQueryCheckPlayerState')
+        self.assertEqual(event_params_of(spot), event_params_of(events[fe.CALL_SPOT]))
+        self.assertEqual(case_target(spot, 1).name, fe.UNOWNED_PATH)
+        start = case_target(spot, 0)
         self.assertEqual(event_params_of(start), fe.TRANSITION)
-        self.assertEqual(start.data.nxt.v.name, fe.OWNED_PATH)
+        prepare = start.data.nxt.v
+        self.assertEqual(prepare.data.actor_action.v.v, 'EventTriggerStartToPrepareForCallOwnedHorse')
+        self.assertEqual(event_params_of(prepare), event_params_of(events[fe.PREPARE_EVENT]))
+        self.assertEqual(prepare.data.nxt.v.name, fe.OWNED_PATH)
         # The child branch and the other entries are untouched.
         vanilla = {e.name for e in parse_flow(self.read(fe.SONG_FLOW)).flowchart.events}
-        self.assertEqual(set(events) - vanilla, {fe.RIDE_CHECK, fe.START})
+        self.assertEqual(set(events) - vanilla, {fe.RIDE_CHECK, fe.SPOT_CHECK, fe.START, fe.PREPARE})
         with self.assertRaises(ValueError):
             fe.song_owns_epona(raw)
 
@@ -90,7 +98,10 @@ class WithGame(unittest.TestCase):
         own = fe.own_flow(self.read(fe.SONG_FLOW))
         fe.check_own_flow(own)
         chart = parse_flow(own).flowchart
-        self.assertEqual(sorted(str(a.identifier) for a in chart.actors), ['Animal_Epona_Adult', 'ChallengeSystemActor'])
+        self.assertEqual(sorted(str(a.identifier) for a in chart.actors),
+                         ['Animal_Epona_Adult', 'ChallengeSystemActor', 'GameSystemActor'])
+        last = [e for e in chart.events if e.data.nxt.v is None]
+        self.assertEqual([e.data.actor_action.v.v for e in last], ['EventTriggerRequestOwnedHorseForceChangeBanc'])
 
     def test_rows_and_ocarina_child_event(self):
         from oot_rando.formats.inspect_resources import Byml

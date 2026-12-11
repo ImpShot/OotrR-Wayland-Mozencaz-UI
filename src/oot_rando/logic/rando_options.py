@@ -116,8 +116,9 @@ OPTIONS = [
            'Zelda gives a shuffled item instead. To be confirmed in game.', experimental=('open',)),
     Option('free_epona', 'World', 'Free Epona',
            ((False, OK), (True, OK)), False,
-           'Adult Link can call Epona anywhere riding is allowed as soon as he has Epona\'s Song: the '
-           'first call makes her his horse, without the Lon Lon Ranch race.',
+           'Adult Link can call Epona anywhere riding is allowed as soon as he has Epona\'s Song, '
+           'without the Lon Lon Ranch race: the first song makes her his horse (she only neighs), '
+           'play it again to call her.',
            kind='bool'),
     Option('open_door_of_time', 'World', 'Door of Time open',
            ((False, OK), (True, OK)), False,
