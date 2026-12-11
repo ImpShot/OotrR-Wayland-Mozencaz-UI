@@ -198,8 +198,8 @@ class NativeSourceTextureTests(unittest.TestCase):
         meta_after = codec.load(gd_after)['root']['MetaData']
         self.assertEqual(meta_after['SaveDataSize'][0] - meta_before['SaveDataSize'][0], 40)
         self.assertEqual(meta_after['SaveDataOffsetPos'][0] - meta_before['SaveDataOffsetPos'][0], 40)
-        self.assertEqual(meta_after['AllDataSaveSize'] - meta_before['AllDataSaveSize'], 40)
-        self.assertEqual(meta_after['AllDataSaveOffset'] - meta_before['AllDataSaveOffset'], 40)
+        self.assertEqual(meta_after['AllDataSaveSize'], meta_before['AllDataSaveSize'])
+        self.assertEqual(meta_after['AllDataSaveOffset'], meta_before['AllDataSaveOffset'])
 
         # 3. tokensanity='all': all 7 bonk-tree instances + all 10 Magic Bean soil patches (incl. DMC)
         all_recs = textures.collect_skulltula_source_records(

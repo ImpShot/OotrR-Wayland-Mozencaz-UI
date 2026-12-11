@@ -21,9 +21,9 @@ class WorldTests(unittest.TestCase):
         # Installed seeds keep it (tracker accessibility) and Archipelago patches compare it.
         # Updated for 2026 remake rules: Bombchu Bowling First/Second Prize (is_child),
         # KF Shop Blue Rupee (is_child), Graveyard Dampe Race Chest event, Goron City fixes,
-        # and Bombchu logic gated behind Bomb Bag.
+        # Bombchu logic gated behind Bomb Bag, and age-scoped Child/Adult Can Cut Signs.
         # Change this value on purpose only, when the logic files change.
-        self.assertEqual(self.world.fingerprint(), 'b1b9b0ab5837529f003daf73fcfbf0fb2bd6b090731cd3c2464cf492f444aaf9')
+        self.assertEqual(self.world.fingerprint(), '123ef8a843b0bbc357afef175efb2eb2cacd0e219147fc95c603b2e49671091e')
 
     def test_tables_and_regions(self):
         self.assertEqual(len(self.world.location_table), 1707)

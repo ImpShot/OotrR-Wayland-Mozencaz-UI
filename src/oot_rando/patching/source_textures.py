@@ -685,10 +685,7 @@ def persist_skulltula_dead_flags(gamedata_raw, gs_records):
     if newly_saved and 'MetaData' in document['root']:
         grown = 8 * newly_saved
         meta = document['root']['MetaData']
+        # Existing IsGoldSkullDead.* entries already reside in AllData; only SaveFileIndex 0 grows.
         meta['SaveDataSize'][0] += grown
         meta['SaveDataOffsetPos'][0] += grown
-        if 'AllDataSaveSize' in meta:
-            meta['AllDataSaveSize'] += grown
-        if 'AllDataSaveOffset' in meta:
-            meta['AllDataSaveOffset'] += grown
     return codec.dump(document) if changed else gamedata_raw
