@@ -39,7 +39,7 @@ class OverlayModelTests(unittest.TestCase):
     def test_model_holds_only_the_grid_and_the_two_counts(self):
         self.assertEqual(
             set(overlay_model({}, set(), set(), [], {})),
-            {'cells', 'songs', 'keys', 'dungeons', 'souls', 'bottle_count', 'skulltulas', 'rupees', 'hearts', 'life', 'max_life', 'magic', 'max_magic', 'magic_level', 'double_defense', 'area_checks', 'heart_pieces', 'done', 'total'},
+            {'cells', 'songs', 'keys', 'dungeons', 'souls', 'bottle_count', 'skulltulas', 'rupees', 'hearts', 'life', 'max_life', 'magic', 'max_magic', 'magic_level', 'double_defense', 'area_checks', 'heart_pieces', 'done', 'total', 'dpad'},
         )
 
     def test_skulltula_and_rupee_counts(self):
@@ -83,6 +83,30 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(self.hud(None).place(client, (200, 150), 8), (108, 58))
         self.assertEqual(self.hud((900, 300)).place(client, (200, 150), 8), (1000, 350))
         self.assertEqual(self.hud((5000, -40)).place(client, (200, 150), 8), (100 + 1080, 50))
+
+
+class StoneAndMedallionIconsTests(unittest.TestCase):
+    def test_bundled_stone_and_medallion_icons_resolve_and_skip_romfs_extract(self):
+        from pathlib import Path
+        from oot_rando.gui import party_save_card
+        from oot_rando.paths import resource
+        from oot_rando.tracker import game_overlay
+
+        icons_dir = resource('gui', 'icons')
+        romfs_names = set(game_overlay.all_icon_names())
+        rewards_row = game_overlay.demo_model()['cells'][-1]
+        self.assertEqual(len(rewards_row), 9)
+        for entry in rewards_row:
+            stem = entry['icon']
+            self.assertTrue(stem and (stem.startswith('Stone_') or stem.startswith('Medal_')), entry)
+            self.assertTrue((Path(icons_dir) / f'{stem}.png').is_file(), f'missing bundled icon {stem}.png')
+            self.assertNotIn(stem, romfs_names)
+
+        summary = party_save_card._empty_summary(0, set())
+        for cell in summary['stones']:
+            self.assertTrue((cell.get('icon') or '').startswith('Stone_'), cell)
+        for cell in summary['medallions']:
+            self.assertTrue((cell.get('icon') or '').startswith('Medal_'), cell)
 
 
 if __name__ == '__main__':

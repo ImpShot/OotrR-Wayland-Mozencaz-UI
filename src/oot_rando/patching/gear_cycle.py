@@ -1,7 +1,11 @@
-"""Quick gear switching: a tap of D-pad up or down does what the game does; a double tap
-swaps to the other gear Link owns: up steps through the masks and the Lens of Truth (child;
-adult: the Lens), down swaps the Iron and Hover Boots (adult). Ryan 07/12 (before: hold to
-cycle).
+"""Quick gear & trade-item switching: a tap of D-pad up, down, or right does what the game does;
+a double tap swaps to the next owned item in that category:
+* up steps through the masks and the Lens of Truth (child; adult: the Lens);
+* down swaps the Iron and Hover Boots (adult);
+* right steps through currently-held trade items (child: Wake-Up Cucco / Weird Egg / Zelda's
+  Letter; adult: Pocket Egg through Claim Check), reading actual pouch stock
+  (``PouchData.<Item>.StockNum > 0``) and writing ``PlayerStatus.AssignableItem.{Child,Adult}``.
+Ryan 07/12 (before: hold to cycle).
 
 The remake has no menu for this (the R-button menu only takes its item category: shortcut
 survey 07/12). ``Sequence/UpdateShortCutOpenHoldFrameCounter`` (gear_counter survey 06/12, 34
@@ -51,8 +55,35 @@ CHILD_HEAD = tuple((mask, 'IsGet.' + mask, ()) for mask in MASKS) + (
 ADULT_HEAD = (('Armor_Adult_GlassTruth', LENS, ('Armor_GlassTruth',)),)
 BOOTS = (('Armor_Adult_HeavyBoot', 'IsGet.Armor_Adult_HeavyBoot', ()),
          ('Armor_Adult_HoverBoot', 'IsGet.Armor_Adult_HoverBoot', ()))
+# Trade items cycled on double-tap D-pad right, per age: (AssignableItem enum value, PouchData actor).
+# Ownership is checked via PouchData.<actor>.StockNum > 0 so consumed items (hatched egg, used
+# Wake-Up Cucco, traded adult items) are never re-equipped.
+PLAYER_STATUS = 'PlayerStatus'
+ASSIGNABLE_ITEM = 'AssignableItem'
+POUCH_DATA = 'PouchData'
+STOCK_NUM = 'StockNum'
+ASSIGN_CHILD = 'PlayerStatus.AssignableItem.Child'
+ASSIGN_ADULT = 'PlayerStatus.AssignableItem.Adult'
+CHILD_TRADE = (
+    ('AlarmCucco', 'Item_AlarmCucco'),
+    ('WeirdEgg', 'Item_WeirdEgg'),
+    ('ZeldaLetter', 'Item_ZeldaLetter'),
+)
+ADULT_TRADE = (
+    ('PocketEgg', 'Item_PocketEgg'),
+    ('PocketCucco', 'Item_PocketCucco'),
+    ('CojiroCucco', 'Item_CojiroCucco'),
+    ('OddMushroom', 'Item_OddMushroom'),
+    ('OddPowder', 'Item_OddPowder'),
+    ('PoacherSaw', 'Item_PoacherSaw'),
+    ('BrokenSword', 'Item_BrokenSword'),
+    ('Prescription', 'Item_Prescription'),
+    ('EyeballFrog', 'Item_EyeballFrog'),
+    ('EyeDrop', 'Item_EyeDrop'),
+    ('ClaimCheck', 'Item_ClaimCheck'),
+)
 # Bool outputs of the controller checkers (A, B, Down, L, Left, LSPush, Minus, Plus, R, Right...).
-DOWN, L_BUTTON, R_BUTTON, UP = 2, 3, 8, 11
+DOWN, L_BUTTON, R_BUTTON, RIGHT, UP = 2, 3, 8, 9, 11
 TAP_WINDOW = 18.0        # frame steps between the two taps of a double tap
 # Both swap at once, the frame after the second press, and put the new gear on. The game's own tap
 # only switches the worn state (Bool PlayerStatus.IsActiveBoot / IsActiveHeadArmor) and keeps
@@ -61,10 +92,12 @@ TAP_WINDOW = 18.0        # frame steps between the two taps of a double tap
 # EquipBoot = Hover, never worn). The swap sets the worn state True itself.
 TAP_DELAY = 0.0
 BOOT_DELAY = 0.0
+TRADE_DELAY = 0.0
 ACTIVE_HEAD = 'PlayerStatus.IsActiveHeadArmor'
 ACTIVE_BOOT = 'PlayerStatus.IsActiveBoot'       # murmur3 2792461337, found by memory --changes 07/12
 SET_BOOL_NODE = 21                              # native SeqOneShotSetNonStructGameDataBool, copied
 FIRE_BAND = 100.0
+RIGHT_TAP, RIGHT_PENDING = -4000.0, -4500.0
 UP_TAP, UP_PENDING = -3000.0, -3500.0
 DOWN_TAP, DOWN_PENDING = -2000.0, -2500.0
 GUID_PREFIX = '0a9a9c02-0000-4000-8000-'
@@ -81,8 +114,8 @@ def _linked(name, value, source, output=0):
     return {'Name': name, 'Default Value': value, 'Node Index': source, 'Output Index': output, 'Flags': []}
 
 
-def _pointer(name, source):
-    return {'Name': name, 'Classname': 'const u32', 'Default Value': None, 'Node Index': source,
+def _pointer(name, source, classname='const u32'):
+    return {'Name': name, 'Classname': classname, 'Default Value': None, 'Node Index': source,
             'Output Index': 0, 'Flags': []}
 
 
@@ -194,6 +227,118 @@ class _Graph:
                          + [{'Node Index': default, 'Name': '', 'Is Default': True}]}
         return self.add(node)
 
+    def get_nonstruct_struct(self, name):
+        return self.user('SeqQueryGetNonStructGameDataStruct', {
+            'Int': [_in('GameDataIndex', -1)], 'Bool': [_in('IsDirect', False, output_flag=True)],
+            'String': [_in('GameDataFullName', name)]},
+            {'Pointer': [{'Name': 'Value', 'Classname': 'const void', 'Is Output': True}]}, query=True)
+
+    def get_struct(self, parent, name):
+        index = self.user('SeqQueryGetGameDataStruct', {
+            'Int': [_in('GameDataIndex', -1, output_flag=True)],
+            'Bool': [_in('IsDirect', False, output_flag=True)],
+            'String': [_in('GameDataName', name)],
+            'Pointer': [_pointer('ParentStruct', parent, 'const void')]},
+            {'Pointer': [{'Name': 'Value', 'Classname': 'const void', 'Is Output': True}]}, query=True)
+        self.nodes[index]['Queries'] = [parent]
+        self.nodes[parent]['Plugs'].setdefault('Generic', []).append({'Node Index': index, 'Name': 'Value'})
+        return index
+
+    def get_enum(self, parent, name):
+        index = self.user('SeqQueryGetGameDataEnum', {
+            'Int': [_in('GameDataIndex', -1, output_flag=True)],
+            'Bool': [_in('IsDirect', False, output_flag=True)],
+            'String': [_in('GameDataName', name)],
+            'Pointer': [_pointer('ParentStruct', parent, 'const void')]},
+            {'Pointer': [{'Name': 'Value', 'Classname': 'const u32', 'Is Output': True}]}, query=True)
+        self.nodes[index]['Queries'] = [parent]
+        self.nodes[parent]['Plugs'].setdefault('Generic', []).append({'Node Index': index, 'Name': 'Value'})
+        return index
+
+    def get_int(self, parent, name):
+        index = self.user('SeqQueryGetGameDataInt', {
+            'Int': [_in('GameDataIndex', -1)],
+            'Bool': [_in('IsDirect', False, output_flag=True)],
+            'String': [_in('GameDataName', name)],
+            'Pointer': [_pointer('ParentStruct', parent, 'const void')]},
+            {'Int': [{'Name': 'Value', 'Is Output': True}]}, query=True)
+        self.nodes[index]['Queries'] = [parent]
+        return index
+
+    def equal_enum(self, enum_node, hash_node):
+        index = self.user('SeqQueryIsEqualU32', {'Pointer': [_pointer('ValueA', enum_node), _pointer('ValueB', hash_node)]},
+                          {'Bool': [{'Name': 'IsEqual', 'Is Output': True}]}, query=True)
+        self.nodes[index]['Queries'] = [enum_node, hash_node]
+        self.nodes[enum_node]['Plugs'].setdefault('Generic', []).append({'Node Index': index, 'Name': 'Value'})
+        self.nodes[hash_node]['Plugs'].setdefault('Generic', []).append({'Node Index': index, 'Name': 'MurMur3Hash'})
+        return index
+
+    def set_enum(self, parent, name, value_hash):
+        index = self.user('SeqOneShotSetGameDataEnum', {
+            'Int': [_in('GameDataIndex', -1, output_flag=True)],
+            'String': [_in('GameDataName', name)],
+            'Pointer': [_pointer('ParentStruct', parent, 'const void'), _pointer('Value', value_hash)]})
+        self.nodes[index]['Queries'] = [parent, value_hash]
+        self.nodes[value_hash]['Plugs'].setdefault('Generic', []).append({'Node Index': index, 'Name': 'MurMur3Hash'})
+        return index
+
+    def s32_nonzero(self, source, present, absent):
+        """S32 selector on a stock count: ``0`` -> ``absent``, any non-zero -> ``present``."""
+        return self.add({
+            'Node Type': 'Element_S32Selector',
+            'Name': '',
+            'Flags': [],
+            'Properties': {
+                'Bool': [
+                    {'Name': 'ChildFrameSync', 'Default Value': False, 'Flags': []},
+                    {'Name': 'IsNoSelectIfSameInstance', 'Default Value': False, 'Flags': []},
+                    {'Name': 'IsNoSelectWhenChildBusy', 'Default Value': False, 'Flags': []},
+                ],
+                'Int': [
+                    {'Name': 'CalculateTiming', 'Default Value': 0, 'Flags': []},
+                    {'Name': 'InputValue', 'Default Value': 0, 'Flags': []},
+                ],
+            },
+            'Parameters': {'Inputs': {'Int': [_linked('Input', 0, source, 0)]}, 'Outputs': {}},
+            'Queries': [source],
+            'Plugs': {
+                'Child': [
+                    {'Node Index': absent, 'Name': '', 'Condition': 0},
+                    {'Node Index': present, 'Name': '', 'Is Default': True},
+                ],
+                'Int': [{'Node Index': source, 'Name': 'Input', 'Unknown': 0, 'Default Value': 0}],
+            },
+        })
+
+    def cycle_trade(self, assign_struct, pouch_struct, age_field, items):
+        """Step ``PlayerStatus.AssignableItem.<age_field>`` to the next held trade item."""
+        current = self.get_enum(assign_struct, age_field)
+        stocks = [self.get_int(self.get_struct(pouch_struct, actor), STOCK_NUM) for _, actor in items]
+        hashes = [self.hash_of(text=enum_name) for enum_name, _ in items]
+        sets = [
+            self.simultaneous([
+                self.set_enum(assign_struct, age_field, hv),
+                self.sync_player(),
+                self.sync_index(),
+            ])
+            for hv in hashes
+        ]
+        count = len(items)
+
+        def first_owned(order):
+            chosen = DUMMY_NODE
+            for j in reversed(order):
+                chosen = self.s32_nonzero(stocks[j], sets[j], chosen)
+            return chosen
+
+        fallback = first_owned(list(range(count)))
+        pick = fallback
+        for i in reversed(range(count)):
+            after = first_owned([(i + k) % count for k in range(1, count)])
+            same = self.equal_enum(current, hashes[i])
+            pick = self.selector(same, 0, after, pick)
+        return pick
+
     def cycle(self, equip, gears, active):
         """The step: the owned gear after the equipped one, else the first owned one; worn."""
         current = self.get_string64(equip)
@@ -245,7 +390,7 @@ def check_counter(nodes):
         if nodes[i]['Parameters']['Inputs']['String'][0]['Default Value'] != COUNTER:
             raise ValueError('The counter graph no longer uses ' + COUNTER)
     names = [o['Name'] for o in nodes[HOLD_NODE]['Parameters']['Outputs']['Bool']]
-    if (names[UP], names[DOWN]) != ('HoldUp', 'HoldDown'):
+    if (names[UP], names[DOWN], names[RIGHT]) != ('HoldUp', 'HoldDown', 'HoldRight'):
         raise ValueError('Unexpected controller outputs.')
 
 
@@ -254,7 +399,7 @@ def patch_document(document):
     graph = _Graph(document)
     nodes = graph.nodes
     check_counter(nodes)
-    for output in (UP, DOWN):
+    for output in (UP, DOWN, RIGHT):
         _mark_read(nodes[TRIG_NODE], output)
 
     child = graph.get_bool(AGE)
@@ -266,10 +411,17 @@ def patch_document(document):
     def fire(step):
         return graph.simultaneous([step, RESET_NODE])
 
-    # Head gear by age; boots adult only (as child a double tap down does nothing).
+    # Head gear by age; boots adult only (as child a double tap down does nothing);
+    # trade items by age on double-tap right (cycles currently-held PouchData stock).
     head = graph.selector(child, 0, graph.cycle(EQUIP_HEAD, CHILD_HEAD, ACTIVE_HEAD),
                           graph.cycle(EQUIP_HEAD, ADULT_HEAD, ACTIVE_HEAD))
     boots = graph.selector(child, 0, RESET_NODE, fire(graph.cycle(EQUIP_BOOT, BOOTS, ACTIVE_BOOT)))
+    player_status = graph.get_nonstruct_struct(PLAYER_STATUS)
+    assignable = graph.get_struct(player_status, ASSIGNABLE_ITEM)
+    pouch_data = graph.get_nonstruct_struct(POUCH_DATA)
+    trade = graph.selector(child, 0,
+                           graph.cycle_trade(assignable, pouch_data, 'Child', CHILD_TRADE),
+                           graph.cycle_trade(assignable, pouch_data, 'Adult', ADULT_TRADE))
     idle = graph.bands([
         (ADD_NODE, UP_TAP, UP_TAP + TAP_WINDOW),
     ] + ([(ADD_NODE, UP_PENDING, UP_PENDING + TAP_DELAY)] if TAP_DELAY else []) + [
@@ -277,8 +429,12 @@ def patch_document(document):
         (ADD_NODE, DOWN_TAP, DOWN_TAP + TAP_WINDOW),
     ] + ([(ADD_NODE, DOWN_PENDING, DOWN_PENDING + BOOT_DELAY)] if BOOT_DELAY else []) + [
         (boots, DOWN_PENDING + BOOT_DELAY, DOWN_PENDING + FIRE_BAND),
+        (ADD_NODE, RIGHT_TAP, RIGHT_TAP + TAP_WINDOW),
+    ] + ([(ADD_NODE, RIGHT_PENDING, RIGHT_PENDING + TRADE_DELAY)] if TRADE_DELAY else []) + [
+        (fire(trade), RIGHT_PENDING + TRADE_DELAY, RIGHT_PENDING + FIRE_BAND),
     ], RESET_NODE)
-    down = graph.selector(TRIG_NODE, DOWN, press(DOWN_TAP, DOWN_PENDING), idle)
+    right = graph.selector(TRIG_NODE, RIGHT, press(RIGHT_TAP, RIGHT_PENDING), idle)
+    down = graph.selector(TRIG_NODE, DOWN, press(DOWN_TAP, DOWN_PENDING), right)
     up = graph.selector(TRIG_NODE, UP, press(UP_TAP, UP_PENDING), down)
     for plug in nodes[HOLD_R_NODE]['Plugs']['Child']:
         if plug['Name'] == 'False':
@@ -297,3 +453,141 @@ def patch_counter(raw):
     if len(check) != len(document['Nodes']) or false != [document['Nodes'][HOLD_R_NODE]['Plugs']['Child'][1]['Node Index']]:
         raise ValueError('Quick gear switching not written as expected.')
     return result
+
+
+# --- In-game inventory / equipment / controls double-tap hints (Mals/*.Product.110.sarc.zs) ---
+# Highlight color tags from ActorMsg/PouchContent.msbt. Body captions use Normal.buif (which does
+# not include the External_00 controller-icon PUA glyphs U+E060..U+E063, so those render as tofu
+# squares), so we use clear ASCII button labels instead.
+_COLOR_ON = b'\x0e\x00\x00\x03\x00\x02\x00\x03\x00'
+_COLOR_OFF = b'\x0e\x00\x00\x03\x00\x02\x00\xff\xff'
+
+POUCH_MSBT = 'ActorMsg/PouchContent.msbt'
+PLUS_MENU_MSBT = 'LayoutMsg/PlusMenu_00.msbt'
+ACTION_GUIDE_MSBT = 'LayoutMsg/ActionGuide_00.msbt'
+
+HEAD_CAPTION_ACTORS = MASKS + ('Armor_GlassTruth',)
+BOOT_CAPTION_ACTORS = ('Armor_Adult_HeavyBoot', 'Armor_Adult_HoverBoot')
+TRADE_CAPTION_ACTORS = tuple(actor for _, actor in CHILD_TRADE + ADULT_TRADE)
+
+_HINT_TEXTS = {
+    'fr': {
+        'head_caption': 'Double-appui [Croix Haut] : masques & Loupe de vérité.',
+        'boot_caption': 'Double-appui [Croix Bas] : changer de bottes.',
+        'trade_caption': "Double-appui [Croix Droite] : objets d'échange.",
+        'ctrl_up': 'Accessoire / 2x Changer',
+        'ctrl_down': 'Bottes / 2x Changer',
+        'ctrl_right': 'Navi / 2x Échanges',
+        'guide_head': ' Double-appui pour changer.',
+        'guide_boot': ' Double-appui pour changer.',
+        'guide_navi': " Double-appui pour changer d'objet d'échange.",
+    },
+    'en': {
+        'head_caption': 'Double-tap [D-Pad Up] to cycle masks & Goggles of Truth.',
+        'boot_caption': 'Double-tap [D-Pad Down] to swap Iron & Hover Boots.',
+        'trade_caption': 'Double-tap [D-Pad Right] to cycle held trade items.',
+        'ctrl_up': 'Toggle / 2x Cycle Accessory',
+        'ctrl_down': 'Toggle / 2x Swap Boots',
+        'ctrl_right': 'Navi / 2x Cycle Trade',
+        'guide_head': ' Double-tap to cycle.',
+        'guide_boot': ' Double-tap to cycle.',
+        'guide_navi': ' Double-tap to cycle trade items.',
+    },
+}
+
+
+def _set_msbt_raw(doc, label: str, raw_bytes: bytes) -> None:
+    """Write raw MSBT message bytes (compatible with both dev and main Msbt helpers)."""
+    if hasattr(doc, 'set_raw'):
+        doc.set_raw(label, raw_bytes)
+    else:
+        doc.texts[doc.labels[label]] = raw_bytes
+
+
+def _append_note(raw_bytes: bytes, note_bytes: bytes) -> bytes:
+    """Append ``note_bytes`` before the trailing NUL if not already present (idempotent)."""
+    body = raw_bytes[:-1] if raw_bytes.endswith(b'\x00') else raw_bytes
+    if note_bytes in body:
+        return body + b'\x00'
+    return body + note_bytes + b'\x00'
+
+
+def patch_mals_archive(raw: bytes, lang: str = 'USen') -> bytes:
+    """Add permanent D-pad double-tap hints to inventory/equipment captions, controller guide,
+    and action guide inside a decompressed ``Mals/<lang>.Product.110.sarc`` archive.
+
+    Idempotent: running twice produces identical bytes.
+    """
+    from oot_rando.formats import byml_codec, msbt
+    from oot_rando.formats.inspect_resources import sarc
+
+    t = _HINT_TEXTS['fr'] if str(lang or '').lower().endswith('fr') else _HINT_TEXTS['en']
+    files = dict(sarc(raw))
+    changed = False
+
+    def _colored_line(text: str) -> bytes:
+        return b'\n' + _COLOR_ON + text.encode('utf-8') + _COLOR_OFF
+
+    if POUCH_MSBT in files:
+        doc = msbt.load(files[POUCH_MSBT])
+        pouch_changed = False
+        for actors, key in (
+            (HEAD_CAPTION_ACTORS, 'head_caption'),
+            (BOOT_CAPTION_ACTORS, 'boot_caption'),
+            (TRADE_CAPTION_ACTORS, 'trade_caption'),
+        ):
+            suffix = _colored_line(t[key])
+            for actor in actors:
+                lbl = f'{actor}_Caption'
+                cur = doc.get(lbl)
+                if cur is not None:
+                    updated = _append_note(cur, suffix)
+                    if updated != cur:
+                        _set_msbt_raw(doc, lbl, updated)
+                        pouch_changed = True
+        if pouch_changed:
+            files[POUCH_MSBT] = msbt.dump(doc)
+            changed = True
+
+    if PLUS_MENU_MSBT in files:
+        doc = msbt.load(files[PLUS_MENU_MSBT])
+        menu_changed = False
+        for lbl, key in (
+            ('Pa_System_00-Pa_SystemController_00-Pa_BtnUp_00-T_GuideL_00', 'ctrl_up'),
+            ('Pa_System_00-Pa_SystemController_00-Pa_BtnDown_00-T_GuideL_00', 'ctrl_down'),
+            ('Pa_System_00-Pa_SystemController_00-Pa_BtnRight_00-T_GuideL_00', 'ctrl_right'),
+        ):
+            cur = doc.get(lbl)
+            target = t[key].encode('utf-8') + b'\x00'
+            if cur is not None and cur != target:
+                _set_msbt_raw(doc, lbl, target)
+                menu_changed = True
+        used_claim = doc.get('FinishUsedSwordBigGoronChallenge')
+        if used_claim is not None:
+            updated = _append_note(used_claim, _colored_line(t['trade_caption']))
+            if updated != used_claim:
+                _set_msbt_raw(doc, 'FinishUsedSwordBigGoronChallenge', updated)
+                menu_changed = True
+        if menu_changed:
+            files[PLUS_MENU_MSBT] = msbt.dump(doc)
+            changed = True
+
+    if ACTION_GUIDE_MSBT in files:
+        doc = msbt.load(files[ACTION_GUIDE_MSBT])
+        guide_changed = False
+        for lbl, key in (
+            ('Msg_HeadShortcut', 'guide_head'),
+            ('Msg_BootShortcut', 'guide_boot'),
+            ('Msg_Navi', 'guide_navi'),
+        ):
+            cur = doc.get(lbl)
+            if cur is not None:
+                updated = _append_note(cur, t[key].encode('utf-8'))
+                if updated != cur:
+                    _set_msbt_raw(doc, lbl, updated)
+                    guide_changed = True
+        if guide_changed:
+            files[ACTION_GUIDE_MSBT] = msbt.dump(doc)
+            changed = True
+
+    return byml_codec.build_sarc(files) if changed else raw

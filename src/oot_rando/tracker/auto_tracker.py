@@ -1697,6 +1697,8 @@ class TrackerSession:
         self.game_age = None             # 'child' or 'adult' in the latest save read, None until known
         self.game_map = None             # the map Link is on in the latest save read (Sequence_CurrentBanc)
         self._inventory = (Counter(), set())
+        from oot_rando.tracker.dpad_state import default_dpad_state
+        self._dpad = default_dpad_state()
         self._keys = dungeon_keys((self.metadata or {}).get('keys'), None)   # 0 found until a save is read
         self._dungeon_items = self._build_dungeon_items(None)
         self._fingerprint = None
@@ -1756,6 +1758,11 @@ class TrackerSession:
         """Note the item seen at a check (map tracker); empty text clears it."""
         with self._lock:
             self.manual.set_note(ident, item)
+
+    def dpad_state(self):
+        """Latest live D-pad equipment & trade-cycle state."""
+        with self._lock:
+            return dict(self._dpad)
 
     def notes(self):
         with self._lock:
@@ -2863,10 +2870,13 @@ class TrackerSession:
             slot_lbl = Path(path).parent.name if (path and Path(path).parent.name.startswith("slot_")) else "Live"
             unshuffled = getattr(self, '_unshuffled_ids', frozenset()) or frozenset()
             active_ids = [c['id'] for c in self.checks if c.get('id') not in unshuffled]
+            from oot_rando.tracker.dpad_state import read_dpad_state
+            dpad_info = read_dpad_state(snapshot)
             with self._lock:
                 self._automatic, self._access = automatic, access
                 self._goal = self._goal or goal
                 self._dream_trophies = dream_trophies
+                self._dpad = dpad_info
                 self._inventory = inventory
                 self._keys = keys
                 self._dungeon_items = dungeons
@@ -2946,6 +2956,8 @@ class TrackerSession:
                 self.game_age = ''
                 self.game_map = ''
                 self._last_snapshot = None
+                from oot_rando.tracker.dpad_state import default_dpad_state
+                self._dpad = default_dpad_state()
                 self._goal = False
                 self._fingerprint, self._observed, self._source_path = None, False, ''
                 self._good_summary = None

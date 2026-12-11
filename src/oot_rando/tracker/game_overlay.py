@@ -72,7 +72,15 @@ ICONS = {
     'Rutos Letter': ['Item_Bottle_Letter'],
     'Stone of Agony': ['Item_AgonyStone'],
     'Gerudo Membership Card': ['Item_Token_Gerudo'],
+    'Kokiri Emerald': ['Stone_Emerald'], 'Goron Ruby': ['Stone_Ruby'], 'Zora Sapphire': ['Stone_Sapphire'],
+    'Light Medallion': ['Medal_Light'], 'Forest Medallion': ['Medal_Forest'], 'Fire Medallion': ['Medal_Fire'],
+    'Water Medallion': ['Medal_Water'], 'Spirit Medallion': ['Medal_Spirit'], 'Shadow Medallion': ['Medal_Shadow'],
 }
+BUNDLED_ICONS = frozenset((
+    'Stone_Emerald', 'Stone_Ruby', 'Stone_Sapphire',
+    'Medal_Light', 'Medal_Forest', 'Medal_Fire',
+    'Medal_Water', 'Medal_Spirit', 'Medal_Shadow',
+))
 # Dungeon keys row: one cell per dungeon (tracker label -> abbreviation).
 KEY_ABBR = {
     'Deku Tree': 'DT', 'Dodongos Cavern': 'DC', "Dodongo's Cavern": 'DC',
@@ -274,14 +282,17 @@ def forging_component_icon(actor_or_name: str) -> str:
 
 
 def all_icon_names():
-    return sorted(
+    from oot_rando.tracker.dpad_state import DPAD_ICON_NAMES
+    return sorted((
         {name for names in ICONS.values() for name in names}
         | {SMALL_KEY_ICON, BOSS_KEY_ICON, MAP_ICON, COMPASS_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'}
         | set(FORGING_ROMFS_ICONS)
-    )
+        | set(DPAD_ICON_NAMES)
+    ) - BUNDLED_ICONS)
 
 
-def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
+def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=(), *, dpad=None):
+    from oot_rando.tracker.dpad_state import default_dpad_state
     """Everything the HUD draws, from the tracker's observations only.
 
     inventory: {item: level} observed in the save; readable: items whose flag the save holds;
@@ -334,7 +345,8 @@ def _raw_overlay_model(inventory, readable, tracked, checks, states, keys=()):
                   'complete': (small is None or small[0] >= small[1]) and boss is not False}
                  for dungeon, small, boss in keys or ()]
     hearts_val = max(3, int(inventory.get('Hearts') or (3 + int(inventory.get('Heart Container', 0)) + int(inventory.get('Piece of Heart', 0)) // 4)))
-    return {'cells': cells, 'songs': songs, 'keys': key_cells, 'souls': soul_count, 'hearts': hearts_val, 'done': done, 'total': len(active_checks)}
+    return {'cells': cells, 'songs': songs, 'keys': key_cells, 'souls': soul_count, 'hearts': hearts_val, 'done': done, 'total': len(active_checks),
+            'dpad': dict(dpad) if isinstance(dpad, dict) else default_dpad_state('child')}
 
 
 # ---------------------------------------------------------------- Windows window
@@ -586,6 +598,14 @@ class IconCache:
         if key in self.images:
             return self.images[key]
         path = self.folder / f'{name}.png'
+        if not path.is_file():
+            for cand in (
+                resource('gui', 'icons') / f'{name}.png',
+                Path(__file__).resolve().parent.parent / 'gui' / 'icons' / f'{name}.png',
+            ):
+                if cand.is_file():
+                    path = cand
+                    break
         image = None
         if path.is_file():
             try:
@@ -776,7 +796,10 @@ class GameHud:
         width = 2 * pad + cols * cell + (cols - 1) * gap
         text_lines = 1 + bool(m['souls']) + bool((m.get('forging') or {}).get('enabled'))   # soul, forge, and check counts
         rows = len(m['cells']) + bool(m.get('keys'))
-        height = 2 * pad + rows * (cell + gap) + s(4) + text_lines * line
+        dpad_tile = s(18)
+        dpad_gap = s(2)
+        dpad_h = 3 * dpad_tile + 2 * dpad_gap + line + s(6)
+        height = 2 * pad + rows * (cell + gap) + s(4) + text_lines * line + dpad_h
         abbr_font = ('Segoe UI', -s(9), 'bold')
         level_font = ('Segoe UI', -s(8), 'bold')
         bold = ('Segoe UI', -s(10), 'bold')
@@ -850,6 +873,56 @@ class GameHud:
         if fg_info.get('enabled'):
             count('Forge', fg_info.get('crafted_count', 0), fg_info.get('total_recipes', 0) or len(forging.RECIPES))
         count('Checks', m['done'], m['total'])
+        dpad = m.get('dpad') or {}
+        dpad_y = y + s(4)
+        dpad_w = 3 * dpad_tile + 2 * dpad_gap
+        dpad_x = max(pad, (width - dpad_w) // 2)
+        tiny_font = ('Segoe UI', -max(6, s(6.5)), 'bold')
+        cx0 = dpad_x + dpad_tile + dpad_gap
+        cy0 = dpad_y + dpad_tile + dpad_gap
+        c.create_rectangle(cx0, cy0, cx0 + dpad_tile, cy0 + dpad_tile, fill='#1b222c', outline='#38465a')
+        label(cx0 + dpad_tile / 2, cy0 + dpad_tile / 2, '2x', MISSING_FG, tiny_font, 'center')
+        slots = (
+            ('up', cx0, dpad_y, '↑', 'Mk'),
+            ('down', cx0, dpad_y + 2 * (dpad_tile + dpad_gap), '↓', 'Bt'),
+            ('left', dpad_x, cy0, '←', 'Oc'),
+            ('right', dpad_x + 2 * (dpad_tile + dpad_gap), cy0, '→', 'Tr'),
+        )
+        for side, sx, sy, arrow, fallback in slots:
+            info = dpad.get(side) if isinstance(dpad.get(side), dict) else {}
+            owned = int(info.get('owned') or 0)
+            active = bool(info.get('active'))
+            actor = str(info.get('actor') or '')
+            border = ACCENT if active else ('#64748b' if owned > 0 else '#2b3748')
+            fill_bg = '#162830' if active else '#11161d'
+            c.create_rectangle(sx, sy, sx + dpad_tile, sy + dpad_tile, fill=fill_bg, outline=border, width=max(1, s(1.2 if active else 1)))
+            pic = self.icons.get(actor, dpad_tile - s(2), owned > 0) if (self.icons and actor) else None
+            if pic:
+                c.create_image(sx + dpad_tile / 2, sy + dpad_tile / 2, image=pic)
+            else:
+                fg_c = TEXT if owned > 0 else MISSING_FG
+                label(sx + dpad_tile / 2, sy + dpad_tile / 2, arrow if not owned else fallback, fg_c, tiny_font, 'center')
+            if info.get('dual'):
+                badge_c = '#fcd34d' if owned >= 2 or (side == 'right' and owned >= 1) else MISSING_FG
+                label(sx + dpad_tile - s(1), sy + s(1), '2x', badge_c, tiny_font, 'ne')
+            if side == 'right' and owned > 0:
+                idx_v = int(info.get('index') or 0)
+                cnt_txt = f'{idx_v}/{owned}' if idx_v > 0 else f'{owned}'
+                label(sx + dpad_tile - s(1), sy + dpad_tile, cnt_txt, ACCENT if active else TEXT, tiny_font, 'se')
+        right_info = dpad.get('right') if isinstance(dpad.get('right'), dict) else {}
+        r_lbl = str(right_info.get('label') or 'Trade')
+        r_owned = int(right_info.get('owned') or 0)
+        r_idx = int(right_info.get('index') or 0)
+        if right_info.get('active') and r_owned > 0:
+            cap = f'→ {r_lbl} ({r_idx}/{r_owned})' if r_owned > 1 else f'→ {r_lbl}'
+            cap_c = ACCENT
+        elif r_owned > 0:
+            cap = f'→ 2x: {r_lbl} ({r_owned})'
+            cap_c = TEXT
+        else:
+            cap = '↑↓→ 2x swap'
+            cap_c = MISSING_FG
+        label(width / 2, dpad_y + 3 * dpad_tile + 2 * dpad_gap + s(2), cap, cap_c, tiny_font, 'n')
         self._size = (width, height)
         return self._size
 
@@ -1241,14 +1314,14 @@ def forging_overlay_summary(counts, tracked, options=None):
     }
 
 
-def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None, options=None):
+def overlay_model(counts, readable, tracked, checks, states, keys=None, dungeon_items=None, *, current_area=None, current_age=None, options=None, dpad=None):
     norm_counts = dict(counts or {})
     if norm_counts.get("Echo Gem") and not norm_counts.get("Stone of Agony"):
         norm_counts["Stone of Agony"] = norm_counts["Echo Gem"]
     if norm_counts.get("Goggles of Truth") and not norm_counts.get("Lens of Truth"):
         norm_counts["Lens of Truth"] = norm_counts["Goggles of Truth"]
     counts = norm_counts
-    model = _raw_overlay_model(counts, readable, tracked, checks, states, keys) if keys is not None else _raw_overlay_model(counts, readable, tracked, checks, states)
+    model = _raw_overlay_model(counts, readable, tracked, checks, states, keys, dpad=dpad) if keys is not None else _raw_overlay_model(counts, readable, tracked, checks, states, dpad=dpad)
     b_cnt = max(0, min(5, int((counts or {}).get("Bottle", 0) or 0)))
     if isinstance(model, dict):
         model["bottle_count"] = b_cnt

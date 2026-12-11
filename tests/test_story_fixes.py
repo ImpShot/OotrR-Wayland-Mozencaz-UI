@@ -590,18 +590,37 @@ class GameFlows(unittest.TestCase):
 
     def test_potion_shop_bug_tutorial_never_traps(self):
         # 07/12: the shuffled bottle left Link without one, and the door waited for the bug.
+        # 10/12: every later talk offered the gift again and the shop never opened.
         source = self.read(s.POTION_FLOW)
         raw, report = s.potion_bug_tutorial_optional(source)
         events = self.chart(raw)
         self.assertEqual(report['started'], False)
         self.assertEqual(events['Event37'].data.nxt.v.name, 'Event69')       # Started never set
-        self.assertEqual(events['Event69'].data.nxt.v.name, 'Event58')       # Cleared, then Complete
-        self.assertEqual(events['Event58'].data.nxt.v.name, 'Event76')
+        self.assertEqual(events['Event69'].data.nxt.v.name, 'Event58')       # Cleared,
+        shop = events['Event58'].data.nxt.v                                   # shop open,
+        self.assertEqual((shop.name, shop.data.params.data['GameDataName']),
+                         ('RandoPotionShopOpen', s.POTION_SHOP_OPEN))
+        reselect = shop.data.nxt.v                                            # schedule re-selected,
+        self.assertEqual(reselect.data.actor_action.v.v, s.POTION_RESELECT)
+        self.assertEqual(str(reselect.data.actor.v.identifier), s.POTION_OWNER)
+        self.assertEqual(reselect.data.nxt.v.name, 'Event76')                # then Complete
         door = events['Event60']
         self.assertEqual({k: v.v.name for k, v in door.data.cases.items()}, {0: 'Event5', 1: 'Event58'})
+        done = events['Event136'].data.nxt.v                                  # a talk once it is over
+        self.assertEqual(done.data.params.data['GameDataName'], s.POTION_TUTORIAL_CLEARED)
+        self.assertEqual(done.data.cases[1].v.name, 'Event116')              # not over: as before
+        later = done.data.cases[0].v
+        self.assertEqual(later.data.params.data['GameDataName'], s.POTION_SHOP_OPEN)
+        self.assertEqual(later.data.nxt.v.data.actor_action.v.v, s.POTION_RESELECT)
+        self.assertIsNone(later.data.nxt.v.data.nxt.v)                        # no second Complete
         self.check_kept(source, raw)
         with self.assertRaises(ValueError):
             s.potion_bug_tutorial_optional(raw)
+
+    def test_potion_shop_tutorial_patched_only_when_its_gift_is_shuffled(self):
+        keys = lambda gifts: [key for _, key, _ in s.flow_fixes(s.STONE_SETS['all'], gifts)]
+        self.assertNotIn('potion_bug_tutorial', keys({}))
+        self.assertIn('potion_bug_tutorial', keys({'potion_bottle': {'actor': 'Obj_Heart_Piece', 'flag': 'f'}}))
 
     def test_kokiri_exit_guard_lowers_wall_after_deku_tree(self):
         # 16/11: Zelda met before the Deku Tree, the guard's last schedule state hid the

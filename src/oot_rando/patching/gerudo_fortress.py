@@ -32,6 +32,23 @@ MEMBERSHIP_MODULES = (
     'GerudoFortress_Level_Exterior_01_a401', 'GerudoFortress_Level_Room_02_5d06',
     'GerudoFortress_Level_Room_05_ee1c', 'GerudoFortress_Level_Room_06_1561',
     'GerudoFortress_Level_Room_06_ade9', 'MiniGame_HorsebackArchery_8380')
+# The carpenters only offer their rescue (talk, thief, fight) through their Step01 schedules
+# (``SageOfSpirit_Step01_Npc_Hylia_01x_Adult_GerudoFortress``), which the challenge table gives
+# them at Step01 alone: before the boss is spoken to (Ready), or once the quest has moved past
+# Step01 without a rescue (the Colossus arrival from the Wasteland requests Step04; reached with
+# the card through the gate), they only have their plain talk and the cells can never be opened
+# (Discord, "Saving Carpenters Issue": Mikus64 22/11, Big Brayn 09/12). The table now gives them
+# those schedules at every step; a rescued carpenter is deleted by his ``Saved`` flag anyway.
+CARPENTER_STEP = 'Step01'
+CELL_INSTANCE = 'GerudoFortress'
+SPIRIT_STEPS = ('Ready', 'Step01', 'Step02', 'Step03', 'Step04', 'Step05', 'Step05_01', 'Step05_02',
+                'Step05_03', 'Step06', 'Step07', 'Step07_pre00', 'Step07_00', 'Step08', 'Step08_01',
+                'Step09', 'Step09_01', 'Step10')
+# The rescue reward (``Meet_FourCarpenter_ClearEvent``) requests Step02: skipped once the quest
+# is past it, so a late rescue never pulls the Spirit quest back.
+COMPLETION_STEP = 'Step02'
+COMPLETION_EVENT = 'Event146'
+FORWARD_PREFIX = 'RandoSpiritForward_'
 GUARD_FLOW = 'Event/EventFlow/Npc_Gerudo_013.bfevfl.zs'
 UNLOCK_FLOW = 'Event/EventFlow/Common_Dungeon_OpenDoorChainLockMove.bfevfl.zs'
 UNLOCK_ENTRIES = {f'GerudoFortress_OpenDoorChainLock_Npc_Hylia_{i}': f'Event{e}'
@@ -225,15 +242,59 @@ def membership_flow(raw, names):
     return result, {'checks': list(names), 'card': CARD}
 
 
+def carpenters_at_every_step(raw):
+    """The challenge table (``quest_guard.CHALLENGES``) with the carpenters' Step01 schedules on
+    every Spirit step. Returns (bytes, report)."""
+    doc = byml_codec.load(raw)
+    rows = [r for r in doc['root'] if r['__RowId'] == STEP_CHALLENGE]
+    if len(rows) != 1 or tuple(s['Name'] for s in rows[0]['Steps']) != SPIRIT_STEPS:
+        raise ValueError('Unexpected Spirit quest challenge.')
+    steps = rows[0]['Steps']
+    source = next(s for s in steps if s['Name'] == CARPENTER_STEP)
+    cells = [p for p in source['Participants'] if p.get('InstanceName') == CELL_INSTANCE
+             and p['ActorName'].split('/')[-1].split('.')[0] in CARPENTERS]
+    if sorted(p['ActorName'].split('/')[-1].split('.')[0] for p in cells) != list(CARPENTERS):
+        raise ValueError('Unexpected carpenter schedules at Step01.')
+    keys = {(p['ActorName'], p['InstanceName']) for p in cells}
+    added = []
+    for step in steps:
+        if step is source:
+            continue
+        if keys & {(p['ActorName'], p.get('InstanceName')) for p in step['Participants']}:
+            raise ValueError('Carpenter schedules already on ' + step['Name'] + ' (already patched?).')
+        step['Participants'] += copy.deepcopy(cells)
+        added.append(step['Name'])
+    result = byml_codec.dump(doc)
+    if byml_codec.load(result) != doc:
+        raise ValueError('Spirit quest challenge wrongly rewritten.')
+    return result, {'challenge': STEP_CHALLENGE, 'schedules': sorted(p['Schedule'] for p in cells), 'steps': added}
+
+
+def completion_keeps_quest_forward(raw):
+    """``SageOfSpirit``: the rescue reward's Step02 request is skipped once the quest is past
+    Step02. Returns (bytes, report)."""
+    from oot_rando.patching import quest_guard
+    raw, details = quest_guard.guard_requests(
+        raw, 'SageOfSpirit', {'SageOfSpirit': list(SPIRIT_STEPS)}, (COMPLETION_STEP,),
+        quest_guard.after_expression('SageOfSpirit', COMPLETION_STEP), prefix=FORWARD_PREFIX)
+    if [g[0] for g in details['guarded']] != [COMPLETION_EVENT]:
+        raise ValueError('Unexpected Spirit quest Step02 requests: ' + repr(details['guarded']))
+    return raw, details
+
+
 def free_remaining_carpenters(raw):
     """Run after the reward cutscene, before advancing the quest to Step02."""
     from evfl.util import make_index
+    from oot_rando.formats.evfl_tools import case_target
     flow = _Chart(raw)
     before = flow.event('Event192', 'ActionEvent')
-    step = flow.event('Event146', 'ActionEvent')
-    if before.data.nxt.v is not step or event_params_of(step).get('StepName') != 'Step02':
+    step = flow.event(COMPLETION_EVENT, 'ActionEvent')
+    following = before.data.nxt.v
+    # The request itself, or its forward guard (:func:`completion_keeps_quest_forward`).
+    guarded = (following is not None and following.name.startswith(FORWARD_PREFIX)
+               and case_target(following, 1) is step)
+    if (following is not step and not guarded) or event_params_of(step).get('StepName') != COMPLETION_STEP:
         raise ValueError('Unexpected fortress completion sequence.')
-    following = step
     # ``Saved`` is what a native rescue writes (``StepCheck_Clear``): the cell's
     # carpenter is deleted by it and his escaped copy appears outside. Without it
     # the other carpenters stayed behind their opened cells.
