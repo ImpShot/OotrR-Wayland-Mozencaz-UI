@@ -58,7 +58,15 @@ ICONS = {
     'Farores Wind': ['Item_FaroreWind'], 'Nayrus Love': ['Item_NayruLove'], 'Fire Arrows': ['Item_Arrow_Fire'],
     'Ice Arrows': ['Item_Arrow_Ice'], 'Light Arrows': ['Item_Arrow_Light'], 'Zeldas Letter': ['Item_ZeldaLetter'],
     'Stone of Agony': ['Item_AgonyStone'],
+    'Kokiri Emerald': ['Stone_Emerald'], 'Goron Ruby': ['Stone_Ruby'], 'Zora Sapphire': ['Stone_Sapphire'],
+    'Light Medallion': ['Medal_Light'], 'Forest Medallion': ['Medal_Forest'], 'Fire Medallion': ['Medal_Fire'],
+    'Water Medallion': ['Medal_Water'], 'Spirit Medallion': ['Medal_Spirit'], 'Shadow Medallion': ['Medal_Shadow'],
 }
+BUNDLED_ICONS = frozenset((
+    'Stone_Emerald', 'Stone_Ruby', 'Stone_Sapphire',
+    'Medal_Light', 'Medal_Forest', 'Medal_Fire',
+    'Medal_Water', 'Medal_Spirit', 'Medal_Shadow',
+))
 # Dungeon keys row: one cell per dungeon (tracker label -> abbreviation).
 KEY_ABBR = {'Forest Temple': 'Fo', 'Fire Temple': 'Fi', 'Water Temple': 'Wa', 'Shadow Temple': 'Sh',
             'Spirit Temple': 'Sp', 'Bottom of the Well': 'BW', 'Gerudo Training Ground': 'GTG',
@@ -77,7 +85,11 @@ def icon_name(item, level):
 
 def all_icon_names():
     from oot_rando.tracker.dpad_state import DPAD_ICON_NAMES
-    return sorted({name for names in ICONS.values() for name in names} | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'} | set(DPAD_ICON_NAMES))
+    return sorted((
+        {name for names in ICONS.values() for name in names}
+        | {BOSS_KEY_ICON, 'Obj_Rupee_Green', 'Item_Token_Gold'}
+        | set(DPAD_ICON_NAMES)
+    ) - BUNDLED_ICONS)
 
 
 def overlay_model(inventory, readable, tracked, checks, states, keys=(), *, dpad=None):
@@ -295,6 +307,14 @@ class IconCache:
         if key in self.images:
             return self.images[key]
         path = self.folder / f'{name}.png'
+        if not path.is_file():
+            for cand in (
+                resource('gui', 'icons') / f'{name}.png',
+                Path(__file__).resolve().parent.parent / 'gui' / 'icons' / f'{name}.png',
+            ):
+                if cand.is_file():
+                    path = cand
+                    break
         image = None
         if path.is_file():
             try:

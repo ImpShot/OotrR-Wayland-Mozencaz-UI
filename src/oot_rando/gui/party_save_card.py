@@ -215,11 +215,11 @@ def _build_grid_and_badges(counts, known, tracked):
         items_grid.append(line)
 
     stones = [
-        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
+        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0)), "icon": game_overlay.icon_name(it, 1)}
         for it, ab, col, brd in STONES
     ]
     medallions = [
-        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0))}
+        {"item": it, "abbr": ab, "colour": col, "border": brd, "owned": bool(counts.get(it, 0)), "icon": game_overlay.icon_name(it, 1)}
         for it, ab, col, brd in MEDALLIONS
     ]
 
