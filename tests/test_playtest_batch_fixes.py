@@ -511,13 +511,33 @@ class PlaytestBatchUnitTests(unittest.TestCase):
         ):
             self.assertIs(vals.get(flag), True, flag)
 
-    def test_repeatable_minor_toast_on_collect_signature(self):
+    def test_repeatable_minor_drops_never_force_get_event_in_randomizer_core(self):
         import inspect
-        from oot_rando.patching import repeatable_adapter
+        from pathlib import Path
+        from oot_rando.patching import item_toasts, repeatable_adapter
 
         sig = inspect.signature(repeatable_adapter.build_repeatable_packs)
         self.assertIn('toast_minor_on_collect', sig.parameters)
         self.assertIs(sig.parameters['toast_minor_on_collect'].default, False)
+        # Ensure randomizer_core never enables toast_minor_on_collect (which forces
+        # PlayGetEventManyTimes=True / MEDIUM_GET_TYPE and breaks seamless pickups &
+        # full-wallet/no-magic companion toasts).
+        core_src = (Path(__file__).resolve().parents[1] / 'src/oot_rando/randomizer/randomizer_core.py').read_text(encoding='utf-8')
+        self.assertNotIn('toast_minor_on_collect=bool(', core_src)
+        # Ensure all minor Rupee/Heart/Magic/Ammo first-pickup flags are suppressed.
+        for fl in (
+            'HavePlayedGetEvent.Obj_Heart',
+            'HavePlayedGetEvent.Obj_MagicJar_Small',
+            'HavePlayedGetEvent.Obj_Rupee_Green',
+            'HavePlayedGetEvent.Obj_Rupee_Blue',
+            'HavePlayedGetEvent.Obj_Rupee_Red',
+            'HavePlayedGetEvent.Obj_Rupee_Purple',
+            'HavePlayedGetEvent.Obj_Rupee_Gold',
+            'HavePlayedGetEvent.TBox_DekuNutBundle',
+            'HavePlayedGetEvent.TBox_DekuSeedBundle',
+            'HavePlayedGetEvent.Item_BombBundle_Small',
+        ):
+            self.assertIs(item_toasts.FIRST_PICKUP_SUPPRESSED_FLAGS.get(fl), True, fl)
 
 
 if __name__ == '__main__':

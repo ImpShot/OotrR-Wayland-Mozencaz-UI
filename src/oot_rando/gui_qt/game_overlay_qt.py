@@ -720,6 +720,15 @@ sendSnapshot();
                 or "randomizer" in cap_low
                 or "oot_rando" in cls_low
                 or "builder" in cls_low
+                or any(
+                    non_game in cls_low
+                    for non_game in (
+                        "firefox", "firedragon", "librewolf", "waterfox", "floorp", "zen",
+                        "chrome", "chromium", "brave", "vivaldi", "opera", "msedge",
+                        "vesktop", "discord", "code", "antigravity", "konsole", "kitty",
+                        "alacritty", "dolphin", "steam",
+                    )
+                )
             ) and not is_known_game_pid:
                 continue
             matched = is_known_game_pid or any(

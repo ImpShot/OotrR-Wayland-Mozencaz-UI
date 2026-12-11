@@ -179,10 +179,7 @@ class ItemToastsIntegrationTests(unittest.TestCase):
         marker = 'RandoSeed.' + ('d' * 64)
         save_bytes = progress({
             marker: 1,
-            'HavePlayedGetEvent.Obj_Heart': 0,
-            'HavePlayedGetEvent.Obj_MagicJar_Small': 0,
-            'HavePlayedGetEvent.Obj_MagicJar_Large': 0,
-            'HavePlayedGetEvent.Shop_Heart_Bundle': 0,
+            **{name: 0 for name in item_toasts.FIRST_PICKUP_SUPPRESSED_FLAGS},
         })
         mf_on = {
             'seed_id': 'd' * 64,

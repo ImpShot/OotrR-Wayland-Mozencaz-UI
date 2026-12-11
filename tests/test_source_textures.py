@@ -171,7 +171,9 @@ class NativeSourceTextureTests(unittest.TestCase):
         self.assertTrue(all(v['source'].startswith(('Obj_Tree', 'Land_Tree')) for v in tree_variants))
         self.assertTrue(all(r['actor'] is None for r in tree_only_recs))
 
-        # Verify DropRef is preserved (not overridden) when actor is None, and GameDataList grows by +40 bytes
+        # Verify Skulltula bonk trees have neutered OneShotDropDrop AI + empty drop tables (never drop extra rupees),
+        # and GameDataList grows by +40 bytes.
+        import ainb as _ainb
         tables_copy = copy.deepcopy(self.tables)
         raw_maps = {}
         files = textures.build_files(tree_only_recs, maps, raw_maps, self.pack, self.read, tables_copy)
@@ -179,8 +181,15 @@ class NativeSourceTextureTests(unittest.TestCase):
             actor_name = rec['variants'][0]['textured_actor']
             pack = sarc(files[f'Pack/Actor/{actor_name}.pack.zs'][0])
             components = resolve_components(pack, actor_name, codec)
-            original = resolve_components(self.pack(rec['variants'][0]['source']), rec['variants'][0]['source'], codec)
-            self.assertEqual(components['DropRef'], original['DropRef'])
+            self.assertEqual(components['DropRef'], f'?Component/DropParam/{actor_name}.game__component__DropParam.bgyml')
+            ai_doc = _ainb.AINB.from_binary(pack[f'AI/{actor_name}.root.ainb']).as_dict()
+            self.assertFalse(
+                any(n.get('Name') == 'OneShotDropDrop' for n in ai_doc['Nodes']),
+                f'Skulltula bonk tree {actor_name} still invokes OneShotDropDrop',
+            )
+            res_sub = 'Drop/DropSubTable/DropTable_ResourceSupply_00.game__drop__DropSubTable.bgyml'
+            if res_sub in pack:
+                self.assertEqual(codec.load(pack[res_sub])['root'].get('Items'), [])
 
         gd_path = next(p for p in self.members if p.startswith('GameData/GameDataList.Product.') and p.endswith('.byml.zs'))
         gd_before = self.read(gd_path)
