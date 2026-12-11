@@ -746,7 +746,9 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
             document['root']['Components']['AIInfoRef'] = '?' + ai_info
             files[f'Actor/{record["actor"]}.engine__actor__ActorParam.bgyml'] = byml_codec.dump(document)
             new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (byml_codec.build_sarc(files), template)
-            _alias_rows(tables, standard, record['actor'])
+            # Shuffled shop shelves grow ~+24 KB from instrumented shop AI + stock restore;
+            # give +64 KB InstanceHeapSize headroom matching non-drop Obj_RandoOnce_* packs.
+            _alias_rows(tables, standard, record['actor'], extra_heap=0x10000)
             continue
         if event is None:
             global_ai = sarc(read_raw(EVENT_PACK))

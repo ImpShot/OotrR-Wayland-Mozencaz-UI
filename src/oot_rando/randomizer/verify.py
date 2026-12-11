@@ -627,10 +627,8 @@ def verify(nup_path, seed_dir):
             raise ValueError('Missing native ammo refill protection.')
         for path in sorted(set(ammo_refills.NATIVE_PACKS) | {
                 p for p in manifest['files'] if p.startswith('Pack/Actor/')}):
-            pack = sarc(out(path))
-            for pouch in ammo_refills.POUCH_PATHS:
-                if pouch in pack and byml_codec.load(pack[pouch])['root'].get('SmallBagActor'):
-                    raise ValueError('Ammo refill still awards a bag: ' + path)
+            if ammo_refills.patch_pack(out(path), pack_path=path)[1]:
+                raise ValueError('Ammo refill / Stick-Nut bag patch incomplete: ' + path)
         raw = out(ammo_refills.TABLE)
         if ammo_refills.patch_table(raw) != raw:
             raise ValueError('Pouch database still awards a bullet bag or quiver on refill.')
