@@ -114,6 +114,11 @@ OPTIONS = [
            'guard read Zelda\'s Letter. The castle visit and the Door of Time quest are unchanged. '
            'The letter has no use left: with the quest rewards shuffled it leaves the item pool and '
            'Zelda gives a shuffled item instead. To be confirmed in game.', experimental=('open',)),
+    Option('free_epona', 'World', 'Free Epona',
+           ((False, OK), (True, OK)), False,
+           'Adult Link can call Epona anywhere riding is allowed as soon as he has Epona\'s Song: the '
+           'first call makes her his horse, without the Lon Lon Ranch race.',
+           kind='bool'),
     Option('open_door_of_time', 'World', 'Door of Time open',
            ((False, OK), (True, OK)), False,
            'The Door of Time stands open and the sword can be pulled without the Spiritual Stones or '
@@ -453,7 +458,6 @@ OPTIONS = [
            kind='bool', experimental=(True,)),
     Option('no_escape_sequence', 'Quality of life', 'Skip the castle escape', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('no_guard_stealth', 'Quality of life', 'Skip the castle stealth section', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
-    Option('no_epona_race', 'Quality of life', 'Epona without the race', ((False, OK), (True, NO_EVENT)), False, kind='bool'),
     Option('fast_chests', 'Quality of life', 'Fast chest opening', ((False, OK), (True, OK)), False,
            'Same patch as "Chests without cutscene" in the setup: the lid opens and Link holds the item up.',
            kind='bool'),
@@ -540,7 +544,7 @@ UNRECORDED = {'spiritual_stones': 'all', 'door_of_time_requirement': 'song', 'bl
               'adult_trade': 'vanilla', 'adult_trade_count': 1, 'auto_skip_cutscenes': False,
               'shuffle_npc_souls': 'off', 'shuffle_languages': 'off',
               'gossip_stall_hints': 'off', 'gossip_stall_minutes': 30,
-              'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none'}
+              'gossip_stall_followup': 'half', 'gossip_stall_mask': 'none', 'free_epona': False}
 
 
 # Options that were on/off switches before: their old values still mean these choices (settings,
@@ -713,6 +717,9 @@ def validate(values, supported_only=False):
     for switch, count in (('big_poe_first_random', 'big_poe_first_count'), ('big_poe_random', 'big_poe_count')):
         if values.pop(switch, False) is True:
             values[count] = 'random'
+    # "Epona without the race": a placeholder never built (only False could be stored),
+    # replaced by the World option free_epona (12/12).
+    values.pop('no_epona_race', None)
     unknown = set(values) - set(BY_NAME)
     if unknown:
         raise ValueError('Unknown options: ' + ', '.join(sorted(unknown)))
@@ -907,7 +914,8 @@ REMAKE_ONLY = ('shuffle_chests', 'chest_matching', 'shuffle_remake_items', 'prog
                'shuffle_npc_gifts', 'shuffle_bushes', 'shuffle_rocks', 'shuffle_trees',
                'shuffle_boss_rewards', 'shuffle_boss_hearts', 'shuffle_freestanding_hearts', 'shuffle_great_fairies',
                'shuffle_quest_rewards', 'adult_trade', 'adult_trade_count', 'shuffle_biggoron_sword',
-               'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask')
+               'gossip_stall_hints', 'gossip_stall_minutes', 'gossip_stall_followup', 'gossip_stall_mask',
+               'free_epona')
 
 
 AP_GAME = 'OoT Remake'
@@ -1057,7 +1065,7 @@ def ap_settings(options, open_forest):
     """Settings of the AP rules (``logic.rules.Logic``) for remake options ``options``."""
     values = {name: options[name] for name in ('open_kakariko', 'open_door_of_time', 'door_of_time_requirement', 'zora_fountain',
                                                'spiritual_stones', 'gerudo_fortress', 'open_gerudo_valley_bridge',
-                                               'starting_age', 'bridge', 'trials',
+                                               'free_epona', 'starting_age', 'bridge', 'trials',
                                                'shuffle_ganon_bosskey', 'big_poe_count', 'big_poe_first_count', 'chicken_count',
                                                'free_scarecrow', 'shuffle_child_trade', 'logic_rules',
                                                'shuffle_master_sword', 'shuffle_gerudo_card',

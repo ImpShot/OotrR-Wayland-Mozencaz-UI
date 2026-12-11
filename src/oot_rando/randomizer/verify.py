@@ -780,6 +780,24 @@ def verify(nup_path, seed_dir):
     if (((manifest.get('settings') or {}).get('full') or {}).get('free_scarecrow')
             and free_scarecrow.FLOW_PATH not in manifest['files']):
         raise ValueError('Free scarecrow flow missing.')
+    from oot_rando.patching import free_epona
+    epona_wanted = free_epona.enabled((manifest.get('settings') or {}).get('full'))
+    if epona_wanted != ('free_epona' in ((manifest.get('skips') or {}).get('story_fixes') or {})):
+        raise ValueError('Free Epona differs from the settings.')
+    if epona_wanted:
+        # Its own event: the flow, and the rows that let the song start it.
+        from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as epona_info
+        if {free_epona.OWN_FLOW, free_epona.SONG_FLOW, epona_info, free_epona.EVENT_SETTINGS} - set(manifest['files']):
+            raise ValueError('Free Epona files missing.')
+        free_epona.check_own_flow(out(free_epona.OWN_FLOW))
+        for path, analyzed in ((free_epona.EVENT_SETTINGS, False), (epona_info, True)):
+            row = {r['__RowId']: r for r in Byml(out(path)).root}.get(free_epona.OWN_EVENT)
+            if row != free_epona.expected_row(decompress(nup.read(members[path]), d), analyzed):
+                raise ValueError('Free Epona event row differs: ' + path)
+        child = {r['__RowId']: r for r in Byml(out(epona_info)).root}.get('Dm_SY_Ocarina') or {}
+        if free_epona.OWN_EVENT not in (child.get('ChildEventList') or []):
+            raise ValueError('Free Epona event not listed under the Ocarina event.')
+        report['free_epona'] = True
     auto_skip_context = [None, None]
     from oot_rando.patching import story_fixes
     ocarina_guards = {}
@@ -801,6 +819,8 @@ def verify(nup_path, seed_dir):
         starter_path = npc_soul_adapter.LANGUAGE_STARTER_FLOW
         language_starter = npc_soul_adapter.language_starter_params(decompress(nup.read(members[starter_path]), d))
     for path in sorted(manifest['files']):
+        if path == free_epona.OWN_FLOW and epona_wanted:
+            continue                        # a new flow, checked above
         if path.startswith('Event/EventFlow/'):
             original = decompress(nup.read(members[path]), d)
             if path == completed_unlock_flow:
@@ -1039,6 +1059,11 @@ def verify(nup_path, seed_dir):
                     if json.loads(json.dumps(details)) != story['free_scarecrow']:
                         raise ValueError('Free scarecrow differs from the spoiler.')
                     report['story_fixes'] = report.get('story_fixes', 0) + 1
+            if path == free_epona.SONG_FLOW and epona_wanted:
+                original, details = free_epona.song_owns_epona(original)
+                if json.loads(json.dumps(details)) != skips['story_fixes']['free_epona']:
+                    raise ValueError('Free Epona differs from the spoiler.')
+                report['story_fixes'] = report.get('story_fixes', 0) + 1
             if skips.get('trade_shuffle'):
                 from oot_rando.patching import trade_quest
                 if path == trade_quest.ANJU_FLOW:

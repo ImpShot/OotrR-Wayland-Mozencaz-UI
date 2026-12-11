@@ -170,6 +170,9 @@ OPTION_TIPS = {
                        'gives the rescue reward, frees the remaining carpenters and opens all cells (the keys of '
                        'the thieves not yet defeated lie in their cells). '
                        'To be confirmed in game.',
+    'free_epona': 'Adult Link can call Epona with Epona\'s Song anywhere riding is allowed, without visiting '
+                  'Lon Lon Ranch or winning the race: the first call makes her his horse. Logic counts Epona '
+                  'as soon as adult Link has the Ocarina and Epona\'s Song.',
     'open_gerudo_valley_bridge': 'The broken bridge of Gerudo Valley is repaired from the start: the adult '
                                  'crosses it on foot without Epona or the Longshot. The carpenters stay in their '
                                  'cells; the last rescue still gives the Gerudo Membership Card. '
@@ -308,7 +311,7 @@ OPTION_TIPS = {
 # A visible option missing here is shown at the end, in a card named after its tab.
 SETTING_GROUPS = (
     ('Open world', 'Zones and quests open from the start.',
-     ['game:open_forest', 'starting_age', 'open_kakariko', 'open_door_of_time', 'door_of_time_requirement', 'spiritual_stones', 'zora_fountain', 'gerudo_fortress',
+     ['game:open_forest', 'starting_age', 'open_kakariko', 'free_epona', 'open_door_of_time', 'door_of_time_requirement', 'spiritual_stones', 'zora_fountain', 'gerudo_fortress',
       'open_gerudo_valley_bridge', 'skip_child_zelda']),
     ('Goal', 'What opens the way to Ganon.',
      ['bridge', 'bridge_stones', 'bridge_medallions', 'bridge_rewards', 'bridge_tokens', 'bridge_hearts',
