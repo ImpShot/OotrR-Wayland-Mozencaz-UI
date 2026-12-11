@@ -2087,7 +2087,7 @@ def _make_heart_path(hx: float, hy: float, hsz: float) -> QPainterPath:
 
 
 def _has_vitals_content(model: Dict[str, Any], sections: Dict[str, bool]) -> bool:
-    if any(sections.get(k, True) for k in ("hearts", "magic", "skulltulas", "heart_pieces", "rupees", "checks")):
+    if any(sections.get(k, True) for k in ("hearts", "magic", "skulltulas", "heart_pieces", "rupees", "checks", "dpad")):
         return True
     return bool(model.get("souls")) and bool(sections.get("souls", True))
 
@@ -2315,6 +2315,141 @@ def _draw_counters_row(p: QPainter, model: Dict[str, Any], sections: Dict[str, b
             cx_cur += cw + step_gap
 
 
+def _dpad_widget_metrics(scale: float) -> Tuple[int, int, int, int, int]:
+    """Return ``(tile, gap, caption_h, total_w, total_h)`` for the compact D-pad quick-swap cross."""
+    tile = max(16, int(round(20 * scale)))
+    gap = max(1, int(round(2 * scale)))
+    cap_h = max(10, int(round(13 * scale)))
+    cross_w = 3 * tile + 2 * gap
+    total_w = max(cross_w, int(round(78 * scale)))
+    total_h = cross_w + max(2, int(round(2 * scale))) + cap_h
+    return (tile, gap, cap_h, total_w, total_h)
+
+
+def _paint_dpad_widget(
+    p: QPainter,
+    model: Dict[str, Any],
+    x0: float,
+    y0: float,
+    avail_w: int,
+    scale: float,
+    search_dirs: List[Path],
+    draw_text_fn,
+) -> int:
+    """Draw the always-visible D-pad quick-swap cross with dual-purpose ``2x`` indicators."""
+    _tb, border_c, accent_c, text_c = _canvas_theme_tuple(p)
+    shadow_c = QColor(getattr(game_overlay, "SHADOW", "#101010"))
+    missing_c = QColor(getattr(game_overlay, "MISSING_FG", "#64748b"))
+    gold_c = QColor("#fcd34d")
+    dpad = model.get("dpad") if isinstance(model, dict) and isinstance(model.get("dpad"), dict) else {}
+
+    tile, gap, cap_h, _min_w, total_h = _dpad_widget_metrics(scale)
+    cross_w = 3 * tile + 2 * gap
+    cx0 = float(x0) + max(0.0, (float(avail_w) - cross_w) * 0.5)
+    cy0 = float(y0)
+
+    tiny_font = QFont()
+    tiny_font.setPointSizeF(max(4.6, 5.8 * scale))
+    tiny_font.setBold(True)
+    cap_font = QFont()
+    cap_font.setPointSizeF(max(5.0, 6.2 * scale))
+    cap_font.setBold(True)
+
+    # Center D-pad hub with subtle cross indicator
+    hub_x = cx0 + tile + gap
+    hub_y = cy0 + tile + gap
+    hub_r = QRectF(hub_x, hub_y, tile, tile)
+    p.save()
+    p.setBrush(QColor(24, 32, 44, 215))
+    p.setPen(QPen(QColor(border_c.red(), border_c.green(), border_c.blue(), 170), 1.0))
+    p.drawRoundedRect(hub_r, max(2.0, 2.5 * scale), max(2.0, 2.5 * scale))
+    p.restore()
+    draw_text_fn(p, hub_r, "D", QColor(148, 163, 184), shadow_c, tiny_font, Qt.AlignmentFlag.AlignCenter)
+
+    slot_specs = (
+        ("up", hub_x, cy0, "↑", "Msk"),
+        ("down", hub_x, cy0 + 2 * (tile + gap), "↓", "Bt"),
+        ("left", cx0, hub_y, "←", "Oc"),
+        ("right", cx0 + 2 * (tile + gap), hub_y, "→", "Trd"),
+    )
+    ic_sz = max(12, tile - max(3, int(round(4 * scale))))
+    for side, sx, sy, arrow, fallback in slot_specs:
+        info = dpad.get(side) if isinstance(dpad.get(side), dict) else {}
+        owned = int(info.get("owned") or 0)
+        active = bool(info.get("active"))
+        actor = str(info.get("actor") or "")
+        dual = bool(info.get("dual"))
+        r = QRectF(sx, sy, tile, tile)
+
+        p.save()
+        if active:
+            p.setBrush(QColor(accent_c.red(), accent_c.green(), accent_c.blue(), 58))
+            p.setPen(QPen(accent_c, max(1.3, 1.6 * scale)))
+        elif owned > 0:
+            p.setBrush(QColor(18, 25, 35, 220))
+            p.setPen(QPen(QColor(border_c.red(), border_c.green(), border_c.blue(), 220), 1.0))
+        else:
+            p.setBrush(QColor(14, 19, 27, 175))
+            p.setPen(QPen(QColor(border_c.red(), border_c.green(), border_c.blue(), 125), 1.0))
+        p.drawRoundedRect(r, max(2.0, 3.0 * scale), max(2.0, 3.0 * scale))
+        p.restore()
+
+        pm = _resolve_hud_icon_candidates((actor,), search_dirs, ic_sz, owned=(owned > 0)) if actor else QPixmap()
+        if not pm.isNull():
+            px = int(round(sx + (tile - pm.width()) * 0.5))
+            py = int(round(sy + (tile - pm.height()) * 0.5))
+            p.drawPixmap(px, py, pm)
+        else:
+            fg = text_c if owned > 0 else missing_c
+            draw_text_fn(p, r, arrow if owned == 0 else fallback, fg, shadow_c, tiny_font, Qt.AlignmentFlag.AlignCenter)
+
+        # Dual-purpose "2x" badge on Up, Down, Right (gold when multiple items / trade ready, muted otherwise)
+        if dual:
+            dual_ready = (owned >= 2) or (side == "right" and owned >= 1)
+            badge_c = gold_c if dual_ready else QColor(148, 163, 184, 185)
+            draw_text_fn(
+                p,
+                QRectF(sx + 1, sy - 1, tile - 2, max(8.0, tile * 0.55)),
+                "2x",
+                badge_c,
+                shadow_c,
+                tiny_font,
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+            )
+
+        # Trade slot counter pip (e.g. 2/3) on Right
+        if side == "right" and owned > 0:
+            idx_v = int(info.get("index") or 0)
+            cnt_txt = f"{idx_v}/{owned}" if idx_v > 0 else f"{owned}"
+            draw_text_fn(
+                p,
+                QRectF(sx + 1, sy + tile * 0.42, tile - 2, tile * 0.58),
+                cnt_txt,
+                accent_c if active else text_c,
+                shadow_c,
+                tiny_font,
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
+            )
+
+    # Bottom caption: shows live equipped trade item (critical in Pro/Master UI where top-right button is hidden)
+    right_info = dpad.get("right") if isinstance(dpad.get("right"), dict) else {}
+    r_lbl = str(right_info.get("label") or "Trade")
+    r_owned = int(right_info.get("owned") or 0)
+    r_idx = int(right_info.get("index") or 0)
+    if right_info.get("active") and r_owned > 0:
+        cap_txt = f"→ {r_lbl} ({r_idx}/{r_owned})" if r_owned > 1 else f"→ {r_lbl}"
+        cap_col = accent_c
+    elif r_owned > 0:
+        cap_txt = f"→2x {r_lbl} ({r_owned})"
+        cap_col = gold_c
+    else:
+        cap_txt = "↑↓→ 2x swap"
+        cap_col = QColor(148, 163, 184)
+    cap_r = QRectF(x0, cy0 + cross_w + max(1.0, 2.0 * scale), avail_w, cap_h)
+    draw_text_fn(p, cap_r, cap_txt, cap_col, shadow_c, cap_font, Qt.AlignmentFlag.AlignCenter)
+    return total_h
+
+
 def _vitals_section_height(model: Dict[str, Any], sections: Dict[str, bool], scale: float, line: int, avail_w: int = 240, health_style: str = "hearts") -> int:
     bar_h = max(8, int(round(15 * scale)))
     bar_gap = max(1, int(round(3 * scale)))
@@ -2336,6 +2471,8 @@ def _vitals_section_height(model: Dict[str, Any], sections: Dict[str, bool], sca
     fg = model.get("forging") if isinstance(model, dict) else None
     if isinstance(fg, dict) and fg.get("enabled"):
         h += line
+    if sections.get("dpad", True):
+        h += bar_gap + _dpad_widget_metrics(scale)[4]
     return h
 
 
@@ -2421,6 +2558,9 @@ def _paint_vitals_section(
             draw_text_fn(p, row_r, "Forge", text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             draw_text_fn(p, row_r, f"{crafted_n}/{total_n} · {held_n}p", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         y += line
+    if sections.get("dpad", True):
+        y += bar_gap
+        y += _paint_dpad_widget(p, model, float(x0), float(y), avail_w, scale, search_dirs, draw_text_fn)
     return y - y0
 
 
@@ -2434,8 +2574,10 @@ def _stats_horizontal_size(model: Dict[str, Any], sections: Dict[str, bool], sca
     has_cnt = any(sections.get(k, True) for k in ("skulltulas", "heart_pieces", "rupees"))
     has_prog = bool((model.get("souls") and sections.get("souls", True)) or sections.get("checks", True))
     has_right = has_cnt or has_prog
+    has_dpad = bool(sections.get("dpad", True))
     left_w = max(96, int(round(196 * scale))) if has_left else 0
     right_w = max(96, int(round(196 * scale))) if has_right else 0
+    _dt, _dg, _dc, dpad_w, dpad_h = _dpad_widget_metrics(scale) if has_dpad else (0, 0, 0, 0, 0)
     left_h = 0
     if sections.get("hearts", True):
         if health_style == "hearts":
@@ -2446,8 +2588,9 @@ def _stats_horizontal_size(model: Dict[str, Any], sections: Dict[str, bool], sca
     if sections.get("magic", True):
         left_h += (bar_gap if left_h > 0 else 0) + bar_h
     right_h = (line if has_cnt else 0) + ((bar_gap if has_cnt else 0) + line if has_prog else 0)
-    w = 2 * pad + left_w + (sep_w if (has_left and has_right) else 0) + right_w
-    h = 2 * pad + max(16, left_h, right_h)
+    cols = [cw for cw in (left_w, right_w, dpad_w) if cw > 0]
+    w = 2 * pad + sum(cols) + sep_w * max(0, len(cols) - 1)
+    h = 2 * pad + max(16, left_h, right_h, dpad_h)
     return (max(120, w), max(22, h))
 
 
@@ -2474,7 +2617,9 @@ def _paint_vitals_horizontal(p: QPainter, model: Dict[str, Any], sections: Dict[
     show_checks = bool(sections.get("checks", True))
     has_prog = bool(souls or show_checks)
     has_right = has_cnt or has_prog
+    has_dpad = bool(sections.get("dpad", True))
     left_w = max(96, int(round(196 * scale))) if has_left else 0
+    _dt, _dg, _dc, dpad_w, dpad_h = _dpad_widget_metrics(scale) if has_dpad else (0, 0, 0, 0, 0)
     cx = pad
     if has_left:
         lh = 0
@@ -2491,7 +2636,7 @@ def _paint_vitals_horizontal(p: QPainter, model: Dict[str, Any], sections: Dict[
         if sections.get("magic", True):
             _draw_magic_bar(p, model, float(cx), float(ly), left_w, bar_h, scale, search_dirs, draw_text_fn, small_font, val_font)
         cx += left_w
-    if has_left and has_right:
+    if has_left and (has_right or has_dpad):
         p.save()
         p.setPen(QPen(QColor(border_c.red(), border_c.green(), border_c.blue(), 145), 1.0))
         sx = cx + sep_w * 0.5
@@ -2499,7 +2644,7 @@ def _paint_vitals_horizontal(p: QPainter, model: Dict[str, Any], sections: Dict[
         p.restore()
         cx += sep_w
     if has_right:
-        rw = max(80, w - cx - pad)
+        rw = max(80, w - cx - pad - ((sep_w + dpad_w) if has_dpad else 0))
         rh = (line if has_cnt else 0) + ((bar_gap if has_cnt else 0) + line if has_prog else 0)
         ry = int(round((h - rh) / 2.0))
         if has_cnt:
@@ -2516,6 +2661,17 @@ def _paint_vitals_horizontal(p: QPainter, model: Dict[str, Any], sections: Dict[
             elif show_checks:
                 draw_text_fn(p, QRectF(cx, ry, rw, line), "Checks", text_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
                 draw_text_fn(p, QRectF(cx, ry, rw, line), f"{int(model.get('done') or 0)}/{int(model.get('total') or 0)}", accent_c, shadow_c, bold_font, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        cx += rw
+        if has_dpad:
+            p.save()
+            p.setPen(QPen(QColor(border_c.red(), border_c.green(), border_c.blue(), 145), 1.0))
+            sx = cx + sep_w * 0.5
+            p.drawLine(QPointF(sx, pad + 2), QPointF(sx, h - pad - 2))
+            p.restore()
+            cx += sep_w
+    if has_dpad:
+        dy = max(float(pad), (h - dpad_h) * 0.5)
+        _paint_dpad_widget(p, model, float(cx), dy, max(dpad_w, w - cx - pad), scale, search_dirs, draw_text_fn)
 
 
 class _HudCanvas(QWidget):

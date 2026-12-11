@@ -1673,15 +1673,17 @@ class TrackerPageQt(QWidget):
         inv, readable, tracked = tracker.inventory()
         keys = tracker.keys()
         dungeons = tracker.dungeon_items() if hasattr(tracker, "dungeon_items") else None
+        dpad = tracker.dpad_state() if hasattr(tracker, "dpad_state") else None
+        from oot_rando.tracker.dpad_state import dpad_signature
         live_ok = bool(getattr(tracker, "live_connected", False))
         cur_area = tracker.current_area()[0] if hasattr(tracker, "current_area") else ""
         cur_age = getattr(tracker, "game_age", None) or ""
         opts = tracker._dungeon_options() if hasattr(tracker, "_dungeon_options") else None
         avail_cnt = sum(1 for v in states.values() if not v.get("completed") and v.get("access") in ("available", "partial"))
-        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), avail_cnt, cur_area, cur_age, live_ok, bool((opts or {}).get("multi_piece_forging")))
+        hud_sig = (tuple(sorted(inv.items())), tuple(str(k) for k in keys), tuple(str(d) for d in (dungeons or ())), len(states), sum(1 for v in states.values() if v.get("completed")), avail_cnt, cur_area, cur_age, live_ok, bool((opts or {}).get("multi_piece_forging")), dpad_signature(dpad))
         if hud_sig != self._last_hud_sig:
             self._last_hud_sig = hud_sig
-            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons, current_area=cur_area, current_age=cur_age, options=opts)
+            model = game_overlay.overlay_model(inv, readable, tracked, self.state.current_checks, states, keys, dungeon_items=dungeons, current_area=cur_area, current_age=cur_age, options=opts, dpad=dpad)
             self._hud.update_model(model, live_active=live_ok)
             if self._dungeon_hud is not None:
                 self._dungeon_hud.update_model(model, live_active=live_ok)
