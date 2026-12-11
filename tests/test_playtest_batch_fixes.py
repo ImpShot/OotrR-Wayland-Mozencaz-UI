@@ -539,6 +539,26 @@ class PlaytestBatchUnitTests(unittest.TestCase):
         ):
             self.assertIs(item_toasts.FIRST_PICKUP_SUPPRESSED_FLAGS.get(fl), True, fl)
 
+    def test_can_cut_signs_is_aged_so_adult_sword_never_unlocks_child_signs(self):
+        from oot_rando.game.extra_sources import _AGED_EVENTS
+        from oot_rando.logic.rules import Logic
+        from oot_rando.logic.world import World
+
+        self.assertEqual(
+            _AGED_EVENTS.get('Can Cut Signs'),
+            ('Child Can Cut Signs', 'Adult Can Cut Signs'),
+        )
+        world = World()
+        logic = Logic(world, {'open_forest': 'open', 'open_door_of_time': True})
+
+        state_ms, _, _ = logic.sweep({}, logic.new_state({'Master Sword': 1, 'Time Travel': 1}))
+        self.assertFalse(state_ms.has('Child Can Cut Signs'))
+        self.assertTrue(state_ms.has('Adult Can Cut Signs'))
+
+        state_ks, _, _ = logic.sweep({}, logic.new_state({'Kokiri Sword': 1}))
+        self.assertTrue(state_ks.has('Child Can Cut Signs'))
+        self.assertFalse(state_ks.has('Adult Can Cut Signs'))
+
 
 if __name__ == '__main__':
     unittest.main()

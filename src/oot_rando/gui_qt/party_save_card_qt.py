@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 from oot_rando.gui.party_save_card import _MEDALLION_TOKEN_MAP, _SONG_ICON_TOKENS, _STONE_TOKEN_MAP, _icon_search_dirs
 from oot_rando.gui_qt.theme_qt import COLORS
 from oot_rando.paths import state_dir
+from oot_rando.tracker import game_overlay
 
 _ICON_CACHE: Dict[Tuple[str, int, bool, bool], QPixmap] = {}
 
@@ -82,13 +83,23 @@ class _MedallionRingWidget(QWidget):
         self._search_dirs = search_dirs
         self.setFixedSize(134, 152)
 
-    def _icon(self, item: str, owned: bool, size: int = 20) -> Optional[QPixmap]:
-        tokens = (
+    def _icon(self, item: str, owned: bool, size: int = 20, icon: str = "") -> Optional[QPixmap]:
+        tokens: List[str] = []
+        if icon:
+            tokens.append(str(icon))
+        mapped = game_overlay.icon_name(item, 1)
+        if mapped:
+            tokens.append(str(mapped))
+        tokens.extend(
             [k for k, v in _STONE_TOKEN_MAP.items() if v == item]
             + [k for k, v in _MEDALLION_TOKEN_MAP.items() if v == item]
             + [item.replace(" ", "_"), "Item_" + item.replace(" ", "_")]
         )
+        seen = set()
         for tok in tokens:
+            if not tok or tok in seen:
+                continue
+            seen.add(tok)
             f = _find_icon_file(tok, self._search_dirs)
             if f is not None:
                 pm = _load_qt_icon(f, size, owned)
@@ -115,7 +126,7 @@ class _MedallionRingWidget(QWidget):
             mx = cx + r * math.cos(ang)
             my = cy + r * math.sin(ang)
             owned = bool(med.get("owned"))
-            pm = self._icon(str(med.get("item", "")), owned, 20)
+            pm = self._icon(str(med.get("item", "")), owned, 20, str(med.get("icon") or ""))
             if pm is not None:
                 p.drawPixmap(int(mx - pm.width() / 2), int(my - pm.height() / 2), pm)
             else:
@@ -134,7 +145,7 @@ class _MedallionRingWidget(QWidget):
         sy = 128.0
         for sx, st in zip(xs, self._stones):
             owned = bool(st.get("owned"))
-            pm = self._icon(str(st.get("item", "")), owned, 20)
+            pm = self._icon(str(st.get("item", "")), owned, 20, str(st.get("icon") or ""))
             if pm is not None:
                 p.drawPixmap(int(sx - pm.width() / 2), int(sy - pm.height() / 2), pm)
             else:

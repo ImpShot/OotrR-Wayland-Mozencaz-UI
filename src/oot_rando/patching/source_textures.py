@@ -687,4 +687,8 @@ def persist_skulltula_dead_flags(gamedata_raw, gs_records):
         meta = document['root']['MetaData']
         meta['SaveDataSize'][0] += grown
         meta['SaveDataOffsetPos'][0] += grown
+        if 'AllDataSaveSize' in meta:
+            meta['AllDataSaveSize'] += grown
+        if 'AllDataSaveOffset' in meta:
+            meta['AllDataSaveOffset'] += grown
     return codec.dump(document) if changed else gamedata_raw

@@ -183,6 +183,7 @@ const IMAGE_ICONS: { readonly [actor: string]: string } = {
   "Item_Melody_ScarecrowSong": "images/Song_Scarecrow.png",
   "Obj_Heart": "images/Heart_Recovery.png",
   "Item_Heart": "images/Heart_Recovery.png",
+  "Shop_Heart": "images/Heart_Recovery.png",
   "Shop_Heart_Bundle": "images/Heart_Recovery.png",
   "Obj_Heart_Piece": "images/Heart_Piece.png",
   "Item_Heart_Piece": "images/Heart_Piece.png",
@@ -250,6 +251,7 @@ const BNTX_ALIASES: { readonly [actor: string]: string } = {
   "Item_ScrubBusinessSeed": "Item_DekuSeed",
   "Item_DekuStickBundle_Small": "Item_DekuStick",
   "Obj_DekuStick": "Item_DekuStick",
+  "Shop_DekuStick": "Item_DekuStick",
   "Shop_DekuStick_01": "Item_DekuStick",
   "Shop_DekuStickBundle_Medium": "Item_DekuStick",
   "Item_BombBundle_Small": "Item_Bomb",
@@ -739,6 +741,7 @@ const SOUL_LABELS: { readonly [actor: string]: string } = {
   "Item_Soul_N_RunningMan": "Soul of Running Man",
   "Item_Soul_N_Nabooru": "Soul of Nabooru",
   "Item_Soul_N_Shopkeepers": "Soul of Shopkeepers",
+  "Item_Soul_N_MaskSalesman": "Soul of Happy Mask Salesman",
   "Item_Soul_N_KokiriFolk": "Soul of Kokiri Townsfolk",
   "Item_Soul_N_HylianFolk": "Soul of Hylian Townsfolk",
   "Item_Soul_N_GoronFolk": "Soul of Goron Townsfolk",
@@ -988,7 +991,9 @@ const POUCH_LABELS: { readonly [actor: string]: string } = {
   "Shop_DekuNutBundle_02": "10 Deku Nuts",
   "Shop_DekuSeedBundle_01": "30 Deku Seeds",
   "Shop_DekuSeedBundle_02": "10 Deku Seeds",
+  "Shop_DekuStick": "Deku Stick",
   "Shop_DekuStickBundle_Medium": "Five Deku Sticks",
+  "Shop_Heart": "Recovery Heart",
   "Shop_Heart_Bundle": "Recovery Hearts (3)",
   "TBox_DekuNutBundle": "Three Deku Nuts",
   "TBox_DekuSeedBundle": "Five Deku Seeds",
@@ -1269,7 +1274,12 @@ export function resolveCoalesceGroup(canonical: string): CoalesceSpec | null {
       },
     };
   }
-  if (canonical === "Obj_Heart" || canonical === "Item_Heart" || canonical === "Shop_Heart_Bundle") {
+  if (
+    canonical === "Obj_Heart" ||
+    canonical === "Item_Heart" ||
+    canonical === "Shop_Heart" ||
+    canonical === "Shop_Heart_Bundle"
+  ) {
     return {
       family: "heart",
       unitSingular: "Recovery Heart",

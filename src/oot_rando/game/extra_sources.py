@@ -1233,6 +1233,7 @@ _AGED_EVENTS = {
     'Can Cut Shrubs': ('Child Can Cut Shrubs', 'Adult Can Cut Shrubs'),
     'Can Break Crate': ('Child Can Break Crate', 'Adult Can Break Crate'),
     'Can Stun Deku': ('Child Can Stun Deku', 'Adult Can Stun Deku'),
+    'Can Cut Signs': ('Child Can Cut Signs', 'Adult Can Cut Signs'),
     'HF Bushes Cuttable': ('Child HF Bushes Cuttable', 'Adult HF Bushes Cuttable'),
     'Kak Grotto Beehives Breakable': ('Child Kak Grotto Beehives Breakable', 'Adult Kak Grotto Beehives Breakable'),
 }

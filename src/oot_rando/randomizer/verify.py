@@ -1298,7 +1298,7 @@ def verify(nup_path, seed_dir):
                     report['progressive_gifts'] = report.get('progressive_gifts', 0) + 1
             if path == 'Event/EventFlow/OpeningEvent.bfevfl.zs':
                 # Seed bag and quiver given silently at the end of the opening.
-                from oot_rando.randomizer.randomizer_core import starting_pouch_items
+                from oot_rando.randomizer.randomizer_core import starting_heart_values, starting_pouch_items
                 from oot_rando.patching.event_patch import starting_item_events
                 given = starting_pouch_items({'archipelago': manifest.get('archipelago'),
                                               'starting': manifest.get('starting'),
@@ -1311,6 +1311,10 @@ def verify(nup_path, seed_dir):
                 from oot_rando.patching.event_patch import start_value_events
                 from oot_rando.patching.key_adapter import start_dungeon_values
                 values = start_dungeon_values((manifest.get('settings') or {}).get('full') or {})
+                values.update(starting_heart_values({
+                    'archipelago': manifest.get('archipelago'),
+                    'starting': manifest.get('starting'),
+                }))
                 if 'clock' in (manifest.get('skips', {}).get('story_fixes') or {}):
                     from oot_rando.patching.story_fixes import story_start_values
                     values = dict(values, **story_start_values())
