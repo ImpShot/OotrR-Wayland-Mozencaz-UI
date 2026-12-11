@@ -44,6 +44,12 @@ class AmmoRefillUnitTests(unittest.TestCase):
                 {'__RowId': 'Item_DekuNut', 'SmallBagActor': 'Work/Actor/Item_NutBag_Small.engine__actor__ActorParam.gyml'},
                 {'__RowId': 'Item_DekuStickBundle_Small', 'SmallBagActor': '', 'IsAbleToGetBagIfGet': False},
                 {'__RowId': 'TBox_DekuNutBundle', 'SmallBagActor': '', 'IsAbleToGetBagIfGet': False},
+                {'__RowId': 'Obj_DekuStick_GS', 'BundleActor': ammo_refills.STICK_BUNDLE_TARGET, 'BundleActorNum': 3},
+                {'__RowId': 'Obj_DekuNut_GS', 'BundleActor': ammo_refills.NUT_BUNDLE_TARGET, 'BundleActorNum': 3},
+                {'__RowId': 'Obj_RandoOnce_deadbeef', 'BundleActor': ammo_refills.STICK_BUNDLE_TARGET, 'BundleActorNum': 3},
+                {'__RowId': 'Shop_RandoOnce_cafebabe', 'BundleActor': ammo_refills.NUT_BUNDLE_TARGET, 'BundleActorNum': 3},
+                {'__RowId': 'Shop_DekuStickBundle_Medium', 'BundleActor': ammo_refills.STICK_BUNDLE_TARGET, 'BundleActorNum': 5},
+                {'__RowId': 'Obj_DekuNut', 'SmallBagActor': ammo_refills.NUT_BAG_ACTOR},
             ],
         })
         patched = ammo_refills.patch_table(raw)
@@ -52,10 +58,12 @@ class AmmoRefillUnitTests(unittest.TestCase):
         self.assertEqual(rows['Item_Arrow_Normal']['SmallBagActor'], '')
         self.assertIn('Item_BombBag_Small', rows['Item_Bomb']['SmallBagActor'])
         self.assertIn('Item_NutBag_Small', rows['Item_DekuNut']['SmallBagActor'])
-        self.assertEqual(rows['Item_DekuStickBundle_Small']['SmallBagActor'], ammo_refills.STICK_BAG_ACTOR)
-        self.assertIs(rows['Item_DekuStickBundle_Small']['IsAbleToGetBagIfGet'], True)
-        self.assertEqual(rows['TBox_DekuNutBundle']['SmallBagActor'], ammo_refills.NUT_BAG_ACTOR)
-        self.assertIs(rows['TBox_DekuNutBundle']['IsAbleToGetBagIfGet'], True)
+        for rid in ('Item_DekuStickBundle_Small', 'Obj_DekuStick_GS', 'Obj_RandoOnce_deadbeef', 'Shop_DekuStickBundle_Medium'):
+            self.assertEqual(rows[rid]['SmallBagActor'], ammo_refills.STICK_BAG_ACTOR)
+            self.assertIs(rows[rid]['IsAbleToGetBagIfGet'], True)
+        for rid in ('TBox_DekuNutBundle', 'Obj_DekuNut_GS', 'Shop_RandoOnce_cafebabe', 'Obj_DekuNut'):
+            self.assertEqual(rows[rid]['SmallBagActor'], ammo_refills.NUT_BAG_ACTOR)
+            self.assertIs(rows[rid]['IsAbleToGetBagIfGet'], True)
         self.assertEqual(ammo_refills.patch_table(patched), patched)
 
 

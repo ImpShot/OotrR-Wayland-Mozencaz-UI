@@ -192,6 +192,12 @@ class SkipTests(unittest.TestCase):
         plus, _ = run_press(skip, lambda t: t < 0.05, lambda t: t > 0.1, 1.0)
         self.assertEqual(plus, 1)
 
+    def test_short_pickup_event_ending_before_delay_never_opens_pause_menu(self):
+        skip = SkipWithX(delay=0.25, decide=0.25)
+        plus, _ = run_press(skip, lambda t: t < 0.05, lambda t: t < 0.12, 1.0)
+        self.assertEqual(plus, 0)
+        self.assertIn('event ended before Plus', describe_skip(skip.finished[-1]))
+
     def test_ocarina_notes_cancel_and_latch_until_the_event_ends(self):
         skip = SkipWithX(delay=0.25, grace=0.5)
         def notes_of(t):

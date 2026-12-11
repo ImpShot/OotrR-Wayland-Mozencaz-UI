@@ -262,8 +262,11 @@ class SkipWithX:
             if not seen and now - self.pending['start'] >= self.decide:
                 self._finish('no skip (no event seen)')
             elif seen and now - self.pending['start'] >= self.delay:
-                self._finish('Plus sent')
-                self.plus_until = now + self.hold
+                if event is True:
+                    self._finish('Plus sent')
+                    self.plus_until = now + self.hold
+                else:
+                    self._finish('no skip (event ended before Plus)')
         if self.plus_until is not None:
             if now < self.plus_until:
                 return True
