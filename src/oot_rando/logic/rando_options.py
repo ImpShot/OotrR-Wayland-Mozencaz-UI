@@ -645,6 +645,10 @@ def freestanding_hearts_shuffled(options):
     return legacy_pieces(options.get(loose, 'off'))
 
 
+# The placeholder option replaced by free_epona; see recorded.
+RETIRED_EPONA = 'no_epona_race'
+
+
 def recorded(values):
     """``values`` without the options at their unrecorded value: what a seed stores and hashes."""
     stored = legacy_form(values)
@@ -659,9 +663,14 @@ def recorded(values):
         del stored[sword]
     # Keep an active 98-token goal explicit, as it was before 98 became the
     # default, so old seeds at that threshold keep their identity.
-    return {name: value for name, value in stored.items()
+    kept = {name: value for name, value in stored.items()
             if UNRECORDED.get(name) != value
             or (name in TOKEN_GOAL_MODES and stored.get(TOKEN_GOAL_MODES[name]) == 'tokens')}
+    # Every seed made before 12/12 recorded the never-built "Epona without the race"
+    # placeholder as False. Keep recording it, so those seeds keep their identity
+    # (validate drops it again when they are read back).
+    kept[RETIRED_EPONA] = False
+    return kept
 
 
 def stored_value(values, name):
