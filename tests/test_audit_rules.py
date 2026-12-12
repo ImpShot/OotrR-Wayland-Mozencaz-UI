@@ -189,10 +189,14 @@ class RealGameTests(unittest.TestCase):
                 and any(f.get('token') == 'bean' for f in r['findings'])]
 
     def test_audit_finds_known_lost_woods_divergence_again(self):
-        rows = self.bean_rows(self.without_fixes)
-        self.assertEqual(len(rows), 1)
-        self.assertIn('DestinationAnchor', rows[0]['findings'][0]['text'])
+        # The bean-ledge chest no longer borrows the shortcuts grotto chest's AP rule in zone
+        # matching: it has a rule of its own, OOTRR's (adult on a planted bean, 11/12).
+        from oot_rando.game.remake_world import OOTRR_CHEST_EVENTS
+        from oot_rando.logic.world import World
+        self.assertEqual(self.bean_rows(self.without_fixes), [])
         self.assertEqual(self.bean_rows(self.with_fixes), [])
+        event = OOTRR_CHEST_EVENTS['LostWood#17479747339356189279']
+        self.assertIn('can_plant_bean', World().remake['events']['Lost Woods'][event])
 
     def test_report_renders(self):
         text = A.to_markdown(self.with_fixes)

@@ -635,6 +635,122 @@ KNOWN_CHEST_LOCATIONS = {
     'GerudoTrainingGround#11683433230229591151': 'Gerudo Training Ground Maze Right Side Chest',
     'Graveyard#16912540161937823130': 'Graveyard Shield Grave Chest',
 }
+# Chests the matching leaves without logic (filler only), given the logic OOTRR 0.9.1 has for
+# the same chest (Ryan, 11/12: their location and rule for every one of ours). Each is a
+# location of its own; its rule is the remake event named here (remake.json events, which
+# give OOTRR's region and rule, translated to ours where their regions or items differ).
+# Applied before the zone heuristic, so in both chest matching modes. Two keep the team's own
+# event (Ryan 11/12): HF Fairy Memory Chest (child opens it after adult reads the memory) and
+# GV Silver Boulder Chest (Iron Boots), listed in CHEST_RULE_EVENTS above.
+OOTRR_CHEST_EVENTS = {
+    'BottomOfTheWell#10905582354954996284': 'Well Back Left Fake Wall Chest Reach',  # OOTRR: Bottom of the Well Back Left Bombable Chest
+    'BottomOfTheWell#11718708984125260282': 'Well End of Deadhand Hall Hidden Chest Reach',  # OOTRR: Bottom of the Well Invisible Chest
+    'BottomOfTheWell#5429815628949128345': 'Well Underwater Front Crawlspace Chest Reach',  # OOTRR: Bottom of the Well Front Center Bombable Chest
+    'BottomOfTheWell#631709185320708287': 'Well Center Skulltula Chest Reach',  # OOTRR: Bottom of the Well Center Skulltula Chest
+    'BottomOfTheWell#8397646530660039355': 'Well Right Bottom Fake Wall Chest Reach',  # OOTRR: Bottom of the Well Right Bottom Fake Wall Chest
+    'BottomOfTheWell#874970148260328653': 'Well Beamos Pitfall Room Chest Reach',  # OOTRR: Bottom of the Well Fire Keese Chest
+    'BottomOfTheWell#8975637636514249074': 'Well Front Left Fake Wall Chest Reach',  # OOTRR: Bottom of the Well Front Left Fake Wall Chest
+    'DeathMountainCrater#1158729434763801603': 'DMC Upper Grotto Chest Reach',  # OOTRR: DMC Upper Grotto Chest
+    'DeathMountainTrail#9809508929088891725': 'DMT Outside Goron City Bombable Wall Chest Reach',  # OOTRR: DMT Chest
+    'DodongoCavern#11582649900854566065': 'DC Bomb Flower Platform Chest Reach',  # OOTRR: Dodongos Cavern Bomb Flower Platform Chest
+    'DodongoCavern#12253889300578348965': 'DC Staircase Chest Reach',  # OOTRR: Dodongos Cavern Staircase Top Bombable Chest
+    'DodongoCavern#7524527082521156886': 'DC End of Bridge Chest Reach',  # OOTRR: Dodongos Cavern End of Bridge Chest
+    'DodongoCavern#850464708089653824': 'DC Upper Lizalfos Chest Reach',  # OOTRR: Dodongos Cavern Upper Lizalfos Chest
+    'DodongoCavern#8607798771661947511': 'DC Main Room Left Side Small Chest Reach',  # OOTRR: Dodongos Cavern Lobby Bombable Chest
+    'FireTemple#10521366928524045067': 'FiT Highest Goron CHest Reach',  # OOTRR: Fire Temple Highest Goron Chest
+    'FireTemple#12567412825200613393': 'FiT Boulder Maze Side Room Chest Reach',  # OOTRR: Fire Temple Boulder Maze Lower Chest
+    'FireTemple#12945617941305968586': 'FiT Flame Maze Right Chest Reach',  # OOTRR: Fire Temple Compass Chest
+    'FireTemple#15073195886628236505': 'FiT Scarecrow Chest 2 Reach',  # OOTRR: Fire Temple Scarecrow Ledge Third Chest
+    'FireTemple#16785682308850448108': 'FiT Boulder Maze Shortcut Chest Reach',  # OOTRR: Fire Temple Boulder Maze Shortcut Chest
+    'FireTemple#17001858340376096722': 'FiT Scarecrow Chest 3 Reach',  # OOTRR: Fire Temple Scarecrow Ledge Second Chest
+    'FireTemple#1705064956286753527': 'FiT Big Lava Room Blocked Door Chest Reach',  # OOTRR: Fire Temple Big Lava Room Blocked Door Chest
+    'FireTemple#3949488292768750868': 'FiT Big Lava Room North Chest Reach',  # OOTRR: Fire Temple Big Lava Room Lower Open Door Chest
+    'FireTemple#5634724236470386190': 'FiT Near Boss Chest Reach',  # OOTRR: Fire Temple Near Boss Chest
+    'FireTemple#862385681502746018': 'FiT Scarecrow Chest 1 Reach',  # OOTRR: Fire Temple Scarecrow Chest
+    'FireTemple#8757492004108970488': 'FiT Flare Dancer Chest Reach',  # OOTRR: Fire Temple Flare Dancer Chest
+    'FireTemple#9634924691849556346': 'FiT Boulder Maze Upper Chest Reach',  # OOTRR: Fire Temple Boulder Maze Upper Chest
+    'ForestTemple#1171460703078800858': 'FoT First Room Chest Reach',  # OOTRR: Forest Temple First Room Chest
+    'ForestTemple#14776684749746592758': 'FoT First Stalfos Chest Reach',  # OOTRR: Forest Temple First Stalfos Chest
+    'ForestTemple#15920957434854338961': 'FoT Eye Switch Chest Reach',  # OOTRR: Forest Temple Eye Switch Chest
+    'ForestTemple#3433400840978782007': 'FoT Red Poe Chest Reach',  # OOTRR: Forest Temple Red Poe Chest
+    'ForestTemple#6449977980406424425': 'FoT Well Chest Reach',  # OOTRR: Forest Temple Well Chest
+    'ForestTemple#7535137041266964235': 'FoT Floor Master Chest Reach',  # OOTRR: Forest Temple Floormaster Chest
+    'GerudoTrainingGround#10743352138513225188': 'GTG Maze Path Third Chest Reach',  # OOTRR: Gerudo Training Ground Maze Path Third Chest
+    'GerudoTrainingGround#11563468890171962383': 'GTG Eye Statue Chest Reach',  # OOTRR: Gerudo Training Ground Eye Statue Chest
+    'GerudoTrainingGround#11683433230229591151': 'GTG Maze Right Side Chest Reach',  # OOTRR: Gerudo Training Ground Maze Right Side Chest
+    'GerudoTrainingGround#11754783663699171680': 'GTG Heavy Block Room Chest 1 Reach',  # OOTRR: Gerudo Training Ground Heavy Block First Chest
+    'GerudoTrainingGround#13501407288943710656': 'GTG Stalfos Chest Reach',  # OOTRR: Gerudo Training Ground Stalfos Chest
+    'GerudoTrainingGround#1883068192328530224': 'GTG Maze Near SoT Door Chest Reach',  # OOTRR: Gerudo Training Ground Maze Right Key Chest
+    'GerudoTrainingGround#3717705376223508790': 'GTG Toilet Chest Reach',  # OOTRR: Gerudo Training Ground Underwater Silver Rupee Chest
+    'GerudoTrainingGround#3750231902048775592': 'GTG Heavy Block Room Chest 4 Reach',  # OOTRR: Gerudo Training Ground Heavy Block Fifth Chest
+    'GerudoTrainingGround#4320448574091221496': 'GTG Maze Hidden Ceiling Chest Reach',  # OOTRR: Gerudo Training Ground Hidden Ceiling Chest
+    'GerudoTrainingGround#4372363658229299619': 'GTG Hammer Room Switch Chest Reach',  # OOTRR: Gerudo Training Ground Hammer Room Switch Chest
+    'GerudoTrainingGround#4709724720801091788': 'GTG Beamos Chest Reach',  # OOTRR: Gerudo Training Ground Beamos Chest
+    'GerudoTrainingGround#5329807728555596183': 'GTG Heavy Block Room Chest 3 Reach',  # OOTRR: Gerudo Training Ground Heavy Block Third Chest
+    'GerudoTrainingGround#6897789835137994741': 'GTG Heavy Block Room Chest 2 Reach',  # OOTRR: Gerudo Training Ground Heavy Block Second Chest
+    'GerudoTrainingGround#8186301369655588602': 'GTG Maze Path Second Chest Reach',  # OOTRR: Gerudo Training Ground Maze Path Second Chest
+    'GerudoTrainingGround#9911316961118170383': 'GTG Near Scarecrow Chest Reach',  # OOTRR: Gerudo Training Ground Near Scarecrow Chest
+    'GerudoValley#13612880783193811229': 'GV Chest Behind Rocks Reach',  # OOTRR: GV Chest
+    'GerudoValley#15856256242099990922': 'GV Ledge Chest Reach',  # OOTRR: GV Ledge Chest Near Octorok Grotto
+    'GerudoValley#17750686910716887133': 'GV Storms Grotto Chest Reach',  # OOTRR: GV Storms Grotto Chest
+    'GerudoValley#18413589940135955604': 'GV Storms Grotto Hidden Chest Reach',  # OOTRR: GV Storms Grotto Lens Chest
+    'GoronCity#1176975953041865014': 'GC Maze Center Left Reach',  # OOTRR: GC Maze Center Chest
+    'GoronCity#14647422914070455120': 'GC Maze Center Right Reach',  # OOTRR: GC Maze Right Chest
+    'GoronCity#4402942101476009858': 'GC Maze Far Left Chest Reach',  # OOTRR: GC Maze Left Chest
+    'Graveyard#16912540161937823130': 'Graveyard Shield Chest Reach',  # OOTRR: Graveyard Shield Grave Chest
+    'Graveyard#234006393181394602': 'Graveyard Dampe 4th Race Chest Reach',  # OOTRR: Graveyard Dampe Race High Rupee Chest
+    'Graveyard#4322670163630771947': 'Graveyard Dampe 3rd Race Chest Reach',  # OOTRR: Graveyard Dampe Race Low Rupee Chest
+    'Graveyard#9622128545943056087': 'Graveyard PoH Chest Reach',  # OOTRR: Graveyard Heart Piece Grave Chest
+    'HountedWasteland#8825521833684392638': 'Wasteland Chest Reach',  # OOTRR: Wasteland Chest
+    'HyruleField#1163740567397714729': 'HF SE Arch Chest Near LH Reach',  # OOTRR: HF South Poe Chest
+    'HyruleField#17023457248274633121': 'LH South Bank Chest Reach',  # OOTRR: LH Poe Chest
+    'HyruleField#17445672702269453589': 'LLR Tower Chest Reach',  # OOTRR: LLR Tower Ledge Chest
+    'HyruleField#5755485285664292988': 'HF Redead Grotto Near Kak Reach',  # OOTRR: HF Storms Grotto Near Kakariko Redead Chest
+    'HyruleField#6900843020594897860': 'LH Grotto Chest Reach',  # OOTRR: LH Gravestone Grotto Torches Chest
+    'HyruleField#9891111455604007674': 'HF Ruins Chest East of HC Reach',  # OOTRR: HF East Poe Chest
+    'InsideGanonCastle#14404733996390762670': "Ganon's Castle Water Chest Reach",  # OOTRR: Ganons Castle Water Trial Right Chest
+    'InsideGanonCastle#14962432460641118089': "Ganon's Castle Light Chest 3 Reach",  # OOTRR: Ganons Castle Light Trial Invisible Enemies Chest
+    'InsideGanonCastle#15320975652699461295': "Ganon's Castle Light Hidden Chest Reach",  # OOTRR: Ganons Castle Light Trial Lullaby Room Invisible Chest
+    'InsideGanonCastle#16913531450403950487': 'Ganons Castle Forest Chest Reach',  # OOTRR: Ganons Castle Forest Trial Chest
+    'InsideGanonCastle#18277713685010400796': "Ganon's Castle Shadow Front Chest Reach",  # OOTRR: Ganons Castle Shadow Trial Front Chest
+    'InsideGanonCastle#4733634471038136588': "Ganon's Castle Light ZL Chest Reach",  # OOTRR: Ganons Castle Light Trial Lullaby Chest
+    'InsideGanonCastle#7899179288432849355': "Ganon's Castle Spirit Chest Reach",  # OOTRR: Ganons Castle Spirit Trial Crystal Switch Chest
+    'InsideTheDekuTree#11368028582977069031': 'DT Compass Room Crawlspace Chest Reach',  # OOTRR: Deku Tree Compass Room Side Chest
+    'InsideTheDekuTree#12889104996486369065': 'DT Basement Chest Reach',  # OOTRR: Deku Tree Basement Chest
+    'InsideTheDekuTree#13027331340815880287': 'DT Slingshot Room Side Chest Reach',  # OOTRR: Deku Tree Slingshot Room Side Chest
+    'KakarikoVillage#11929552275106311978': 'Kak Top of Windmill Chest Reach',  # OOTRR: Kak Windmill Roof Chest
+    'KakarikoVillage#12902291359202819102': 'Kak Open Grotto Chest Reach',  # OOTRR: Kak Open Grotto Chest
+    'KokiriForest#14818888396401495482': 'KF Storms Grotto Chest Reach',  # OOTRR: KF Storms Grotto Chest
+    'LostWood#17479747339356189279': 'LW Bean Patch Chest By Bridge Reach',  # OOTRR: KF West Ledge Chest
+    'ShadowTemple#10344372963276519235': 'Shadow Invisible Blade Chest Reach',  # OOTRR: Shadow Temple Invisible Blades Visible Chest
+    'ShadowTemple#1111717451118505545': 'Shadow Early Silver Rupee Chest Reach',  # OOTRR: Shadow Temple Early Silver Rupee Chest
+    'ShadowTemple#12345747231768877602': 'Shadow Wind Hint Hidden Chest Reach',  # OOTRR: Shadow Temple Wind Hint Chest
+    'ShadowTemple#169081039115821925': 'Shadow After Wind Invisible Chest Reach',  # OOTRR: Shadow Temple After Wind Hidden Chest
+    'ShadowTemple#17902550525792072472': 'Shadow Invisible Floor Master Chest Reach',  # OOTRR: Shadow Temple Invisible Floormaster Chest
+    'ShadowTemple#3718790579351798247': 'Shadow Invisible Blade Hidden Chest Reach',  # OOTRR: Shadow Temple Invisible Blades Invisible Chest
+    'ShadowTemple#5681107746948738726': 'Shadow After Wind Chest Reach',  # OOTRR: Shadow Temple After Wind Enemy Chest
+    'ShadowTemple#5781953901224064730': 'Shadow Falling Spikes Chest 1 Reach',  # OOTRR: Shadow Temple Falling Spikes Switch Chest
+    'ShadowTemple#8858270325665149688': 'Shadow Falling Spikes Chest 2 Reach',  # OOTRR: Shadow Temple Falling Spikes Lower Chest
+    'ShadowTemple#9852624243105848451': 'Shadow Wood Spike Walls Left Chest Reach',  # OOTRR: Shadow Temple Spike Walls Left Chest
+    'SpiritTemple#12042193296697281461': 'SpT Near Armos Switch Room Sun Chest Reach',  # OOTRR: Spirit Temple Near Four Armos Chest
+    'SpiritTemple#12909857529499414969': 'SpT First Mirror Chest Reach',  # OOTRR: Spirit Temple First Mirror Right Chest
+    'SpiritTemple#13828480906010430010': 'SpT Topmost Sun Chest Reach',  # OOTRR: Spirit Temple Topmost Chest
+    'SpiritTemple#14040210993541550542': 'SpT After Armos Switch Hidden Chest 2 Reach',  # OOTRR: Spirit Temple Hallway Left Invisible Chest
+    'SpiritTemple#1501288453962537671': 'SpT Child Lizalfos Room Chest Reach',  # OOTRR: Spirit Temple Child Climb North Chest
+    'SpiritTemple#17407066694905911064': 'SpT Child Sun Block Room Chest Reach',  # OOTRR: Spirit Temple Sun Block Room Chest
+    'SpiritTemple#2203243501006528435': 'SpT Big Statue ZL Chest Reach',  # OOTRR: Spirit Temple Statue Room Hand Chest
+    'SpiritTemple#4277978357934400600': 'SpT After Boulder Room Chest Reach',  # OOTRR: Spirit Temple Early Adult Right Chest
+    'SpiritTemple#5309180490719879013': 'SpT Child Bridge Chest Reach',  # OOTRR: Spirit Temple Child Bridge Chest
+    'SpiritTemple#5703423643219134246': 'SpT Child Early Torches Chest Reach',  # OOTRR: Spirit Temple Child Early Torches Chest
+    'SpiritTemple#9143177002861777924': 'SpT After Armos Switch Hidden Chest 1 Reach',  # OOTRR: Spirit Temple Hallway Right Invisible Chest
+    'WaterTemple#16490222392193949581': 'WT 2F East Room Chest Reach',  # OOTRR: Water Temple Compass Room Chest
+    'WaterTemple#18099019250896853049': 'WT East 1st Floor Chest Reach',  # OOTRR: Water Temple Torches Chest
+    'WaterTemple#2503861086004941173': 'WT Dragon Chest Reach',  # OOTRR: Water Temple Dragon Chest
+    'WaterTemple#3693930347660122883': 'WT 2F North Chest Reach',  # OOTRR: Water Temple Central Bow Target Chest
+    'ZoraRiver#8838426083116998768': 'ZR Open Grotto Chest Reach',  # OOTRR: ZR Open Grotto Chest
+}
+CHEST_RULE_EVENTS.update(OOTRR_CHEST_EVENTS)
+
 # Chests the remake adds where AP has no chest at all (no AP location to match): each is a
 # location of its own, its rule the remake event of the same name (CHEST_RULE_EVENTS).
 REMAKE_ONLY_CHESTS = ('DeathMountainCrater#9128916506605227251',   # DMC Hammer Grotto (blue rupee)
@@ -796,6 +912,13 @@ def match_locations(groups, data, logic, mode='strict'):
     for group_id in REMAKE_ONLY_CHESTS:
         entry = pending.get(group_id)
         if entry and entry['kind'] == 'junk':
+            entry.update(kind='group', ap=[], reason=None)
+    # 2c. Chests left without logic that have a rule event (OOTRR_CHEST_EVENTS and the team's
+    #     CHEST_RULE_EVENTS), in both matching modes. Also those a safe junk reason kept out of
+    #     the steps above (e.g. remake_only_area).
+    for group_id in CHEST_RULE_EVENTS:
+        entry = result.get(group_id)
+        if entry and entry['kind'] == 'junk' and entry['reason'] in (None, 'no_reliable_ap_match', 'remake_only_area'):
             entry.update(kind='group', ap=[], reason=None)
     # 3. Optional heuristic: remaining chests ↔ remaining chests of the area.
     if mode == 'scene':

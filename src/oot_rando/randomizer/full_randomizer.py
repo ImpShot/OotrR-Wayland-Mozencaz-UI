@@ -1431,21 +1431,36 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                 pick = valid_g[0] if valid_g else rem_free[0]
                 placed[pick] = item
                 rem_free.remove(pick)
+            def _age_fits(item, g):
+                # No Arrows in a spot only on child maps, no Deku Seeds or Sticks in one
+                # only on adult maps, whenever another spot is left.
+                age = source_age(shuffled[g].get('variants', ())) or check_ages.get(g)
+                if age == 'child':
+                    return not item.startswith('Arrows (')
+                if age == 'adult':
+                    return item not in ('Deku Seeds (30)', 'Deku Stick (1)')
+                return True
+
+            def _first_fit(item, spots):
+                return next((g for g in spots if _age_fits(item, g)), spots[0])
+
             if has_shops:
                 constrained_f = [i for i in other_f if not all(allowed(i, g) for g in rem_free)]
                 universal_f = [i for i in other_f if all(allowed(i, g) for g in rem_free)]
                 for item in constrained_f:
                     valid_g = [g for g in rem_free if allowed(item, g)]
-                    pick = valid_g[0] if valid_g else rem_free[0]
+                    pick = _first_fit(item, valid_g) if valid_g else rem_free[0]
                     placed[pick] = item
                     rem_free.remove(pick)
                 for item in universal_f:
-                    pick = rem_free.pop(0)
+                    pick = _first_fit(item, rem_free)
                     placed[pick] = item
+                    rem_free.remove(pick)
             else:
                 for item in other_f:
-                    pick = rem_free.pop(0)
+                    pick = _first_fit(item, rem_free)
                     placed[pick] = item
+                    rem_free.remove(pick)
         if rem_free:
             filler_rng = DetRandom(
                 hashlib.sha256((seed_key + f'\0synthetic-filler-v1\0{attempt}').encode()).digest()
@@ -1479,7 +1494,10 @@ def plan(data, options, groups, enemies, seed_key, open_forest=True, progress=No
                         roll_synthetic_filler_item(
                             filler_rng,
                             ice_traps_enabled=False,
-                            age=check_ages.get(g),
+                            # A spot that exists on only one age's maps is that age, whatever
+                            # age the logic sweep first reached it at (a child-only rock must not
+                            # get Arrows); otherwise the sweep's age.
+                            age=source_age(shuffled[g].get('variants', ())) or check_ages.get(g),
                             form=shuffled[g]['form'],
                         )
                     )
