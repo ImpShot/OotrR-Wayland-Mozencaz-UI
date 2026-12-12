@@ -285,7 +285,7 @@ def gerudo_fortress_fast(read_flow, gamedata_raw, challenges_raw, read_module=No
         'defaults': values, 'guarded': {}, 'freed': freed, 'modules': [g.CELL_MODULE], 'unlock_flow': g.UNLOCK_FLOW}
 
 
-BRIDGE_MODULE = 'Logic/GerudoValley_Adult_Prefab_9e43.logic.module.ainb'
+from oot_rando.patching.gerudo_fortress import BRIDGE_MODULE  # noqa: E402
 
 
 REPAIRED_BRIDGE = 'Obj_GerudoValley_Bridge_A_02'
@@ -310,8 +310,12 @@ def gerudo_valley_bridge(read_flow, gamedata_raw, challenges_raw, read_module):
         return node['Properties']['String'][0]['Default Value']
 
     def edit(nodes):
-        query = _node(nodes, 2, 'HoldGameDataGetBoolExpSimple')
-        if query['Parameters']['Inputs']['String'][0]['Default Value'] != 'SageOfSpirit_IsAfter_Step01_Exp':
+        # The native quest step, or the carpenters' reward flag every seed reads instead
+        # (gerudo_fortress.bridge_module).
+        from oot_rando.patching.gerudo_fortress import BRIDGE_REPAIRED
+        query = next((n for n in nodes if n.get('Node Index') == 2), None)
+        if (query is None or query['Parameters']['Inputs']['String'][0]['Default Value']
+                not in ('SageOfSpirit_IsAfter_Step01_Exp', BRIDGE_REPAIRED)):
             raise ValueError('Unexpected Gerudo bridge quest condition')
         _node(nodes, 3, 'OperateAND')
         actors = {index: _node(nodes, index, 'ActorLogicSimpleActor') for index in (0, 1, 4, 5)}

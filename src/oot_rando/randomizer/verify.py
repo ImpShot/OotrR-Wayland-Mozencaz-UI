@@ -649,6 +649,10 @@ def verify(nup_path, seed_dir):
             expected, details = fix(decompress(original, d) if path.endswith('.zs') else original)
             if path == link_goron.SCHEDULES and 'link_goron_rolling' in gerudo_story:
                 expected, _ = link_goron.stunnable_before_intro(expected)
+            if path == gerudo_fortress.BRIDGE_MODULE and 'open_gerudo_valley_bridge' in openings:
+                # Then the option repairs it from the start (world_openings, applied later).
+                from oot_rando.patching.world_openings import gerudo_valley_bridge
+                expected = gerudo_valley_bridge(None, b'', None, lambda _, raw=expected: raw)[1][path]
             actual = (seed_dir / 'romfs' / path).read_bytes()
             actual = decompress(actual, d) if path.endswith('.zs') else actual
             if details != gerudo_story['gerudo_membership'].get(path) or actual != expected:

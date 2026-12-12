@@ -44,6 +44,15 @@ CELL_INSTANCE = 'GerudoFortress'
 SPIRIT_STEPS = ('Ready', 'Step01', 'Step02', 'Step03', 'Step04', 'Step05', 'Step05_01', 'Step05_02',
                 'Step05_03', 'Step06', 'Step07', 'Step07_pre00', 'Step07_00', 'Step08', 'Step08_01',
                 'Step09', 'Step09_01', 'Step10')
+# The Gerudo Valley bridge (adult map) natively follows the Spirit quest's Step01, which
+# also moves on without a rescue: the Colossus arrival from the Wasteland requests Step04
+# (reached with a shuffled card through the gate) and the bridge stood repaired with the
+# carpenters still in their cells (Discord, "Saving Carpenters Issue": Finny 11/12). The
+# reward sets this flag, and the bridge (and its horse jumps) follow it instead.
+BRIDGE_REPAIRED = 'RandoGerudoValleyBridgeRepaired'
+BRIDGE_MODULE = 'Logic/GerudoValley_Adult_Prefab_9e43.logic.module.ainb'
+BRIDGE_QUERY = 2
+BRIDGE_EVENT = 'RandoBridgeRepaired'
 # The rescue reward (``Meet_FourCarpenter_ClearEvent``) requests Step02: skipped once the quest
 # is past it, so a late rescue never pulls the Spirit quest back.
 COMPLETION_STEP = 'Step02'
@@ -204,7 +213,8 @@ def resource_fixes():
     return (*((schedule_path(i), membership_schedule) for i in SCHEDULE_IDS),
             (SCHEDULE_PACK, archery_schedule_pack),
             *((f'Pack/Actor/Npc_Gerudo_{i}.pack.zs', guard_pack) for i in GUARD_IDS),
-            *((f'Logic/{m}.logic.module.ainb', membership_module) for m in MEMBERSHIP_MODULES))
+            *((f'Logic/{m}.logic.module.ainb', membership_module) for m in MEMBERSHIP_MODULES),
+            (BRIDGE_MODULE, bridge_module))
 
 
 def membership_expressions(raw):
@@ -282,6 +292,56 @@ def completion_keeps_quest_forward(raw):
     return raw, details
 
 
+def bridge_saved_flags():
+    """Bools to register in GameData (false in a new save)."""
+    return {BRIDGE_REPAIRED: False}
+
+
+def completion_repairs_bridge(raw):
+    """``SageOfSpirit``: the rescue reward (after its cutscene, ``Event192``) sets
+    ``BRIDGE_REPAIRED``. Returns (bytes, report)."""
+    from evfl.util import make_index
+    flow = _Chart(raw)
+    before = flow.event('Event192', 'ActionEvent')
+    following = before.data.nxt.v
+    if following is None or following.name == BRIDGE_EVENT:
+        raise ValueError('Unexpected fortress completion sequence (already patched?).')
+    before.data.nxt = make_index(flow.set_bool(BRIDGE_EVENT, BRIDGE_REPAIRED, True, following))
+    result, _ = flow.write()
+    return result, {'flag': BRIDGE_REPAIRED, 'after': 'Event192'}
+
+
+def bridge_module(raw):
+    """The Gerudo Valley bridge asks ``BRIDGE_REPAIRED`` instead of the Spirit quest step.
+
+    Both readers of ``SageOfSpirit_IsAfter_Step01_Exp`` follow the flag: node 2, the
+    selector (node 3) of the repaired and broken bridges and of both horse jumps, and
+    node 9, which sets ``SageOfSpirit_ApproarchedBridge`` when Link nears the repaired
+    bridge. Returns (bytes, report)."""
+    import ainb
+    from oot_rando.patching.ap_mailbox import ainb_to_binary
+    doc = ainb.AINB.from_binary(raw).as_dict()
+
+    def strings(node):
+        return {p['Name']: p['Default Value'] for p in node.get('Parameters', {}).get('Inputs', {}).get('String', ())}
+    readers = [n for n in doc['Nodes'] if n['Name'] == 'HoldGameDataGetBoolExpSimple'
+               and strings(n) == {'GameDataNameBoolExp': RESCUED}]
+    if BRIDGE_QUERY not in [n.get('Node Index') for n in readers]:
+        raise ValueError('Unexpected Gerudo Valley bridge condition (already patched?).')
+    for query in readers:
+        query['Name'] = 'HoldGameDataGetBoolSimple'
+        query['Parameters'] = {'Inputs': {
+            'Int': [{'Name': 'GameDataArrayIndex', 'Default Value': -1, 'Node Index': -1,
+                     'Output Index': 0, 'Flags': ['Uses Default', 'Is Output']}],
+            'String': [{'Name': 'GameDataNameBool', 'Default Value': BRIDGE_REPAIRED, 'Node Index': -1,
+                        'Output Index': 0, 'Flags': ['Uses Default']}]},
+            'Outputs': {'Bool': [{'Name': 'Bool', 'Is Output': True}]}}
+    result = ainb_to_binary(copy.deepcopy(doc))
+    if ainb.AINB.from_binary(result).as_dict() != doc:
+        raise ValueError('Gerudo Valley bridge module wrongly rewritten.')
+    return result, {'queries': sorted(n['Node Index'] for n in readers), 'flag': BRIDGE_REPAIRED}
+
+
 def free_remaining_carpenters(raw):
     """Run after the reward cutscene, before advancing the quest to Step02."""
     from evfl.util import make_index
@@ -289,7 +349,10 @@ def free_remaining_carpenters(raw):
     flow = _Chart(raw)
     before = flow.event('Event192', 'ActionEvent')
     step = flow.event(COMPLETION_EVENT, 'ActionEvent')
-    following = before.data.nxt.v
+    head = following = before.data.nxt.v
+    # Past the bridge flag (:func:`completion_repairs_bridge`), when set:
+    if following is not None and following.name == BRIDGE_EVENT:
+        following = following.data.nxt.v
     # The request itself, or its forward guard (:func:`completion_keeps_quest_forward`).
     guarded = (following is not None and following.name.startswith(FORWARD_PREFIX)
                and case_target(following, 1) is step)
@@ -308,8 +371,8 @@ def free_remaining_carpenters(raw):
     # ``WarpPointXX_ClearEvent`` stays native (the cell rescued last): each one
     # creates the leader at its cell and places the reward cutscene there.
     for i, flag in reversed(list(enumerate(flags))):
-        following = flow.set_bool(f'RandoFreeCarpenters{i}', flag, True, following)
-    before.data.nxt = make_index(following)
+        head = flow.set_bool(f'RandoFreeCarpenters{i}', flag, True, head)
+    before.data.nxt = make_index(head)
     result, _ = flow.write()
     return result, {'freed': flags}
 

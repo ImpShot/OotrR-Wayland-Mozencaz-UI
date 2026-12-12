@@ -166,6 +166,43 @@ class Fortress(unittest.TestCase):
             with self.assertRaises(ValueError):
                 g.membership_module(raw)
 
+    def test_bridge_follows_the_carpenters_reward_not_the_quest_step(self):
+        import ainb
+        source = self.read(g.BRIDGE_MODULE)
+        raw, report = g.bridge_module(source)
+        nodes = ainb.AINB.from_binary(raw).as_dict()['Nodes']
+        # Node 2 (the bridges and horse jumps) and node 9 (the approach trigger).
+        self.assertEqual(report['queries'], [g.BRIDGE_QUERY, 9])
+        for index in report['queries']:
+            self.assertEqual(nodes[index]['Name'], 'HoldGameDataGetBoolSimple')
+            self.assertEqual(nodes[index]['Parameters']['Inputs']['String'][0]['Default Value'], g.BRIDGE_REPAIRED)
+        self.assertNotIn(g.RESCUED.encode(), raw)
+        # The selector of both bridges and both horse jumps still reads it.
+        self.assertEqual(nodes[3]['Parameters']['Inputs']['Bool'][0]['Node Index'], g.BRIDGE_QUERY)
+        with self.assertRaises(ValueError):
+            g.bridge_module(raw)
+        # The option then still repairs it from the start, on the patched module.
+        _, files, _ = world_openings.gerudo_valley_bridge(
+            self.read, self.read(game_defaults.GAMEDATA), self.read(quest_guard.CHALLENGES), lambda p: raw)
+        self.assertIn(world_openings.BRIDGE_MODULE, files)
+
+    def test_reward_sets_the_bridge_flag_before_the_fast_release(self):
+        from oot_rando.patching.story_fixes import _Chart
+        flow = g.completion_keeps_quest_forward(self.read(g.SPIRIT_FLOW))[0]
+        flow, report = g.completion_repairs_bridge(flow)
+        event = _Chart(flow).events['Event192'].data.nxt.v
+        self.assertEqual(event.name, g.BRIDGE_EVENT)
+        self.assertEqual(event_params_of(event)['GameDataName'], g.BRIDGE_REPAIRED)
+        with self.assertRaises(ValueError):
+            g.completion_repairs_bridge(flow)
+        # Fast fortress: the carpenters are freed after the flag, then the Step02 request.
+        fast = _Chart(g.free_remaining_carpenters(flow)[0]).events['Event192'].data.nxt.v
+        self.assertTrue(fast.name.startswith('RandoFreeCarpenters'))
+        while fast.name.startswith('RandoFreeCarpenters'):
+            fast = fast.data.nxt.v
+        self.assertEqual(fast.name, g.BRIDGE_EVENT)
+        self.assertTrue(fast.data.nxt.v.name.startswith(g.FORWARD_PREFIX))
+
     def test_prison_dialogue_and_compounds_read_card(self):
         for path, names in ((g.SPIRIT_FLOW, ('Event123', 'Event99', 'Event389')),
                             (g.GUARD_FLOW, ('Event20',))):
@@ -245,3 +282,6 @@ class Registered(unittest.TestCase):
         from oot_rando.patching import story_fixes
         fixes = {key: (path, fix) for path, key, fix in story_fixes.flow_fixes(story_fixes.STONE_SETS['vanilla'])}
         self.assertEqual(fixes['spirit_rescue_forward'], (g.SPIRIT_FLOW, g.completion_keeps_quest_forward))
+        self.assertEqual(fixes['gerudo_bridge_repaired'], (g.SPIRIT_FLOW, g.completion_repairs_bridge))
+        self.assertEqual(dict(g.resource_fixes())[g.BRIDGE_MODULE], g.bridge_module)
+        self.assertEqual(g.bridge_saved_flags(), {g.BRIDGE_REPAIRED: False})

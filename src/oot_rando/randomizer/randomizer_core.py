@@ -76,7 +76,7 @@ from oot_rando.patching.soul_adapter import RSDB_FILES
 from oot_rando.patching.soul_adapter import build_soul_files
 from oot_rando.patching.soul_adapter import presence_changes
 
-GENERATOR_VERSION = '0.12.40'  # OOTRR 0.9.1 logic for filler-only chests; grottos without the Stone of Agony.
+GENERATOR_VERSION = '0.12.41'  # The Gerudo Valley bridge follows the carpenters' reward, not the Spirit quest step.
 ADAPTER_VERSION = 'ap-glitchless-v5'   # v5: progressive tokens (every copy gives the next level)
 ADULT_MAP = MAP.replace('_Child_', '_Adult_')
 # The amiibo menu: given by Kaepora's first field arrival, now never played
@@ -803,7 +803,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         # Great Fairies: one saved flag each, set by her reward (patching/story_fixes.py).
         from oot_rando.patching.story_fixes import dampe_saved_flags, great_fairy_saved_flags
         # Dampé's race: the first prize opened (patching/story_fixes.py).
-        fairy_flags = {**great_fairy_saved_flags(), **dampe_saved_flags()} if settings.full is not None else {}
+        # The Gerudo Valley bridge: repaired by the carpenters' reward (patching/gerudo_fortress.py).
+        from oot_rando.patching.gerudo_fortress import bridge_saved_flags
+        fairy_flags = ({**great_fairy_saved_flags(), **dampe_saved_flags(), **bridge_saved_flags()}
+                       if settings.full is not None else {})
         # Save Warp request (patching/save_warp.py): never true in a save.
         from oot_rando.patching.save_warp import SAVE_WARP_FLAG
         shop_flags = {KOKIRI_SHORT_STOCK_HIDDEN: True} if settings.full is not None else {}

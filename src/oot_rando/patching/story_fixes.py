@@ -2207,6 +2207,7 @@ def flow_fixes(stones, npc_gifts=None):
          partial(gerudo.membership_flow, names=('Event123', 'Event99', 'Event389'))),
         (gerudo.GUARD_FLOW, 'gerudo_guard_card', partial(gerudo.membership_flow, names=('Event20',))),
         (gerudo.SPIRIT_FLOW, 'spirit_rescue_forward', gerudo.completion_keeps_quest_forward),
+        (gerudo.SPIRIT_FLOW, 'gerudo_bridge_repaired', gerudo.completion_repairs_bridge),
         *OWL_FLOW_FIXES,
         *MINIGAME_FIXES,
         ('Event/EventFlow/AllSage.bfevfl.zs', 'prelude_quest_forward', prelude_keeps_later_sage_progress),
