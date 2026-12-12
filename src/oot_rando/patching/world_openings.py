@@ -285,33 +285,62 @@ def gerudo_fortress_fast(read_flow, gamedata_raw, challenges_raw, read_module=No
         'defaults': values, 'guarded': {}, 'freed': freed, 'modules': [g.CELL_MODULE], 'unlock_flow': g.UNLOCK_FLOW}
 
 
-BRIDGE_MODULE = 'Logic/GerudoValley_Adult_Prefab_9e43.logic.module.ainb'
+from oot_rando.patching.gerudo_fortress import BRIDGE_MODULE  # noqa: E402
+
+
+REPAIRED_BRIDGE = 'Obj_GerudoValley_Bridge_A_02'
+BROKEN_BRIDGE = 'Obj_GerudoValley_Bridge_A_01'
+HORSE_JUMP = 'Obj_HorseJumpEvent_GerudoValley'
 
 
 def gerudo_valley_bridge(read_flow, gamedata_raw, challenges_raw, read_module):
     """The Gerudo Valley bridge repaired from the start (``open_gerudo_valley_bridge``).
 
-    Select the repaired actor and disable the broken actor and horse jumps directly.
-    A quest default alone does not repair existing saves, and Step01 is the very
-    threshold tested by the native bridge. Leave the carpenter quest unchanged.
+    Show the repaired bridge and hide the broken one directly. A quest default alone does
+    not repair existing saves, and Step01 is the very threshold tested by the native bridge.
+    Leave the carpenter quest unchanged.
+
+    The two horse jumps (``Obj_HorseJumpEvent_GerudoValley``, both ends) keep the quest
+    condition: a horse cannot walk the repaired bridge (Ryan, 11/12: Epona would not go;
+    the game itself moves Link's horse to the fortress side when the rescue lifts the
+    guards, SageOfSpirit Event236), so until the quest repairs it, Epona jumps the gap as
+    before; afterwards the game's own state applies.
     """
+    def name(node):
+        return node['Properties']['String'][0]['Default Value']
+
     def edit(nodes):
-        query = _node(nodes, 2, 'HoldGameDataGetBoolExpSimple')
-        if query['Parameters']['Inputs']['String'][0]['Default Value'] != 'SageOfSpirit_IsAfter_Step01_Exp':
+        # The native quest step, or the carpenters' reward flag every seed reads instead
+        # (gerudo_fortress.bridge_module).
+        from oot_rando.patching.gerudo_fortress import BRIDGE_REPAIRED
+        query = next((n for n in nodes if n.get('Node Index') == 2), None)
+        if (query is None or query['Parameters']['Inputs']['String'][0]['Default Value']
+                not in ('SageOfSpirit_IsAfter_Step01_Exp', BRIDGE_REPAIRED)):
             raise ValueError('Unexpected Gerudo bridge quest condition')
-        selector = _node(nodes, 3, 'OperateAND')
-        entry = _bool_input(selector, 'BoolMulti')
-        if (entry['Node Index'], entry['Output Index']) != (2, 0):
-            raise ValueError('Unexpected Gerudo bridge selector')
-        for index, output in ((0, 0), (1, 1), (4, 0), (5, 0)):
-            actor = _node(nodes, index, 'ActorLogicSimpleActor')
-            if (_bool_input(actor, 'Logic_Create')['Node Index'],
-                    _bool_input(actor, 'Logic_Create')['Output Index']) != (3, output):
+        _node(nodes, 3, 'OperateAND')
+        actors = {index: _node(nodes, index, 'ActorLogicSimpleActor') for index in (0, 1, 4, 5)}
+        for index, actor in actors.items():
+            create = _bool_input(actor, 'Logic_Create')
+            if create['Node Index'] != 3:
                 raise ValueError('Unexpected Gerudo bridge actor wiring')
-        entry.update({'Default Value': True, 'Node Index': -1, 'Output Index': 0,
-                      'Flags': ['Uses Default', 'Is Output']})
-        selector['Queries'] = []
-        selector['Plugs'] = {}
+        kinds = {index: next((k for k in (REPAIRED_BRIDGE, BROKEN_BRIDGE, HORSE_JUMP)
+                              if name(actor).startswith(k)), None) for index, actor in actors.items()}
+        if sorted(map(str, kinds.values())) != sorted([REPAIRED_BRIDGE, BROKEN_BRIDGE, HORSE_JUMP, HORSE_JUMP]):
+            raise ValueError('Unexpected Gerudo bridge actors: ' + ', '.join(map(name, actors.values())))
+        for index, kind in kinds.items():
+            if kind in (REPAIRED_BRIDGE, BROKEN_BRIDGE):
+                actor = actors[index]
+                _bool_input(actor, 'Logic_Create').update({
+                    'Default Value': kind == REPAIRED_BRIDGE, 'Node Index': -1, 'Output Index': 0,
+                    'Flags': ['Uses Default', 'Is Output']})
+                # The link is also listed among the node's plugs: drop it there too.
+                plugs = actor.get('Plugs') or {}
+                for key, entries in list(plugs.items()):
+                    kept = [e for e in entries if not (e.get('Node Index') == 3 and e.get('Name') == 'Logic_Create')]
+                    if kept:
+                        plugs[key] = kept
+                    else:
+                        del plugs[key]
     raw = _ainb_edit(read_module(BRIDGE_MODULE), edit)
     return gamedata_raw, {BRIDGE_MODULE: raw}, {'modules': [BRIDGE_MODULE], 'defaults': {}, 'guarded': {}}
 

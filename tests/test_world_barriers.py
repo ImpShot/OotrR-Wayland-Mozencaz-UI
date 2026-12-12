@@ -63,10 +63,11 @@ class NativeBarriers(unittest.TestCase):
                 actors = created(raw, quest=quest)
                 repaired = enabled or quest
                 self.assertEqual(actors['Obj_GerudoValley_Bridge_A_02_e280'], repaired)
-                for name in ('Obj_GerudoValley_Bridge_A_01_3ac8',
-                             'Obj_HorseJumpEvent_GerudoValley_75b9',
+                self.assertEqual(actors['Obj_GerudoValley_Bridge_A_01_3ac8'], not repaired)
+                # A horse cannot walk the repaired bridge: its jumps stay until the quest repairs it.
+                for name in ('Obj_HorseJumpEvent_GerudoValley_75b9',
                              'Obj_HorseJumpEvent_GerudoValley_9f9b'):
-                    self.assertEqual(actors[name], not repaired)
+                    self.assertEqual(actors[name], not quest)
 
     def test_child_gate_follows_letter_delivery_despite_later_fire_quest(self):
         fixes = {path: fix for path, _, fix in story_fixes.scene_module_fixes()}
