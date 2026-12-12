@@ -396,7 +396,7 @@ def complete_event_info(extra_raw, nup, members, d, read):
     current_named = lambda name: changed_flows.get(name) or vanilla_flow(name)
     if added_calls:
         extra_raw[GAME_ANALYZED_EVENT_INFO], skips['subflow_dependencies'] = add_subflow_dependencies(
-            decompress(read(GAME_ANALYZED_EVENT_INFO), d), Byml(decompress(read(EVENT_SETTINGS), d)).root,
+            extra_raw.get(GAME_ANALYZED_EVENT_INFO) or decompress(read(GAME_ANALYZED_EVENT_INFO), d), Byml(decompress(read(EVENT_SETTINGS), d)).root,
             added_calls, current_named)
     # Same for the events a changed flow now starts by EventTransition (the ocarina
     # guide's Dm_SY_Ocarina after every item get).
@@ -908,6 +908,17 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
                 path = free_scarecrow.FLOW_PATH
                 extra_raw[path], story['free_scarecrow'] = free_scarecrow.patch_flow(
                     extra_raw[path] if path in extra_raw else decompress(read(path), d))
+            # Free Epona: Epona's Song alone makes her Link's horse (patching/free_epona.py). Its
+            # info row goes in before the event analysis, which lists it under Dm_SY_Ocarina.
+            if settings.full.get('free_epona'):
+                from oot_rando.patching import free_epona
+                from oot_rando.patching.event_info import GAME_ANALYZED_EVENT_INFO as epona_info
+                song = decompress(read(free_epona.SONG_FLOW), d)
+                extra_raw[free_epona.SONG_FLOW], story['free_epona'] = free_epona.song_owns_epona(
+                    extra_raw.get(free_epona.SONG_FLOW) or song)
+                new_files[free_epona.OWN_FLOW] = (free_epona.own_flow(song), free_epona.SONG_FLOW)
+                extra_raw[epona_info] = free_epona.analyzed_row(
+                    extra_raw.get(epona_info) or decompress(read(epona_info), d))
             # A sign before the rainbow bridge tells its goal (and Ganon's Boss Key's): patching/bridge_sign.py.
             from oot_rando.patching import bridge_sign
             sign_map = raw_maps[bridge_sign.MAP] if bridge_sign.MAP in raw_maps else decompress(read(bridge_sign.MAP), d)
@@ -1013,6 +1024,9 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             True,
             tuple(skips.get('cutscene_windows', ())),
         )
+        if full is not None and 'free_epona' in (skips.get('story_fixes') or {}):
+            from oot_rando.patching import free_epona
+            extra_raw[EVENT_SETTINGS] = free_epona.event_row(extra_raw[EVENT_SETTINGS])
         plain_raw = {}
         mailbox_items = ap_records(settings)
         if mailbox_items:

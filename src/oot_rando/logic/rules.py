@@ -18,13 +18,17 @@ STONES = ('Kokiri Emerald', 'Goron Ruby', 'Zora Sapphire')
 MEDALLIONS = ('Forest Medallion', 'Fire Medallion', 'Water Medallion', 'Shadow Medallion',
               'Spirit Medallion', 'Light Medallion')
 
+# Free Epona (patching/free_epona.py): Epona's Song alone makes her Link's horse, so riding
+# her no longer needs the Lon Lon Ranch visit (the "Epona" event of the ranch).
+FREE_EPONA_RIDE = 'is_adult and can_play(Eponas_Song)'
+
 # Values of the AP options that describe the unmodified remake. Options the
 # application does not patch must keep these values, both in game and in logic.
 AP_VANILLA_SETTINGS = {
     'logic_rules': 'glitchless', 'open_forest': 'closed', 'open_kakariko': 'closed',
     'open_door_of_time': False, 'spiritual_stones': rando_options.UNRECORDED['spiritual_stones'], 'zora_fountain': 'closed', 'gerudo_fortress': 'normal',
     'door_of_time_requirement': rando_options.UNRECORDED['door_of_time_requirement'],
-    'open_gerudo_valley_bridge': False,
+    'open_gerudo_valley_bridge': False, 'free_epona': False,
     'bridge': 'vanilla', 'bridge_stones': 3, 'bridge_medallions': 6, 'bridge_rewards': 9,
     'bridge_tokens': 100, 'bridge_hearts': 20, 'trials': 6,
     'lacs_condition': 'vanilla', 'lacs_stones': 3, 'lacs_medallions': 6, 'lacs_rewards': 9,
@@ -213,6 +217,8 @@ class Logic:
         self._cache = {}
         self._compiled = {}
         for key, body in data.helpers.items():
+            if key == 'can_ride_epona' and self.settings.get('free_epona'):
+                body = FREE_EPONA_RIDE
             match = re.fullmatch(r'(\w+)(?:\((\w+(?:,\s*\w+)*)\))?', key)
             params = [p.strip() for p in match.group(2).split(',')] if match.group(2) else []
             self.helpers[match.group(1)] = (params, self._parse(body))
