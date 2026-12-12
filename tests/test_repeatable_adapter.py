@@ -805,6 +805,126 @@ class SavedForLaterTests(unittest.TestCase):
                     self.assertEqual(flags[check], room or not keep)
                     self.assertEqual(flags[seen], keep)
 
+    @unittest.skipUnless(os.environ.get('OOT_NUP'), 'OOT_NUP absent')
+    def test_pot_drop_table_trim_heap_floor_and_stick_nut_event_expansion(self):
+        from oot_rando.formats.inspect_nup import Nup
+        from oot_rando.formats.inspect_resources import dictionaries
+        from oot_rando.game.world_maps import effective_members
+        from oot_rando.patching import ammo_refills, fake_traps
+        from oot_rando.patching.repeatable_adapter import build_repeatable_packs, vanilla_drop_files
+        from oot_rando.patching.soul_adapter import RSDB_FILES, build_item_files
+
+        nup = Nup(os.environ['OOT_NUP'])
+        try:
+            dic, members = dictionaries(nup), effective_members(nup)
+
+            def read_raw(path):
+                return decompress(nup.read(members[path]), dic)
+
+            trap_mod, trap_new = build_item_files(
+                read_raw, fake_traps.trap_specs(read_raw, ['Trap: Progressive Hookshot']),
+            )
+
+            def read_pack(actor):
+                path = f'Pack/Actor/{actor}.pack.zs'
+                if path in trap_new:
+                    return sarc(trap_new[path][0])
+                return sarc(read_raw(path)) if path in members else None
+
+            tables = {
+                name: byml_codec.load(trap_mod[path] if path in trap_mod else read_raw(path))['root']
+                for name, path in RSDB_FILES.items()
+            }
+
+            # 1. Dynamic: None pots & crates trim unused boss DropTables
+            for src_actor in ('Obj_Pot_A_01', 'Obj_BrokenBox_A_01'):
+                drop_files, drop_ref = vanilla_drop_files(
+                    {'variants': [{'source': src_actor, 'drop_actor': None, 'drop_table': None}]},
+                    read_pack,
+                )
+                self.assertIsNotNone(drop_ref)
+                self.assertLessEqual(len(drop_files), 8, f'{src_actor} copied bloated unused boss DropTables')
+                self.assertFalse(any('Gohma' in k or 'BeforeBoss' in k for k in drop_files), src_actor)
+
+            # 2. Heap margin >= 2 * decomp_pack + 256 KB across Ice Trap (drop_ref=None), Pot, Stick, Nut, and Shop packs
+            records = [
+                {
+                    'id': 'zone#pots#101',
+                    'actor': 'Obj_RandoOnce_0000000000000101',
+                    'canonical': 'Item_DekuStickBundle_Small',
+                    'kind': 'pickup',
+                    'flag': 'Rando.Check.0000000000000101',
+                    'event_filename': 'RandoOnce_0000000000000101.event.root',
+                    'variants': [{'resource': 'map', 'index': 0, 'native_once': False, 'source': 'Obj_Pot_A_01', 'drop_actor': None, 'drop_table': None}],
+                },
+                {
+                    'id': 'zone#crates#102',
+                    'actor': 'Obj_RandoOnce_0000000000000102',
+                    'canonical': 'TBox_DekuNutBundle',
+                    'kind': 'pickup',
+                    'flag': 'Rando.Check.0000000000000102',
+                    'event_filename': 'RandoOnce_0000000000000102.event.root',
+                    'variants': [{'resource': 'map', 'index': 1, 'native_once': False, 'source': 'Obj_BrokenBox_A_01', 'drop_actor': None, 'drop_table': None}],
+                },
+                {
+                    'id': 'zone#grass#103',
+                    'actor': 'Obj_RandoOnce_0000000000000103',
+                    'canonical': 'Item_Trap_Hookshot',
+                    'original_reward_actor': 'Obj_Rando_Item_Trap_Hookshot',
+                    'kind': 'pickup',
+                    'flag': 'Rando.Check.0000000000000103',
+                    'event_filename': 'RandoOnce_0000000000000103.event.root',
+                    'variants': [],
+                },
+                {
+                    'id': 'Market#shop#Shop_Bottle_Fish#0',
+                    'actor': 'Shop_RandoOnce_0000000000000104',
+                    'canonical': 'Item_Hookshot',
+                    'original_reward_actor': 'Shop_Rando_Item_Hookshot',
+                    'kind': 'shop',
+                    'flag': 'Rando.Check.0000000000000104',
+                    'variants': [],
+                    'shelves': [],
+                },
+            ]
+            generated = build_repeatable_packs(records, read_pack, read_raw, tables)
+        finally:
+            nup.stream.close()
+
+        actor_rows = {r['__RowId']: r for r in tables['ActorInfo']}
+        for rec in records:
+            actor = rec['actor']
+            pack_bytes, _ = generated[f'Pack/Actor/{actor}.pack.zs']
+            self.assertGreaterEqual(
+                actor_rows[actor]['InstanceHeapSize'],
+                len(pack_bytes) * 2 + 0x40000,
+                f'{actor} InstanceHeapSize below 2x pack + 256 KB safety floor',
+            )
+            if rec['kind'] == 'pickup' and rec['variants']:
+                self.assertLessEqual(len(sarc(pack_bytes)), 70, f'{actor} pack still bloated')
+
+        # 3. Stick/Nut Obj_RandoOnce_* event AINBs route EventTriggerGetFirstExpansionMaxNumActor directly to 3-tier bag guard
+        for rec, want_flag, want_bag in (
+            (records[0], 'IsGet.Item_StickBag_Small', ammo_refills.STICK_BAG_ACTOR),
+            (records[1], 'IsGet.Item_NutBag_Small', ammo_refills.NUT_BAG_ACTOR),
+        ):
+            pack_files = sarc(generated[f'Pack/Actor/{rec["actor"]}.pack.zs'][0])
+            ev_nodes = {n['Node Index']: n for n in _nodes(pack_files[f'AI/{rec["event_filename"]}.ainb'])}
+            entry = next(n for n in ev_nodes.values() if n.get('Name') == 'EventTriggerGetFirstExpansionMaxNumActor')
+            head = ev_nodes[entry['Plugs']['Child'][0]['Node Index']]
+            self.assertEqual(head['Node Type'], 'Element_BoolSelector')
+            head_q = ev_nodes[head['Queries'][0]]
+            self.assertEqual(head_q['Parameters']['Inputs']['String'][0]['Default Value'], want_flag)
+            cur = head
+            for _ in range(3):
+                false_idx = next(p['Node Index'] for p in cur['Plugs']['Child'] if p['Name'] == 'False')
+                cur = ev_nodes[false_idx]
+            self.assertEqual(cur['Name'], 'OneShotAddOrRemovePouchContent')
+            self.assertEqual(
+                next(p['Default Value'] for p in cur['Parameters']['Inputs']['String'] if p['Name'] == 'Actor'),
+                want_bag,
+            )
+
 
 def _nodes(raw):
     import ainb

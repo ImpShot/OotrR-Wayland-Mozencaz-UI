@@ -58,6 +58,8 @@ def load(data):
             return node(v)
         if t == 0xa0:
             return strings[v]
+        if t == 0xa1:
+            return data[v + 4:v + 4 + u32(v)]
         if t == 0xd0:
             return bool(v)
         if t == 0xd1:
@@ -97,6 +99,8 @@ def _type(v):
         return 0xc0
     if isinstance(v, str):
         return 0xa0
+    if isinstance(v, (bytes, bytearray)):
+        return 0xa1
     if isinstance(v, I64):
         return 0xd4
     if isinstance(v, U64):
@@ -167,6 +171,12 @@ def dump(document):
             return struct.pack(e + 'I', write_node(v))
         if t == 0xa0:
             return struct.pack(e + 'I', string_id[v])
+        if t == 0xa1:
+            raw_bytes = bytes(v)
+            align(4)
+            position = len(out)
+            out.extend(struct.pack(e + 'I', len(raw_bytes)) + raw_bytes)
+            return struct.pack(e + 'I', position)
         if t == 0xd0:
             return struct.pack(e + 'I', int(v))
         if t == 0xd1:
@@ -196,7 +206,8 @@ def dump(document):
                 cached = interned.setdefault(shape, len(interned))
                 signatures[id(v)] = cached
             return cached
-        return interned.setdefault((_type(v), v), len(interned))
+        key_val = bytes(v) if isinstance(v, bytearray) else v
+        return interned.setdefault((_type(v), key_val), len(interned))
 
     def write_node(v):
         sig = signature(v)

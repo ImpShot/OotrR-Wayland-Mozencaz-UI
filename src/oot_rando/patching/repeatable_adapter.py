@@ -230,6 +230,10 @@ def instrument_pickup_event(raw, flag, filename, canonical=None, also_set=(), sk
     # only at child references to the native pouch-push action.
     if checked['Commands'] != original['Commands']:
         raise ValueError('Get commands changed unexpectedly.')
+    from oot_rando.patching import ammo_refills
+    exp_kind = ammo_refills.expansion_kind_for_canonical(canonical)
+    if exp_kind is not None:
+        result, _ = ammo_refills.patch_expansion_ainb(result, seed_tag=flag, direct_kind=exp_kind)
     return result
 
 
@@ -685,18 +689,38 @@ def vanilla_drop_files(record, read_pack):
     files = {DROP_BLACKBOARD: source[DROP_BLACKBOARD]}
     actor = vanilla.get('drop_actor')
     if not actor:
-        copy_ref(source, ref, files, byml_codec)
         path = pack_path(ref)
-        while path in source:
-            document = byml_codec.load(source[path])['root']
+        all_tables = []
+        default_tables = []
+        has_default_parent = False
+        cur = path
+        while cur in source:
+            document = byml_codec.load(source[cur])['root']
             for table in document.get('DropTableResourceList', []):
                 if pack_path(table) not in source:
                     return {}, None
-                copy_ref(source, table, files, byml_codec)
-                for sub in byml_codec.load(source[pack_path(table)])['root'].get('SubTableList', []):
-                    copy_ref(source, sub, files, byml_codec)
+                all_tables.append(table)
+                t_doc = byml_codec.load(source[pack_path(table)])['root']
+                if t_doc.get('DropTableName', '') == '':
+                    default_tables.append(table)
             parent = document.get('$parent')
-            path = pack_path(parent) if isinstance(parent, str) else None
+            if parent == DROP_PARAM_DEFAULT:
+                has_default_parent = True
+            cur = pack_path(parent) if isinstance(parent, str) else None
+        chosen_tables = default_tables or all_tables
+        for table in chosen_tables:
+            copy_ref(source, table, files, byml_codec)
+            for sub in byml_codec.load(source[pack_path(table)])['root'].get('SubTableList', []):
+                copy_ref(source, sub, files, byml_codec)
+        if len(chosen_tables) == len(all_tables):
+            copy_ref(source, ref, files, byml_codec)
+        else:
+            if has_default_parent or pack_path(DROP_PARAM_DEFAULT) in source:
+                copy_ref(source, DROP_PARAM_DEFAULT, files, byml_codec)
+                param_root = {'$parent': DROP_PARAM_DEFAULT, 'DropTableResourceList': chosen_tables}
+            else:
+                param_root = {'DropTableResourceList': chosen_tables}
+            files[path] = byml_codec.dump({'endian': '<', 'version': 7, 'root': param_root})
         return files, ref
     copy_ref(source, DROP_PARAM_DEFAULT, files, byml_codec)
     name = 'RandoVanilla_' + actor
@@ -745,10 +769,17 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
                                               'root': {'RootAIRef': 'Work/AI/Root/' + root + '.ain'}})
             document['root']['Components']['AIInfoRef'] = '?' + ai_info
             files[f'Actor/{record["actor"]}.engine__actor__ActorParam.bgyml'] = byml_codec.dump(document)
-            new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (byml_codec.build_sarc(files), template)
+            shop_sarc = byml_codec.build_sarc(files)
+            new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (shop_sarc, template)
             # Shuffled shop shelves grow ~+24 KB from instrumented shop AI + stock restore;
-            # give +64 KB InstanceHeapSize headroom matching non-drop Obj_RandoOnce_* packs.
-            _alias_rows(tables, standard, record['actor'], extra_heap=0x10000)
+            # guarantee both +64 KB headroom and >= 2x decompressed pack + 256 KB floor.
+            _alias_rows(
+                tables,
+                standard,
+                record['actor'],
+                extra_heap=0x10000,
+                min_heap=len(shop_sarc) * 2 + 0x40000,
+            )
             continue
         if event is None:
             global_ai = sarc(read_raw(EVENT_PACK))
@@ -808,19 +839,22 @@ def build_repeatable_packs(records, read_pack, read_raw, tables, progress=None):
                                           'root': {'RootAIRef': 'Work/AI/Root/' + root + '.ain'}})
         components['AIInfoRef'] = '?' + ai_info
         files[f'Actor/{record["actor"]}.engine__actor__ActorParam.bgyml'] = byml_codec.dump(document)
-        new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (byml_codec.build_sarc(files), template)
-        # DropComponent (especially Drop_ResourceSupply_00 with 23 DropTables / 50 files)
-        # plus the instrumented DropItem/PouchContent AINBs allocate out of the actor's
-        # InstanceHeapSize. Without headroom, the engine fails to instantiate the drop
-        # actor silently (pots/crates appear to drop nothing at all).
+        once_sarc = byml_codec.build_sarc(files)
+        new['Pack/Actor/' + record['actor'] + '.pack.zs'] = (once_sarc, template)
+        # DropComponent plus the instrumented DropItem/PouchContent AINBs (and multi-file
+        # model/trap packs even when drop_ref is None) allocate out of InstanceHeapSize.
+        # Guarantee >= 2x decompressed pack + 256 KB floor so no drop silently OOMs.
         _alias_rows(
-            tables, standard, record['actor'],
+            tables,
+            standard,
+            record['actor'],
             extra_heap=0x40000 if drop_ref is not None else 0x10000,
+            min_heap=len(once_sarc) * 2 + 0x40000,
         )
     return new
 
 
-def _alias_rows(tables, standard, actor, *, extra_heap=0):
+def _alias_rows(tables, standard, actor, *, extra_heap=0, min_heap=0):
     """RSDB rows of ``actor``: those of the derived reward ``standard``, renamed."""
     # Reuse the existing derived-row builder under a temporary name, then
     # rename only those freshly appended rows. Their reward metadata stays.
@@ -834,16 +868,16 @@ def _alias_rows(tables, standard, actor, *, extra_heap=0):
         for name, rows in scratch.items():
             row = copy.deepcopy(next(row for row in rows if row['__RowId'] == standard))
             row['__RowId'] = actor
-            if name == 'ActorInfo' and extra_heap and isinstance(row.get('InstanceHeapSize'), int):
-                row['InstanceHeapSize'] += extra_heap
+            if name == 'ActorInfo' and isinstance(row.get('InstanceHeapSize'), int):
+                row['InstanceHeapSize'] = max(row['InstanceHeapSize'] + extra_heap, min_heap)
             tables[name].append(row)
     else:
         add_rsdb_rows(tables, [standard])
         for name, rows in tables.items():
             row = next(row for row in rows if row['__RowId'] == standard)
             row['__RowId'] = actor
-            if name == 'ActorInfo' and extra_heap and isinstance(row.get('InstanceHeapSize'), int):
-                row['InstanceHeapSize'] += extra_heap
+            if name == 'ActorInfo' and isinstance(row.get('InstanceHeapSize'), int):
+                row['InstanceHeapSize'] = max(row['InstanceHeapSize'] + extra_heap, min_heap)
     for rows in tables.values():
         rows.sort(key=lambda row: row['__RowId'])
 

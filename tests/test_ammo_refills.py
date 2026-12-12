@@ -97,9 +97,11 @@ class AmmoRefillNupTests(unittest.TestCase):
             existing, generated = {}, {}
             records = ammo_refills.apply(existing, generated, read)
             self.assertTrue(set(ammo_refills.NATIVE_PACKS) <= set(records))
+            self.assertIn(ammo_refills.GLOBAL_AI_PACK, records)
             self.assertIn(ammo_refills.TABLE, records)
             for path in ammo_refills.NATIVE_PACKS:
                 self.assertEqual(ammo_refills.patch_pack(existing[path])[1], [])
+            self.assertEqual(ammo_refills.patch_global_ai_pack(existing[ammo_refills.GLOBAL_AI_PACK])[1], [])
             for path in ammo_refills.BUNDLE_BAG_NATIVE_PACKS:
                 files = sarc(existing[path])
                 for inner, want_bag in ammo_refills.BUNDLE_BAG_POUCH_PATHS.items():
@@ -108,6 +110,54 @@ class AmmoRefillNupTests(unittest.TestCase):
                         self.assertEqual(root.get('SmallBagActor'), want_bag)
                         self.assertIs(root.get('IsAbleToGetBagIfGet'), True)
             self.assertEqual(ammo_refills.patch_table(existing[ammo_refills.TABLE]), existing[ammo_refills.TABLE])
+
+            # Simulate EventTriggerGetFirstExpansionMaxNumActor in patched PouchContent.event.root.ainb
+            # across all Stick/Nut actors and all 3 bag tiers (never downgrading Medium/Large bags).
+            import ainb
+            ai_files = sarc(existing[ammo_refills.GLOBAL_AI_PACK])
+            doc = ainb.AINB.from_binary(ai_files[ammo_refills.POUCH_EVENT_AINB]).as_dict()
+            nodes = {n['Node Index']: n for n in doc['Nodes']}
+            entry = next(n for n in nodes.values() if n.get('Name') == 'EventTriggerGetFirstExpansionMaxNumActor')
+
+            def run_expansion(actor_name, owned_flags):
+                granted = []
+
+                def step(idx):
+                    node = nodes[idx]
+                    ntype = node.get('Node Type')
+                    if ntype == 'Element_StringSelector':
+                        plugs = node['Plugs']['Child']
+                        match = next((p for p in plugs if p.get('Condition') == actor_name), None)
+                        if match is None:
+                            match = next(p for p in plugs if p.get('Is Default') is True)
+                        step(match['Node Index'])
+                    elif ntype == 'Element_BoolSelector':
+                        q = nodes[node['Queries'][0]]
+                        flag_name = q['Parameters']['Inputs']['String'][0]['Default Value']
+                        branch = 'True' if flag_name in owned_flags else 'False'
+                        nxt = next(p['Node Index'] for p in node['Plugs']['Child'] if p['Name'] == branch)
+                        step(nxt)
+                    elif node.get('Name') == 'OneShotAddOrRemovePouchContent':
+                        granted.append(
+                            next(p['Default Value'] for p in node['Parameters']['Inputs']['String'] if p['Name'] == 'Actor')
+                        )
+                    elif node.get('Name') == 'OneshotDoNothing':
+                        return
+                    else:
+                        self.fail(f'Unexpected expansion node: {node}')
+
+                step(entry['Plugs']['Child'][0]['Node Index'])
+                return granted
+
+            for stick_actor in ammo_refills.STICK_EXPANSION_ACTORS:
+                self.assertEqual(run_expansion(stick_actor, set()), [ammo_refills.STICK_BAG_ACTOR], stick_actor)
+                for owned in ('IsGet.Item_StickBag_Small', 'IsGet.Item_StickBag_Medium', 'IsGet.Item_StickBag_Large'):
+                    self.assertEqual(run_expansion(stick_actor, {owned}), [], (stick_actor, owned))
+            for nut_actor in ammo_refills.NUT_EXPANSION_ACTORS:
+                self.assertEqual(run_expansion(nut_actor, set()), [ammo_refills.NUT_BAG_ACTOR], nut_actor)
+                for owned in ('IsGet.Item_NutBag_Small', 'IsGet.Item_NutBag_Medium', 'IsGet.Item_NutBag_Large'):
+                    self.assertEqual(run_expansion(nut_actor, {owned}), [], (nut_actor, owned))
+            self.assertEqual(run_expansion('Obj_Rupee_Green', set()), [])
         finally:
             nup.stream.close()
 

@@ -1278,6 +1278,12 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         from oot_rando.patching import ammo_refills
         skips['ammo_refills'] = ammo_refills.apply(
             extra_raw, new_files, lambda path: decompress(read(path), d))
+        from oot_rando.patching import breakable_drops
+        skips['breakable_drops'] = breakable_drops.apply(
+            extra_raw, plain_raw, new_files, read, lambda path: decompress(read(path), d))
+        from oot_rando.patching import rsdb_tag
+        skips['rsdb_tag'] = rsdb_tag.apply(
+            extra_raw, raw_maps, new_files, lambda path: decompress(read(path), d))
         report('Compressing and checking generated resources…')
         growths = {}
         for path, raw in sorted(raw_maps.items()):
@@ -1288,6 +1294,8 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
             growths[path] = growth
             compress(path, raw, source)
         compress_changed(extra_raw, files, growths, read, d)
+        if rsdb_tag.RSDB_TAG in growths:
+            growths[rsdb_tag.RSDB_TAG] += 0x10000
         for path, raw in sorted(plain_raw.items()):
             # Uncompressed resources (sequence AI): written as they are.
             growths[path] = max(len(raw) - len(read(path)), 0)
@@ -1295,7 +1303,10 @@ def generate(nup_path, output, settings, progress=None, save_seed_id=None, saves
         new_sizes = {}
         rest_raw = decompress(read(RESTBL), d)
         for path, (raw, template) in sorted(new_files.items()):
-            compress(path, raw, read(template))
+            if path.endswith('.zs'):
+                compress(path, raw, read(template))
+            else:
+                files[path] = raw
             # A copy of a resource (model, texture) needs at least the original's allocation.
             # These custom meshes need additional room for the model's runtime heap.
             custom_model = path.startswith(('Model/Soul_', 'Model/Rando_BossKey_', 'Model/Rando_KeyRing_Well.',
